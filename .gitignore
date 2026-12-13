@@ -1,0 +1,5 @@
+node_modules/
+dist/
+# Built by `node --run build` from src/ui (scripts/build-ui.ts).
+plugin/ui/
+.DS_Store
