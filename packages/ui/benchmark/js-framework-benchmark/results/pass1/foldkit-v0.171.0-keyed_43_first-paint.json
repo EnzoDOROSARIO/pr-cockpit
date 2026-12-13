@@ -1,0 +1,16 @@
+{
+  "framework": "foldkit-v0.171.0-keyed",
+  "keyed": true,
+  "benchmark": "43_first-paint",
+  "type": "size",
+  "values": {
+    "DEFAULT": {
+      "min": 676.1,
+      "max": 676.1,
+      "median": 676.1,
+      "mean": 676.1,
+      "stddev": null,
+      "values": [676.1]
+    }
+  }
+}

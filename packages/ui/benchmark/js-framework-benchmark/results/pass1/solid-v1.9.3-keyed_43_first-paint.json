@@ -1,0 +1,16 @@
+{
+  "framework": "solid-v1.9.3-keyed",
+  "keyed": true,
+  "benchmark": "43_first-paint",
+  "type": "size",
+  "values": {
+    "DEFAULT": {
+      "min": 300.5,
+      "max": 300.5,
+      "median": 300.5,
+      "mean": 300.5,
+      "stddev": null,
+      "values": [300.5]
+    }
+  }
+}
