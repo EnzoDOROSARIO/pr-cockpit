@@ -21,11 +21,9 @@ const created = Date.parse('2026-12-01T09:00:00Z')
 const squash = PullRequestAction.cases.merge.make({ method: 'squash', expectedHeadSha: head })
 const ready = PullRequestAction.cases.ready.make({})
 
-/** #7: open, clean, squash or rebase (squash by default), at `head`; the viewer may merge it and mark it ready. */
 const sevenWith = (overrides: PullRequestDetailOverrides = {}) =>
   makePullRequestDetail({ number: 7, title: 'Add the merge queue', headSha: head, updatedAt: '2026-12-13T10:00:00Z', ...overrides })
 
-/** The real server over one in-memory forge holding #7 (and what a test adds), with thread t1 linking #7 by hand. */
 const serverWith = (forgeOptions: Partial<InMemoryForgeOptions> = {}, options: { readonly linked?: boolean } = {}) =>
   Effect.gen(function* () {
     const forge = makeInMemoryForgeStrategy({
@@ -46,7 +44,6 @@ const serverWith = (forgeOptions: Partial<InMemoryForgeOptions> = {}, options: {
     return { server, forge }
   })
 
-/** Follows the next `count` refetch signals from now. */
 const nextSignals = (server: Effect.Success<ReturnType<typeof serverWith>>['server'], count: number) =>
   Effect.gen(function* () {
     const follower = yield* server.refetchSignals.signals.pipe(Stream.take(count), Stream.runCollect, Effect.forkScoped)
@@ -54,7 +51,6 @@ const nextSignals = (server: Effect.Success<ReturnType<typeof serverWith>>['serv
     return follower
   })
 
-/** Moves #7's head on the forge, as a push would. */
 const push = (forge: InMemoryForgeStrategy, overrides: PullRequestDetailOverrides = {}) => forge.updateDetail(sevenWith({ headSha: pushed, ...overrides }))
 
 describe('PullRequestActions.run', () => {
@@ -75,7 +71,6 @@ describe('PullRequestActions.run', () => {
 
       expect(outcome).toEqual({ _tag: 'Done' })
       expect(forge.actionRuns()).toEqual([{ pullRequest: target, action: squash }])
-      // The list's shared answer is gone: the next list read asks the forge again.
       yield* listPullRequests
       expect(forge.searches().length).toBeGreaterThan(searchesBefore)
       expect((yield* Fiber.join(signals)).map(signal => [signal.reason, signal.pullRequest])).toEqual([['invalidated', target]])
@@ -89,7 +84,6 @@ describe('PullRequestActions.run', () => {
   it.effect('reads the pull request fresh from the forge first, whatever detail is shared', () =>
     Effect.gen(function* () {
       const { server, forge } = yield* serverWith()
-      // The detail the link read is shared; the viewer then loses write access on the forge.
       forge.updateDetail(sevenWith({ merge: { status: 'clean', allowedMergeMethods: ['squash'], defaultMergeMethod: 'squash', viewerPermissions: ['ready'] } }))
 
       const outcome = yield* server.actions.run({ pullRequest: target, action: squash })

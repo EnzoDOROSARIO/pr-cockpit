@@ -5,12 +5,6 @@ import type { ForgeHost } from '../../domain/forge-repository.ts'
 import { PullRequestNumber } from '../../domain/pull-request.ts'
 import type { Mergeability, PullRequestListEntry, PullRequestState, ReviewDecision, ViewerInvolvement } from '../../domain/pull-request.ts'
 
-/**
- * GitHub's pull request search, its answer as Schemas, and GitHub's rules for turning one result into a forge-neutral
- * list entry: its state names, its check rollup states, its review decisions, how involvement is told apart.
- */
-
-/** The GraphQL query behind the PR list: one page of a pull request search. */
 export const GITHUB_PULL_REQUEST_SEARCH_QUERY = `query PrCockpitPullRequestSearch($searchQuery: String!, $first: Int!, $after: String) {
   search(type: ISSUE, query: $searchQuery, first: $first, after: $after) {
     issueCount
@@ -34,12 +28,10 @@ const GitHubCheckRollupState = Schema.Literals(['SUCCESS', 'FAILURE', 'ERROR', '
 
 const nodesOf = <S extends Schema.Top>(item: S) => Schema.NullOr(Schema.Struct({ nodes: Schema.NullOr(Schema.Array(Schema.NullOr(item))) }))
 
-/** The last commit of a pull request (`commits(last: 1)`), with GitHub's own rollup of its checks and statuses. */
 export const GitHubCommitRollupNode = Schema.Struct({
   commit: Schema.Struct({ statusCheckRollup: Schema.NullOr(Schema.Struct({ state: GitHubCheckRollupState })) }),
 })
 
-/** One pull request of a search answer, as GitHub sends it; the detail query asks for these fields and more. */
 export const GitHubSearchPullRequest = Schema.Struct({
   number: PullRequestNumber,
   title: Schema.String,
@@ -58,13 +50,11 @@ export const GitHubSearchPullRequest = Schema.Struct({
   author: Schema.NullOr(Schema.Struct({ login: Schema.String, avatarUrl: Schema.String })),
   repository: Schema.Struct({ name: Schema.String, owner: Schema.Struct({ login: Schema.String }) }),
   labels: nodesOf(Schema.Struct({ name: Schema.String, color: Schema.String })),
-  // A team, bot or mannequin reviewer has no `login` here: only `... on User` asks for it.
   reviewRequests: nodesOf(Schema.Struct({ requestedReviewer: Schema.NullOr(Schema.Struct({ login: Schema.optionalKey(Schema.String) })) })),
   commits: nodesOf(GitHubCommitRollupNode),
 })
 export type GitHubSearchPullRequest = typeof GitHubSearchPullRequest.Type
 
-/** The `data` of a `PrCockpitPullRequestSearch` answer. */
 export const GitHubPullRequestSearchData = Schema.Struct({
   search: Schema.Struct({
     issueCount: Schema.Int,
@@ -91,7 +81,6 @@ const checkOutcomes = { SUCCESS: 'success', FAILURE: 'failure', ERROR: 'failure'
   CheckOutcome
 >
 
-/** What maps a search result (or a detail) besides the pull request itself: the host, the viewer, and whether the search asked for their reviews. */
 export interface GitHubEntryContext {
   readonly host: ForgeHost
   readonly viewerLogin: string
@@ -108,7 +97,6 @@ const involvementOf = (pullRequest: GitHubSearchPullRequest, context: GitHubEntr
   return requested || context.searchedReviewRequests ? 'review-requested' : 'other'
 }
 
-/** One search result as a list entry; the detail mapping builds on it, so a row and its detail always agree. */
 export const toPullRequestListEntry = (pullRequest: GitHubSearchPullRequest, context: GitHubEntryContext): PullRequestListEntry => {
   const rollup = pullRequest.commits?.nodes?.at(-1)?.commit.statusCheckRollup ?? null
   const { additions, deletions, changedFiles } = pullRequest

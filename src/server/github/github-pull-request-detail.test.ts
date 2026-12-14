@@ -11,10 +11,6 @@ import { makeGitHubStrategy } from './github-strategy.ts'
 const host = ForgeHost.make('github.com')
 const target = makePullRequestTarget(7)
 
-/**
- * One pull request as GitHub answers `PrCockpitPullRequestDetail` (shape recorded 2026-12-13 against a public pull
- * request with `gh api graphql`), values handwritten.
- */
 const detailNode = (overrides: Readonly<Record<string, Schema.Json>> = {}) => ({
   number: 7,
   title: 'Add the merge queue',
@@ -88,7 +84,6 @@ const detailWith = (answer: GraphqlReplay, viewer: string | GitHubAuthUnavailabl
     return { detail, calls: replaying.graphqlCalls() }
   })
 
-/** The viewer permissions a detail answer maps to, for a repository permission and the pull request's own flags. */
 const permissionsOf = (viewerPermission: string, flags: Readonly<Record<string, Schema.Json>>) =>
   detailWith(repositoryAnswer(detailNode(flags), { viewerPermission })).pipe(Effect.map(({ detail }) => detail.merge.viewerPermissions))
 

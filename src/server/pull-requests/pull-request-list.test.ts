@@ -25,12 +25,10 @@ const projectTools: ProjectRef = { path: '/work/octo-tools', name: 'octo-tools' 
 
 interface HarnessOptions {
   readonly projects: ReadonlyArray<ProjectRef>
-  /** Each project's origin, by path; a project left out is not a git repository. */
   readonly origins: Readonly<Record<string, RepositoryRef>>
   readonly forges: ReadonlyArray<InMemoryForgeStrategy>
 }
 
-/** The list service over in-memory forges, a fixed project list and fixed git origins. */
 const makeHarness = (options: HarnessOptions) =>
   Effect.gen(function* () {
     const refetchSignals = yield* makeRefetchSignals
@@ -117,6 +115,36 @@ describe('PullRequestList.list', () => {
         { repository: fork, projects: [projectA], forkParent: octoRepo },
         { repository: octoRepo, projects: [projectA], forkParent: null },
       ])
+    }),
+  )
+
+  it.effect("lists a fork's parent right after the first fork of it, with the projects of every fork of it", () =>
+    Effect.gen(function* () {
+      const adaFork = makeRepositoryRef({ owner: 'ada' })
+      const graceFork = makeRepositoryRef({ owner: 'grace' })
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        forkParents: [
+          { fork: adaFork, parent: octoRepo },
+          { fork: graceFork, parent: octoRepo },
+        ],
+        pullRequests: [],
+      })
+      const harness = yield* makeHarness({
+        projects: [projectA, projectTools, projectB],
+        origins: { [projectA.path]: adaFork, [projectTools.path]: toolsRepo, [projectB.path]: graceFork },
+        forges: [forge],
+      })
+
+      const output = listed(yield* harness.list())
+
+      expect(output.repositories).toEqual([
+        { repository: adaFork, projects: [projectA], forkParent: octoRepo },
+        { repository: octoRepo, projects: [projectA, projectB], forkParent: null },
+        { repository: toolsRepo, projects: [projectTools], forkParent: null },
+        { repository: graceFork, projects: [projectB], forkParent: octoRepo },
+      ])
+      expect(forge.searches()[0]?.repositories).toEqual([adaFork, octoRepo, toolsRepo, graceFork])
     }),
   )
 
@@ -361,6 +389,33 @@ describe('PullRequestList.reviewRequestCount', () => {
         problems: [{ _tag: 'RateLimited', host: 'github.com', forgeName: 'In-memory forge', resetAt: nearlySpent.resetAt }],
       })
       expect(forge.searches()).toHaveLength(1)
+    }),
+  )
+
+  it.effect('never shares an answer that skipped a forge: the next background read reads the other forges again', () =>
+    Effect.gen(function* () {
+      const nearlySpent = ForgeRateLimit.make({
+        host: octoRepo.host,
+        resource: 'graphql',
+        limit: 5000,
+        remaining: 100,
+        resetAt: DateTime.makeUnsafe('2027-01-01T00:00:00Z'),
+      })
+      const spent = makeInMemoryForgeStrategy({ viewer: 'ada', rateLimit: nearlySpent, pullRequests: [] })
+      const healthy = makeInMemoryForgeStrategy({ host: 'forge.example.net', forgeName: 'Example forge', viewer: 'ada', pullRequests: [] })
+      const exampleRepo = makeRepositoryRef({ host: 'forge.example.net' })
+      const harness = yield* makeHarness({
+        projects: [projectA, projectTools],
+        origins: { [projectA.path]: octoRepo, [projectTools.path]: exampleRepo },
+        forges: [spent, healthy],
+      })
+
+      yield* harness.list({ state: 'merged' })
+      yield* harness.reviewRequestCount()
+      yield* harness.reviewRequestCount()
+
+      expect(spent.searches()).toHaveLength(1)
+      expect(healthy.searches()).toHaveLength(3)
     }),
   )
 

@@ -7,20 +7,6 @@ import { AuthorMark, ChangeSize, LabelChips } from './pull-request-meta.ts'
 import { ChecksStateIcon, PullRequestStateIcon, ReviewDecisionIcon } from './pull-request-status-icons.ts'
 import { RelativeTime } from './relative-time.ts'
 
-/**
- * One pull request as a two-line row. Line 1: the state icon, `#number`, the title, the checks and review icons and the
- * change size. Line 2: the author, the repository, up to three labels and when it was last updated.
- *
- * The `#number title` is a real link to the pull request's page on the forge, opened in a new browser tab, and its hit
- * area covers the whole row, so a press anywhere on the row opens it, and Tab reaches each row once. The icons sit above
- * that area so their tooltips show.
- *
- * Given `onOpen`, a plain press (an unmodified primary click, or Enter on the link) sends that message instead, and the
- * browser does not follow the link: the PR list opens the Pull request panel with it. A middle click or a modifier
- * click (`ctrl`, `meta`, `shift`, `alt`) still opens the forge's page as any link does.
- */
-
-/** A row's identity among every repository's pull requests: `host/owner/name#number`, case-folded, what keys it in a list. */
 export const pullRequestRowKey = (entry: Pick<PullRequestListEntry, 'repository' | 'number'>): string => pullRequestTargetKey(pullRequestTargetOf(entry))
 
 const styles = {
@@ -40,7 +26,6 @@ const styles = {
     _hover: { backgroundColor: 'bg-hover' },
   }),
   line: css.class({ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }),
-  /** The second line starts under the title, past the state icon. */
   meta: css.class({
     display: 'flex',
     alignItems: 'center',
@@ -61,24 +46,19 @@ const styles = {
     color: 'fg',
     textDecoration: 'none',
     outline: 'none',
-    // The link's hit area is the whole row (the row is `position: relative`): a press anywhere opens it.
     _after: { content: '""', position: 'absolute', inset: 0, borderRadius: 'md' },
     '&:focus-visible::after': { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: 'focus', outlineOffset: '-2px' },
   }),
   number: css.class({ flex: 'none', color: 'fg-subtle', fontFamily: 'mono', fontSize: 'xs', fontVariantNumeric: 'tabular-nums' }),
   title: css.class({ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 'md', fontWeight: 'medium' }),
-  /** Above the link's hit area, so a tooltip shows under the pointer. */
   raised: css.class({ position: 'relative', zIndex: 1, display: 'inline-flex', alignItems: 'center', gap: 1, flex: 'none' }),
   repository: css.class({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
   updated: css.class({ position: 'relative', zIndex: 1, marginInlineStart: 'auto', color: 'fg-subtle', fontVariantNumeric: 'tabular-nums' }),
 }
 
-/** What a row draws besides its pull request: the moment its ages are measured from, and what a plain press sends. */
 export interface PullRequestRowOptions<M> {
   readonly entry: PullRequestListEntry
-  /** When the list was read (epoch milliseconds): the row's relative time is aged from it. */
   readonly nowMillis: number
-  /** The message a plain press on the row sends instead of following its link; without it the link is followed. */
   readonly onOpen?: M
 }
 
@@ -89,7 +69,6 @@ export interface PullRequestRowOptions<M> {
 export const isPlainPrimaryClick = (click: Pick<Html.PointerPayload, 'button' | 'ctrl' | 'meta' | 'shift' | 'alt'>): boolean =>
   click.button === 0 && !click.ctrl && !click.meta && !click.shift && !click.alt
 
-/** One pull request row (`li[data-pull-request]`), for a list of rows (`ul`). */
 export const PullRequestRow = <M>(h: Html.H<M>, options: PullRequestRowOptions<M>) => {
   const { entry, onOpen } = options
   const link = h.a.class(styles.link).attr('href', entry.url).attr('target', '_blank').attr('rel', 'noreferrer')

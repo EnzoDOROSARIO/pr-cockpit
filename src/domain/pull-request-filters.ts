@@ -3,38 +3,30 @@ import { repositorySlug } from './forge-repository.ts'
 import { ChecksState, ReviewDecision } from './pull-request.ts'
 import type { PullRequestListEntry } from './pull-request.ts'
 
-/** Which states the list shows: one state, or `all`. */
 export const PullRequestStateFilter = Schema.Literals(['open', 'closed', 'merged', 'all'])
 export type PullRequestStateFilter = typeof PullRequestStateFilter.Type
 
-/** Whose pull requests the list shows: everyone's, the viewer's own, or those awaiting the viewer's review. */
 export const InvolvementFilter = Schema.Literals(['all', 'authored', 'reviewing'])
 export type InvolvementFilter = typeof InvolvementFilter.Type
 
-/** Drafts: shown with the rest (`any`), shown alone (`only`), or hidden (`hide`). */
 export const DraftFilter = Schema.Literals(['any', 'only', 'hide'])
 export type DraftFilter = typeof DraftFilter.Type
 
-/** One review decision, or `any`. */
 export const ReviewFilter = Schema.Union([Schema.Literal('any'), ReviewDecision])
 export type ReviewFilter = typeof ReviewFilter.Type
 
-/** One checks state, or `any`. */
 export const ChecksFilter = Schema.Union([Schema.Literal('any'), ChecksState])
 export type ChecksFilter = typeof ChecksFilter.Type
 
-/** Every filter of the PR list, with a value each (`defaultPullRequestFilters` fills what a caller leaves out). */
 export interface PullRequestFilters {
   readonly state: PullRequestStateFilter
   readonly involvement: InvolvementFilter
   readonly draft: DraftFilter
   readonly review: ReviewFilter
   readonly checks: ChecksFilter
-  /** Free text: every word must appear in the title, `#number`, author, branches, labels or `owner/name`. */
   readonly search: string
 }
 
-/** Open pull requests, anyone's, drafts included, any review or checks, no search. */
 export const defaultPullRequestFilters: PullRequestFilters = {
   state: 'open',
   involvement: 'all',
@@ -44,7 +36,6 @@ export const defaultPullRequestFilters: PullRequestFilters = {
   search: '',
 }
 
-/** What a search word is matched against, lower-cased. */
 const searchableTextOf = (entry: PullRequestListEntry): ReadonlyArray<string> =>
   [
     entry.title,
@@ -87,10 +78,6 @@ const matchesDraft = (entry: PullRequestListEntry, draft: DraftFilter): boolean 
   }
 }
 
-/**
- * Whether a pull request passes every filter. The server applies it to what a forge returns, whatever the forge could
- * already filter, so every forge answers the same filters the same way.
- */
 export const matchesPullRequestFilters = (entry: PullRequestListEntry, filters: PullRequestFilters): boolean =>
   (filters.state === 'all' || entry.state === filters.state) &&
   matchesInvolvement(entry, filters.involvement) &&

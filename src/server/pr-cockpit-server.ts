@@ -16,13 +16,6 @@ import { layerThreadPullRequestBadges } from './thread-links/thread-pull-request
 import { layerSqlThreadPullRequestLinkStore } from './thread-links/thread-pull-request-link-store.ts'
 import { layerThreadPullRequests } from './thread-links/thread-pull-requests.ts'
 
-/**
- * The server's composition root: which forges PR Cockpit reads and how the services are wired. Built once per plugin
- * generation, in the generation's scope, by src/pr-cockpit.plugin.ts; NOTREcode provides the `ChildProcessSpawner`
- * and the `SqlClient`, and the plugin entry the `ThreadDirectory` the sweep reads threads with.
- */
-
-/** github.com through the GitHub strategy, signed in with the viewer's `gh` login. Other hosts are reported unsupported. */
 const layerForgeRegistry = Layer.effect(
   ForgeRegistry,
   Effect.gen(function* () {
@@ -38,20 +31,11 @@ const layerForgeRegistry = Layer.effect(
   }),
 )
 
-/**
- * The thread links: the thread operations and the sweep, over the badge feed and the link store (on the `SqlClient`,
- * migrated when it is built).
- */
 export const layerThreadLinks = Layer.mergeAll(layerThreadPullRequests, layerThreadLinkSweep).pipe(
   Layer.provideMerge(layerThreadPullRequestBadges),
   Layer.provideMerge(layerSqlThreadPullRequestLinkStore),
 )
 
-/**
- * Every server service PR Cockpit's operations use: the pull request actions (over everything below them), the thread
- * links, the pull request details, the PR list (which the details keep consistent), the forges and their rate limits,
- * the repositories and the refetch signals.
- */
 export const layerPrCockpitServer = layerPullRequestActions.pipe(
   Layer.provideMerge(layerThreadLinks),
   Layer.provideMerge(layerPullRequestDetails),

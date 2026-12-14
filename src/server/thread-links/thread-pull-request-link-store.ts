@@ -10,18 +10,6 @@ import { PullRequestNumber } from '../../domain/pull-request.ts'
 import { PullRequestLinkSource, PullRequestSnapshot, ThreadId } from '../../domain/thread-pull-request-link.ts'
 import type { ThreadPullRequestLink } from '../../domain/thread-pull-request-link.ts'
 
-/**
- * The thread link store: which pull requests each NOTREcode thread is linked to, kept in the SQLite database NOTREcode
- * shares between plugins, in one table of PR Cockpit's own (`pr_cockpit_thread_pull_requests`).
- *
- * A row is one pull request linked to one thread: its target (`pull_request_key` is `pullRequestTargetKey`, case-folded,
- * so two spellings of one repository are one link), its address, how it was linked, when, and the last snapshot read
- * (JSON, `null` until the first read). Unlinking a link made by hand deletes its row; unlinking one found from the
- * thread's branch keeps the row as a dismissal (`dismissed_at`), so the sweep never adds it again, until the person
- * links that pull request by hand, which revives it as theirs.
- */
-
-/** The plugin id migrations are recorded under in NOTREcode's `_migrations` ledger. */
 export const PR_COCKPIT_STORAGE_PLUGIN = 'pr-cockpit'
 
 /** The store's tables, forward-only: never edit or rename an applied migration, add the next one. */
@@ -53,12 +41,10 @@ export const threadPullRequestLinkMigrations: ReadonlyArray<Migration> = [
   },
 ]
 
-/** The store could not read or write its table; `message` says what failed. */
 export class ThreadLinkStorageFailed extends Schema.TaggedError<ThreadLinkStorageFailed, { readonly brand: unique symbol }>()('ThreadLinkStorageFailed', {
   message: Schema.String,
 }) {}
 
-/** A link about to be made: the thread, the pull request, its address and when. */
 export interface NewThreadPullRequestLink {
   readonly threadId: ThreadId
   readonly pullRequest: PullRequestTarget
@@ -66,40 +52,27 @@ export interface NewThreadPullRequestLink {
   readonly linkedAt: DateTime.Utc
 }
 
-/** What linking by hand did: made the link, revived a dismissed one as the person's, or found it linked already. */
 export type ManualLinkOutcome =
   | { readonly _tag: 'Created'; readonly link: ThreadPullRequestLink }
   | { readonly _tag: 'Revived'; readonly link: ThreadPullRequestLink }
   | { readonly _tag: 'AlreadyLinked'; readonly link: ThreadPullRequestLink }
 
-/** The thread link store's operations; every one fails only with `ThreadLinkStorageFailed`. */
 export interface ThreadPullRequestLinkStoreShape {
-  /** A thread's live links (dismissals left out), oldest link first. */
   readonly listThreadLinks: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<ThreadPullRequestLink>, ThreadLinkStorageFailed>
-  /** The live links of one pull request (dismissals left out), one per thread, most recently linked first. */
   readonly listPullRequestLinks: (pullRequest: PullRequestTarget) => Effect.Effect<ReadonlyArray<ThreadPullRequestLink>, ThreadLinkStorageFailed>
-  /** Every thread's live links, by thread, oldest link first. */
   readonly listAllLinks: Effect.Effect<ReadonlyArray<ThreadPullRequestLink>, ThreadLinkStorageFailed>
-  /** Links a pull request by hand; a dismissed branch link is revived as the person's. */
   readonly linkManually: (link: NewThreadPullRequestLink) => Effect.Effect<ManualLinkOutcome, ThreadLinkStorageFailed>
-  /** Adds a link found from the thread's branch; `false` when the thread already has it, live or dismissed. */
   readonly linkFromBranch: (link: NewThreadPullRequestLink) => Effect.Effect<boolean, ThreadLinkStorageFailed>
-  /** Unlinks: deletes a link made by hand, dismisses a branch link. Answers the source of what it unlinked; none when it was not linked. */
   readonly unlink: (threadId: ThreadId, pullRequest: PullRequestTarget) => Effect.Effect<Option.Option<PullRequestLinkSource>, ThreadLinkStorageFailed>
-  /** Saves what a read found on every thread linking the pull request (dismissals too); answers those threads. */
   readonly saveSnapshot: (pullRequest: PullRequestTarget, snapshot: PullRequestSnapshot) => Effect.Effect<ReadonlyArray<ThreadId>, ThreadLinkStorageFailed>
-  /** Forgets every link and dismissal of a deleted thread; `false` when it had none. */
   readonly deleteThreadLinks: (threadId: ThreadId) => Effect.Effect<boolean, ThreadLinkStorageFailed>
-  /** Every thread with a link or a dismissal: what a start reconciles against the thread list. */
   readonly linkedThreadIds: Effect.Effect<ReadonlyArray<ThreadId>, ThreadLinkStorageFailed>
 }
 
-/** The thread link store of this plugin generation, on NOTREcode's shared SQLite database. */
 export class ThreadPullRequestLinkStore extends Context.Service<ThreadPullRequestLinkStore, ThreadPullRequestLinkStoreShape>()(
   'pr-cockpit/server/thread-links/ThreadPullRequestLinkStore',
 ) {}
 
-/** One row as SQLite answers it, decoded into domain values. */
 const LinkRow = Schema.Struct({
   thread_id: ThreadId,
   host: ForgeHost,
@@ -129,11 +102,9 @@ const linkOfRow = (row: LinkRow): ThreadPullRequestLink => ({
 const storageFailed = (error: SqlError.SqlError | Schema.SchemaError) =>
   new ThreadLinkStorageFailed({ message: `PR Cockpit thread links unreadable: ${error.message}` })
 
-/** A store read or write, its SQL and decoding failures as `ThreadLinkStorageFailed`. */
 const guard = <A>(effect: Effect.Effect<A, SqlError.SqlError | Schema.SchemaError>): Effect.Effect<A, ThreadLinkStorageFailed> =>
   Effect.mapError(effect, storageFailed)
 
-/** The thread link store over the `SqlClient` in context (NOTREcode's shared database), its migrations already applied. */
 export const makeSqlThreadPullRequestLinkStore: Effect.Effect<ThreadPullRequestLinkStoreShape, never, SqlClient.SqlClient> = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
 
@@ -267,7 +238,6 @@ export const makeSqlThreadPullRequestLinkStore: Effect.Effect<ThreadPullRequestL
   })
 })
 
-/** The thread link store on the `SqlClient` NOTREcode hands the plugin's setup, its migrations applied first (safe on every start). */
 export const layerSqlThreadPullRequestLinkStore = Layer.effect(
   ThreadPullRequestLinkStore,
   Effect.andThen(migrate({ plugin: PR_COCKPIT_STORAGE_PLUGIN, migrations: threadPullRequestLinkMigrations }), makeSqlThreadPullRequestLinkStore),

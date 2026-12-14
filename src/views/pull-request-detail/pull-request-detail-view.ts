@@ -42,32 +42,21 @@ import type { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-re
 import type { RemoteAnswer } from '../queries/remote-answer.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 
-/**
- * The Pull request panel's view, as view functions over what the panel holds: the detail, checks and linked threads it read
- * and its own Model. The panel (pull-request-detail-panel.ts) draws the page from them; everything here is pure.
- */
-
 type H = Html.H<PullRequestDetailPanelMessage>
 
-/** The detail as the panel holds it (`model.detail`). */
 export type PullRequestDetailResult = RemoteAnswer<PullRequestDetailPage, PullRequestDetailUnreadable>
 
-/** The checks as the panel holds them (`model.checks`). */
 export type PullRequestChecksResult = RemoteAnswer<PullRequestChecksPage, PullRequestChecksUnreadable>
 
-/** The linked threads as the panel holds them (`model.linkedThreads`). */
 export type PullRequestLinkedThreadsResult = RemoteAnswer<PullRequestLinkedThreadsOutput, PullRequestLinkedThreadsUnreadable>
 
-/** A found pull request, as the content shows it. */
 export interface FoundPullRequest {
   readonly detail: PullRequestDetail
   readonly forgeName: string
   readonly capabilities: ForgeCapabilities
-  /** When the answer reached the page: ages are measured from it. */
   readonly receivedAtMillis: number
 }
 
-/** What the panel's content shows for its params and the detail it holds. */
 export type PullRequestDetailDisplay =
   | { readonly _tag: 'Loading' }
   | { readonly _tag: 'NoPullRequest' }
@@ -77,11 +66,9 @@ export type PullRequestDetailDisplay =
   | {
       readonly _tag: 'Found'
       readonly found: FoundPullRequest
-      /** A later read failed; what shows is the last that loaded. */
       readonly refetchFailure: string | null
     }
 
-/** A detail answer as what the content shows. */
 const displayOfAnswer = (answer: PullRequestDetailOutput, receivedAtMillis: number): PullRequestDetailDisplay => {
   switch (answer._tag) {
     case 'Found':
@@ -104,7 +91,6 @@ const displayOfAnswer = (answer: PullRequestDetailOutput, receivedAtMillis: numb
   }
 }
 
-/** Works out what the content shows: the pull request (the last one while a read failed), a state, or the skeleton. */
 export const displayPullRequestDetail = (options: {
   readonly restored: boolean
   readonly hasTarget: boolean
@@ -133,11 +119,9 @@ export const displayPullRequestDetail = (options: {
   }
 }
 
-/** The tab title for a detail answer (`#7 Add the merge queue`) once it finds the pull request, `null` otherwise. */
 export const tabTitleOf = (page: PullRequestDetailPage): string | null =>
   page.answer._tag === 'Found' ? `#${page.answer.detail.number} ${page.answer.detail.title}` : null
 
-/** The checks as the panel shows them: loading, the checks with when they arrived, or why they could not be read. */
 export type ChecksDisplay =
   | { readonly _tag: 'Loading' }
   | { readonly _tag: 'Found'; readonly checks: PullRequestChecks; readonly receivedAtMillis: number }
@@ -155,13 +139,11 @@ const checksFailureMessage = (answer: Exclude<PullRequestChecksOutput, { readonl
   }
 }
 
-/** One checks answer as what the checks section shows. */
 const checksDisplayOfPage = (page: { readonly answer: PullRequestChecksOutput; readonly receivedAtMillis: number }): ChecksDisplay =>
   page.answer._tag === 'Found'
     ? { _tag: 'Found', checks: page.answer.checks, receivedAtMillis: page.receivedAtMillis }
     : { _tag: 'Failed', message: checksFailureMessage(page.answer) }
 
-/** Works out what the checks section shows; the last checks that loaded stay while a later read fails. */
 export const displayPullRequestChecks = (result: PullRequestChecksResult): ChecksDisplay => {
   switch (result._tag) {
     case 'Initial':
@@ -173,7 +155,6 @@ export const displayPullRequestChecks = (result: PullRequestChecksResult): Check
   }
 }
 
-/** The threads linked to the pull request, most recently linked first; none while they load or could not be read. */
 export const linkedThreadsOf = (result: PullRequestLinkedThreadsResult): ReadonlyArray<LinkedThread> => {
   switch (result._tag) {
     case 'Initial':
@@ -185,20 +166,13 @@ export const linkedThreadsOf = (result: PullRequestLinkedThreadsResult): Readonl
   }
 }
 
-/** Where a found pull request's actions stand: its status line, what the viewer may do, the control it gets, and the thread a hand-over goes to. */
 export interface DetailActionFacts {
   readonly status: PullRequestStatusLine
   readonly permitted: PermittedPullRequestActions
   readonly control: PullRequestActionControl
-  /** The most recently linked thread; `null` when no thread links the pull request. */
   readonly handoff: HandoffThread | null
 }
 
-/**
- * Works out a found pull request's actions: the status line on the newest checks rollup, the forge's capabilities
- * narrowed by the viewer's permissions and the repository's merge methods, the control (`pullRequestActionControlOf`),
- * and the most recently linked thread as Fix checks and Resolve conflicts' target. The view and `update` both read it.
- */
 export const detailActionFactsOf = (found: FoundPullRequest, checksRollup: ChecksState, linkedThreads: ReadonlyArray<LinkedThread>): DetailActionFacts => {
   const { detail } = found
   const permitted = permittedPullRequestActions(found.capabilities, detail.merge)
@@ -208,7 +182,6 @@ export const detailActionFactsOf = (found: FoundPullRequest, checksRollup: Check
   return { status, permitted, control: pullRequestActionControlOf({ status, mergeStatus: detail.merge.status, headSha: detail.headSha, handoff }), handoff }
 }
 
-/** The checks rollup the status line reads: the checks answer's, which refreshes more often than the detail's own. */
 export const newestChecksRollupOf = (detail: PullRequestDetail, checks: ChecksDisplay): ChecksState =>
   checks._tag === 'Found' ? checks.checks.rollup : detail.checksState
 
@@ -265,7 +238,6 @@ const styles = {
   checkTime: css.class({ flex: 'none', color: 'fg-subtle', fontSize: 'xs', fontVariantNumeric: 'tabular-nums' }),
 }
 
-/** One section of the summary (`section[data-pr-section]`): a level-2 heading and what it holds. */
 const Section = <C extends View.Children<PullRequestDetailPanelMessage>>(
   h: H,
   options: { readonly key: string; readonly title: string; readonly children: C },
@@ -276,7 +248,6 @@ const Section = <C extends View.Children<PullRequestDetailPanelMessage>>(
     .attr('data-pr-section', options.key)
     .children(h.div.class(panelClasses.sectionHead).children(h.h2.class(panelClasses.sectionTitle).children(options.title)), options.children)
 
-/** The facts under the title: repository, `#number` in its state's colour, the state, author, update; branches and size. */
 const HeaderFacts = (h: H, found: FoundPullRequest) => {
   const { detail } = found
   const state = pullRequestDisplayState(detail)
@@ -308,7 +279,6 @@ const HeaderFacts = (h: H, found: FoundPullRequest) => {
   )
 }
 
-/** The links row: open the pull request on its forge, copy its address, and what the last copy did. */
 const PullRequestLinks = (h: H, found: FoundPullRequest, linkCopy: 'idle' | 'copied' | 'failed') =>
   h.div.class(styles.links).children(
     h.a
@@ -371,7 +341,6 @@ const LabelsSection = (h: H, detail: PullRequestDetail) =>
     children: [detail.labels.length === 0 ? h.p.class(styles.quiet).children('No labels.') : LabelChips(h, detail.labels, detail.labels.length)],
   })
 
-/** The rollup line: "2 failing, 1 in progress, 8 successful, 1 skipped", after the rollup's own icon. */
 export const describeChecksRollup = (checks: ReadonlyArray<PullRequestCheck>): string => {
   if (checks.length === 0) {
     return 'No checks have reported on the head commit yet.'
@@ -387,7 +356,6 @@ export const describeChecksRollup = (checks: ReadonlyArray<PullRequestCheck>): s
     .join(', ')
 }
 
-/** One check: its status icon, `workflow / name` (a link to its page), whether it is required, when it finished or started. */
 const CheckRow = (h: H, check: PullRequestCheck, nowMillis: number, index: number) => {
   const name = [check.workflow !== null && h.span.class(styles.checkWorkflow).children(`${check.workflow} / `), check.name]
   const finished = check.completedAt === null ? null : check.completedAt.epochMilliseconds
@@ -447,7 +415,6 @@ const CommentsSection = (h: H, detail: PullRequestDetail) =>
     ],
   })
 
-/** What the content of a found pull request draws besides the pull request: the panel's own state, the checks and the linked threads. */
 export interface FoundPullRequestOptions {
   readonly found: FoundPullRequest
   readonly checks: ChecksDisplay
@@ -460,7 +427,6 @@ export interface FoundPullRequestOptions {
   readonly mergeDialog: MergeDialogState | null
 }
 
-/** The messages of the action place and the merge dialog. */
 const actionMessages = {
   clickedReadyForReview: PullRequestDetailPanelMessage.ClickedReadyForReview(),
   clickedMerge: PullRequestDetailPanelMessage.ClickedMerge(),
@@ -475,11 +441,6 @@ const mergeDialogMessages = {
   submitted: PullRequestDetailPanelMessage.SubmittedMergeForm(),
 }
 
-/**
- * A found pull request: the header (state icon, title, Refresh) and its facts, the conflict notice, the action place
- * (Ready for review, Merge, Fix checks, Resolve conflicts, or the status line's words), the links, then Description,
- * Reviewers, Labels, Checks and Comments; and the merge dialog while it is open.
- */
 const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
   const { detail } = options.found
   const facts = detailActionFactsOf(options.found, newestChecksRollupOf(detail, options.checks), options.linkedThreads)
@@ -518,17 +479,14 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
   ]
 }
 
-/** The header of a pull request not shown yet: the kind's title and Refresh. */
 const PlainHeader = (h: H, refreshing: boolean) =>
   PanelParts.header(h, {
     title: 'Pull request',
     actions: [RefreshButton(h, { refreshing, onPress: PullRequestDetailPanelMessage.ClickedRefresh() })],
   })
 
-/** The skeleton of a pull request that is coming. */
 export const LoadingPullRequest = (h: H) => PanelParts.loading(h, { label: 'Loading the pull request', rows: 8, marker: 'data-pr-loading' })
 
-/** What the panel draws inside its lane: the found pull request, or the state its params and its read of the detail are in. */
 export const PullRequestDetailContent = (
   h: H,
   options: Omit<FoundPullRequestOptions, 'found' | 'refetchFailure'> & { readonly display: PullRequestDetailDisplay },

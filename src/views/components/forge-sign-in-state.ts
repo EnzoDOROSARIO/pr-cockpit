@@ -5,22 +5,15 @@ import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
 import type { ForgeSignIn } from '../../domain/forge-sign-in.ts'
 import { css } from '../design/css.ts'
 
-/**
- * The sign-in state every PR Cockpit panel shows when a forge needs the viewer to sign in (or to install its CLI): what
- * to run for each forge, as the server's hint says it (`gh auth login …`), and Retry.
- */
-
 const styles = {
   signIn: css.class({ display: 'flex', flexDirection: 'column', gap: 1, alignItems: 'center' }),
 }
 
-/** What the sign-in state shows: the forges that need a sign-in, and the message Retry sends. */
 export interface ForgeSignInStateOptions<M> {
   readonly forges: ReadonlyArray<ForgeSignIn>
   readonly onRetry: M
 }
 
-/** The sign-in state (`[data-pr-sign-in]`): "Sign in to GitHub", each forge's message and command, and Retry. */
 export const ForgeSignInState = <M>(h: Html.H<M>, options: ForgeSignInStateOptions<M>) =>
   h.div
     .class(panelClasses.empty)

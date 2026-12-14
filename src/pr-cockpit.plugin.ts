@@ -36,54 +36,30 @@ import { makeKernelThreadDirectory, ThreadDirectory } from './server/threads/thr
 import { prCockpitViewExposures } from './exposures.ts'
 import { prCockpitUiContributions } from './ui-metadata.ts'
 
-/** Runs a read with NOTREcode's project list as the calling kernel answers it, so `projects.list` keeps the caller's rights. */
 const withCallerProjects = <A, E>(read: Effect.Effect<A, E, ProjectDirectory>): Effect.Effect<A, E, Kernel> =>
   Effect.gen(function* () {
     const kernel = yield* Kernel
     return yield* Effect.provideService(read, ProjectDirectory, makeKernelProjectDirectory(kernel))
   })
 
-/** Runs a read with NOTREcode's threads as the calling kernel answers them, so `threads.get` keeps the caller's rights. */
 const withCallerThreads = <A, E>(read: Effect.Effect<A, E, ThreadDirectory>): Effect.Effect<A, E, Kernel> =>
   Effect.gen(function* () {
     const kernel = yield* Kernel
     return yield* Effect.provideService(read, ThreadDirectory, makeKernelThreadDirectory(kernel))
   })
 
-/** What PR Cockpit reads of a `threads.purge` answer: the threads it deleted (plugins/threads/src/contracts.ts). */
 const decodePurgedThreads = Schema.decodeUnknownOption(Schema.Struct({ purged: Schema.Array(ThreadId) }))
 
-/**
- * PR Cockpit, as NOTREcode loads it: this file is the wiring, and each part it wires has its own module.
- *
- * - The PR operations (`prCockpit.*`, src/contracts/): the PR list across every project's repositories, the
- *   review-request count, one pull request's detail and checks, the forges and their sign-in state, the refresh and its
- *   refetch signals, and the actions a person runs from a view (mark ready, merge pinned to the head they saw). Their
- *   server (src/server/) reads and writes GitHub with the token of the viewer's `gh` login. They are for PR Cockpit's
- *   own views only, never agent tools (`View` exposures, src/exposures.ts): an agent cannot merge through PR Cockpit.
- * - Thread links (`prCockpit.threads.*`): the pull requests linked to each NOTREcode thread, kept in NOTREcode's SQLite
- *   database (`pr_cockpit_thread_pull_requests`), found from thread branches and kept fresh by a sweep that runs while a
- *   page follows the badge feed. A thread's links survive its archiving and go with its deletion (`threads.purge`,
- *   observed here; reconciled on start).
- * - The UI (src/ui-metadata.ts): the Pull requests, Pull request and Linked pull requests panel kinds, the left rail's
- *   button, the thread header's launcher and the thread list's row badge. Their bodies are prebuilt Effect UI islands
- *   that `node --run build` writes from src/views/ into src/ui/, which `serveUiFolder` answers `ui.module` for, so the
- *   web app needs no change.
- *
- * Only NOTREcode's own modules and files under src/ are imported here: the installation provides those modules (and
- * `effect`) at load time, through the shims it writes into src/node_modules/.
- */
+/** The installation provides NOTREcode's modules and `effect` at load time, through the shims it writes into src/node_modules/. */
 export default definePlugin({
   id: 'pr-cockpit',
   version: '0.1.0',
   operations: prCockpitOperations,
   setup: Effect.gen(function* () {
-    // The sweep and the start's reconcile read threads from fibers the setup forks, once the generation is live.
     const kernelHandle = yield* KernelHandle
     const pluginThreads = makeKernelThreadDirectory({
       invokeEncoded: (operationId, input) => Effect.flatMap(kernelHandle.ready, kernel => kernel.invokeEncoded(operationId, input)),
     })
-    // Built in the generation's scope: a reload builds fresh caches, signals and sweep, and closes these with the old generation.
     const services = yield* Layer.build(layerPrCockpitServer.pipe(Layer.provide(Layer.succeed(ThreadDirectory, pluginThreads))))
     const pullRequestList = Context.get(services, PullRequestList)
     const registry = Context.get(services, ForgeRegistry)
@@ -93,7 +69,6 @@ export default definePlugin({
     const threadPullRequests = Context.get(services, ThreadPullRequests)
     const threadLinkSweep = Context.get(services, ThreadLinkSweep)
 
-    // Links of threads deleted while this plugin was not loaded go now: `threads.purge` is observed only while it is.
     yield* threadPullRequests.forgetDeletedThreads.pipe(
       Effect.provideService(ThreadDirectory, pluginThreads),
       Effect.tapError(error => Effect.logWarning('PR Cockpit thread links: deleted threads not reconciled', error.message)),
@@ -122,11 +97,9 @@ export default definePlugin({
       contribute(prCockpitThreadsUnlinkPullRequest).impl({ name: 'pr-cockpit', run: input => threadPullRequests.unlink(input) }),
       contribute(prCockpitThreadsPullRequestBadges).impl({
         name: 'pr-cockpit',
-        // The sweep runs while anyone follows this feed: every row badge of a page shares the one stream (input `{}`).
         run: () => threadLinkSweep.followedBadgeFeed,
       }),
-      // A deleted thread's links go with it. `threads.watch` reports archiving, never a deletion, so the purge itself is
-      // observed, by operation id: PR Cockpit imports no other plugin's contracts.
+      // `threads.watch` reports archiving, never a deletion.
       contributeEach({
         select: operation => operation.id === 'threads.purge',
         build: () => ({

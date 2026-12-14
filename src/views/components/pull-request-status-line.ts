@@ -6,31 +6,16 @@ import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import type { ChecksState } from '../../domain/pull-request.ts'
 import { css } from '../design/css.ts'
 
-/**
- * A pull request's status line: where it stands, in a few words, from the domain's next action
- * (`nextPullRequestAction`). The Pull request panel and the Linked pull requests panel draw it in their action place
- * (`PullRequestActionPlace`, src/views/pull-request-actions/) when no button stands for `action`: no permission, checks
- * running, blocked by the repository's rules, no linked thread for Fix checks or Resolve conflicts, merged or closed.
- */
-
-/** What the status line reads of a pull request: its state, draft flag, mergeability and merge facts (a detail or a link's snapshot). */
 export type PullRequestStatusFacts = Pick<PullRequestDetail, 'state' | 'isDraft' | 'mergeability' | 'merge'>
 
-/** How the status line reads: good to go, waiting, blocked, or done. */
 export type StatusLineTone = 'success' | 'waiting' | 'danger' | 'neutral'
 
-/** The status line: the next action it stands for, its words and its tone. */
 export interface PullRequestStatusLine {
   readonly action: NextPullRequestAction
   readonly label: string
   readonly tone: StatusLineTone
 }
 
-/**
- * Where a pull request stands. `checks` is the newest rollup the panel holds (its checks answer, which refreshes more
- * often than the detail's own): merged or closed, conflicts, a draft, failing checks, running checks, ready to merge
- * (or blocked by the repository's rules), or waiting for someone who may merge it.
- */
 export const pullRequestStatusLine = (detail: PullRequestStatusFacts, permitted: PermittedPullRequestActions, checks: ChecksState): PullRequestStatusLine => {
   const action = nextPullRequestAction({ ...detail, checksState: checks }, permitted)
   if (detail.state === 'merged') {
@@ -65,7 +50,6 @@ const styles = {
   compact: css.class({ fontSize: 'sm' }),
 }
 
-/** The status line's colour for its tone. */
 const statusLineTones: Readonly<Record<StatusLineTone, string>> = {
   success: css.class({ color: 'success-ink' }),
   waiting: css.class({ color: 'warning-ink' }),
@@ -73,10 +57,6 @@ const statusLineTones: Readonly<Record<StatusLineTone, string>> = {
   neutral: css.class({ color: 'fg-muted' }),
 }
 
-/**
- * The status line (`p[data-pr-status-line]`, its action and tone as attributes), in its tone's colour; `compact` for a
- * row of a list. Non-interactive: the action place draws a button instead when one stands for the next action.
- */
 export const PullRequestStatusLineText = <M>(h: Html.H<M>, options: { readonly status: PullRequestStatusLine; readonly compact?: boolean }) =>
   h.p
     .class(`${styles.statusLine} ${options.compact === true ? styles.compact : ''} ${statusLineTones[options.status.tone]}`)

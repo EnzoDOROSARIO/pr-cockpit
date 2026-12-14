@@ -26,9 +26,9 @@ describe('pullRequestActionControlOf', () => {
     expect(controlOf('none')).toBe('status')
   })
 
-  it('shows the words instead of Merge when the repository’s rules block it, or no head commit is known to pin it to', () => {
+  it('shows the words instead of Merge when the repository’s rules block it, or the head commit to pin it to is empty', () => {
     expect(controlOf('merge', { mergeStatus: 'blocked' })).toBe('status')
-    expect(controlOf('merge', { headSha: null })).toBe('status')
+    expect(controlOf('merge', { headSha: '' })).toBe('status')
   })
 
   it('shows the words instead of Fix checks and Resolve conflicts when no thread is linked', () => {
@@ -89,7 +89,7 @@ describe('the merge dialog', () => {
     }
     expect(openedMergeDialog(facts)).toMatchObject({ headSha: head, method: 'squash', methods: ['squash', 'rebase'], submitting: false })
     expect(openedMergeDialog({ ...facts, methods: [] })).toBeNull()
-    expect(openedMergeDialog({ ...facts, headSha: null })).toBeNull()
+    expect(openedMergeDialog({ ...facts, headSha: '' })).toBeNull()
   })
 })
 

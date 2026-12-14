@@ -2,7 +2,6 @@ import { defineOperation } from '@notrecode/kernel/operation'
 import { Schema } from 'effect'
 import { PrCockpitProjectsUnavailable, PullRequestListProblem } from './pull-request-list-contract.ts'
 
-/** How many open pull requests await the viewer's review, for a badge; `problems` names what could not be counted. */
 export const ReviewRequestCountOutput = Schema.Struct({
   count: Schema.Int,
   problems: Schema.Array(PullRequestListProblem),

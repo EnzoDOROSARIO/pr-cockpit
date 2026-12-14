@@ -6,23 +6,18 @@ import { runProcessToCompletion } from '../process/run-process.ts'
 import type { FinishedProcess } from '../process/run-process.ts'
 import { parseGitRemoteUrl } from './git-remote-url.ts'
 
-/** A project's repository could not be read from its git `origin` remote; `reason` says why. */
 export class RepositoryUnreadable extends Schema.TaggedError<RepositoryUnreadable, { readonly brand: unique symbol }>()('RepositoryUnreadable', {
   projectPath: Schema.String,
   reason: RepositoryUnreadableReason,
   message: Schema.String,
 }) {}
 
-/** Finds the forge repository behind a NOTREcode project folder. */
 export interface RepositoriesShape {
-  /** The repository the project's git `origin` remote points at. */
   readonly originOf: (projectPath: string) => Effect.Effect<RepositoryRef, RepositoryUnreadable>
 }
 
-/** Project folder → forge repository, read from git. A fork's parent is the forge's to report (`ForgeStrategy.forkParent`). */
 export class Repositories extends Context.Service<Repositories, RepositoriesShape>()('pr-cockpit/server/repositories/Repositories') {}
 
-/** What git's failure to print the origin means, from its exit code and message. */
 const unreadableFromGitFailure = (projectPath: string, finished: FinishedProcess): RepositoryUnreadable => {
   const stderr = finished.stderr.trim()
   if (/not a git repository|cannot change to/iu.test(stderr)) {
@@ -38,7 +33,6 @@ const unreadableFromGitFailure = (projectPath: string, finished: FinishedProcess
   })
 }
 
-/** `Repositories` read with `git -C <project> remote get-url origin`, which git answers even for a folder that moved. */
 export const makeGitRepositories: Effect.Effect<RepositoriesShape, never, ChildProcessSpawner.ChildProcessSpawner> = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
 
@@ -73,5 +67,4 @@ export const makeGitRepositories: Effect.Effect<RepositoriesShape, never, ChildP
   return Repositories.of({ originOf })
 })
 
-/** `Repositories` backed by git, with the host's `ChildProcessSpawner` still to provide. */
 export const layerGitRepositories = Layer.effect(Repositories, makeGitRepositories)

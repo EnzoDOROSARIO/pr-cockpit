@@ -7,7 +7,6 @@ const styles = {
   refreshIcon: css.class({ marginInlineEnd: 0.5 }),
 }
 
-/** A panel header's Refresh button (`[data-pr-refresh]`): `Refreshing…` and busy while the panel's own refresh runs. */
 export const RefreshButton = <M>(h: Html.H<M>, options: { readonly refreshing: boolean; readonly onPress: M }) =>
   h.button
     .attr('type', 'button')

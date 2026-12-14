@@ -37,25 +37,6 @@ import { ThreadPullRequestsPanelMessage } from './thread-pull-requests-panel-mes
 import { readThreadPullRequestsPanelParams } from './thread-pull-requests-panel-params.ts'
 import { displayThreadPullRequests, rowActionFactsOf, ThreadPullRequestsContent } from './thread-pull-requests-view.ts'
 
-/**
- * The Linked pull requests panel (`pr-cockpit.thread-pull-requests`): the pull requests linked to one NOTREcode thread,
- * as a prebuilt Effect UI island, one tab per thread (`threadId` is its param and instance key), opened from the thread
- * header's launcher icon beside the thread.
- *
- * A row's plain press opens its Pull request panel beside; its actions open it on the forge, copy its link, and unlink
- * it (a link found from the branch is dismissed instead, so the sweep does not find it again). Link pull request opens
- * a dialog that takes a pull request's address or its number. The links are read again on every badge feed change
- * about this thread (which also keeps the server's sweep running while the panel is open), every minute while the page
- * shows, after a link, an unlink or an action, and on Retry. The panel reads the server through Commands into its Model
- * (`links`), not through `@effect/ui`'s `Query`, which the NOTREcode page does not lend a prebuilt island.
- *
- * Each row's action takes the place of its status line: Ready for review runs at once; Merge opens a dialog and merges
- * with the chosen method, pinned to the head commit the row showed when it opened; Fix checks (after reading the failing
- * checks) and Resolve conflicts put a prompt into this thread's message box (`thread.open`, then `composer.type`) for
- * the person to review and send.
- */
-
-/** Reads the panel's params, as the layout hands them over to this instance. */
 export class ReadThreadPanelParams extends Command.Service<ReadThreadPanelParams>()('pr-cockpit/ReadThreadPanelParams', {
   args: {},
   success: ThreadPullRequestsPanelMessage,
@@ -68,7 +49,6 @@ export class ReadThreadPanelParams extends Command.Service<ReadThreadPanelParams
   )
 }
 
-/** Link pull request: links what the person typed; the panel reads the thread's links again after. */
 export class LinkThreadPullRequest extends Command.Service<LinkThreadPullRequest>()('pr-cockpit/LinkThreadPullRequest', {
   args: { threadId: ThreadId, text: Schema.String },
   success: ThreadPullRequestsPanelMessage,
@@ -91,7 +71,6 @@ export class LinkThreadPullRequest extends Command.Service<LinkThreadPullRequest
   )
 }
 
-/** Unlink from thread (or Dismiss from thread); the panel reads the thread's links again after. */
 export class UnlinkThreadPullRequest extends Command.Service<UnlinkThreadPullRequest>()('pr-cockpit/UnlinkThreadPullRequest', {
   args: { threadId: ThreadId, pullRequest: PullRequestTarget },
   success: ThreadPullRequestsPanelMessage,
@@ -114,7 +93,6 @@ export class UnlinkThreadPullRequest extends Command.Service<UnlinkThreadPullReq
   )
 }
 
-/** Reads the thread's links. Switched: a newer read cancels an older one. */
 export class ReadThreadPullRequests extends Command.Service<ReadThreadPullRequests>()('pr-cockpit/ReadThreadPullRequests', {
   args: { threadId: ThreadId },
   success: ThreadPullRequestsPanelMessage,
@@ -135,13 +113,8 @@ export class ReadThreadPullRequests extends Command.Service<ReadThreadPullReques
   )
 }
 
-/** How often the links are read again while the page shows (a local read: no forge call). */
 const LINKS_READ_AGAIN_EVERY_MILLIS = 60_000
 
-/**
- * Runs an action on a row's pull request (`prCockpit.pullRequests.runAction`: mark ready, merge); the panel reads the
- * thread's links again after, whatever it answered (the server has read their snapshots again by then). Queued.
- */
 export class RunThreadPullRequestAction extends Command.Service<RunThreadPullRequestAction>()('pr-cockpit/RunThreadPullRequestAction', {
   args: { threadId: ThreadId, key: Schema.String, pullRequest: PullRequestTarget, action: PullRequestAction },
   success: ThreadPullRequestsPanelMessage,
@@ -161,7 +134,6 @@ export class RunThreadPullRequestAction extends Command.Service<RunThreadPullReq
   )
 }
 
-/** Reads a row's failing checks (`prCockpit.pullRequests.checks`), for the Fix checks prompt to list. */
 export class ReadFailingChecks extends Command.Service<ReadFailingChecks>()('pr-cockpit/ReadFailingChecks', {
   args: { key: Schema.String, pullRequest: PullRequestTarget },
   success: ThreadPullRequestsPanelMessage,
@@ -184,7 +156,6 @@ export class ReadFailingChecks extends Command.Service<ReadFailingChecks>()('pr-
   )
 }
 
-/** Copy link: puts a linked pull request's address on the clipboard. */
 export class CopyThreadPullRequestLink extends Command.Service<CopyThreadPullRequestLink>()('pr-cockpit/CopyThreadPullRequestLink', {
   args: { key: Schema.String, url: Schema.String },
   success: ThreadPullRequestsPanelMessage,
@@ -200,14 +171,12 @@ export class CopyThreadPullRequestLink extends Command.Service<CopyThreadPullReq
   )
 }
 
-/** Every badge feed change about this thread, the snapshot's word included: each one reads the links again. */
 const threadLinksChanges = (threadId: string) =>
   threadBadgeUpdates(threadId).pipe(
     Stream.map(() => ThreadPullRequestsPanelMessage.ChangedThreadPullRequests()),
     Stream.catchCause(() => Stream.empty),
   )
 
-/** What a refused link says under the dialog's field; `null` once it linked. */
 export const linkRefusalOf = (outcome: LinkThreadPullRequestOutput): string | null => {
   switch (outcome._tag) {
     case 'Linked':
@@ -236,24 +205,15 @@ const LinkDialog = Schema.Struct({
 const closedLinkDialog = { open: false, text: '', submitting: false, refusal: null }
 
 export const ThreadPullRequestsPanelModel = Schema.Struct({
-  /** The params are read from the layout: until then nothing is asked for. */
   restored: Schema.Boolean,
-  /** The thread the params name; `null` when they name none. */
   threadId: Schema.NullOr(ThreadId),
-  /** The pull request key whose actions are open, one row at a time. */
   openMenu: Schema.NullOr(Schema.String),
-  /** The pull request key being unlinked. */
   unlinking: Schema.NullOr(Schema.String),
-  /** The pull request key whose link was just copied. */
   linkCopied: Schema.NullOr(Schema.String),
-  /** Why the last unlink or copy did not go through, until the next one. */
   actionFailure: Schema.NullOr(Schema.String),
   linkDialog: LinkDialog,
-  /** Each row's pull request action, by pull request key; a row left out is idle. */
   actions: Schema.Record(Schema.String, PullRequestActionState),
-  /** The merge dialog, while it is open (one at a time). */
   mergeDialog: Schema.NullOr(MergeDialogState),
-  /** The thread's links, as last read. */
   links: RemoteAnswer(ThreadPullRequestsPage, ThreadPullRequestsUnreadable),
 })
 export type ThreadPullRequestsPanelModel = typeof ThreadPullRequestsPanelModel.Type
@@ -276,7 +236,6 @@ const submittedLinkForm = ThreadPullRequestsPanelDef.update('SubmittedLinkForm',
   if (threadId === null || linkDialog.submitting) {
     return $.model
   }
-  // Text that is neither an address nor a number is refused here, without a round trip.
   const text = parsePullRequestLinkText(linkDialog.text)
   return text._tag === 'Invalid'
     ? $.evolve({ linkDialog: { ...linkDialog, refusal: text.message } })
@@ -298,23 +257,17 @@ const clickedUnlink = ThreadPullRequestsPanelDef.update('ClickedUnlink', ($, { p
     : $.evolve({ unlinking: pullRequestTargetKey(pullRequest), actionFailure: null }).run(UnlinkThreadPullRequest.make({ threadId, pullRequest }))
 })
 
-/** What every `update` slice of the panel gets as `$`, for the helpers several slices share. */
 type ThreadPullRequestsPanelUpdate = Parameters<typeof clickedUnlink>[0]
 
-/** What `readLinks` takes: a step of the panel's `update`, or its `$`. */
 type ThreadPullRequestsPanelStep = ReturnType<ThreadPullRequestsPanelUpdate['evolve']>
 
-/** Reads the thread's links again, whatever their age; what shows stays meanwhile. */
 const readLinks = (step: ThreadPullRequestsPanelStep | ThreadPullRequestsPanelUpdate, threadId: ThreadId | null) =>
   threadId === null ? step : step.evolve({ links: readingAnswer }).run(ReadThreadPullRequests.make({ threadId }))
 
-/** A row's action, idle when it has none. */
 const actionOf = (model: ThreadPullRequestsPanelModel, key: string): PullRequestActionState => model.actions[key] ?? idlePullRequestActionState
 
-/** The actions with one row's replaced. */
 const withAction = (model: ThreadPullRequestsPanelModel, key: string, state: PullRequestActionState) => ({ ...model.actions, [key]: state })
 
-/** The row of a pull request (by its key) in the links shown now, with its actions; `null` when it is gone or not read yet. */
 const rowOf = ($: ThreadPullRequestsPanelUpdate, key: string) => {
   const display = displayThreadPullRequests({ restored: true, hasThread: true, result: $.model.links })
   const { threadId } = $.model
@@ -326,7 +279,6 @@ const rowOf = ($: ThreadPullRequestsPanelUpdate, key: string) => {
   return entry === undefined || facts === null || entry.link.snapshot === null ? null : { threadId, key, entry, snapshot: entry.link.snapshot, facts }
 }
 
-/** Sends a row's action, unless one runs on that row already: a second press does nothing. */
 const sendAction = ($: ThreadPullRequestsPanelUpdate, pullRequest: PullRequestTarget, action: PullRequestAction) => {
   const { threadId } = $.model
   const key = pullRequestTargetKey(pullRequest)
@@ -337,7 +289,6 @@ const sendAction = ($: ThreadPullRequestsPanelUpdate, pullRequest: PullRequestTa
       )
 }
 
-/** Merge opens the dialog on what the row shows now: the methods the viewer may use, the repository's default, the head commit. */
 const clickedMerge = ThreadPullRequestsPanelDef.update('ClickedMerge', ($, { pullRequest }) => {
   const row = rowOf($, pullRequestTargetKey(pullRequest))
   if (row === null || row.facts.control !== 'merge' || actionOf($.model, row.key).running !== null || $.model.mergeDialog !== null) {
@@ -349,7 +300,7 @@ const clickedMerge = ThreadPullRequestsPanelDef.update('ClickedMerge', ($, { pul
     title: row.snapshot.title,
     baseBranch: row.snapshot.baseBranch,
     headBranch: row.snapshot.headBranch,
-    headSha: row.snapshot.headSha ?? null,
+    headSha: row.snapshot.headSha,
     methods: row.facts.permitted.mergeMethods,
     defaultMethod: row.snapshot.merge.defaultMergeMethod,
   })
@@ -361,7 +312,6 @@ const selectedMergeMethod = ThreadPullRequestsPanelDef.update('SelectedMergeMeth
   return dialog === null || dialog.submitting || !dialog.methods.includes(method) ? $.model : $.evolve({ mergeDialog: { ...dialog, method } })
 })
 
-/** Merge in the dialog: the chosen method, pinned to the head commit seen when the dialog opened; once, however often it is pressed. */
 const submittedMergeForm = ThreadPullRequestsPanelDef.update('SubmittedMergeForm', $ => {
   const dialog = $.model.mergeDialog
   const { threadId } = $.model
@@ -375,7 +325,6 @@ const submittedMergeForm = ThreadPullRequestsPanelDef.update('SubmittedMergeForm
   )
 })
 
-/** The dialog closes once its merge answered; another row's answer leaves it open. */
 const closedMergeDialogFor = (model: ThreadPullRequestsPanelModel, key: string) =>
   model.mergeDialog !== null && pullRequestTargetKey(model.mergeDialog.pullRequest) === key ? null : model.mergeDialog
 
@@ -411,13 +360,11 @@ const clickedReviewNewCommits = ThreadPullRequestsPanelDef.update('ClickedReview
     : readLinks($.evolve({ actions: withAction($.model, pullRequestTargetKey(pullRequest), idlePullRequestActionState) }), threadId)
 })
 
-/** Puts a row's prompt into this thread's message box (`thread.open`, then `composer.type`), never sent. */
 const handOff = ($: ThreadPullRequestsPanelUpdate, key: string, threadId: string, prompt: string) =>
   $.evolve({ actions: withAction($.model, key, { ...idlePullRequestActionState, outcome: { _tag: 'HandedOff', threadTitle: null } }) }).emit(
     ...threadHandoffEvents({ threadId, threadTitle: null, prompt }),
   )
 
-/** What a prompt names of a row's pull request. */
 const promptFactsOf = (row: NonNullable<ReturnType<typeof rowOf>>) => ({
   number: row.entry.link.pullRequest.number,
   title: row.snapshot.title,
@@ -426,7 +373,6 @@ const promptFactsOf = (row: NonNullable<ReturnType<typeof rowOf>>) => ({
   baseBranch: row.snapshot.baseBranch,
 })
 
-/** Fix checks reads the failing checks first, busy meanwhile; the prompt goes once they are read. */
 const clickedFixChecks = ThreadPullRequestsPanelDef.update('ClickedFixChecks', ($, { pullRequest }) => {
   const row = rowOf($, pullRequestTargetKey(pullRequest))
   return row === null || row.facts.control !== 'fix' || actionOf($.model, row.key).running !== null
@@ -436,7 +382,6 @@ const clickedFixChecks = ThreadPullRequestsPanelDef.update('ClickedFixChecks', (
       )
 })
 
-/** The failing checks are read (or could not be): the prompt lists them (or points at the pull request's page). */
 const readFailingChecks = ($: ThreadPullRequestsPanelUpdate, key: string, failingChecks: ReadonlyArray<FailingCheckForPrompt>) => {
   const row = rowOf($, key)
   if (row === null) {
@@ -454,7 +399,6 @@ const clickedResolveConflicts = ThreadPullRequestsPanelDef.update('ClickedResolv
 
 const refetchRequested = ThreadPullRequestsPanelDef.update($ => readLinks($, $.model.threadId))
 
-/** The links' timer: read them again unless a read already runs. */
 const linksTimerTicked = ThreadPullRequestsPanelDef.update('TickedLinksTimer', $ => ($.model.links.waiting ? $.model : readLinks($, $.model.threadId)))
 
 export const ThreadPullRequestsPanelNoDeps = ThreadPullRequestsPanelDef.make({
@@ -542,7 +486,6 @@ export const ThreadPullRequestsPanelNoDeps = ThreadPullRequestsPanelDef.make({
       ),
 })
 
-/** The panel with the Commands it runs, each reading this instance's own params and the page's connection. */
 export const ThreadPullRequestsPanel = ThreadPullRequestsPanelNoDeps.pipe(
   Component.provide(
     [

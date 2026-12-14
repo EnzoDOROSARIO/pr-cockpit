@@ -4,11 +4,9 @@ import type { ForgeHost } from '../../domain/forge-repository.ts'
 import { GitHubAuthUnavailable, GitHubRequestFailed } from './github-port.ts'
 import type { GitHubGraphqlResponse, GitHubGraphqlVariables, GitHubPort, GitHubPortError, GitHubRestRequest, GitHubRestResponse } from './github-port.ts'
 
-/** What the HTTP port needs: the host, a `fetch` (the global one in NOTREcode, a scripted one in tests) and a token source. */
 export interface GitHubHttpPortOptions {
   readonly host: ForgeHost
   readonly fetch: typeof globalThis.fetch
-  /** Reads the viewer's token (`readGhAuthToken`): once, then again only after GitHub rejects the one held. */
   readonly readToken: Effect.Effect<Redacted.Redacted<string>, GitHubPortError>
 }
 
@@ -27,7 +25,6 @@ const decodeJsonBody = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.U
 const decodeGraphqlEnvelope = Schema.decodeUnknownEffect(GitHubGraphqlEnvelope)
 const decodeViewer = Schema.decodeUnknownEffect(Schema.Struct({ viewer: Schema.Struct({ login: Schema.String }) }))
 
-/** The rate limit GitHub reports in `x-ratelimit-*` headers on every API answer; none when a header is missing. */
 const rateLimitFromHeaders = (host: ForgeHost, headers: Headers): Option.Option<ForgeRateLimit> => {
   const limit = Number(headers.get('x-ratelimit-limit') ?? Number.NaN)
   const remaining = Number(headers.get('x-ratelimit-remaining') ?? Number.NaN)
@@ -46,11 +43,6 @@ const rateLimitFromHeaders = (host: ForgeHost, headers: Headers): Option.Option<
   )
 }
 
-/**
- * The real GitHub port: GitHub's GraphQL and REST APIs over `fetch`, as the viewer. The token is read lazily, held in
- * memory as `Redacted` and unwrapped only into the `Authorization` header; when GitHub answers 401 the port reads it
- * once more (the viewer may have run `gh auth login` again) and retries, and a second 401 means signed out.
- */
 export const makeGitHubHttpPort = Effect.fnUntraced(function* (options: GitHubHttpPortOptions) {
   const { host } = options
   const roots = gitHubApiRootsOf(host)
@@ -73,7 +65,6 @@ export const makeGitHubHttpPort = Effect.fnUntraced(function* (options: GitHubHt
       catch: cause => new GitHubRequestFailed({ host, status: null, message: `GitHub request failed: ${method} ${url}: ${String(cause)}` }),
     })
 
-  /** Sends with the held token; on 401, once with a freshly read one. */
   const sendAsViewer = Effect.fnUntraced(function* (url: string, method: string, body: unknown) {
     const response = yield* send(url, method, body, yield* heldToken)
     if (response.status !== 401) {
@@ -88,7 +79,6 @@ export const makeGitHubHttpPort = Effect.fnUntraced(function* (options: GitHubHt
     return retried
   })
 
-  /** The JSON body of a successful answer (`null` when empty); a non-success status fails with it. */
   const readJsonBody = Effect.fnUntraced(function* (response: Response, what: string) {
     const text = yield* Effect.tryPromise({
       try: () => response.text(),

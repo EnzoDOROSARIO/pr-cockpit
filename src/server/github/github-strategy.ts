@@ -19,6 +19,7 @@ import type {
   ForgeStrategy,
   PullRequestSearchPage,
   PullRequestSearchRequest,
+  RepositoryLookup,
 } from '../forge/forge-strategy.ts'
 import {
   GITHUB_BRANCH_PULL_REQUESTS_QUERY,
@@ -43,7 +44,6 @@ import { GITHUB_PULL_REQUEST_SEARCH_QUERY, GitHubPullRequestSearchData, toPullRe
 import type { GitHubGraphqlResponse, GitHubGraphqlVariables, GitHubPort, GitHubPortError } from './github-port.ts'
 import { batchRepositoriesForGitHubSearch, gitHubSearchQueryFor } from './github-search-query.ts'
 
-/** What GitHub supports: every action the list offers, and its three merge methods. */
 const gitHubCapabilities: ForgeCapabilities = { actions: ['merge', 'ready', 'close', 'reopen'], mergeMethods: ['merge', 'squash', 'rebase'] }
 
 /**
@@ -52,7 +52,6 @@ const gitHubCapabilities: ForgeCapabilities = { actions: ['merge', 'ready', 'clo
  */
 const GITHUB_SEARCH_PAGE_SIZE = 50
 
-/** A timed-out or overloaded GitHub (502, 503, 504): worth one more try for a read. */
 const isGitHubTimeout = (error: GitHubPortError): boolean =>
   error._tag === 'GitHubRequestFailed' && error.status !== null && error.status >= 502 && error.status <= 504
 
@@ -66,12 +65,10 @@ const GitHubForkParentData = Schema.Struct({
   ),
 })
 
-/** Where the next page of a list starts: the repositories still to search, each from where its search stopped (`null`: from the start). */
 const GitHubSearchCursor = Schema.fromJsonString(
   Schema.Array(Schema.Struct({ repositories: Schema.Array(Schema.String), after: Schema.NullOr(Schema.String) })),
 )
 
-/** At most this many pages of checks per read (100 each): a head commit with more is cut there. */
 const GITHUB_CHECKS_PAGE_LIMIT = 10
 
 const decodeSearchData = Schema.decodeUnknownEffect(GitHubPullRequestSearchData)
@@ -85,17 +82,11 @@ const decodeMergeData = Schema.decodeUnknownOption(GitHubMergeData)
 const decodeSearchCursor = Schema.decodeEffect(GitHubSearchCursor)
 const encodeSearchCursor = Schema.encodeEffect(GitHubSearchCursor)
 
-/** One search still to run: some repositories, from a GitHub page cursor or from the start. */
 interface PendingSearch {
   readonly repositories: ReadonlyArray<RepositoryRef>
   readonly after: string | null
 }
 
-/**
- * The GitHub strategy: the forge strategy for one GitHub host, over a `GitHubPort`. It owns GitHub's search, detail,
- * checks and branch queries, its pull request addresses, its two action mutations (mark ready, merge), the mapping of
- * their answers onto domain types, and its rules for checks, reviews, merges and involvement. It remembers the viewer for 10 minutes and each repository's fork parent for an hour.
- */
 export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort) {
   const { host } = port
 
@@ -114,36 +105,34 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     Exit.isSuccess(exit) ? Duration.minutes(10) : Duration.zero,
   )
 
-  const lookUpForkParent = Effect.fnUntraced(function* (slug: string) {
+  const lookUpRepositoryBySlug = Effect.fnUntraced(function* (slug: string): Effect.fn.Return<RepositoryLookup, ForgeError> {
     const [owner = '', name = ''] = slug.split('/')
-    const repository: RepositoryRef = { host, owner, name }
     const response = yield* Effect.mapError(port.graphql(GITHUB_FORK_PARENT_QUERY, { owner, name }), toForgeError)
     const data = yield* decodeForkParentData(response.data).pipe(
       Effect.mapError(() => new ForgeRequestFailed({ host, message: `GitHub repository answer unreadable: ${response.errors[0]?.message ?? slug}` })),
     )
     if (data.repository === null) {
       const notFound = response.errors.find(error => error.type === 'NOT_FOUND')
-      return yield* notFound === undefined
-        ? new ForgeRequestFailed({ host, message: `GitHub repository answer unreadable: ${response.errors[0]?.message ?? slug}` })
-        : new ForgeRepositoryNotFound({ repository, message: `GitHub shows no repository ${host}/${slug}: ${notFound.message}` })
+      if (notFound === undefined) {
+        return yield* new ForgeRequestFailed({ host, message: `GitHub repository answer unreadable: ${response.errors[0]?.message ?? slug}` })
+      }
+      return { _tag: 'NotVisible', message: `GitHub shows no repository ${host}/${slug}: ${notFound.message}` }
     }
     const { parent } = data.repository
-    return data.repository.isFork && parent !== null
-      ? Option.some<RepositoryRef>({ host, owner: parent.owner.login, name: parent.name })
-      : Option.none<RepositoryRef>()
+    return {
+      _tag: 'Visible',
+      forkParent:
+        data.repository.isFork && parent !== null
+          ? Option.some<RepositoryRef>({ host, owner: parent.owner.login, name: parent.name })
+          : Option.none<RepositoryRef>(),
+    }
   })
 
-  const forkParents = yield* Cache.makeWith(lookUpForkParent, {
+  const repositoryLookups = yield* Cache.makeWith(lookUpRepositoryBySlug, {
     capacity: 1000,
-    timeToLive: exit =>
-      Exit.isSuccess(exit)
-        ? Duration.hours(1)
-        : exit.cause.reasons.some(reason => reason._tag === 'Fail' && reason.error._tag === 'ForgeRepositoryNotFound')
-          ? Duration.minutes(5)
-          : Duration.zero,
+    timeToLive: exit => (Exit.isFailure(exit) ? Duration.zero : exit.value._tag === 'Visible' ? Duration.hours(1) : Duration.minutes(5)),
   })
 
-  /** Pages through one search until it ends or `wanted` entries are in. */
   const runSearch = Effect.fnUntraced(function* (search: PendingSearch, wanted: number, filters: PullRequestFilters, login: string) {
     const searchQuery = gitHubSearchQueryFor(search.repositories, filters, login)
     const context = { host, viewerLogin: login, searchedReviewRequests: filters.involvement === 'reviewing' }
@@ -219,14 +208,12 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     return page
   })
 
-  /** A read GitHub may time out on: tried once more on a 502, 503 or 504. */
   const runReadQuery = (query: string, variables: GitHubGraphqlVariables) =>
     port.graphql(query, variables).pipe(Effect.retry({ times: 1, while: isGitHubTimeout }), Effect.mapError(toForgeError))
 
   const unreadableAnswer = (what: string, response: GitHubGraphqlResponse, reason: string) =>
     new ForgeRequestFailed({ host, message: `GitHub ${what} answer unreadable: ${response.errors[0]?.message ?? reason}` })
 
-  /** GitHub answered no pull request: not found when it says so, an unreadable answer otherwise. */
   const missingPullRequest = (pullRequest: PullRequestTarget, response: GitHubGraphqlResponse) => {
     const notFound = response.errors.find(error => error.type === 'NOT_FOUND')
     return notFound === undefined
@@ -293,7 +280,6 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     return answer
   })
 
-  /** What an action needs to know first: the pull request's node id, state, draft flag and head commit. */
   const readActionTarget = Effect.fnUntraced(function* (pullRequest: PullRequestTarget) {
     const { owner, name } = repositoryOfTarget(pullRequest)
     const response = yield* runReadQuery(GITHUB_PULL_REQUEST_ACTION_TARGET_QUERY, { owner, name, number: pullRequest.number })
@@ -302,10 +288,6 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     return found === null ? yield* missingPullRequest(pullRequest, response) : found
   })
 
-  /**
-   * Runs one mutation once (never retried: a timeout does not prove it failed) and answers whether GitHub did it, or
-   * how it refused. A lost answer says the action may have happened.
-   */
   const runMutation = Effect.fnUntraced(function* (
     pullRequest: PullRequestTarget,
     what: { readonly name: string; readonly lost: string },
@@ -354,10 +336,6 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     return outcome._tag === 'Accepted' ? ({ _tag: 'Done' } satisfies PullRequestActionResult) : resultOfGitHubRefusal(outcome)
   })
 
-  /**
-   * A merge pinned to `expectedHeadSha`: answered done without asking when it already landed at that head, head moved
-   * when the head is another commit (before the merge, or when GitHub refused it), blocked when closed.
-   */
   const merge = Effect.fnUntraced(function* (pullRequest: PullRequestTarget, action: Extract<PullRequestAction, { readonly _tag: 'merge' }>) {
     const found = yield* readActionTarget(pullRequest)
     if (found.headRefOid !== action.expectedHeadSha) {
@@ -385,7 +363,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     if (outcome._tag === 'Forbidden') {
       return resultOfGitHubRefusal(outcome)
     }
-    // GitHub's reason for a moved head is only words: the head itself, read again, tells.
+    // GitHub's reason for a moved head is only words.
     const after = yield* readActionTarget(pullRequest)
     return after.headRefOid === action.expectedHeadSha
       ? resultOfGitHubRefusal(outcome)
@@ -402,7 +380,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     forgeName: 'GitHub',
     capabilities: gitHubCapabilities,
     viewer: Effect.map(viewerLogin, login => ({ login })),
-    forkParent: repository => Cache.get(forkParents, repositorySlug(repository)),
+    lookUpRepository: repository => Cache.get(repositoryLookups, repositorySlug(repository)),
     listPullRequests,
     pullRequestDetail,
     pullRequestChecks,

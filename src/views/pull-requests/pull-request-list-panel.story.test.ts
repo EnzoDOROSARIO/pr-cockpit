@@ -24,17 +24,13 @@ import type { ListPullRequestsArgs } from './pull-request-list-params.ts'
 
 const openArgs: ListPullRequestsArgs = { state: 'open', involvement: 'all', draft: 'any', review: 'any', checks: 'any', search: '' }
 
-/** The args the list is read for under `params`, as the layout hands them over. */
 const argsOf = (params: Readonly<Record<string, string>>) => pullRequestListArgsOf(readPullRequestListParams(params))
 
-/** The args of the pending Commands, in order. */
 const pendingArgs = (s: { readonly pending: ReadonlyArray<{ readonly command: { readonly args?: unknown } }> }) => s.pending.map(entry => entry.command.args)
 
-/** The key of the list's 5-minute timer Subscription for `args`. */
 const timerKey = (args: ListPullRequestsArgs) =>
   `pull-request-list-timer:${JSON.stringify(JSON.stringify([args.state, args.involvement, args.project ?? '', args.draft, args.review, args.checks, args.search]))}`
 
-/** A story past the panel's first step: its params read from the layout (none unless given), the memo and projects asked. */
 const restoredStory = (params: Readonly<Record<string, string>> = {}) =>
   Effect.gen(function* () {
     const s = yield* Story.make(PullRequestListPanel, {})
@@ -42,7 +38,6 @@ const restoredStory = (params: Readonly<Record<string, string>> = {}) =>
     return s
   })
 
-/** A story whose list was read for its params (the memo held nothing) with `pages` in order, and the projects read. */
 const listedStory = (params: Readonly<Record<string, string>> = {}, page: PullRequestListPage = makeListedPage([])) =>
   Effect.gen(function* () {
     const s = yield* restoredStory(params)
@@ -164,11 +159,9 @@ describe('PullRequestListPanel story', () => {
       expect(pendingArgs(s)).toEqual([{ args: { ...openArgs, search: 'login' }, delayMillis: 250 }])
       expect(s.model.list).toMatchObject({ _tag: 'Success', value: { args: openArgs }, waiting: true })
 
-      // A keystroke more switches the read: the older one is cancelled, the newer one waits its own 250 ms.
       s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'login f' })).expectExact(ReadPullRequestList)
       expect(pendingArgs(s)).toEqual([{ args: { ...openArgs, search: 'login f' }, delayMillis: 250 }])
 
-      // Trailing spaces trim to the same args: nothing more is read.
       s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'login f  ' })).expectExact(ReadPullRequestList)
       expect(pendingArgs(s)).toEqual([{ args: { ...openArgs, search: 'login f' }, delayMillis: 250 }])
       expect(s.model.params.search).toBe('login f  ')
@@ -264,7 +257,6 @@ describe('PullRequestListPanel story', () => {
       expect(pendingArgs(s)).toEqual([{ args: openArgs, delayMillis: 0 }])
       expect(s.model.list.waiting).toBe(true)
 
-      // While that read runs, a signal asks nothing more.
       s.send(PullRequestListPanelMessage.SignalledRefetch()).expectExact(ReadPullRequestList)
       s.resolve(ReadPullRequestList, PullRequestListPanelMessage.SucceededReadPullRequestList({ args: openArgs, page: makeListedPage([]) }))
 
@@ -311,7 +303,6 @@ describe('PullRequestListPanel story', () => {
         PullRequestListPanelMessage.SucceededReadPullRequestList({ args: openArgs, page: makeListedPage([]) }),
       )
 
-      // Another set of filters starts another timer.
       s.send(PullRequestListPanelMessage.ClickedStateFilter({ state: 'merged' }))
       expect(s.subscriptions).toContain(timerKey({ ...openArgs, state: 'merged' }))
       expect(s.subscriptions).not.toContain(timer)
@@ -339,7 +330,6 @@ describe('PullRequestListPanel story', () => {
       s.send(PullRequestListPanelMessage.FocusedWindow())
       s.resolve(CheckPullRequestListAge, PullRequestListPanelMessage.CompletedCheckPullRequestListAge({ stale: true })).expectExact(ReadPullRequestList)
 
-      // While the list is being read, a focus asks nothing.
       s.send(PullRequestListPanelMessage.FocusedWindow()).expectExact(ReadPullRequestList)
       s.resolve(ReadPullRequestList, PullRequestListPanelMessage.SucceededReadPullRequestList({ args: openArgs, page: makeListedPage([]) }))
     }),
@@ -359,7 +349,6 @@ describe('PullRequestListPanel story', () => {
       expect(s.model.more).toEqual({ _tag: 'Idle' })
       expect(s.model.list).toEqual({ _tag: 'Success', value: { args: openArgs, pages: [first, second] }, waiting: false })
 
-      // The last page says nothing more matches: no read.
       s.send(PullRequestListPanelMessage.ClickedLoadMore()).expectNone()
     }),
   )

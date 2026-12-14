@@ -22,7 +22,6 @@ const linkOf = (threadId: ThreadId, pullRequest: PullRequestTarget = seven, at =
   linkedAt: at,
 })
 
-/** The store over a fresh in-memory database, migrated as the plugin's setup migrates it. */
 const withStore = <A, E>(use: (store: Effect.Success<typeof makeSqlThreadPullRequestLinkStore>) => Effect.Effect<A, E, SqlClient.SqlClient>) =>
   Effect.gen(function* () {
     yield* migrate({ plugin: PR_COCKPIT_STORAGE_PLUGIN, migrations: threadPullRequestLinkMigrations })

@@ -6,22 +6,17 @@ import type { ForgeRegistryShape } from '../forge/forge-registry.ts'
 import type { ForgeStrategy } from '../forge/forge-strategy.ts'
 import type { RepositoriesShape } from '../repositories/repositories.ts'
 
-/** The repositories of one forge that the list searches. */
 export interface ForgeSearchScope {
   readonly strategy: ForgeStrategy
   readonly repositories: ReadonlyArray<RepositoryRef>
 }
 
-/** Which repositories the PR list covers, and what it could not cover. */
 export interface RepositoryScope {
-  /** Every repository found, deduplicated, in the order the projects name them, each fork followed by its parent. */
   readonly repositories: ReadonlyArray<RepositoryInScope>
-  /** What to search, one entry per forge host, in the order the hosts first appear. */
   readonly searches: ReadonlyArray<ForgeSearchScope>
   readonly problems: ReadonlyArray<PullRequestListProblem>
 }
 
-/** At most this many `git` processes or fork lookups at once. */
 const SCOPE_CONCURRENCY = 8
 
 interface MutableRepositoryInScope {
@@ -30,12 +25,6 @@ interface MutableRepositoryInScope {
   forkParent: RepositoryRef | null
 }
 
-/**
- * Works out the repositories the list covers: each project's `origin` (read with git), deduplicated across projects,
- * plus the parent of every fork (asked of the forge), attributed to the fork's projects. A project whose origin cannot
- * be read, a host no forge strategy serves, and a repository the forge does not show are reported, not searched.
- * A fork lookup that fails otherwise (sign-in, network) is skipped: the search on that forge reports the same failure.
- */
 export const resolveRepositoryScope = Effect.fnUntraced(function* (
   projects: ReadonlyArray<ProjectRef>,
   repositories: RepositoriesShape,
@@ -74,34 +63,29 @@ export const resolveRepositoryScope = Effect.fnUntraced(function* (
     })
   }
 
-  const parents = yield* Effect.forEach(supported, ({ scoped, strategy }) => Effect.result(strategy.forkParent(scoped.repository)), {
+  const lookups = yield* Effect.forEach(supported, ({ scoped, strategy }) => Effect.result(strategy.lookUpRepository(scoped.repository)), {
     concurrency: SCOPE_CONCURRENCY,
   })
   const unseen = new Set<string>()
   supported.forEach(({ scoped }, index) => {
-    const parent = parents[index]
-    if (parent?._tag === 'Success' && Option.isSome(parent.success)) {
-      scoped.forkParent = parent.success.value
-    } else if (parent?._tag === 'Failure' && parent.failure._tag === 'ForgeRepositoryNotFound') {
+    const lookup = lookups[index]
+    if (lookup?._tag !== 'Success') {
+      return
+    }
+    if (lookup.success._tag === 'Visible') {
+      scoped.forkParent = Option.getOrNull(lookup.success.forkParent)
+    } else {
       unseen.add(repositoryKey(scoped.repository))
-      problems.push({ _tag: 'RepositoryNotFound', repository: scoped.repository, projects: scoped.projects, message: parent.failure.message })
+      problems.push({ _tag: 'RepositoryNotFound', repository: scoped.repository, projects: scoped.projects, message: lookup.success.message })
     }
   })
 
-  // Each fork is followed by its parent, unless the parent already came earlier as a project's origin.
-  const ordered: Array<MutableRepositoryInScope> = []
-  const place = (scoped: MutableRepositoryInScope) => {
-    if (!ordered.includes(scoped)) {
-      ordered.push(scoped)
-    }
-  }
-  // A parent added below is visited too, and is already placed by then.
-  for (const scoped of byKey.values()) {
-    place(scoped)
-    if (scoped.forkParent !== null) {
-      place(addRepository(scoped.forkParent, scoped.projects))
-    }
-  }
+  const projectRepositories = [...byKey.values()]
+  const withForkParents = projectRepositories.map(scoped => ({
+    scoped,
+    forkParent: scoped.forkParent === null ? null : addRepository(scoped.forkParent, scoped.projects),
+  }))
+  const ordered = [...new Set(withForkParents.flatMap(({ scoped, forkParent }) => (forkParent === null ? [scoped] : [scoped, forkParent])))]
 
   const searches = new Map<string, { readonly strategy: ForgeStrategy; readonly repositories: Array<RepositoryRef> }>()
   for (const scoped of ordered) {

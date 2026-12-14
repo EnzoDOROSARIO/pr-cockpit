@@ -5,25 +5,15 @@ import type { ThreadId, ThreadPullRequestLink } from '../../domain/thread-pull-r
 import { ThreadPullRequestLinkStore } from './thread-pull-request-link-store.ts'
 import type { ThreadLinkStorageFailed } from './thread-pull-request-link-store.ts'
 
-/**
- * The thread badge feed (`prCockpit.threads.pullRequestBadges`): every thread's linked pull request badge, as a snapshot
- * then one change per thread whose links or their facts changed. Whoever writes the link store (a link, an unlink, a
- * fresh read, a deleted thread) announces the threads it touched; each follower reads those threads' links again and
- * hears their new badges.
- */
 export interface ThreadPullRequestBadgesShape {
-  /** Tells every follower these threads' links changed. */
   readonly announceChanged: (threadIds: ReadonlyArray<ThreadId>) => Effect.Effect<void>
-  /** A snapshot of every thread with live links, then a change per announced thread. */
   readonly feed: Stream.Stream<ThreadPullRequestBadgesEvent, ThreadLinkStorageFailed>
 }
 
-/** The thread badge feed of this plugin generation. */
 export class ThreadPullRequestBadges extends Context.Service<ThreadPullRequestBadges, ThreadPullRequestBadgesShape>()(
   'pr-cockpit/server/thread-links/ThreadPullRequestBadges',
 ) {}
 
-/** Every thread's badge from all live links: threads without a badge are left out. */
 const badgesOf = (links: ReadonlyArray<ThreadPullRequestLink>) => {
   const byThread = Map.groupBy(links, link => link.threadId)
   return [...byThread].flatMap(([threadId, threadLinks]) => {
@@ -32,7 +22,6 @@ const badgesOf = (links: ReadonlyArray<ThreadPullRequestLink>) => {
   })
 }
 
-/** The badge feed over the link store: a follower subscribes to the announcements before it reads the snapshot, so it misses no change. */
 export const makeThreadPullRequestBadges: Effect.Effect<ThreadPullRequestBadgesShape, never, ThreadPullRequestLinkStore> = Effect.gen(function* () {
   const store = yield* ThreadPullRequestLinkStore
   const announcements = yield* PubSub.unbounded<ThreadId>()
@@ -58,5 +47,4 @@ export const makeThreadPullRequestBadges: Effect.Effect<ThreadPullRequestBadgesS
   })
 })
 
-/** The thread badge feed, with `ThreadPullRequestLinkStore` still to provide. */
 export const layerThreadPullRequestBadges = Layer.effect(ThreadPullRequestBadges, makeThreadPullRequestBadges)

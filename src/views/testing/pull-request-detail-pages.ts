@@ -17,16 +17,8 @@ import type { PullRequestDetailPage, PullRequestDetailUnreadable } from '../quer
 import type { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request-linked-threads.ts'
 import { PAGE_RECEIVED_AT } from './pull-request-list-pages.ts'
 
-/**
- * Detail and checks answers for the Pull request panel's stories and scenes, as the pages its reads answer: what a test
- * resolves `ReadPullRequestDetail` and `ReadPullRequestChecks` with (`settleDetailReads` resolves all three reads). A
- * page arrived at `PAGE_RECEIVED_AT` (2026-12-13 12:00 UTC) unless a test says otherwise.
- */
-
-/** Every action and merge method GitHub has, as the GitHub strategy declares them. */
 export const GITHUB_CAPABILITIES: ForgeCapabilities = { actions: ['merge', 'ready', 'close', 'reopen'], mergeMethods: ['merge', 'squash', 'rebase'] }
 
-/** A `Found` detail page on GitHub, whose capabilities are every action and merge method GitHub has unless a test names others. */
 export const makeFoundDetailPage = (
   detail: PullRequestDetail,
   receivedAtMillis: number = PAGE_RECEIVED_AT,
@@ -42,32 +34,21 @@ export const makeFoundDetailPage = (
   receivedAtMillis,
 })
 
-/** A detail page holding any answer, such as a `NotFound` or a `SignInRequired`. */
 export const makeDetailOutcomePage = (answer: PullRequestDetailOutput): PullRequestDetailPage => ({ answer, receivedAtMillis: PAGE_RECEIVED_AT })
 
-/** A `Found` checks page of `checks` on `headSha`, rolled up with the domain rule. */
 export const makeFoundChecksPage = (checks: ReadonlyArray<PullRequestCheck>, headSha = 'f3c2a1b0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4'): PullRequestChecksPage => ({
   answer: { _tag: 'Found', checks: makePullRequestChecks(headSha, checks), fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT) },
   receivedAtMillis: PAGE_RECEIVED_AT,
 })
 
-/** A checks page holding any answer. */
 export const makeChecksOutcomePage = (answer: PullRequestChecksOutput): PullRequestChecksPage => ({ answer, receivedAtMillis: PAGE_RECEIVED_AT })
 
-/** What the panel's three reads answer: each a page (the threads, for the linked threads) or the read's failure (a tagged error). */
 export interface DetailPanelReads {
   readonly detail: PullRequestDetailPage | PullRequestDetailUnreadable
-  /** Default: found, no check reported. */
   readonly checks?: PullRequestChecksPage | PullRequestChecksUnreadable
-  /** Default: no thread links the pull request. */
   readonly linkedThreads?: ReadonlyArray<LinkedThread> | PullRequestLinkedThreadsUnreadable
 }
 
-/**
- * Resolves the panel's pending reads of its pull request (the linked threads, the checks, then the detail) with `reads`,
- * and acknowledges the tab title a found pull request with a new title sends. For a test's setup: a test of the reads
- * themselves resolves each one.
- */
 export const settleDetailReads = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(s: S, reads: DetailPanelReads): S => {
   const threads = reads.linkedThreads ?? []
   const checks = reads.checks ?? makeFoundChecksPage([])

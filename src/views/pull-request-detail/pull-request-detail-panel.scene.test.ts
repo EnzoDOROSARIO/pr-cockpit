@@ -27,7 +27,6 @@ import { writePullRequestPanelParams } from './pull-request-panel-params.ts'
 
 const target = makePullRequestTarget(7)
 
-/** Pull request #7, opened by grace, from her fork's `merge-queue` into `main`, updated two hours before the page read it. */
 const detailOf = (overrides: PullRequestDetailOverrides = {}) =>
   makePullRequestDetail({
     number: 7,
@@ -42,21 +41,18 @@ const detailOf = (overrides: PullRequestDetailOverrides = {}) =>
     ...overrides,
   })
 
-/** A scene past the panel's first step: its params read (pull request #7 unless given), its reads pending. */
 const restoredScene = (params: Readonly<Record<string, string>> = writePullRequestPanelParams(target)) =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(PullRequestDetailPanel, {})
     return s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params }))
   })
 
-/** A scene showing `detail` and `checks`, no thread linked to it, its tab title acknowledged. */
 const foundScene = (detail = detailOf(), checks: Parameters<typeof makeFoundChecksPage>[0] = []) =>
   Effect.gen(function* () {
     const s = yield* restoredScene()
     return settleDetailReads(s, { detail: makeFoundDetailPage(detail), checks: makeFoundChecksPage(checks) })
   })
 
-/** The accessible names of every element `locator` finds, in order. */
 const namesOf = (s: { readonly root: Locator.Node; all(locator: Locator.Locator): ReadonlyArray<Locator.Node> }, locator: Locator.Locator) =>
   s.all(locator).map(node => HtmlLocator.nameOf(s.root, node))
 
@@ -246,7 +242,6 @@ describe('PullRequestDetailPanel scene', () => {
       const blocked = { status: 'blocked', allowedMergeMethods: ['squash'], defaultMergeMethod: 'squash', viewerPermissions: ['merge', 'ready'] } as const
       const readOnly = { status: 'clean', allowedMergeMethods: ['squash'], defaultMergeMethod: 'squash', viewerPermissions: [] } as const
       const cases = [
-        // No thread links the pull request: Resolve conflicts and Fix checks are not offered.
         { overrides: { mergeability: 'conflicting' }, checks: [], action: 'resolve', label: 'Has conflicts' },
         { overrides: {}, checks: [makePullRequestCheck({ status: 'failure' })], action: 'fix', label: 'Checks failing' },
         { overrides: {}, checks: [makePullRequestCheck({ status: 'pending' })], action: 'none', label: 'Checks running' },

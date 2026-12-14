@@ -8,7 +8,6 @@ const NETWORK_SCHEMES = new Set(['http:', 'https:', 'ssh:', 'git:', 'git+ssh:', 
 
 const decodeRepositoryRef = Schema.decodeUnknownOption(RepositoryRef)
 
-/** `owner/…/name(.git)` into its owner (nested groups kept) and name. */
 const repositoryFromPath = (host: string, path: string): Option.Option<RepositoryRef> => {
   const segments = path
     .replace(/\.git\/?$/u, '')
@@ -21,10 +20,6 @@ const repositoryFromPath = (host: string, path: string): Option.Option<Repositor
   return decodeRepositoryRef({ host: host.toLowerCase(), owner: segments.slice(0, -1).join('/'), name })
 }
 
-/**
- * Reads the repository a git remote URL points at: HTTPS, `ssh://`, `git://` and scp-like `git@host:owner/name.git`.
- * The host is lower-cased and loses any credentials and port. A local path or `file://` remote names no forge: none.
- */
 export const parseGitRemoteUrl = (url: string): Option.Option<RepositoryRef> => {
   const trimmed = url.trim()
   if (URL.canParse(trimmed)) {

@@ -29,7 +29,6 @@ const target = makePullRequestTarget(7)
 const seenHead = 'df52a2691ec8df8e545c0762920b09795c74d3d2'
 const pushedHead = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567'
 
-/** #7 from grace's fork's `merge-queue` into `main` at `seenHead`: squash or rebase allowed, rebase by default, the viewer may merge and mark ready. */
 const detailOf = (overrides: PullRequestDetailOverrides = {}) =>
   makePullRequestDetail({
     number: 7,
@@ -51,20 +50,17 @@ const detailOf = (overrides: PullRequestDetailOverrides = {}) =>
 const linkedThread = (id: string, title: string, at: string): LinkedThread => ({ threadId: ThreadId.make(id), title, linkedAt: DateTime.makeUnsafe(at) })
 const queueMerges = linkedThread('t1', 'Queue merges', '2026-12-13T09:00:00Z')
 
-/** The three reads the panel runs on #7, in the order it runs them. */
 const reads = [
   ReadPullRequestDetail.make({ pullRequest: target }),
   ReadPullRequestChecks.make({ pullRequest: target }),
   ReadPullRequestLinkedThreads.make({ pullRequest: target }),
 ] as const
 
-/** What the panel's reads answer after an action: #7 as `overrides` make it, its checks passing. */
 const readAgain = (overrides: PullRequestDetailOverrides = {}) => ({
   detail: makeFoundDetailPage(detailOf(overrides)),
   checks: makeFoundChecksPage([makePullRequestCheck()], overrides.headSha ?? seenHead),
 })
 
-/** A scene showing `detail` (on a forge with `capabilities`), its `checks`, and the threads linked to it. */
 const sceneWith = (
   options: {
     readonly detail?: PullRequestDetail
@@ -145,10 +141,8 @@ describe('PullRequestDetailPanel actions', () => {
         .toHaveText('Merging…')
         .expect(confirm)
         .toHaveAttribute('disabled', '')
-        // A second press while the merge runs sends nothing more.
         .submit(Locator.tag('form'))
         .expectExact(RunPullRequestAction.make({ pullRequest: target, action: squashAtSeenHead }))
-        // New commits arriving while the dialog is open (the detail's timer reads them) do not move the pin.
         .subscription('pull-request-detail-timer:"github.com/octo-org/octo-repo#7"', PullRequestDetailPanelMessage.TickedDetailTimer())
         .resolve(
           ReadPullRequestDetail,
@@ -175,7 +169,6 @@ describe('PullRequestDetailPanel actions', () => {
         .toBeAbsent()
         .expect(HtmlLocator.role('alert'))
         .toHaveText('New commits were pushed since you opened this dialog.')
-      // Whatever an action answers, the panel reads the pull request again.
       settleDetailReads(s, readAgain())
         .click(button('Review new commits'))
         .expectExact(...reads)

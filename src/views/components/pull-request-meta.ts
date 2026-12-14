@@ -3,14 +3,8 @@ import { panelClasses } from '@notrecode/web-plugin/panel'
 import type { PullRequestAuthor, PullRequestChangeSize, PullRequestLabel } from '../../domain/pull-request.ts'
 import { css } from '../design/css.ts'
 
-/**
- * The small facts a pull request carries, drawn the same wherever it shows: who opened it, its labels and how big the
- * change is. View functions over the domain Schemas, reused by the PR list rows and the detail and thread panels.
- */
-
 const styles = {
   author: css.class({ display: 'inline-flex', alignItems: 'center', gap: 0.5, minWidth: 0 }),
-  /** A person: the login's initial in a 16 px mark, as the page draws an identity (a mark, no hue). */
   mark: css.class({
     display: 'inline-flex',
     alignItems: 'center',
@@ -29,14 +23,12 @@ const styles = {
   login: css.class({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
   ghost: css.class({ fontStyle: 'italic' }),
   labels: css.class({ display: 'inline-flex', flexWrap: 'wrap', gap: 0.5, minWidth: 0 }),
-  /** The label's own colour, as a dot inside a neutral chip: the chip stays legible in both themes. */
   labelDot: css.class({ flex: 'none', width: '8px', height: '8px', borderRadius: 'full' }),
   size: css.class({ display: 'inline-flex', gap: 0.5, flex: 'none', fontFamily: 'mono', fontSize: 'xs', fontVariantNumeric: 'tabular-nums' }),
   additions: css.class({ color: 'success-ink' }),
   deletions: css.class({ color: 'danger-ink' }),
 }
 
-/** Who opened a pull request: the initial mark and the login; an account that no longer exists reads as such. */
 export const AuthorMark = <M>(h: Html.H<M>, author: PullRequestAuthor | null) =>
   author === null
     ? h.span.class(`${styles.author} ${styles.ghost}`).attr('data-pull-request-author', '').children('Deleted account')
@@ -45,13 +37,10 @@ export const AuthorMark = <M>(h: Html.H<M>, author: PullRequestAuthor | null) =>
         .attr('data-pull-request-author', author.login)
         .children(h.span.class(styles.mark).attr('aria-hidden', 'true').children(author.login.slice(0, 1)), h.span.class(styles.login).children(author.login))
 
-/** A label colour the forge reports: six hex digits, nothing else, so it is safe in a style. */
 const LABEL_COLOR = /^[0-9a-f]{6}$/iu
 
-/** How many labels a row shows before it folds the rest into `+2`. */
 export const LABEL_CHIPS_SHOWN = 3
 
-/** A label as a chip: its name, after a dot of its own colour when the forge reports a valid one. */
 const LabelChip = <M>(h: Html.H<M>, label: PullRequestLabel) =>
   h.span
     .class(panelClasses.chip)
@@ -65,10 +54,6 @@ const LabelChip = <M>(h: Html.H<M>, label: PullRequestLabel) =>
       label.name,
     )
 
-/**
- * A pull request's labels as chips: the first `shown` (three by default), then one `+N` chip naming the rest in its
- * tooltip and its accessible name. Nothing at all with no label.
- */
 export const LabelChips = <M>(h: Html.H<M>, labels: ReadonlyArray<PullRequestLabel>, shown: number = LABEL_CHIPS_SHOWN) => {
   if (labels.length === 0) {
     return false
@@ -90,7 +75,6 @@ export const LabelChips = <M>(h: Html.H<M>, labels: ReadonlyArray<PullRequestLab
     )
 }
 
-/** How big the change is: `+12 −3`, read as "12 additions, 3 deletions"; nothing when the forge did not report it. */
 export const ChangeSize = <M>(h: Html.H<M>, size: PullRequestChangeSize | null) =>
   size !== null &&
   h.span

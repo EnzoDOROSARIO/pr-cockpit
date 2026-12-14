@@ -28,20 +28,12 @@ import type { InMemoryForgeStrategy } from './in-memory-forge-strategy.ts'
 import { makeInMemoryThreadKernel } from './in-memory-thread-kernel.ts'
 import type { InMemoryThread, InMemoryThreadKernel } from './in-memory-thread-kernel.ts'
 
-/**
- * PR Cockpit's thread link server for tests, wired as the plugin wires it: the real link store on an in-memory SQLite
- * database (migrated as the plugin's setup migrates it), the real badge feed, thread operations and sweep, the real pull
- * request details and actions over in-memory forges, NOTREcode's threads and workspaces from an in-memory kernel, and fixed git
- * origins. The server's tests and the views' test kernel both build on it.
- */
 export interface ThreadLinksTestServerOptions {
   readonly threads: ReadonlyArray<InMemoryThread>
-  /** Each project's origin, by path; a project left out is not a git repository. */
   readonly origins: Readonly<Record<string, RepositoryRef>>
   readonly forges: ReadonlyArray<InMemoryForgeStrategy>
 }
 
-/** The built server's services, and the in-memory kernel its thread directory reads. */
 export interface ThreadLinksTestServer {
   readonly threadPullRequests: ThreadPullRequestsShape
   readonly badges: ThreadPullRequestBadgesShape
@@ -53,11 +45,9 @@ export interface ThreadLinksTestServer {
   readonly rateLimits: ForgeRateLimitsShape
   readonly refetchSignals: RefetchSignalsShape
   readonly threadKernel: InMemoryThreadKernel
-  /** The thread directory the operations read, as the caller's kernel would provide it. */
   readonly provideDirectory: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, Exclude<R, ThreadDirectory>>
 }
 
-/** Builds the server in the current scope: its sweep fiber and its database close with it. */
 export const makeThreadLinksTestServer = (options: ThreadLinksTestServerOptions): Effect.Effect<ThreadLinksTestServer, never, Scope.Scope> =>
   Effect.gen(function* () {
     const threadKernel = makeInMemoryThreadKernel(options.threads)

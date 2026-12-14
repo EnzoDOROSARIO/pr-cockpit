@@ -4,7 +4,6 @@ import { ForgeCapabilities } from '../domain/forge-capabilities.ts'
 import { ForgeHost } from '../domain/forge-repository.ts'
 import { ForgeSignInReason } from '../domain/forge-sign-in.ts'
 
-/** Who the viewer is on a forge: signed in as `login`, needing a sign-in (with what to run), or unknown because the forge failed. */
 export const ForgeViewerStatus = Schema.TaggedUnion({
   SignedIn: { login: Schema.String },
   SignInRequired: { reason: ForgeSignInReason, message: Schema.String, hint: Schema.String },
@@ -12,7 +11,6 @@ export const ForgeViewerStatus = Schema.TaggedUnion({
 })
 export type ForgeViewerStatus = typeof ForgeViewerStatus.Type
 
-/** A forge PR Cockpit can read: its host, its name, what it supports (views gate their controls on it) and the viewer. */
 export const ForgeSummary = Schema.Struct({
   host: ForgeHost,
   forgeName: Schema.String,

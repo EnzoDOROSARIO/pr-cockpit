@@ -9,13 +9,6 @@ import type { PullRequestStatusLine } from '../components/pull-request-status-li
 import { css } from '../design/css.ts'
 import type { MergeDialogState, PullRequestActionControl, PullRequestActionState } from './pull-request-action-state.ts'
 
-/**
- * The pull request actions' view functions, shared by the Pull request panel and the Linked pull requests panel: the
- * action place (a button in place of the status line, its progress and how it ended) and the merge dialog. Each panel
- * passes its own messages, so the functions are generic over them.
- */
-
-/** The messages the action place sends, as the panel builds them for this pull request. */
 export interface PullRequestActionMessages<M> {
   readonly clickedReadyForReview: M
   readonly clickedMerge: M
@@ -25,20 +18,16 @@ export interface PullRequestActionMessages<M> {
   readonly clickedReviewNewCommits: M
 }
 
-/** What the action place draws. */
 export interface PullRequestActionPlaceOptions<M> {
   readonly status: PullRequestStatusLine
   readonly control: PullRequestActionControl
-  /** The Fix checks or Resolve conflicts button's words and tooltip; `null` when neither is offered. */
   readonly handoff: { readonly label: string; readonly tip: string } | null
   readonly state: PullRequestActionState
-  /** A row of a list: smaller words. */
   readonly compact?: boolean
   readonly messages: PullRequestActionMessages<M>
 }
 
 const styles = {
-  /** Above a row's full-size link, so the buttons take their own presses. */
   place: css.class({ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.75, minWidth: 0 }),
   line: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, minWidth: 0 }),
   icon: css.class({ marginInlineEnd: 0.5 }),
@@ -54,10 +43,8 @@ const styles = {
   methodHint: css.class({ display: 'block', color: 'fg-muted', fontSize: 'xs' }),
 }
 
-/** What a busy button says while its action runs. */
 const runningLabels = { ready: 'Marking ready…', merge: 'Merging…', handoff: 'Preparing the prompt…' } as const
 
-/** The button that stands for the next action, or the status line's words. */
 const PrimaryControl = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>) => {
   const { messages } = options
   switch (options.control) {
@@ -91,7 +78,6 @@ const PrimaryControl = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<
   }
 }
 
-/** What the last action said, under the control: head moved (with Review new commits), refused, failed (with Retry), handed over. */
 const OutcomeNote = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>) => {
   const { outcome } = options.state
   switch (outcome?._tag) {
@@ -128,11 +114,6 @@ const OutcomeNote = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>)
   }
 }
 
-/**
- * The action place (`div[data-pr-action]`, the control as its value): a busy button while an action runs; "Marked ready
- * for review" or "Merged" until the refreshed pull request shows it; otherwise the next action's button or the status
- * line's words, then what the last action said.
- */
 export const PullRequestActionPlace = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>) => {
   const { running, outcome } = options.state
   const settling =
@@ -160,26 +141,18 @@ export const PullRequestActionPlace = <M>(h: Html.H<M>, options: PullRequestActi
     )
 }
 
-/** How the merge dialog names each method, and what it does. */
 const mergeMethodTexts: Readonly<Record<MergeMethod, { readonly label: string; readonly hint: (base: string) => string }>> = {
   merge: { label: 'Merge commit', hint: () => 'Keeps every commit and adds a merge commit.' },
   squash: { label: 'Squash', hint: () => 'Combines every commit into one.' },
   rebase: { label: 'Rebase', hint: base => `Replays each commit onto ${base}.` },
 }
 
-/** The messages the merge dialog sends. */
 export interface MergeDialogMessages<M> {
   readonly requestedClose: M
   readonly selectedMethod: (method: MergeMethod) => M
   readonly submitted: M
 }
 
-/**
- * The merge dialog (the kit's `Dialog`, `[data-pr-merge-dialog]`): "Merge pull request?", the pull request's `#number`
- * and title, `base ← head`, a choice among the methods the repository allows (its default chosen when it opened), Cancel
- * and Merge. Merge sends the head commit seen when the dialog opened; while the merge runs it is busy and sends nothing
- * more. Drawn only while open, so each opening mounts it fresh.
- */
 export const MergePullRequestDialog = <M>(
   h: Html.H<M>,
   options: { readonly id: string; readonly dialog: MergeDialogState; readonly messages: MergeDialogMessages<M> },

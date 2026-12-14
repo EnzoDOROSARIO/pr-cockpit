@@ -17,12 +17,6 @@ const nodeId = 'PR_kwDOAbCdEf5xYz12'
 const ready = PullRequestAction.cases.ready.make({})
 const squash = PullRequestAction.cases.merge.make({ method: 'squash', expectedHeadSha: seenHead })
 
-/**
- * The pull request as `PrCockpitPullRequestActionTarget` answers it. The query's fields (`id`, `state`, `isDraft`,
- * `headRefOid`) and the two mutations' input fields were checked against GitHub's schema by introspection
- * (`__type(name: "MergePullRequestInput")`, 2026-12-13); no mutation was ever run to record an answer, so the mutation
- * answers below are handwritten in GitHub's GraphQL error format (`data.<mutation>: null` and typed `errors`).
- */
 const actionTarget = (pullRequest: { readonly state?: string; readonly isDraft?: boolean; readonly headRefOid?: string } | null) =>
   ({
     _tag: 'Answer',
@@ -41,7 +35,6 @@ const markedReady = { _tag: 'Answer', data: { markPullRequestReadyForReview: { p
 const refused = (field: string, type: string | undefined, message: string) =>
   ({ _tag: 'Answer', data: { [field]: null }, errors: [{ message, type }] }) satisfies GraphqlReplay
 
-/** Runs `action` against GitHub answering each call, in order, from `answers`; the last answer repeats. */
 const runWith = (action: PullRequestAction, answers: ReadonlyArray<GraphqlReplay>, viewer: string | GitHubAuthUnavailable = 'ada') =>
   Effect.gen(function* () {
     let next = 0
@@ -207,7 +200,6 @@ describe('GitHubStrategy.runAction', () => {
             'GitHub did not confirm the merge of octo-org/octo-repo#7, which may have happened: GitHub request failed: graphql answered 502. Read the pull request again before you retry.',
         }),
       )
-      // A mutation is never retried on a timeout, unlike a read.
       expect(lost.calls.map(call => call.operationName)).toEqual(['PrCockpitPullRequestActionTarget', 'PrCockpitMergePullRequest'])
 
       const refusedRequest = yield* runWith(ready, [

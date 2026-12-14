@@ -12,10 +12,6 @@ const host = ForgeHost.make('github.com')
 const upstream = makeRepositoryRef({ owner: 'octo-org', name: 'octo-repo' })
 const fork = makeRepositoryRef({ owner: 'grace', name: 'octo-repo' })
 
-/**
- * One node of a `PrCockpitBranchPullRequests` answer, shaped as GitHub answered `repository.pullRequests(headRefName:)`
- * for cli/cli on 2026-12-13 (`gh api graphql`), values handwritten.
- */
 const branchNode = (overrides: Readonly<Record<string, Schema.Json>> = {}) => ({
   number: 7,
   title: 'Add the merge queue',

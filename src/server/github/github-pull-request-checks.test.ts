@@ -12,7 +12,6 @@ const host = ForgeHost.make('github.com')
 const target = makePullRequestTarget(7)
 const headSha = 'df52a2691ec8df8e545c0762920b09795c74d3d2'
 
-/** One CI job as GitHub answers it in `statusCheckRollup.contexts` (shape recorded 2026-12-13), values handwritten. */
 const checkRun = (overrides: Readonly<Record<string, Schema.Json>> = {}) => ({
   __typename: 'CheckRun',
   name: 'Static',
@@ -26,7 +25,6 @@ const checkRun = (overrides: Readonly<Record<string, Schema.Json>> = {}) => ({
   ...overrides,
 })
 
-/** One commit status (the older statuses API), as GitHub answers it among the same contexts. */
 const statusContext = (overrides: Readonly<Record<string, Schema.Json>> = {}) => ({
   __typename: 'StatusContext',
   context: 'ci/circleci: build',

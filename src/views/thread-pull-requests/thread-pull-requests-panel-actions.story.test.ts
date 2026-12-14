@@ -23,7 +23,6 @@ const keyOf = (number: number) => `github.com/octo-org/octo-repo#${number}`
 const linkOf = (number: number, overrides: PullRequestSnapshotOverrides = {}): ThreadPullRequestLink =>
   makeThreadPullRequestLink({ number, snapshot: makePullRequestSnapshot({ title: `Change ${number}`, ...overrides }) })
 
-/** The answer of a read of the thread's links holding `links`. */
 const linksRead = (links: ReadonlyArray<ThreadPullRequestLink>) =>
   ThreadPullRequestsPanelMessage.SucceededReadThreadPullRequests({ page: makeListedThreadPage(links) })
 

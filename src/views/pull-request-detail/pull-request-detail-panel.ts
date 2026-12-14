@@ -46,25 +46,6 @@ import {
 } from './pull-request-detail-view.ts'
 import { readPullRequestPanelParams } from './pull-request-panel-params.ts'
 
-/**
- * The Pull request panel (`pr-cockpit.pull-request`): one pull request in full, as a prebuilt Effect UI island, one tab
- * per pull request (its params name it; `pullRequest` is the layout's instance key). It names its tab `#number title`
- * once the pull request is found (`IslandEvents.TitleChanged`).
- *
- * The panel reads the server through Commands into its Model (`detail`, `checks`, `linkedThreads`), not through
- * `@effect/ui`'s `Query`, which the NOTREcode page does not lend a prebuilt island. Freshness: the detail is read again
- * every 10 minutes while the page shows, and on a window focus once it is a minute old; the checks every 45 seconds
- * while one runs or none has reported, every 60 seconds otherwise; all three on a refetch signal about everything or
- * about this pull request, after an action, and on Refresh (`prCockpit.pullRequests.invalidate` for this pull request,
- * then a read). Nothing is read on a timer while the page is hidden.
- *
- * Actions, in place of the status line: Ready for review runs at once; Merge opens a dialog and merges with the chosen
- * method, pinned to the head commit shown when it opened; Fix checks and Resolve conflicts put a prompt into the most
- * recently linked thread's message box (`thread.open`, then `composer.type`) for the person to review and send. How an
- * action ended shows on the pull request.
- */
-
-/** Reads the panel's params, as the layout hands them over to this instance. */
 export class ReadPullRequestPanelParams extends Command.Service<ReadPullRequestPanelParams>()('pr-cockpit/ReadPullRequestPanelParams', {
   args: {},
   success: PullRequestDetailPanelMessage,
@@ -77,7 +58,6 @@ export class ReadPullRequestPanelParams extends Command.Service<ReadPullRequestP
   )
 }
 
-/** The Refresh button: forgets the server's shared detail and checks of this pull request; the panel reads them again after. */
 export class RefreshPullRequest extends Command.Service<RefreshPullRequest>()('pr-cockpit/RefreshPullRequest', {
   args: { pullRequest: PullRequestTarget },
   success: PullRequestDetailPanelMessage,
@@ -97,7 +77,6 @@ export class RefreshPullRequest extends Command.Service<RefreshPullRequest>()('p
   )
 }
 
-/** Reads the pull request's detail. Switched: a newer read cancels an older one. */
 export class ReadPullRequestDetail extends Command.Service<ReadPullRequestDetail>()('pr-cockpit/ReadPullRequestDetail', {
   args: { pullRequest: PullRequestTarget },
   success: PullRequestDetailPanelMessage,
@@ -118,7 +97,6 @@ export class ReadPullRequestDetail extends Command.Service<ReadPullRequestDetail
   )
 }
 
-/** Reads every check on the pull request's head commit. Switched: a newer read cancels an older one. */
 export class ReadPullRequestChecks extends Command.Service<ReadPullRequestChecks>()('pr-cockpit/ReadPullRequestChecks', {
   args: { pullRequest: PullRequestTarget },
   success: PullRequestDetailPanelMessage,
@@ -139,7 +117,6 @@ export class ReadPullRequestChecks extends Command.Service<ReadPullRequestChecks
   )
 }
 
-/** Reads the threads the pull request is linked to, for Fix checks and Resolve conflicts. Switched. */
 export class ReadPullRequestLinkedThreads extends Command.Service<ReadPullRequestLinkedThreads>()('pr-cockpit/ReadPullRequestLinkedThreads', {
   args: { pullRequest: PullRequestTarget },
   success: PullRequestDetailPanelMessage,
@@ -160,11 +137,6 @@ export class ReadPullRequestLinkedThreads extends Command.Service<ReadPullReques
   )
 }
 
-/**
- * Runs an action on the pull request (`prCockpit.pullRequests.runAction`: mark ready, merge); the panel reads its
- * detail, checks and linked threads again, whatever it answered. Queued, never switched: an action already sent is not
- * cancelled by another press, which `update` refuses anyway while one runs.
- */
 export class RunPullRequestAction extends Command.Service<RunPullRequestAction>()('pr-cockpit/RunPullRequestAction', {
   args: { pullRequest: PullRequestTarget, action: PullRequestAction },
   success: PullRequestDetailPanelMessage,
@@ -184,13 +156,10 @@ export class RunPullRequestAction extends Command.Service<RunPullRequestAction>(
   )
 }
 
-/** How old the detail may be, in milliseconds, before a window focus reads it again: the server's own sharing time. */
 const DETAIL_STALE_AFTER_MILLIS = 60_000
 
-/** How often the detail is read again while the page shows. */
 const DETAIL_READ_AGAIN_EVERY_MILLIS = 10 * 60_000
 
-/** Whether the detail that arrived at `receivedAtMillis` is a minute old, by the `Clock`. */
 export class CheckPullRequestDetailAge extends Command.Service<CheckPullRequestDetailAge>()('pr-cockpit/CheckPullRequestDetailAge', {
   args: { receivedAtMillis: Schema.Int },
   success: PullRequestDetailPanelMessage,
@@ -205,7 +174,6 @@ export class CheckPullRequestDetailAge extends Command.Service<CheckPullRequestD
   )
 }
 
-/** Copy link: puts the pull request's address on the clipboard. */
 export class CopyPullRequestLink extends Command.Service<CopyPullRequestLink>()('pr-cockpit/CopyPullRequestLink', {
   args: { url: Schema.String },
   success: PullRequestDetailPanelMessage,
@@ -221,7 +189,6 @@ export class CopyPullRequestLink extends Command.Service<CopyPullRequestLink>()(
   )
 }
 
-/** Every refetch signal the server sends while the panel is mounted; a stream that fails ends quietly. */
 const refetchSignals = Stream.unwrap(
   Effect.gen(function* () {
     const client = yield* KernelClient
@@ -232,40 +199,24 @@ const refetchSignals = Stream.unwrap(
   Stream.catchCause(() => Stream.empty),
 )
 
-/**
- * Whether a refetch signal asks this panel to read again: one about everything, or a Refresh of this pull request from
- * elsewhere. A change signal about this pull request came from this panel's own read, and one about another pull
- * request is for the lists.
- */
 export const signalConcernsPullRequest = (
   signal: { readonly reason: RefetchReason; readonly pullRequest: PullRequestTarget | null },
   target: PullRequestTarget,
 ): boolean => signal.pullRequest === null || (signal.reason === 'invalidated' && samePullRequestTarget(signal.pullRequest, target))
 
-/** What the last Copy link did, until the next one. */
 const LinkCopy = Schema.Literals(['idle', 'copied', 'failed'])
 
 export const PullRequestDetailPanelModel = Schema.Struct({
-  /** The params are read from the layout: until then nothing is asked for. */
   restored: Schema.Boolean,
-  /** The pull request the params name; `null` when they name none. */
   target: Schema.NullOr(PullRequestTarget),
-  /** The tab title last sent to the layout (`IslandEvents.TitleChanged`). */
   tabTitle: Schema.NullOr(Schema.String),
-  /** The panel's own Refresh is running. */
   refreshing: Schema.Boolean,
-  /** Why the last Refresh could not reach the server, until the next one. */
   refreshFailure: Schema.NullOr(Schema.String),
   linkCopy: LinkCopy,
-  /** The pull request's action: what runs, how the last one ended. */
   action: PullRequestActionState,
-  /** The merge dialog, while it is open. */
   mergeDialog: Schema.NullOr(MergeDialogState),
-  /** The pull request in full, as last read. */
   detail: RemoteAnswer(PullRequestDetailPage, PullRequestDetailUnreadable),
-  /** Every check on its head commit, as last read. */
   checks: RemoteAnswer(PullRequestChecksPage, PullRequestChecksUnreadable),
-  /** The threads it is linked to, as last read. */
   linkedThreads: RemoteAnswer(PullRequestLinkedThreadsOutput, PullRequestLinkedThreadsUnreadable),
 })
 export type PullRequestDetailPanelModel = typeof PullRequestDetailPanelModel.Type
@@ -279,13 +230,10 @@ const PullRequestDetailPanelDef = Html.component({
 
 const closedMergeDialog = PullRequestDetailPanelDef.update('RequestedCloseMergeDialog', $ => $.evolve({ mergeDialog: null }))
 
-/** What every `update` slice of the panel gets as `$`, for the helpers several slices share. */
 type PullRequestDetailPanelUpdate = Parameters<typeof closedMergeDialog>[0]
 
-/** What `readPullRequestAgain` takes: a step of the panel's `update`, or its `$`. */
 type PullRequestDetailPanelStep = ReturnType<PullRequestDetailPanelUpdate['evolve']>
 
-/** Reads the pull request's detail, checks and linked threads again, whatever their age; what shows stays meanwhile. */
 const readPullRequestAgain = (step: PullRequestDetailPanelStep | PullRequestDetailPanelUpdate, pullRequest: PullRequestTarget) =>
   step
     .evolve({ detail: readingAnswer, checks: readingAnswer, linkedThreads: readingAnswer })
@@ -297,7 +245,6 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
   return target === null ? restored : readPullRequestAgain(restored, target)
 })
 
-/** The detail is read: a found pull request names its tab `#number title`, once per change of title. */
 const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDetail', ($, { page }) => {
   const read = $.evolve({ detail: answeredWith(page) })
   const tabTitle = tabTitleOf(page)
@@ -316,7 +263,6 @@ const signalledRefetch = PullRequestDetailPanelDef.update('SignalledRefetch', ($
   return $.model.refreshing || target === null || !signalConcernsPullRequest(signal, target) ? $.model : readPullRequestAgain($, target)
 })
 
-/** A window focus reads the detail again once it is a minute old; while it is being read, nothing more is asked. */
 const windowFocused = PullRequestDetailPanelDef.update('FocusedWindow', $ => {
   const { detail } = $.model
   return detail._tag === 'Success' && !detail.waiting ? $.run(CheckPullRequestDetailAge.make({ receivedAtMillis: detail.value.receivedAtMillis })) : $.model
@@ -327,19 +273,16 @@ const detailAgeChecked = PullRequestDetailPanelDef.update('CompletedCheckPullReq
   return stale && target !== null ? readPullRequestAgain($, target) : $.model
 })
 
-/** The detail's timer: read it again unless a read already runs. */
 const detailTimerTicked = PullRequestDetailPanelDef.update('TickedDetailTimer', $ => {
   const { target } = $.model
   return target === null || $.model.detail.waiting ? $.model : $.evolve({ detail: readingAnswer }).run(ReadPullRequestDetail.make({ pullRequest: target }))
 })
 
-/** The checks' timer: read them again unless a read already runs. */
 const checksTimerTicked = PullRequestDetailPanelDef.update('TickedChecksTimer', $ => {
   const { target } = $.model
   return target === null || $.model.checks.waiting ? $.model : $.evolve({ checks: readingAnswer }).run(ReadPullRequestChecks.make({ pullRequest: target }))
 })
 
-/** The found pull request and its actions, as `update` reads them from the Model; `null` before one is found. */
 const actionFactsOf = (model: PullRequestDetailPanelModel) => {
   const display = displayPullRequestDetail({ restored: true, hasTarget: true, result: model.detail })
   if (display._tag !== 'Found') {
@@ -350,7 +293,6 @@ const actionFactsOf = (model: PullRequestDetailPanelModel) => {
   return { found, checks, facts: detailActionFactsOf(found, newestChecksRollupOf(found.detail, checks), linkedThreadsOf(model.linkedThreads)) }
 }
 
-/** Sends an action, unless one runs already: a second press does nothing. */
 const sendAction = ($: PullRequestDetailPanelUpdate, action: PullRequestAction) => {
   const { target } = $.model
   return target === null || $.model.action.running !== null
@@ -360,7 +302,6 @@ const sendAction = ($: PullRequestDetailPanelUpdate, action: PullRequestAction) 
 
 const clickedReadyForReview = PullRequestDetailPanelDef.update('ClickedReadyForReview', $ => sendAction($, PullRequestAction.cases.ready.make({})))
 
-/** Merge opens the dialog on what the panel shows now: the methods the viewer may use, the repository's default, the head commit. */
 const clickedMerge = PullRequestDetailPanelDef.update('ClickedMerge', $ => {
   const read = actionFactsOf($.model)
   const { target } = $.model
@@ -386,7 +327,6 @@ const selectedMergeMethod = PullRequestDetailPanelDef.update('SelectedMergeMetho
   return dialog === null || dialog.submitting || !dialog.methods.includes(method) ? $.model : $.evolve({ mergeDialog: { ...dialog, method } })
 })
 
-/** Merge in the dialog: the chosen method, pinned to the head commit seen when the dialog opened; once, however often it is pressed. */
 const submittedMergeForm = PullRequestDetailPanelDef.update('SubmittedMergeForm', $ => {
   const dialog = $.model.mergeDialog
   const { target } = $.model
@@ -399,7 +339,6 @@ const submittedMergeForm = PullRequestDetailPanelDef.update('SubmittedMergeForm'
   )
 })
 
-/** After a Refresh or an action, whatever it answered: the pull request is read again. */
 const readAfter = (step: PullRequestDetailPanelStep, target: PullRequestTarget | null) => (target === null ? step : readPullRequestAgain(step, target))
 
 const succeededRunAction = PullRequestDetailPanelDef.update('SucceededRunPullRequestAction', ($, { output }) => {
@@ -420,7 +359,6 @@ const clickedReviewNewCommits = PullRequestDetailPanelDef.update('ClickedReviewN
   return target === null ? $.model : readPullRequestAgain($.evolve({ action: idlePullRequestActionState }), target)
 })
 
-/** Fix checks and Resolve conflicts: the prompt goes into the most recently linked thread's message box, never sent. */
 const handedOff = ($: PullRequestDetailPanelUpdate, kind: 'fix' | 'resolve') => {
   const read = actionFactsOf($.model)
   const handoff = read?.facts.handoff ?? null
@@ -479,7 +417,6 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     TickedChecksTimer: checksTimerTicked,
     ClickedRefresh: refreshRequested,
     ClickedRetry: refreshRequested,
-    // However the invalidate ended, the pull request is read again: a refresh that could not reach the server still retries.
     SucceededRefreshPullRequest: $ => readAfter($.evolve({ refreshing: false }), $.model.target),
     FailedRefreshPullRequest: ($, { message }) => readAfter($.evolve({ refreshing: false, refreshFailure: message }), $.model.target),
     ClickedCopyLink: ($, { url }) => $.evolve({ linkCopy: 'idle' }).run(CopyPullRequestLink.make({ url })),
@@ -519,7 +456,6 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       ),
 })
 
-/** The panel with the Commands it runs, each reading this instance's own params and the page's connection. */
 export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
   Component.provide(
     [

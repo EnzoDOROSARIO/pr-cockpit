@@ -11,7 +11,6 @@ interface SeenRequest {
   readonly body: unknown
 }
 
-/** A fetch that answers each request with the next scripted response and records what it was sent. */
 const makeScriptedFetch = (responses: ReadonlyArray<() => Response>) => {
   const seen: Array<SeenRequest> = []
   let next = 0
@@ -30,7 +29,6 @@ const makeScriptedFetch = (responses: ReadonlyArray<() => Response>) => {
   return { fetch, seen: () => [...seen] }
 }
 
-/** A token source that hands out `token-1`, `token-2`… and counts the reads. */
 const makeCountingTokenSource = () => {
   let reads = 0
   return {

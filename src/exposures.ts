@@ -14,10 +14,6 @@ import {
   prCockpitThreadsUnlinkPullRequest,
 } from './contracts/thread-pull-requests-contracts.ts'
 
-/**
- * How every `prCockpit.*` operation is exposed: to PR Cockpit's own views only (`View`), never as an agent or MCP tool.
- * That includes `runAction`, so no agent marks ready or merges through PR Cockpit: only a person pressing a button does.
- */
 export const prCockpitViewExposures: ReadonlyArray<ViewExposure> = [
   { _tag: 'View', operation: prCockpitPullRequestsList.id, reason: 'The PR Cockpit list view reads it; agents have their own forge tools.' },
   { _tag: 'View', operation: prCockpitReviewRequestCount.id, reason: 'The PR Cockpit badge reads it.' },

@@ -26,17 +26,11 @@ import { pullRequestListArgsOf, readPullRequestListParams } from './pull-request
 
 const projects = [{ path: '/work/octo-repo', name: 'octo-repo' }]
 
-/** The answer of the list's read for `params` (none unless given): `page`. */
 const listed = (page: PullRequestListPage, params: Readonly<Record<string, string>> = {}) =>
   PullRequestListPanelMessage.SucceededReadPullRequestList({ args: pullRequestListArgsOf(readPullRequestListParams(params)), page })
 
-/** The panel's scene as it mounts in the main area: `LocatePanel` finds no sidebar around it, so it stays put. */
 const mainAreaScene = Effect.map(HtmlScene.make(PullRequestListPanel, {}), s => s.mounted(LocatePanel, { inSidebar: false }))
 
-/**
- * A scene past the panel's first steps: drawn in the main area, its params read (none unless given), the toolbar's focus
- * mount acknowledged, the memo empty and the projects read. The list's read is pending: resolve it with `listed`.
- */
 const restoredScene = (params: Readonly<Record<string, string>> = {}) =>
   Effect.gen(function* () {
     const s = yield* mainAreaScene
@@ -48,16 +42,13 @@ const restoredScene = (params: Readonly<Record<string, string>> = {}) =>
       .expectExact(ReadPullRequestList)
   })
 
-/** The accessible names of every element `locator` finds, in order. */
 const namesOf = (s: { readonly root: Locator.Node; all(locator: Locator.Locator): ReadonlyArray<Locator.Node> }, locator: Locator.Locator) =>
   s.all(locator).map(node => HtmlLocator.nameOf(s.root, node))
 
-/** The row of `octo-org/octo-repo#number`. */
 const row = (number: number) => Locator.attr('data-pull-request', `github.com/octo-org/octo-repo#${number}`)
 
 const rowLinks = (group: string) => Locator.inside(HtmlLocator.role('region', { name: group }), HtmlLocator.role('link'))
 
-// Opened by the viewer: failing checks (merge readiness tier 3), and passing and approved (tier 1).
 const authoredFailing = makePullRequestListEntry({
   number: 11,
   title: 'Retry flaky uploads',
@@ -106,8 +97,6 @@ describe('PullRequestListPanel scene', () => {
     }),
   )
 
-  // Every scene starts in the main area (`mainAreaScene`) and ends with nothing emitted it did not acknowledge: there the
-  // panel never asks to move.
   it.effect('stays where it is when it mounts in the main area', () =>
     Effect.gen(function* () {
       const s = yield* restoredScene()

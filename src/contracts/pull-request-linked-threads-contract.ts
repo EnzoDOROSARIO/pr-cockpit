@@ -4,14 +4,6 @@ import { PullRequestTarget } from '../domain/pull-request-target.ts'
 import { LinkedThread } from '../domain/thread-pull-request-link.ts'
 import { PrCockpitThreadLinksUnavailable } from './thread-pull-requests-contracts.ts'
 
-/**
- * `prCockpit.pullRequests.linkedThreads`: the NOTREcode threads a pull request is linked to, the reverse of
- * `prCockpit.threads.pullRequests`, for the Pull request panel's Fix checks and Resolve conflicts (which hand a prompt to
- * the most recently linked thread). Views import these Schemas; the server implements it in
- * src/server/thread-links/thread-pull-requests.ts.
- */
-
-/** The threads linked to the pull request: most recently linked first, dismissed links, archived and deleted threads left out. */
 export const PullRequestLinkedThreadsOutput = Schema.Struct({
   threads: Schema.Array(LinkedThread),
 })

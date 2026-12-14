@@ -12,7 +12,6 @@ import { PullRequestDetailUnreadable, readPullRequestDetail } from './get-pull-r
 const target = makePullRequestTarget(7)
 const detail = makePullRequestDetail({ number: 7, title: 'Add the merge queue' })
 
-/** A found checks page holding one check of each of `statuses`. */
 const found = (statuses: ReadonlyArray<'pending' | 'action-required' | 'success' | 'failure'>) =>
   makeFoundChecksPage(statuses.map(status => makePullRequestCheck({ status })))
 
@@ -84,10 +83,8 @@ describe('readPullRequestChecks', () => {
   it('reads checks again every 45 seconds while they still move, and every 60 seconds once they have settled', () => {
     expect(pullRequestChecksReadAgainMillis(found(['success', 'pending']))).toBe(45_000)
     expect(pullRequestChecksReadAgainMillis(found(['action-required']))).toBe(45_000)
-    // No check has reported yet: CI has not started.
     expect(pullRequestChecksReadAgainMillis(found([]))).toBe(45_000)
     expect(pullRequestChecksReadAgainMillis(found(['success', 'failure']))).toBe(60_000)
-    // No answer yet, or the last read failed.
     expect(pullRequestChecksReadAgainMillis(null)).toBe(60_000)
   })
 })

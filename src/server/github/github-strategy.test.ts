@@ -14,7 +14,6 @@ import { makeGitHubStrategy } from './github-strategy.ts'
 const host = ForgeHost.make('github.com')
 const octoRepo = makeRepositoryRef()
 
-/** One search result node, shaped as GitHub answers `PrCockpitPullRequestSearch` (recorded 2026-12-13), values handwritten. */
 const searchNode = (overrides: Readonly<Record<string, Schema.Json>> = {}) => ({
   number: 7,
   title: 'Add the merge queue',
@@ -73,11 +72,11 @@ const listWith = (
 const queryFor = (filters: Partial<PullRequestFilters>) =>
   listWith(() => searchAnswer([]), filters).pipe(Effect.map(({ calls }) => calls[0]?.variables['searchQuery']))
 
-const forkParentOf = (answer: GraphqlReplay) =>
+const lookUpOctoRepo = (answer: GraphqlReplay) =>
   Effect.gen(function* () {
     const replaying = makeReplayingGitHubPort({ viewer: 'ada', answer: () => answer })
     const strategy = yield* makeGitHubStrategy(replaying.port)
-    return yield* strategy.forkParent(octoRepo)
+    return yield* strategy.lookUpRepository(octoRepo)
   })
 
 describe('GitHubStrategy.listPullRequests', () => {
@@ -200,7 +199,6 @@ describe('GitHubStrategy.listPullRequests', () => {
 
   it.effect('pages through results 50 at a time, and hands back a cursor when the limit stops it early', () =>
     Effect.gen(function* () {
-      // 160 matching pull requests, served as GitHub serves them: `first` from where `after` points.
       const total = 160
       const replaying = makeReplayingGitHubPort({
         viewer: 'ada',
@@ -330,37 +328,38 @@ describe('GitHubStrategy.listPullRequests', () => {
   )
 })
 
-describe('GitHubStrategy.forkParent', () => {
-  it.effect('names the parent of a fork, on the same host', () =>
+describe('GitHubStrategy.lookUpRepository', () => {
+  it.effect('sees a fork and names its parent, on the same host', () =>
     Effect.gen(function* () {
-      const parent = yield* forkParentOf({
+      const lookup = yield* lookUpOctoRepo({
         _tag: 'Answer',
         data: { repository: { isFork: true, parent: { name: 'upstream-repo', owner: { login: 'upstream-org' } } } },
       })
 
-      expect(Option.getOrNull(parent)).toEqual({ host: 'github.com', owner: 'upstream-org', name: 'upstream-repo' })
+      expect(lookup).toEqual({ _tag: 'Visible', forkParent: Option.some({ host: 'github.com', owner: 'upstream-org', name: 'upstream-repo' }) })
     }),
   )
 
-  it.effect('is none for a repository that is not a fork', () =>
+  it.effect('sees a repository that is not a fork, with no parent', () =>
     Effect.gen(function* () {
-      const parent = yield* forkParentOf({ _tag: 'Answer', data: { repository: { isFork: false, parent: null } } })
+      const lookup = yield* lookUpOctoRepo({ _tag: 'Answer', data: { repository: { isFork: false, parent: null } } })
 
-      expect(Option.isNone(parent)).toBe(true)
+      expect(lookup).toEqual({ _tag: 'Visible', forkParent: Option.none() })
     }),
   )
 
-  it.effect('reports a repository GitHub does not show the viewer', () =>
+  it.effect('answers a repository GitHub does not show the viewer as not visible', () =>
     Effect.gen(function* () {
-      const error = yield* Effect.flip(
-        forkParentOf({
-          _tag: 'Answer',
-          data: { repository: null },
-          errors: [{ type: 'NOT_FOUND', message: "Could not resolve to a Repository with the name 'octo-org/octo-repo'." }],
-        }),
-      )
+      const lookup = yield* lookUpOctoRepo({
+        _tag: 'Answer',
+        data: { repository: null },
+        errors: [{ type: 'NOT_FOUND', message: "Could not resolve to a Repository with the name 'octo-org/octo-repo'." }],
+      })
 
-      expect(error).toMatchObject({ _tag: 'ForgeRepositoryNotFound', repository: { owner: 'octo-org', name: 'octo-repo' } })
+      expect(lookup).toEqual({
+        _tag: 'NotVisible',
+        message: "GitHub shows no repository github.com/octo-org/octo-repo: Could not resolve to a Repository with the name 'octo-org/octo-repo'.",
+      })
     }),
   )
 })

@@ -4,17 +4,9 @@ import { PullRequestChecks } from '../domain/pull-request-checks.ts'
 import { PullRequestTarget } from '../domain/pull-request-target.ts'
 import { pullRequestReadFailures } from './pull-request-read-outcomes.ts'
 
-/**
- * `prCockpit.pullRequests.checks`: every check on one pull request's head commit, for the Pull request panel. Views
- * import these Schemas to call it and decode its answer; the server implements it in
- * src/server/pull-requests/pull-request-details.ts.
- */
-
-/** The checks' answer: every check and their rollup, or why they could not be read. */
 export const PullRequestChecksOutput = Schema.TaggedUnion({
   Found: {
     checks: PullRequestChecks,
-    /** When the forge was read: checks are shared for 15 seconds. */
     fetchedAt: Schema.DateTimeUtcFromString,
   },
   ...pullRequestReadFailures,

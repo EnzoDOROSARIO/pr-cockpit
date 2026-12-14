@@ -1,14 +1,6 @@
 import { define, presetConditions } from 'yumcss/preset'
 import type { CsstypePreset } from 'yumcss/preset'
 
-/**
- * The NOTREcode plugin styling contract as a YumCSS preset: the token names and their `--notre-*` variable names
- * mirror the host's preset (NOTREcode apps/web/README.md, "Styling a plugin view"). The values below are only fallbacks
- * for type checking and local builds: `scripts/build-ui.ts` drops the preset's `:root` declarations from the built
- * sheet, so every atom reads the page's own `var(--notre-…)` and follows its theme and color scheme.
- *
- * Add a token here only when the host publishes it: a name the page does not declare resolves to nothing.
- */
 const tokens = /* @__PURE__ */ define.tokens({
   colors: {
     bg: '#ffffff',
@@ -41,7 +33,6 @@ const tokens = /* @__PURE__ */ define.tokens({
     'danger-ink': '#991b1b',
     focus: '#4f46e5',
   },
-  /** The host's 8 px scale with quarter steps: `1` is 8 px, `0.5` is 4 px, `px` the hairline. */
   spacing: {
     '-1.5': '-12px',
     '-1': '-8px',
@@ -85,8 +76,7 @@ const tokens = /* @__PURE__ */ define.tokens({
   easings: { out: 'cubic-bezier(0.23, 1, 0.32, 1)', 'in-out': 'cubic-bezier(0.77, 0, 0.175, 1)', drawer: 'cubic-bezier(0.32, 0.72, 0, 1)', hover: 'ease' },
 })
 
-/** `group` → `--notre-<prefix>-<name>`, spelled as the host spells it: `0.5` → `0-5`, `-1` → `neg-1`. */
-// The `@__NO_SIDE_EFFECTS__` and `@__PURE__` marks let the island build drop the preset once every `css.class()` call is folded.
+/** The host spells `0.5` as `0-5` and `-1` as `neg-1` in its `--notre-*` names. */
 const authoredNames = /* @__NO_SIDE_EFFECTS__ */ (prefix: string, group: Readonly<Record<string, string>>): Record<string, string> =>
   Object.fromEntries(Object.keys(group).map(name => [name, `${prefix}-${name.replace(/^-(?=\d)/, 'neg-').replaceAll('.', '-')}`]))
 
@@ -108,19 +98,13 @@ const config: CsstypePreset['_config'] = {}
 const color = { $tokens: 'colors' } as const
 const space = { $tokens: 'spacing' } as const
 
-/**
- * Colors, spacing, radii and type are token-only, as in the host: a raw hex or an off-scale spacing does not compile.
- * `$raw` is the escape hatch, and the lint config warns on it.
- */
 export const prCockpitPreset = /* @__PURE__ */ define.preset(/* @__PURE__ */ define.theme({ config, tokens }), {
   conditions: {
     ...presetConditions,
-    /** Hover tints only where a pointer can hover, as the host does. */
     _hover: ['@media (hover: hover)', '&:is(:hover, [data-hover])'],
-    /** The host's phone layout: 44 px targets below 768 px. */
     phone: '@media (max-width: 767px)',
     wide: '@media (min-width: 768px)',
-    /** A dock panel is not the viewport: these ask the nearest inline-size container. */
+    /** The page makes each dock panel's body an inline-size container. */
     paneNarrow: '@container (inline-size < 28rem)',
     paneCompact: '@container (inline-size < 42rem)',
   },

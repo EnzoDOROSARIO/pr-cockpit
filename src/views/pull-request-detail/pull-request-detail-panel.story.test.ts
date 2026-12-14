@@ -24,14 +24,12 @@ const target = makePullRequestTarget(7)
 const otherTarget = makePullRequestTarget(8)
 const detail = makePullRequestDetail({ number: 7, title: 'Add the merge queue' })
 
-/** The three reads the panel runs on its pull request, in the order it runs them. */
 const reads = [
   ReadPullRequestDetail.make({ pullRequest: target }),
   ReadPullRequestChecks.make({ pullRequest: target }),
   ReadPullRequestLinkedThreads.make({ pullRequest: target }),
 ] as const
 
-/** The Subscription keys of the panel on #7, its checks read again every `checksEveryMillis`. */
 const subscriptionsOn = (checksEveryMillis: number) => [
   'refetch-signals',
   '@effect/ui/html/window:"focus"',
@@ -39,7 +37,6 @@ const subscriptionsOn = (checksEveryMillis: number) => [
   `pull-request-checks-timer:"github.com/octo-org/octo-repo#7",${checksEveryMillis}`,
 ]
 
-/** A story past the panel's first step: its params read from the layout (pull request #7 unless given), its reads pending. */
 const restoredStory = (params: Readonly<Record<string, string>> = writePullRequestPanelParams(target)) =>
   Effect.gen(function* () {
     const s = yield* Story.make(PullRequestDetailPanel, {})
@@ -50,7 +47,6 @@ const restoredStory = (params: Readonly<Record<string, string>> = writePullReque
     return s
   })
 
-/** A story with pull request #7 found (its tab named), its checks read, and no thread linked to it. */
 const loadedStory = () =>
   Effect.gen(function* () {
     const s = yield* restoredStory()
@@ -70,11 +66,9 @@ describe('PullRequestDetailPanel story', () => {
       expect(s.model.detail).toEqual({ _tag: 'Initial', waiting: true })
       expect(s.model.checks).toEqual({ _tag: 'Initial', waiting: true })
       expect(s.model.linkedThreads).toEqual({ _tag: 'Initial', waiting: true })
-      // Before the first answer, the checks timer keeps the settled pace; the read runs meanwhile.
       expect(s.subscriptions).toEqual(subscriptionsOn(60_000))
 
       settleDetailReads(s, { detail: makeFoundDetailPage(detail) })
-      // No check has reported yet (CI not started): read again every 45 seconds until they settle.
       expect(s.subscriptions).toEqual(subscriptionsOn(45_000))
       expect(s.model.detail).toEqual({ _tag: 'Success', value: makeFoundDetailPage(detail), waiting: false })
       expect(s.model.linkedThreads).toEqual({ _tag: 'Success', value: { threads: [] }, waiting: false })

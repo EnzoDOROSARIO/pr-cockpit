@@ -24,7 +24,6 @@ const key = 'github.com/octo-org/octo-repo#7'
 const readLinks = ReadThreadPullRequests.make({ threadId: ThreadId.make('thread-1') })
 const listed = ThreadPullRequestsPanelMessage.SucceededReadThreadPullRequests({ page: makeListedThreadPage([link]) })
 
-/** A story past the panel's first step: its params read (thread `thread-1` unless given), its links read. */
 const loadedStory = (params: Readonly<Record<string, string>> = { threadId: 'thread-1' }) =>
   Effect.gen(function* () {
     const s = yield* Story.make(ThreadPullRequestsPanel, {})
@@ -96,7 +95,6 @@ describe('ThreadPullRequestsPanel story', () => {
       expect(s.model.unlinking).toBe(key)
       s.resolve(UnlinkThreadPullRequest, ThreadPullRequestsPanelMessage.SucceededUnlinkThreadPullRequest({ outcome: { _tag: 'Unlinked', source: 'manual' } }))
       expect(s.model).toMatchObject({ unlinking: null, openMenu: null, actionFailure: null })
-      // The links are read again whatever the unlink answered.
       s.expectExact(readLinks).resolve(
         ReadThreadPullRequests,
         ThreadPullRequestsPanelMessage.SucceededReadThreadPullRequests({ page: makeListedThreadPage([]) }),
@@ -188,7 +186,6 @@ describe('ThreadPullRequestsPanel story', () => {
       s.send(ThreadPullRequestsPanelMessage.SubmittedLinkForm())
       s.resolve(LinkThreadPullRequest, ThreadPullRequestsPanelMessage.FailedLinkThreadPullRequest({ message: 'Lost the connection to NOTREcode' }))
       expect(s.model.linkDialog).toMatchObject({ open: true, text: '#7', refusal: 'Lost the connection to NOTREcode' })
-      // A link whose call failed still reads the links again: it may have gone through.
       s.expectExact(readLinks).resolve(ReadThreadPullRequests, listed)
       s.send(ThreadPullRequestsPanelMessage.RequestedCloseLinkDialog())
       expect(s.model.linkDialog.open).toBe(false)

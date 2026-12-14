@@ -31,7 +31,6 @@ const row = (number: number) => Locator.attr('data-thread-pull-request', keyOf(n
 const inRow = (number: number, locator: Locator.Locator) => Locator.inside(row(number), locator)
 const button = (name: string | RegExp) => HtmlLocator.role('button', { name })
 
-/** A link of `#number` read with `makePullRequestSnapshot`'s defaults (open, clean, squash only, at `head`) and `overrides`. */
 const linkOf = (number: number, overrides: PullRequestSnapshotOverrides = {}): ThreadPullRequestLink =>
   makeThreadPullRequestLink({ number, snapshot: makePullRequestSnapshot({ title: `Change ${number}`, headBranch: `feature-${number}`, ...overrides }) })
 
@@ -42,7 +41,6 @@ const everyMethod = {
   viewerPermissions: ['merge', 'ready'],
 } as const
 
-/** The answer of a read of the thread's links: `links` on GitHub (or the entries given as they are). */
 const linksRead = (links: ReadonlyArray<ThreadPullRequestLink>, entries?: ReadonlyArray<ThreadPullRequestEntry>) => {
   const page = makeListedThreadPage(links)
   return ThreadPullRequestsPanelMessage.SucceededReadThreadPullRequests({
@@ -50,10 +48,8 @@ const linksRead = (links: ReadonlyArray<ThreadPullRequestLink>, entries?: Readon
   })
 }
 
-/** The read of the thread's links the panel runs after its params, an action, or Review new commits. */
 const readLinks = ReadThreadPullRequests.make({ threadId })
 
-/** A scene listing `links` on GitHub (or the entries given as they are). */
 const sceneWith = (links: ReadonlyArray<ThreadPullRequestLink>, entries?: ReadonlyArray<ThreadPullRequestEntry>) =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(ThreadPullRequestsPanel, {})
@@ -103,17 +99,8 @@ describe('ThreadPullRequestsPanel actions', () => {
     }),
   )
 
-  it.effect('offers no Merge for a snapshot saved before PR Cockpit kept the head commit, nor any action on a forge that cannot run them', () =>
+  it.effect('offers no action on a forge that cannot run them', () =>
     Effect.gen(function* () {
-      const { headSha: _dropped, ...withoutHead } = makePullRequestSnapshot({ title: 'Change 2' })
-      const old = makeThreadPullRequestLink({ number: 2, snapshot: withoutHead })
-      const unread = yield* sceneWith([old])
-      unread
-        .expect(inRow(2, Locator.attr('data-pr-status-line')))
-        .toHaveText('Ready to merge')
-        .expect(inRow(2, button('Merge')))
-        .toBeAbsent()
-
       const draft = linkOf(1, { isDraft: true })
       const failing = linkOf(3, { checksState: 'failing' })
       const none = yield* sceneWith(
@@ -144,7 +131,6 @@ describe('ThreadPullRequestsPanel actions', () => {
         .resolve(RunThreadPullRequestAction, ThreadPullRequestsPanelMessage.SucceededRunThreadPullRequestAction({ key: keyOf(1), output: { _tag: 'Done' } }))
         .expect(inRow(1, Locator.attr('data-pr-action-outcome')))
         .toHaveText('Marked ready for review')
-        // The links are read again, and the row shows the pull request ready.
         .expectExact(readLinks)
         .resolve(ReadThreadPullRequests, linksRead([linkOf(1)]))
         .expect(inRow(1, button('Ready for review')))

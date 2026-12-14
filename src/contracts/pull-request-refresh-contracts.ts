@@ -2,15 +2,9 @@ import { defineOperation } from '@notrecode/kernel/operation'
 import { Schema } from 'effect'
 import { PullRequestTarget } from '../domain/pull-request-target.ts'
 
-/**
- * Why open views should read again: `invalidated` after a Refresh (of everything, or of one pull request), or
- * `pull-request-changed` when a fresh read of one pull request found its state, title, review, mergeability, head commit
- * or checks changed since the last one, so a list row showing the old facts reads them again.
- */
 export const RefetchReason = Schema.Literals(['invalidated', 'pull-request-changed'])
 export type RefetchReason = typeof RefetchReason.Type
 
-/** One "read again" signal; with `pullRequest`, it is about that pull request only. */
 export const RefetchSignal = Schema.Struct({
   reason: RefetchReason,
   at: Schema.DateTimeUtcFromString,
@@ -18,7 +12,6 @@ export const RefetchSignal = Schema.Struct({
 })
 export type RefetchSignal = typeof RefetchSignal.Type
 
-/** The refresh's input: nothing to forget every shared answer, or one pull request to forget only its detail and checks. */
 export const PullRequestInvalidateInput = Schema.Struct({
   pullRequest: Schema.optionalKey(PullRequestTarget).annotate({
     description: 'One pull request: only its shared detail and checks are forgotten. Left out: every shared answer.',

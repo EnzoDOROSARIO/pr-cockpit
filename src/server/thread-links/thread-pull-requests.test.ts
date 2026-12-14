@@ -18,7 +18,6 @@ const sevenUpstream = makePullRequestDetail({ number: 7, title: 'Add the merge q
 const sevenInFork = makePullRequestDetail({ number: 7, title: 'A fork-only experiment', repository: fork })
 const eightInFork = makePullRequestDetail({ number: 8, title: 'Fork-only fix', repository: fork })
 
-/** The server over one forge holding #7 upstream and #7 and #8 in grace's fork; thread t1's project is grace's fork. */
 const serverWith = (forge: Partial<InMemoryForgeOptions> = {}, origin = fork) =>
   makeThreadLinksTestServer({
     threads: [
@@ -215,7 +214,6 @@ describe('ThreadPullRequests.unlink and forgetting threads', () => {
   )
 })
 
-/** 13 December 2026 at `time` (`09:00`), UTC. */
 const at = (time: string) => DateTime.makeUnsafe(`2026-12-13T${time}:00Z`)
 
 describe('ThreadPullRequests.linkedThreads', () => {

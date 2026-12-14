@@ -32,18 +32,10 @@ import type { ThreadPullRequestsPage, ThreadPullRequestsUnreadable } from '../qu
 import type { RemoteAnswer } from '../queries/remote-answer.ts'
 import { ThreadPullRequestsPanelMessage } from './thread-pull-requests-panel-message.ts'
 
-/**
- * The Linked pull requests panel's view, as view functions over what the panel holds: the thread's links (as last read)
- * and the rest of its Model (the open row menu, the link dialog). Everything here is pure; the
- * panel (thread-pull-requests-panel.ts) draws the page from it.
- */
-
 type H = Html.H<ThreadPullRequestsPanelMessage>
 
-/** The thread's links as the panel holds them (`model.links`). */
 export type ThreadPullRequestsResult = RemoteAnswer<ThreadPullRequestsPage, ThreadPullRequestsUnreadable>
 
-/** What the link dialog holds: open or not, the text typed, a link running, and why the last attempt was refused. */
 export interface LinkDialogState {
   readonly open: boolean
   readonly text: string
@@ -51,7 +43,6 @@ export interface LinkDialogState {
   readonly refusal: string | null
 }
 
-/** What the panel shows for its params and the links it holds. */
 export type ThreadPullRequestsDisplay =
   | { readonly _tag: 'Loading' }
   | { readonly _tag: 'NoThread' }
@@ -62,9 +53,7 @@ export type ThreadPullRequestsDisplay =
       readonly _tag: 'Listed'
       readonly entries: ReadonlyArray<ThreadPullRequestEntry>
       readonly current: CurrentThreadPullRequest | null
-      /** When the answer reached the page: ages are measured from it. */
       readonly receivedAtMillis: number
-      /** A later read failed; what shows is the last that loaded. */
       readonly refetchFailure: string | null
     }
 
@@ -79,7 +68,6 @@ const displayOfAnswer = (answer: ThreadPullRequestsOutput, receivedAtMillis: num
   }
 }
 
-/** Works out what the panel shows: the links (the last ones while a read failed), a state, or the skeleton. */
 export const displayThreadPullRequests = (options: {
   readonly restored: boolean
   readonly hasThread: boolean
@@ -108,21 +96,13 @@ export const displayThreadPullRequests = (options: {
   }
 }
 
-/** Where a row's actions stand: its status line, what the viewer may do, and the control it gets. */
 export interface RowActionFacts {
   readonly status: PullRequestStatusLine
   readonly permitted: PermittedPullRequestActions
   readonly control: PullRequestActionControl
-  /** This thread, as the target of Fix checks and Resolve conflicts; `null` for a pull request no forge serves. */
   readonly handoff: HandoffThread | null
 }
 
-/**
- * Works out a read row's actions: the status line from its snapshot, the forge's capabilities narrowed by the viewer's
- * permissions and the repository's merge methods, and the control (`pullRequestActionControlOf`). A Merge is pinned to
- * the snapshot's head commit, so a snapshot saved before PR Cockpit kept it offers none. Fix checks and Resolve
- * conflicts hand over to this panel's thread, which every row is linked to. `null` for a row not read yet.
- */
 export const rowActionFactsOf = (entry: ThreadPullRequestEntry, threadId: string): RowActionFacts | null => {
   const { snapshot } = entry.link
   if (snapshot === null) {
@@ -134,18 +114,16 @@ export const rowActionFactsOf = (entry: ThreadPullRequestEntry, threadId: string
   return {
     status,
     permitted,
-    control: pullRequestActionControlOf({ status, mergeStatus: snapshot.merge.status, headSha: snapshot.headSha ?? null, handoff }),
+    control: pullRequestActionControlOf({ status, mergeStatus: snapshot.merge.status, headSha: snapshot.headSha, handoff }),
     handoff,
   }
 }
 
-/** What the row's `#number` tooltip says: who linked it, and when. */
 export const describeLinkSource = (link: Pick<ThreadPullRequestLink, 'source' | 'linkedAt'>): string => {
   const when = new Date(link.linkedAt.epochMilliseconds).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
   return link.source === 'manual' ? `Linked by you on ${when}` : `Found from this thread’s branch on ${when}`
 }
 
-/** The footer's counts: `2 open · 3 linked`. */
 export const describeLinkCounts = (entries: ReadonlyArray<ThreadPullRequestEntry>): string => {
   const open = entries.filter(entry => entry.link.snapshot?.state === 'open').length
   return `${open} open · ${entries.length} linked`
@@ -169,7 +147,6 @@ const styles = {
     _hover: { backgroundColor: 'bg-hover' },
   }),
   line: css.class({ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }),
-  /** The lines under the first start under the title, past the state icon. */
   indented: css.class({ paddingInlineStart: 3, minWidth: 0 }),
   meta: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 1, rowGap: 0.5, color: 'fg-muted', fontSize: 'xs' }),
   link: css.class({
@@ -181,14 +158,12 @@ const styles = {
     color: 'fg',
     textDecoration: 'none',
     outline: 'none',
-    // The link's hit area is the whole row (the row is `position: relative`): a press anywhere opens it.
     _after: { content: '""', position: 'absolute', inset: 0, borderRadius: 'md' },
     '&:focus-visible::after': { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: 'focus', outlineOffset: '-2px' },
   }),
   number: css.class({ flex: 'none', color: 'fg-subtle', fontFamily: 'mono', fontSize: 'xs', fontVariantNumeric: 'tabular-nums' }),
   title: css.class({ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 'md', fontWeight: 'medium' }),
   waiting: css.class({ color: 'fg-muted', fontStyle: 'italic' }),
-  /** Above the link's hit area, so tooltips show and the menu toggle takes its own presses. */
   raised: css.class({ position: 'relative', zIndex: 1, display: 'inline-flex', alignItems: 'center', gap: 1, flex: 'none' }),
   branches: css.class({ fontFamily: 'mono', overflowWrap: 'anywhere' }),
   updated: css.class({ marginInlineStart: 'auto', color: 'fg-subtle', fontVariantNumeric: 'tabular-nums' }),
@@ -211,16 +186,13 @@ const styles = {
   note: css.class({ margin: 0, color: 'fg-muted', fontSize: 'sm' }),
 }
 
-/** What a row draws besides its link: whether its menu is open, what the panel's last row action did, and each row's pull request action. */
 interface RowState {
   readonly openMenu: string | null
   readonly unlinking: string | null
   readonly linkCopied: string | null
-  /** Each row's pull request action, by pull request key; a row left out is idle. */
   readonly actions: Readonly<Record<string, PullRequestActionState>>
 }
 
-/** The messages of one row's action place. */
 const rowActionMessages = (pullRequest: PullRequestTarget) => ({
   clickedReadyForReview: ThreadPullRequestsPanelMessage.ClickedReadyForReview({ pullRequest }),
   clickedMerge: ThreadPullRequestsPanelMessage.ClickedMerge({ pullRequest }),
@@ -236,7 +208,6 @@ const mergeDialogMessages = {
   submitted: ThreadPullRequestsPanelMessage.SubmittedMergeForm(),
 }
 
-/** One row's actions, shown while its menu is open: open on the forge, copy the link, unlink (or dismiss) from the thread. */
 const RowMenu = (h: H, entry: ThreadPullRequestEntry, key: string, state: RowState) => {
   const { link } = entry
   return h.div
@@ -267,13 +238,6 @@ const RowMenu = (h: H, entry: ThreadPullRequestEntry, key: string, state: RowSta
     )
 }
 
-/**
- * One linked pull request (`li[data-thread-pull-request]`). Line 1: the state icon (a neutral clock until it is read),
- * `#number` (its tooltip says who linked it and when), the title, for an open one the checks and review icons, the
- * change size, and the row's actions toggle. Line 2: the author, the repository, `head → base` and when it was updated.
- * Line 3: the action place (`data-pr-action-slot`): Ready for review, Merge, Fix checks, Resolve conflicts, or the status
- * line the Pull request panel shows.
- */
 const ThreadPullRequestRow = (h: H, entry: ThreadPullRequestEntry, nowMillis: number, state: RowState, threadId: string) => {
   const { link } = entry
   const { snapshot } = link
@@ -360,7 +324,6 @@ const ThreadPullRequestRow = (h: H, entry: ThreadPullRequestEntry, nowMillis: nu
     )
 }
 
-/** The footer: `1 open · 2 linked · synced 3m`, and Link pull request. */
 const LinksFooter = (h: H, entries: ReadonlyArray<ThreadPullRequestEntry>, nowMillis: number) => {
   const syncedAt = entries.reduce<number | null>((newest, entry) => {
     const synced = entry.link.snapshot?.syncedAt.epochMilliseconds ?? null
@@ -378,7 +341,6 @@ const LinksFooter = (h: H, entries: ReadonlyArray<ThreadPullRequestEntry>, nowMi
   )
 }
 
-/** The button that opens the link dialog. */
 const LinkPullRequestButton = (h: H) =>
   h.button
     .attr('type', 'button')
@@ -386,10 +348,6 @@ const LinkPullRequestButton = (h: H) =>
     .on('click', ThreadPullRequestsPanelMessage.ClickedLinkPullRequest())
     .children(h.span.class(iconMasks.plus).attr('aria-hidden', 'true'), ' Link pull request')
 
-/**
- * The link dialog (the kit's `Dialog`): one field, `Pull request URL or #42`, the server's refusal under it, Enter
- * submits. Drawn only while open, so each opening mounts it fresh, focused on its field.
- */
 const LinkPullRequestDialog = (h: H, dialogState: LinkDialogState) =>
   Dialog(h, {
     key: 'link-pull-request',
@@ -453,19 +411,14 @@ const LinkPullRequestDialog = (h: H, dialogState: LinkDialogState) =>
       ),
   })
 
-/** What the content draws besides the display: the panel's own state. */
 export interface ThreadPullRequestsContentOptions extends RowState {
   readonly display: ThreadPullRequestsDisplay
-  /** The panel's thread: where Fix checks and Resolve conflicts hand over. */
   readonly threadId: string
   readonly linkDialog: LinkDialogState
-  /** The merge dialog, while it is open. */
   readonly mergeDialog: MergeDialogState | null
-  /** Why the last unlink or copy did not go through, until the next one. */
   readonly actionFailure: string | null
 }
 
-/** What the panel draws inside its lane: the links, or the state its params and its read of the links are in, and the link dialog. */
 export const ThreadPullRequestsContent = (h: H, options: ThreadPullRequestsContentOptions) => {
   const { display } = options
   const header = PanelParts.header(h, {

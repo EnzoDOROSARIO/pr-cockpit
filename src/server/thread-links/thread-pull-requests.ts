@@ -19,6 +19,7 @@ import { snapshotOfPullRequestDetail } from '../../domain/thread-pull-request-li
 import type { LinkedThread, ThreadId } from '../../domain/thread-pull-request-link.ts'
 import { repositorySlug } from '../../domain/forge-repository.ts'
 import { ForgeRegistry } from '../forge/forge-registry.ts'
+import { forkParentOfLookup } from '../forge/forge-strategy.ts'
 import type { ForgeStrategy } from '../forge/forge-strategy.ts'
 import { PullRequestDetails } from '../pull-requests/pull-request-details.ts'
 import { Repositories } from '../repositories/repositories.ts'
@@ -28,37 +29,18 @@ import { ThreadPullRequestBadges } from './thread-pull-request-badges.ts'
 import { ThreadPullRequestLinkStore } from './thread-pull-request-link-store.ts'
 import type { ThreadLinkStorageFailed } from './thread-pull-request-link-store.ts'
 
-/**
- * A thread's linked pull requests, as the thread operations answer them: list them (`prCockpit.threads.pullRequests`),
- * link one from what the person typed (`.linkPullRequest`), unlink one (`.unlinkPullRequest`), and forget a deleted
- * thread's links; and the other way round, the threads linking one pull request (`prCockpit.pullRequests.linkedThreads`)
- * and their snapshots read again after an action on it. A link is made only once the pull request has been read from its forge, so it starts with a snapshot,
- * and every change is announced on the badge feed.
- */
 export interface ThreadPullRequestsShape {
   readonly list: (threadId: ThreadId) => Effect.Effect<ThreadPullRequestsOutput, PrCockpitThreadLinksUnavailable, ThreadDirectory>
   readonly link: (input: LinkThreadPullRequestInput) => Effect.Effect<LinkThreadPullRequestOutput, PrCockpitThreadLinksUnavailable, ThreadDirectory>
   readonly unlink: (input: UnlinkThreadPullRequestInput) => Effect.Effect<UnlinkThreadPullRequestOutput, PrCockpitThreadLinksUnavailable>
-  /**
-   * The threads linking a pull request, with their titles, most recently linked first (`prCockpit.pullRequests.linkedThreads`):
-   * dismissed links, archived threads and threads NOTREcode deleted are left out.
-   */
   readonly linkedThreads: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestLinkedThreadsOutput, PrCockpitThreadLinksUnavailable, ThreadDirectory>
-  /**
-   * Reads a pull request again through the detail cache (fresh once an action forgot it) and saves the snapshot on every
-   * thread linking it, announcing those threads on the badge feed; reads nothing when no thread links it.
-   */
   readonly refreshLinkedSnapshots: (pullRequest: PullRequestTarget) => Effect.Effect<void, PrCockpitThreadLinksUnavailable>
-  /** Forgets every link and dismissal of a thread NOTREcode deleted (`threads.purge`). */
   readonly forgetThread: (threadId: ThreadId) => Effect.Effect<void, PrCockpitThreadLinksUnavailable>
-  /** Forgets the links of every linked thread the directory no longer has (a start's reconcile); answers the threads forgotten. */
   readonly forgetDeletedThreads: Effect.Effect<ReadonlyArray<ThreadId>, PrCockpitThreadLinksUnavailable, ThreadDirectory>
 }
 
-/** The thread operations of this plugin generation. */
 export class ThreadPullRequests extends Context.Service<ThreadPullRequests, ThreadPullRequestsShape>()('pr-cockpit/server/thread-links/ThreadPullRequests') {}
 
-/** A store or threads failure, as the operations' error. */
 const unavailable = (error: ThreadLinkStorageFailed | ThreadsUnavailable) =>
   new PrCockpitThreadLinksUnavailable({
     message: error.message,
@@ -68,21 +50,18 @@ const unavailable = (error: ThreadLinkStorageFailed | ThreadsUnavailable) =>
         : 'PR Cockpit keeps thread links in NOTREcode’s database: see `notre plugins history pr-cockpit`, then retry.',
   })
 
-/** A pull request found on its forge, ready to be linked. */
 interface FoundPullRequest {
   readonly _tag: 'Found'
   readonly detail: PullRequestDetail
   readonly fetchedAt: DateTime.Utc
 }
 
-/** The pull requests a bare number may name, on one forge. */
 interface NumberCandidates {
   readonly _tag: 'Candidates'
   readonly strategy: ForgeStrategy
   readonly candidates: ReadonlyArray<PullRequestTarget>
 }
 
-/** Why no candidate could be linked, as the operation's outcome. */
 type LinkRefusal = Exclude<LinkThreadPullRequestOutput, { readonly _tag: 'Linked' | 'AlreadyLinked' }>
 
 const threadNotFound = (error: LinkedThreadNotFound) => ({ _tag: 'ThreadNotFound', message: `${error.message}: it may have been deleted.` }) as const
@@ -98,7 +77,6 @@ export const makeThreadPullRequests: Effect.Effect<
   const registry = yield* ForgeRegistry
   const details = yield* PullRequestDetails
 
-  /** The forges of these hosts that need a sign-in, asked of each strategy once (each remembers its viewer). */
   const signInsFor = Effect.fnUntraced(function* (hosts: ReadonlyArray<PullRequestTarget['host']>) {
     const strategies = [...new Set(hosts)].flatMap(host => Option.toArray(registry.strategyFor(host)))
     const viewers = yield* Effect.forEach(strategies, strategy => Effect.result(strategy.viewer), { concurrency: 'unbounded' })
@@ -138,10 +116,6 @@ export const makeThreadPullRequests: Effect.Effect<
     return output
   }, Effect.mapError(unavailable))
 
-  /**
-   * Reads the candidates in order and takes the first the forge has: a number names one candidate in the repository and
-   * one in its parent, and a fork's pull requests usually live in the parent. A sign-in or a forge failure stops at once.
-   */
   const findFirst = Effect.fnUntraced(function* (strategy: ForgeStrategy, candidates: ReadonlyArray<PullRequestTarget>) {
     for (const candidate of candidates) {
       const answer = yield* details.detail(candidate)
@@ -172,7 +146,6 @@ export const makeThreadPullRequests: Effect.Effect<
     return { _tag: 'PullRequestNotFound', message: `${strategy.forgeName} shows you no pull request #${number} in ${where}.` } satisfies LinkRefusal
   })
 
-  /** The pull requests a bare number may name: in the thread project's repository, its parent first when it is a fork. */
   const candidatesForNumber = Effect.fnUntraced(function* (project: string | null, number: PullRequestTarget['number']) {
     if (project === null) {
       return {
@@ -191,8 +164,8 @@ export const makeThreadPullRequests: Effect.Effect<
         message: `This thread’s repository is on ${origin.success.host}, which PR Cockpit cannot read: paste a pull request’s address instead.`,
       } satisfies LinkRefusal
     }
-    const parent = yield* Effect.result(strategy.value.forkParent(origin.success))
-    const repositoriesToTry = parent._tag === 'Success' && Option.isSome(parent.success) ? [parent.success.value, origin.success] : [origin.success]
+    const forkParent = Option.flatMap(yield* Effect.option(strategy.value.lookUpRepository(origin.success)), forkParentOfLookup)
+    const repositoriesToTry = [...Option.toArray(forkParent), origin.success]
     const resolved: NumberCandidates = {
       _tag: 'Candidates',
       strategy: strategy.value,
@@ -328,5 +301,4 @@ export const makeThreadPullRequests: Effect.Effect<
   return ThreadPullRequests.of({ list, link, unlink, linkedThreads, refreshLinkedSnapshots, forgetThread, forgetDeletedThreads })
 })
 
-/** The thread operations, with the link store, the badge feed, the repositories, the forges and the pull request details still to provide. */
 export const layerThreadPullRequests = Layer.effect(ThreadPullRequests, makeThreadPullRequests)

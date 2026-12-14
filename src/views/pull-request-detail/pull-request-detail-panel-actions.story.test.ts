@@ -22,14 +22,12 @@ const head = 'f3c2a1b0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4'
 const green = makePullRequestDetail({ number: 7, title: 'Add the merge queue', headSha: head })
 const squash = PullRequestAction.cases.merge.make({ method: 'squash', expectedHeadSha: head })
 
-/** The three reads the panel runs on its pull request, in the order it runs them. */
 const reads = [
   ReadPullRequestDetail.make({ pullRequest: target }),
   ReadPullRequestChecks.make({ pullRequest: target }),
   ReadPullRequestLinkedThreads.make({ pullRequest: target }),
 ] as const
 
-/** A story showing `detail` with `checks`, no thread linked to it. */
 const storyWith = (detail: PullRequestDetail = green, checks: ReadonlyArray<PullRequestCheck> = [makePullRequestCheck()]) =>
   Effect.gen(function* () {
     const s = yield* Story.make(PullRequestDetailPanel, {})
@@ -69,7 +67,6 @@ describe('PullRequestDetailPanel actions story', () => {
 
       s.resolve(RunPullRequestAction, PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ output: { _tag: 'Done' } }))
       expect(s.model.action).toEqual({ running: null, outcome: { _tag: 'Merged' }, lastAction: squash })
-      // Whatever it answered, the pull request is read again.
       s.expectExact(...reads)
       settleDetailReads(s, { detail: makeFoundDetailPage({ ...green, state: 'merged' }) })
     }),
@@ -81,7 +78,6 @@ describe('PullRequestDetailPanel actions story', () => {
       s.send(PullRequestDetailPanelMessage.ClickedMerge()).send(PullRequestDetailPanelMessage.SubmittedMergeForm())
       s.resolve(RunPullRequestAction, PullRequestDetailPanelMessage.FailedRunPullRequestAction({ message: 'Lost the connection to NOTREcode' }))
       expect(s.model.action.outcome).toEqual({ _tag: 'Failed', message: 'Lost the connection to NOTREcode' })
-      // A failed action is followed by a read too: it may have run before the answer was lost.
       s.expectExact(...reads)
       settleDetailReads(s, { detail: makeFoundDetailPage(green), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
 

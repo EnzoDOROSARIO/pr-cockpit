@@ -5,10 +5,8 @@ import type { ThreadPullRequestBadgesEvent } from '../../contracts/thread-pull-r
 import type { ThreadPullRequestBadge } from '../../domain/current-pull-request.ts'
 
 /**
- * Every thread's linked pull request badge, live: the one `prCockpit.threads.pullRequestBadges` stream every row badge,
- * thread panel and header of a page follows. Its input is always `{}` and it asks the page's connection to replay
- * (a snapshot, then changes), so the page holds one server stream however many rows it draws: a row that mounts late
- * first gets what the stream already sent. A different input per row would open one stream each.
+ * The page's connection shares one server stream among subscribers with the same operation and input; with `replay`, a
+ * late subscriber gets what that stream already sent.
  */
 export const threadPullRequestBadgesFeed = Stream.unwrap(
   Effect.gen(function* () {
@@ -17,7 +15,6 @@ export const threadPullRequestBadgesFeed = Stream.unwrap(
   }),
 )
 
-/** One thread's badge in a feed event: its entry of a snapshot (none: no badge), its change; nothing for another thread's change. */
 export const threadBadgeIn = (event: ThreadPullRequestBadgesEvent, threadId: string): Option.Option<ThreadPullRequestBadge | null> => {
   if (event._tag === 'Snapshot') {
     return Option.some(event.badges.find(entry => entry.threadId === threadId)?.badge ?? null)
@@ -25,7 +22,6 @@ export const threadBadgeIn = (event: ThreadPullRequestBadgesEvent, threadId: str
   return event.threadId === threadId ? Option.some(event.badge) : Option.none()
 }
 
-/** One thread's badge, each time it may have changed: once from the snapshot, then on every change about that thread. */
 export const threadBadgeUpdates = (threadId: string) =>
   threadPullRequestBadgesFeed.pipe(
     Stream.map(event => threadBadgeIn(event, threadId)),

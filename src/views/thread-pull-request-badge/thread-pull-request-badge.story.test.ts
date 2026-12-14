@@ -1,6 +1,5 @@
 import { Story } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
-import { IslandEvents } from '@notrecode/web-plugin'
 import { Effect } from 'effect'
 import type { ThreadPullRequestBadge } from '../../domain/current-pull-request.ts'
 import { makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
@@ -50,19 +49,6 @@ describe('ThreadPullRequestBadge story', () => {
       s.send(ThreadPullRequestBadgeMessage.ReceivedThreadPullRequestBadge({ badge }))
       s.send(ThreadPullRequestBadgeMessage.FailedThreadPullRequestBadges())
       expect(s.model.badge).toBeNull()
-    }),
-  )
-
-  it.effect('asks for the thread’s Linked pull requests panel beside when pressed', () =>
-    Effect.gen(function* () {
-      const s = yield* configuredStory()
-      s.send(ThreadPullRequestBadgeMessage.ClickedBadge())
-      expect(s.current.emitted).toEqual([])
-
-      s.send(ThreadPullRequestBadgeMessage.ReceivedThreadPullRequestBadge({ badge }))
-      s.send(ThreadPullRequestBadgeMessage.ClickedBadge()).emitted(
-        IslandEvents.OpenPanel({ kind: 'pr-cockpit.thread-pull-requests', params: { threadId: 't1' }, beside: true }),
-      )
     }),
   )
 })

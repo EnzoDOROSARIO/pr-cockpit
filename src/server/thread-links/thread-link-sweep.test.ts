@@ -17,7 +17,6 @@ const fork = makeRepositoryRef({ owner: 'grace', name: 'octo-repo' })
 const threadId = ThreadId.make('t1')
 const seven = makePullRequestTarget(7)
 
-/** Pull request #7 upstream, from grace's fork's `merge-queue`, opened Dec 11 and updated five minutes before the test starts. */
 const sevenOf = (overrides: PullRequestDetailOverrides = {}) =>
   makePullRequestDetail({
     number: 7,
@@ -30,7 +29,6 @@ const sevenOf = (overrides: PullRequestDetailOverrides = {}) =>
     ...overrides,
   })
 
-/** Thread t1, on grace's fork, created Dec 10 and active an hour ago, with a workspace on `merge-queue`. */
 const threadOf = (overrides: Partial<InMemoryThread> = {}): InMemoryThread => ({
   id: 't1',
   project: '/work/octo-repo',
@@ -49,10 +47,8 @@ const serverWith = (options: { readonly forge: InMemoryForgeStrategy; readonly t
 const forgeWith = (details = [sevenOf()]) =>
   makeInMemoryForgeStrategy({ viewer: 'ada', forgeName: 'GitHub', details, forkParents: [{ fork, parent: upstream }] })
 
-/** Lets the sweep fiber run what is due now. */
 const settle = Effect.repeat(Effect.yieldNow, { times: 100 })
 
-/** Moves the clock on by `seconds`, 30 seconds (one sweep tick) at a time, letting each tick run. */
 const advance = (seconds: number) =>
   Effect.gen(function* () {
     for (let elapsed = 0; elapsed < seconds; elapsed += 30) {
@@ -61,7 +57,6 @@ const advance = (seconds: number) =>
     }
   })
 
-/** Follows the badge feed through the sweep, as a page's row badges do, until the returned fiber is interrupted. */
 const followFeed = (server: Effect.Success<ReturnType<typeof serverWith>>) =>
   Effect.gen(function* () {
     const follower = yield* server.sweep.whileFollowed(server.badges.feed).pipe(Stream.runDrain, Effect.forkScoped)
@@ -165,7 +160,6 @@ describe('ThreadLinkSweep', () => {
       expect(lookedUp).toBe(4)
 
       yield* advance(600)
-      // t1 is active, so it is looked up every minute; `quiet` waits 30 minutes; `no-workspace` never reaches the forge.
       expect(forge.branchLookups().length - lookedUp).toBe(20)
     }),
   )

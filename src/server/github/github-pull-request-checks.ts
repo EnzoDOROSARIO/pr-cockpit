@@ -2,15 +2,9 @@ import { Schema } from 'effect'
 import type { CheckOutcome } from '../../domain/checks-rollup.ts'
 import type { PullRequestCheck } from '../../domain/pull-request-checks.ts'
 
-/**
- * GitHub's pull request checks query, its answer as Schemas, and GitHub's rules for turning its CI jobs (check runs)
- * and commit statuses into forge-neutral checks.
- */
-
-/** How many checks one page of the checks query reads: GitHub's maximum. */
+/** GitHub's maximum page size. */
 export const GITHUB_CHECKS_PAGE_SIZE = 100
 
-/** The GraphQL query behind the Pull request panel's checks: one page of the head commit's check runs and statuses. */
 export const GITHUB_PULL_REQUEST_CHECKS_QUERY = `query PrCockpitPullRequestChecks($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -27,7 +21,6 @@ export const GITHUB_PULL_REQUEST_CHECKS_QUERY = `query PrCockpitPullRequestCheck
   }
 }`
 
-/** A CI job (GitHub Actions or a GitHub App's check run). */
 const GitHubCheckRun = Schema.Struct({
   __typename: Schema.Literal('CheckRun'),
   name: Schema.String,
@@ -43,7 +36,6 @@ const GitHubCheckRun = Schema.Struct({
 })
 type GitHubCheckRun = typeof GitHubCheckRun.Type
 
-/** A commit status, reported by an outside service through GitHub's statuses API. */
 const GitHubStatusContext = Schema.Struct({
   __typename: Schema.Literal('StatusContext'),
   context: Schema.String,
@@ -56,7 +48,7 @@ type GitHubStatusContext = typeof GitHubStatusContext.Type
 
 const GitHubCheckContext = Schema.Union([GitHubCheckRun, GitHubStatusContext])
 
-/** One page of a head commit's checks; `statusCheckRollup` is `null` when nothing ran on the commit. */
+/** `statusCheckRollup` is `null` when nothing ran on the commit. */
 const GitHubChecksPullRequest = Schema.Struct({
   headRefOid: Schema.String,
   commits: Schema.Struct({
@@ -81,7 +73,6 @@ const GitHubChecksPullRequest = Schema.Struct({
   }),
 })
 
-/** The `data` of a `PrCockpitPullRequestChecks` answer; `repository` or `pullRequest` is `null` when GitHub shows none. */
 export const GitHubPullRequestChecksData = Schema.Struct({
   repository: Schema.NullOr(Schema.Struct({ pullRequest: Schema.NullOr(GitHubChecksPullRequest) })),
 })
@@ -136,7 +127,6 @@ const fromStatusContext = (status: GitHubStatusContext): PullRequestCheck => {
   }
 }
 
-/** One page of the head commit's checks, mapped; and where the next page starts, when there is one. */
 export const toPullRequestChecksPage = (
   pullRequest: typeof GitHubChecksPullRequest.Type,
 ): { readonly headSha: string; readonly checks: ReadonlyArray<PullRequestCheck>; readonly after: string | null } => {

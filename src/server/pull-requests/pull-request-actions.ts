@@ -7,21 +7,10 @@ import { ThreadPullRequests } from '../thread-links/thread-pull-requests.ts'
 import { PullRequestDetails, pullRequestReadFailureOf } from './pull-request-details.ts'
 import { PullRequestList } from './pull-request-list.ts'
 
-/**
- * Running an action on a pull request (`prCockpit.pullRequests.runAction`): mark ready, merge. The order is the
- * contract: read the pull request fresh from its forge; refuse what the forge cannot run, what the viewer's permissions
- * do not allow and a merge method the repository does not allow (`pullRequestActionRefusal`), and a merge whose head
- * moved since the person looked, all without asking the forge to act; run it through the forge strategy, which pins a
- * merge to the head the person saw; then, whatever it answered, forget the shared answers about the pull request (its
- * detail, its checks, the list), read the snapshots of the thread links to it again, and signal every open view.
- *
- * It runs only when a person pressed a button in a PR Cockpit view: the operation is a `View` exposure, never an agent tool.
- */
 export interface PullRequestActionsShape {
   readonly run: (input: RunPullRequestActionInput) => Effect.Effect<PullRequestActionOutput>
 }
 
-/** The pull request actions of this plugin generation. */
 export class PullRequestActions extends Context.Service<PullRequestActions, PullRequestActionsShape>()('pr-cockpit/server/pull-requests/PullRequestActions') {}
 
 export const makePullRequestActions: Effect.Effect<PullRequestActionsShape, never, ForgeRegistry | PullRequestDetails | PullRequestList | ThreadPullRequests> =
@@ -31,11 +20,6 @@ export const makePullRequestActions: Effect.Effect<PullRequestActionsShape, neve
     const pullRequestList = yield* PullRequestList
     const threadPullRequests = yield* ThreadPullRequests
 
-    /**
-     * After an action (or a refusal found on the fresh read): the list's and the pull request's shared answers go, the
-     * refresh signals every open view, and the thread links to it are read again. A link store failure is logged: the
-     * action itself is done.
-     */
     const announceActedOn = Effect.fnUntraced(function* (pullRequest: PullRequestTarget) {
       yield* pullRequestList.forgetAnswers
       yield* details.invalidate(Option.some(pullRequest))
@@ -85,5 +69,4 @@ export const makePullRequestActions: Effect.Effect<PullRequestActionsShape, neve
     return PullRequestActions.of({ run })
   })
 
-/** The pull request actions, with the forges, the pull request details, the PR list and the thread links still to provide. */
 export const layerPullRequestActions = Layer.effect(PullRequestActions, makePullRequestActions)

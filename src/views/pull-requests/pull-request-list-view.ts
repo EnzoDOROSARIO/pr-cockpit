@@ -25,18 +25,10 @@ import { hasNonDefaultFilters, pullRequestListArgsKey } from './pull-request-lis
 import type { ListPullRequestsArgs, PullRequestListParams } from './pull-request-list-params.ts'
 import { describePullRequestListProblem } from './pull-request-list-problems.ts'
 
-/**
- * The Pull requests panel's view, as view functions over what the panel holds: its params, the pages of the list it
- * read and how "Load more" stands. The panel (pull-request-list-panel.ts) draws the page from them; everything here is
- * pure.
- */
-
 type H = Html.H<PullRequestListPanelMessage>
 
-/** The pages of the list the panel holds (`model.list`): for its args, or for earlier args while those load. */
 export type PullRequestListAnswer = RemoteAnswer<PullRequestListPages, PullRequestListUnreadable>
 
-/** How reading the next page stands, as the panel holds it (`model.more`). */
 export const PullRequestListMoreState = Schema.Union([
   Schema.TaggedStruct('Idle', {}),
   Schema.TaggedStruct('Loading', {}),
@@ -44,7 +36,6 @@ export const PullRequestListMoreState = Schema.Union([
 ])
 export type PullRequestListMoreState = typeof PullRequestListMoreState.Type
 
-/** What "Load more" offers: nothing more to read, the next page, it loading, or why it failed. */
 export type PullRequestListMore =
   | { readonly _tag: 'End' }
   | { readonly _tag: 'Available' }
@@ -55,7 +46,6 @@ const styles = {
   searchForm: css.class({ display: 'flex', flex: '1 1 240px', minWidth: 0, maxWidth: '420px' }),
   searchInput: css.class({ maxWidth: 'none' }),
   filters: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, minWidth: 0 }),
-  /** Rows of an answer still being replaced: kept in place, quieter, until the new one draws. */
   stale: css.class({ opacity: 0.6, transitionProperty: 'opacity', transitionDuration: 'base', transitionTimingFunction: 'out' }),
   groups: css.class({ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }),
   groupCount: css.class({ color: 'fg-subtle', fontSize: 'sm', fontVariantNumeric: 'tabular-nums' }),
@@ -78,7 +68,6 @@ const styles = {
   bannerSubject: css.class({ fontWeight: 'medium' }),
 }
 
-/** A filter's choices as the toolbar offers them. */
 const stateChoices: ReadonlyArray<{ readonly value: PullRequestStateFilter; readonly label: string }> = [
   { value: 'open', label: 'Open' },
   { value: 'closed', label: 'Closed' },
@@ -120,16 +109,13 @@ const decodeReview = Schema.decodeUnknownOption(ReviewFilter)
 const decodeChecks = Schema.decodeUnknownOption(ChecksFilter)
 const decodeSort = Schema.decodeUnknownOption(PullRequestSort)
 
-/** The project filter's choice of every project: its value is `''`, so the trigger shows it as the placeholder. */
 const EVERY_PROJECT = 'Every project'
 
-/** The project filter's options: every project, the one the list is filtered to included even before the projects load. */
 const projectChoices = (projects: ReadonlyArray<ProjectRef>, picked: string) => {
   const known = picked === '' || projects.some(project => project.path === picked) ? projects : [...projects, { path: picked, name: picked }]
   return [{ value: '', label: EVERY_PROJECT }, ...known.map(project => ({ value: project.path, label: project.name }))]
 }
 
-/** A select of the toolbar, under the `data-pr-focus` the focus is handed back to after a remount. */
 const ToolbarSelect = (
   h: H,
   options: {
@@ -156,11 +142,6 @@ const ToolbarSelect = (
     }),
   )
 
-/**
- * The search box and every filter and the sort, one row that wraps. The search sends each keystroke (the panel reads
- * the list once typing has held still for 250 ms, and the rows already shown are matched at once); Enter keeps it
- * with the panel. Its mount hands the focus back after a remount (`RestoreFocusAfterRemount`).
- */
 export const PullRequestListToolbar = (h: H, options: { readonly params: PullRequestListParams; readonly projects: ReadonlyArray<ProjectRef> }) => {
   const { params } = options
   return h.div
@@ -238,16 +219,13 @@ export const PullRequestListToolbar = (h: H, options: { readonly params: PullReq
     )
 }
 
-/** What a listed answer shows, across every page loaded so far. */
 interface ListedPullRequests {
   readonly entries: ReadonlyArray<PullRequestListEntry>
   readonly repositories: ReadonlyArray<RepositoryInScope>
   readonly problems: ReadonlyArray<PullRequestListProblem>
-  /** When the first page arrived: rows are aged from it. */
   readonly receivedAtMillis: number
 }
 
-/** What the content area shows for the pages of the list it holds. */
 export type PullRequestListDisplay =
   | { readonly _tag: 'Loading' }
   | { readonly _tag: 'Failed'; readonly error: PullRequestListUnreadable }
@@ -256,16 +234,12 @@ export type PullRequestListDisplay =
       readonly _tag: 'Listed'
       readonly listed: ListedPullRequests
       readonly more: PullRequestListMore
-      /** The rows belong to an earlier answer (other args) while the new one loads. */
       readonly stale: boolean
-      /** A refetch of this answer failed; the rows are the last that loaded. */
       readonly refetchFailure: PullRequestListUnreadable | null
     }
 
-/** Problems keyed by their JSON form, so the same problem reported by two pages is listed once. */
 const problemKey = Schema.encodeSync(Schema.fromJsonString(Schema.toCodecJson(PullRequestListProblem)))
 
-/** The pages loaded so far: the sign-in state when the first answer is one, else every page's rows and problems. */
 const displayOfPages = (
   data: { readonly pages: ReadonlyArray<PullRequestListPage>; readonly items: ReadonlyArray<PullRequestListEntry> },
   more: PullRequestListMore,
@@ -292,7 +266,6 @@ const displayOfPages = (
   }
 }
 
-/** What "Load more" offers for the pages held: the next page while the last answer says more match. */
 const moreOf = (pages: ReadonlyArray<PullRequestListPage>, more: PullRequestListMoreState): PullRequestListMore => {
   const last = pages.at(-1)
   if (last === undefined || Option.isNone(nextPullRequestListCursorOf(last))) {
@@ -308,13 +281,8 @@ const moreOf = (pages: ReadonlyArray<PullRequestListPage>, more: PullRequestList
   }
 }
 
-/** The pages held as the rows they list. */
 const dataOf = (held: PullRequestListPages) => ({ pages: held.pages, items: pullRequestListItemsOf(held.pages) })
 
-/**
- * Works out what the content area shows for the list's current args: the answer, the last one for other args (quieter)
- * while the new one loads, a failure (over the rows of these args when there are some), or a skeleton.
- */
 export const displayPullRequestList = (answer: PullRequestListAnswer, more: PullRequestListMoreState, args: ListPullRequestsArgs): PullRequestListDisplay => {
   const ours = (held: PullRequestListPages) => pullRequestListArgsKey(held.args) === pullRequestListArgsKey(args)
   switch (answer._tag) {
@@ -331,21 +299,18 @@ export const displayPullRequestList = (answer: PullRequestListAnswer, more: Pull
   }
 }
 
-/** The rows a listed answer shows under the params: matched again here (the search as typed), sorted, then grouped. */
 export const visiblePullRequests = (listed: ListedPullRequests, params: PullRequestListParams): ReadonlyArray<PullRequestListEntry> =>
   sortPullRequests(
     listed.entries.filter(entry => matchesPullRequestFilters(entry, params)),
     params.sort,
   )
 
-/** One section of rows: its heading, or none when the list is not grouped. */
 interface RowGroup {
   readonly involvement: ViewerInvolvement | null
   readonly title: string | null
   readonly entries: ReadonlyArray<PullRequestListEntry>
 }
 
-/** Grouped by involvement (Authored, Review requested, Others) while it shows everyone's, one unlabelled group otherwise. */
 const rowGroupsOf = (entries: ReadonlyArray<PullRequestListEntry>, params: PullRequestListParams): ReadonlyArray<RowGroup> =>
   params.involvement === 'all' ? groupPullRequestsByInvolvement(entries) : [{ involvement: null, title: null, entries }]
 
@@ -380,7 +345,6 @@ const RowGroups = (h: H, groups: ReadonlyArray<RowGroup>, nowMillis: number) =>
     ),
   )
 
-/** The empty states: no project at all, a search that matches nothing, filters that leave nothing, or none to show. */
 const EmptyList = (h: H, listed: ListedPullRequests, params: PullRequestListParams) => {
   const search = params.search.trim()
   if (listed.repositories.length === 0 && listed.problems.length === 0 && params.project === '') {
@@ -416,7 +380,6 @@ const EmptyList = (h: H, listed: ListedPullRequests, params: PullRequestListPara
   })
 }
 
-/** "Load more pull requests" while the answer says more match; its progress and failure in its place. */
 const LoadMore = (h: H, more: PullRequestListMore) => {
   switch (more._tag) {
     case 'End':
@@ -451,7 +414,6 @@ const LoadMore = (h: H, more: PullRequestListMore) => {
   }
 }
 
-/** The partial failures under the rows: what could not be listed and why, the rest of the list being there. */
 const ProblemsBanner = (h: H, problems: ReadonlyArray<PullRequestListProblem>, nowMillis: number) =>
   problems.length > 0 &&
   h.aside
@@ -476,10 +438,8 @@ const ProblemsBanner = (h: H, problems: ReadonlyArray<PullRequestListProblem>, n
       ),
     )
 
-/** The skeleton of the rows that are coming. */
 export const LoadingRows = (h: H) => PanelParts.loading(h, { label: 'Loading pull requests', rows: 6, marker: 'data-pr-loading' })
 
-/** The content area: the rows (grouped), an empty state, the sign-in state, a failure, or the skeleton. */
 export const PullRequestListContent = (h: H, options: { readonly display: PullRequestListDisplay; readonly params: PullRequestListParams }) => {
   const { display, params } = options
   switch (display._tag) {
@@ -509,7 +469,6 @@ export const PullRequestListContent = (h: H, options: { readonly display: PullRe
   }
 }
 
-/** The header's count and subtitle for what the content shows: unknown (none) until a list is shown. */
 export const headerSummaryOf = (display: PullRequestListDisplay, params: PullRequestListParams): { readonly count?: number; readonly subtitle?: string } => {
   if (display._tag !== 'Listed') {
     return {}

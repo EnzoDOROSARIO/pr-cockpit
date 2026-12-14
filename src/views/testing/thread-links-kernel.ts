@@ -11,12 +11,6 @@ import type { ThreadLinksTestServer, ThreadLinksTestServerOptions } from '../../
 import { answerOperation, makeFakeKernelClient, streamOperation } from './fake-kernel-client.ts'
 import type { FakeKernelClient } from './fake-kernel-client.ts'
 
-/**
- * The thread views' kernel for tests: PR Cockpit's real thread link server (src/testing/thread-links-test-server.ts:
- * the link store on in-memory SQLite, the badge feed, the sweep, in-memory forges and threads), answering
- * `prCockpit.threads.pullRequests`, `.linkPullRequest`, `.unlinkPullRequest` and `.pullRequestBadges` as the plugin
- * entry wires them, through a `FakeKernelClient` that sends every value as JSON.
- */
 export const makeThreadLinksKernel = (
   options: ThreadLinksTestServerOptions,
 ): Effect.Effect<{ readonly client: FakeKernelClient; readonly server: ThreadLinksTestServer }, never, Scope.Scope> =>

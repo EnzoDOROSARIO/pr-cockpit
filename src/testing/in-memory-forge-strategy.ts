@@ -20,74 +20,45 @@ import type {
   ForgeStrategy,
   PullRequestSearchPage,
   PullRequestSearchRequest,
+  RepositoryLookup,
 } from '../server/forge/forge-strategy.ts'
 
-/** What an in-memory forge holds: its pull requests (listed and in full), their checks, its forks, and how it misbehaves when a test asks it to. */
 export interface InMemoryForgeOptions {
-  /** `github.com` unless a test names another host. */
   readonly host?: string
   readonly forgeName?: string
   readonly capabilities?: ForgeCapabilities
-  /** The viewer's login, or the failure every call reports (a forge that needs a sign-in). */
   readonly viewer: string | ForgeError
-  /** Every pull request on the forge, with the viewer's involvement already set. */
   readonly pullRequests?: ReadonlyArray<PullRequestListEntry>
   readonly forkParents?: ReadonlyArray<{ readonly fork: RepositoryRef; readonly parent: RepositoryRef }>
-  /** Repositories the forge does not show the viewer. */
   readonly hiddenRepositories?: ReadonlyArray<RepositoryRef>
-  /** `false` for a forge that can filter nothing, so the caller's own filtering is what a test sees. Default true. */
   readonly appliesFilters?: boolean
-  /** The rate limit every answer reports. */
   readonly rateLimit?: ForgeRateLimit
-  /** Every pull request the forge answers in full (`pullRequestDetail`); any other is not found. */
   readonly details?: ReadonlyArray<PullRequestDetail>
-  /** The checks on each detail's head commit, by its target; a detail with none listed has no check. */
   readonly checks?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly checks: ReadonlyArray<PullRequestCheck> }>
 }
 
-/** One action the forge was asked to run, as it was asked. */
 export interface InMemoryActionRun {
   readonly pullRequest: PullRequestTarget
   readonly action: PullRequestAction
 }
 
-/** An in-memory forge strategy, the reads and actions it was asked for, and ways to change a pull request between calls. */
 export interface InMemoryForgeStrategy {
   readonly strategy: ForgeStrategy
   readonly searches: () => ReadonlyArray<PullRequestSearchRequest>
-  /** Every pull request whose detail was read, in order. */
   readonly detailReads: () => ReadonlyArray<PullRequestTarget>
-  /** Every pull request whose checks were read, in order. */
   readonly checksReads: () => ReadonlyArray<PullRequestTarget>
-  /** Every branch lookup, in order. */
   readonly branchLookups: () => ReadonlyArray<BranchPullRequestRequest>
-  /** Replaces a pull request's detail, as a push or a review on the forge would; later reads answer it. */
   readonly updateDetail: (detail: PullRequestDetail) => void
-  /** Replaces the checks of a pull request's head commit, as CI finishing would. */
   readonly updateChecks: (pullRequest: PullRequestTarget, checks: ReadonlyArray<PullRequestCheck>) => void
-  /** Every action the forge was asked to run, in order, whatever it answered. */
   readonly actionRuns: () => ReadonlyArray<InMemoryActionRun>
-  /** Makes the next action answer this instead of running (a refusal, or a failure such as a lost answer), once. */
   readonly answerNextAction: (answer: PullRequestActionResult | ForgeError) => void
 }
 
 const decodeOffsetCursor = Schema.decodeOption(Schema.FiniteFromString)
 
-/** A pull request's page on any in-memory forge: `https://<host>/owner/name/pull/42`, with anything after. */
 const PULL_REQUEST_PATH = /^\/(?<owner>[^/]+)\/(?<name>[^/]+)\/pull\/(?<number>\d{1,9})(?:\/.*)?$/u
 const decodeTarget = Schema.decodeUnknownOption(PullRequestTargetSchema)
 
-/**
- * A forge strategy over in-memory pull requests, for tests of everything above the strategy (the list operation, the
- * thread links, the views). It knows no real forge: that it can stand in for GitHub is what shows the strategy interface
- * is forge-neutral. Searches answer the newest-updated first, `limit` at a time, with an offset as cursor. A branch's
- * pull requests are the details whose head is that branch, in a repository owned by the head repository's owner.
- *
- * Actions follow the details' facts as a forge would: marking ready needs the `ready` permission and clears the draft
- * flag; a merge needs the `merge` permission, the head the caller expects (else `HeadMoved`, the head a test moved with
- * `updateDetail`), an open pull request, no conflict, no blocking rule and an allowed method, and leaves the pull request
- * merged. An action already done answers `Done`, as `ForgeStrategy.runAction` requires.
- */
 export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemoryForgeStrategy => {
   const host = ForgeHost.make(options.host ?? 'github.com')
   const searches: Array<PullRequestSearchRequest> = []
@@ -114,17 +85,21 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       return page
     })
 
-  const forkParent = (repository: RepositoryRef) =>
-    hidden.has(repositoryKey(repository))
-      ? Effect.fail(new ForgeRepositoryNotFound({ repository, message: `In-memory forge shows no repository ${repositoryKey(repository)}` }))
-      : Effect.succeed(Option.fromUndefinedOr(options.forkParents?.find(fork => repositoryKey(fork.fork) === repositoryKey(repository))?.parent))
+  const lookUpRepository = (repository: RepositoryRef): Effect.Effect<RepositoryLookup> =>
+    Effect.succeed(
+      hidden.has(repositoryKey(repository))
+        ? { _tag: 'NotVisible', message: `In-memory forge shows no repository ${repositoryKey(repository)}` }
+        : {
+            _tag: 'Visible',
+            forkParent: Option.fromUndefinedOr(options.forkParents?.find(fork => repositoryKey(fork.fork) === repositoryKey(repository))?.parent),
+          },
+    )
 
   const details = new Map((options.details ?? []).map(detail => [pullRequestTargetKey(pullRequestTargetOf(detail)), detail]))
   const checks = new Map((options.checks ?? []).map(entry => [pullRequestTargetKey(entry.pullRequest), entry.checks]))
   const detailReads: Array<PullRequestTarget> = []
   const checksReads: Array<PullRequestTarget> = []
 
-  /** The detail the forge holds for a pull request, after the viewer check every call makes. */
   const findDetail = (pullRequest: PullRequestTarget) =>
     Effect.flatMap(viewer, () => {
       const detail = details.get(pullRequestTargetKey(pullRequest))
@@ -181,7 +156,6 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
 
   const done: PullRequestActionResult = { _tag: 'Done' }
 
-  /** What the forge does to a pull request it holds for an action, and the detail it holds afterwards. */
   const applyAction = Effect.fnUntraced(function* (detail: PullRequestDetail, action: PullRequestAction) {
     const may = detail.merge.viewerPermissions
     if (action._tag === 'ready') {
@@ -237,7 +211,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     forgeName: options.forgeName ?? 'In-memory forge',
     capabilities: options.capabilities ?? { actions: ['merge', 'ready'], mergeMethods: ['squash'] },
     viewer,
-    forkParent,
+    lookUpRepository,
     listPullRequests,
     pullRequestDetail,
     pullRequestChecks,

@@ -2,13 +2,7 @@ import { repositorySlug } from '../../domain/forge-repository.ts'
 import type { RepositoryRef } from '../../domain/forge-repository.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 
-/**
- * GitHub's search syntax for the PR list (`is:pr is:open author:ada repo:o/r sort:updated-desc`). Only the filters whose
- * GitHub qualifier means exactly what the domain filter means are pushed down; the server applies every filter again
- * afterwards, so a filter left out here (free text, `review: none`, `checks: none`) is still applied.
- */
-
-/** GitHub refuses longer search strings, and many `repo:` qualifiers fill one fast: repositories are split to fit. */
+/** GitHub refuses longer search strings. */
 const GITHUB_SEARCH_QUERY_LENGTH_LIMIT = 256
 
 const stateQualifiers = {
@@ -38,7 +32,6 @@ const checksQualifiers = {
   none: [],
 } as const satisfies Record<PullRequestFilters['checks'], ReadonlyArray<string>>
 
-/** The qualifiers before the repositories: kind, state, involvement, draft, review, checks. */
 const filterQualifiers = (filters: PullRequestFilters, viewerLogin: string): ReadonlyArray<string> => [
   'is:pr',
   ...stateQualifiers[filters.state],
@@ -48,14 +41,9 @@ const filterQualifiers = (filters: PullRequestFilters, viewerLogin: string): Rea
   ...checksQualifiers[filters.checks],
 ]
 
-/** The search string for some repositories, most recently updated first. */
 export const gitHubSearchQueryFor = (repositories: ReadonlyArray<RepositoryRef>, filters: PullRequestFilters, viewerLogin: string): string =>
   [...filterQualifiers(filters, viewerLogin), ...repositories.map(repository => `repo:${repositorySlug(repository)}`), 'sort:updated-desc'].join(' ')
 
-/**
- * Splits repositories into groups whose search string stays within GitHub's length limit, in order. A repository whose
- * name alone overflows still gets a group of its own.
- */
 export const batchRepositoriesForGitHubSearch = (
   repositories: ReadonlyArray<RepositoryRef>,
   filters: PullRequestFilters,

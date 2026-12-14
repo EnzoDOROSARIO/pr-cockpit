@@ -5,10 +5,6 @@ import type { ForgeHost } from '../../domain/forge-repository.ts'
 import { runProcessToCompletion } from '../process/run-process.ts'
 import { GitHubAuthUnavailable, GitHubRequestFailed } from './github-port.ts'
 
-/**
- * Reads the GitHub token of the viewer's existing `gh` login for one host (`gh auth token --hostname <host>`), wrapped
- * in `Redacted` from the moment it is read. It is never logged or written anywhere: the HTTP port keeps it in memory.
- */
 export const readGhAuthToken = (
   spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
   host: ForgeHost,

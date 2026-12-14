@@ -5,7 +5,6 @@ import type { WireError } from '@notrecode/kernel/errors'
 import type { KernelShape } from '@notrecode/kernel/kernel-service'
 import { makeKernelProjectDirectory } from './project-directory.ts'
 
-/** A kernel that answers `projects.list` with `answer`, or fails every call with `error`. */
 const kernelAnswering = (answer: Effect.Effect<Schema.Json, WireError>): Pick<KernelShape, 'invokeEncoded'> => ({
   invokeEncoded: operationId => (operationId === 'projects.list' ? answer : Effect.fail({ _tag: 'ResolutionError', message: `no operation ${operationId}` })),
 })

@@ -2,14 +2,6 @@ import { Effect, Option, Schema } from 'effect'
 import type { WireError } from '@notrecode/kernel/errors'
 import type { KernelShape } from '@notrecode/kernel/kernel-service'
 
-/**
- * A kernel answering what PR Cockpit asks NOTREcode about threads, by operation id and in JSON, as the real kernel's
- * `invokeEncoded` answers another plugin: `threads.get`, `threads.list` (most recently updated first, `limit` a page,
- * an offset as cursor) and `workspaces.changes`. A thread's or a workspace's absence fails as the threads and workspace
- * plugins fail it: `OperationFailed` carrying their encoded `ThreadNotFound` or `WorkspaceNotFound`.
- */
-
-/** One thread the kernel knows; times are epoch milliseconds. `workspaceBranch` left out: the thread has no workspace. */
 export interface InMemoryThread {
   readonly id: string
   readonly title?: string
@@ -17,17 +9,13 @@ export interface InMemoryThread {
   readonly createdAt: number
   readonly updatedAt: number
   readonly archivedAt?: number | null
-  /** The workspace's bookmark (`null` when it has none or several); left out when the thread has no workspace. */
   readonly workspaceBranch?: string | null | undefined
 }
 
-/** The kernel, the calls it received, and ways to change its threads between calls. */
 export interface InMemoryThreadKernel {
   readonly kernel: Pick<KernelShape, 'invokeEncoded'>
   readonly calls: () => ReadonlyArray<{ readonly operation: string; readonly input: unknown }>
-  /** Adds the thread, or replaces the one with its id. */
   readonly upsertThread: (thread: InMemoryThread) => void
-  /** Deletes the thread, as `threads.purge` does. */
   readonly purgeThread: (threadId: string) => void
 }
 
@@ -49,7 +37,6 @@ const operationFailed = (operationId: string, error: Schema.Json): WireError => 
   error,
 })
 
-/** What the kernel reads of each call's input (the threads and workspace contracts take more). */
 const decodeThreadInput = Schema.decodeUnknownOption(Schema.Struct({ thread: Schema.String }))
 const decodeListInput = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -59,7 +46,6 @@ const decodeListInput = Schema.decodeUnknownOption(
   }),
 )
 
-/** The thread a call names; `''` when its input names none. */
 const threadIdOf = (input: unknown): string =>
   Option.getOrElse(
     Option.map(decodeThreadInput(input), decoded => decoded.thread),

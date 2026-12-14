@@ -20,7 +20,6 @@ import { ThreadPullRequestsPanelMessage } from './thread-pull-requests-panel-mes
 
 const seven = makePullRequestTarget(7)
 
-/** #7: open, failing checks, changes requested, +120 −8, grace's `merge-queue` into `main`, linked by hand. */
 const openSeven = makeThreadPullRequestLink({
   number: 7,
   source: 'manual',
@@ -34,7 +33,6 @@ const openSeven = makeThreadPullRequestLink({
     syncedAt: '2026-12-13T11:57:00Z',
   }),
 })
-/** #3: merged, found from the branch. */
 const mergedThree = makeThreadPullRequestLink({
   number: 3,
   source: 'branch',
@@ -46,10 +44,8 @@ const mergedThree = makeThreadPullRequestLink({
     syncedAt: '2026-12-12T10:01:00Z',
   }),
 })
-/** #9: linked, not read yet. */
 const unreadNine = makeThreadPullRequestLink({ number: 9, snapshot: null })
 
-/** A scene past the panel's first step: its params read (thread `thread-1` unless given). */
 const restoredScene = (params: Readonly<Record<string, string>> = { threadId: 'thread-1' }) =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(ThreadPullRequestsPanel, {})
@@ -58,7 +54,6 @@ const restoredScene = (params: Readonly<Record<string, string>> = { threadId: 't
 
 const readLinks = ReadThreadPullRequests.make({ threadId: ThreadId.make('thread-1') })
 
-/** The answer of a read of the thread's links. */
 const linksRead = (page: Parameters<typeof ThreadPullRequestsPanelMessage.SucceededReadThreadPullRequests>[0]['page']) =>
   ThreadPullRequestsPanelMessage.SucceededReadThreadPullRequests({ page })
 

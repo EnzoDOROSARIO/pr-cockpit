@@ -13,7 +13,6 @@ const viewerStatusOf = (strategy: ForgeStrategy): Effect.Effect<ForgeViewerStatu
     }),
   )
 
-/** Every forge PR Cockpit reads (`prCockpit.forges.list`): its capabilities, and who the viewer is on it or how to sign in. */
 export const listForgeSummaries = (registry: ForgeRegistryShape): Effect.Effect<{ readonly forges: ReadonlyArray<ForgeSummary> }> =>
   Effect.forEach(
     registry.strategies(),

@@ -4,12 +4,6 @@ import type { MergeStatus, PullRequestDetail, PullRequestReviewer, ReviewerState
 import { GitHubCommitRollupNode, GitHubSearchPullRequest, toPullRequestListEntry } from './github-pull-request-mapping.ts'
 import type { GitHubEntryContext } from './github-pull-request-mapping.ts'
 
-/**
- * GitHub's pull request detail query, its answer as Schemas, and GitHub's rules for turning it into a forge-neutral
- * detail: its review states, its merge states, its repository merge settings and its viewer permissions.
- */
-
-/** The GraphQL query behind the Pull request panel: one pull request with its repository's merge settings. */
 export const GITHUB_PULL_REQUEST_DETAIL_QUERY = `query PrCockpitPullRequestDetail($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod viewerPermission
@@ -35,7 +29,6 @@ export const GITHUB_PULL_REQUEST_DETAIL_QUERY = `query PrCockpitPullRequestDetai
 
 const GitHubMergeMethod = Schema.Literals(['MERGE', 'SQUASH', 'REBASE'])
 
-/** A requested reviewer: a person, bot or mannequin by `login`, a team by `slug` in its organization. */
 const GitHubRequestedReviewer = Schema.Struct({
   __typename: Schema.String,
   login: Schema.optionalKey(Schema.String),
@@ -43,7 +36,6 @@ const GitHubRequestedReviewer = Schema.Struct({
   organization: Schema.optionalKey(Schema.Struct({ login: Schema.String })),
 })
 
-/** One pull request of a detail answer: a search result's fields and the rest the panel shows. */
 const GitHubDetailPullRequest = Schema.Struct({
   ...GitHubSearchPullRequest.fields,
   body: Schema.String,
@@ -81,7 +73,6 @@ const GitHubDetailPullRequest = Schema.Struct({
 })
 type GitHubDetailPullRequest = typeof GitHubDetailPullRequest.Type
 
-/** The repository of a detail answer: its merge settings, the viewer's permission, and the pull request (`null`: none). */
 const GitHubDetailRepository = Schema.Struct({
   mergeCommitAllowed: Schema.Boolean,
   squashMergeAllowed: Schema.Boolean,
@@ -92,7 +83,6 @@ const GitHubDetailRepository = Schema.Struct({
 })
 type GitHubDetailRepository = typeof GitHubDetailRepository.Type
 
-/** The `data` of a `PrCockpitPullRequestDetail` answer; `repository` is `null` when GitHub shows no such repository. */
 export const GitHubPullRequestDetailData = Schema.Struct({ repository: Schema.NullOr(GitHubDetailRepository) })
 
 const mergeMethods = { MERGE: 'merge', SQUASH: 'squash', REBASE: 'rebase' } as const satisfies Record<typeof GitHubMergeMethod.Type, MergeMethod>
@@ -116,10 +106,6 @@ const reviewStates: Readonly<Record<string, ReviewerState>> = {
   COMMENTED: 'commented',
 }
 
-/**
- * Each reviewer once: every pending request first (a request made again after a review is what stands now), teams as
- * `organization/team`, then everyone else's latest review that still stands.
- */
 const reviewersOf = (pullRequest: GitHubDetailPullRequest): ReadonlyArray<PullRequestReviewer> => {
   const requested = (pullRequest.reviewRequests?.nodes ?? []).flatMap((request): ReadonlyArray<PullRequestReviewer> => {
     const reviewer = request?.requestedReviewer ?? null
@@ -161,7 +147,6 @@ const allowedMergeMethodsOf = (repository: GitHubDetailRepository): ReadonlyArra
   ...(repository.rebaseMergeAllowed ? (['rebase'] as const) : []),
 ]
 
-/** A detail answer's pull request as a forge-neutral detail: its list entry, then what only the detail has. */
 export const toPullRequestDetail = (
   repository: GitHubDetailRepository,
   pullRequest: GitHubDetailPullRequest,

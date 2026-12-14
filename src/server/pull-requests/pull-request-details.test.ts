@@ -27,7 +27,6 @@ const project: ProjectRef = { path: '/work/octo-repo', name: 'octo-repo' }
 const target = makePullRequestTarget(7)
 const openDetail = makePullRequestDetail({ number: 7, title: 'Add the merge queue', checksState: 'pending' })
 
-/** The detail service over in-memory forges, beside the real list service it keeps consistent, both on one signal hub. */
 const makeHarness = (forges: ReadonlyArray<InMemoryForgeStrategy>) =>
   Effect.gen(function* () {
     const refetchSignals = yield* makeRefetchSignals
@@ -43,7 +42,6 @@ const makeHarness = (forges: ReadonlyArray<InMemoryForgeStrategy>) =>
       Effect.provideService(RefetchSignals, refetchSignals),
       Effect.provideService(PullRequestList, pullRequestList),
     )
-    /** Collects the next `count` signals, following from now. */
     const nextSignals = (count: number) =>
       Effect.gen(function* () {
         const follower = yield* refetchSignals.signals.pipe(Stream.take(count), Stream.runCollect, Effect.forkScoped)

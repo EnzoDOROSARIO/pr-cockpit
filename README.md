@@ -306,9 +306,8 @@ decision, mergeability, size, merge facts, updated, closed, synced; `null` until
 without live links; otherwise the aggregate state's glyph, `#number` and `+N` for the other open ones, one image
 labelled "Pull request #12, open: title". Every row follows the page's one badge stream: its input is always `{}` and
 it asks the connection to replay, so the page shares one server stream however many rows it draws, and each row keeps
-its own thread's badge. A click asks for the Linked pull requests panel beside; the thread list hosts row badges
-without an event handler today, so the page drops the request and the press opens the thread like the rest of the
-row: the header's launcher icon opens the panel.
+its own thread's badge. The badge is not a control: the thread list hosts row badges without an event handler, so a
+press opens the thread like the rest of the row, and the header's launcher icon opens the panel.
 
 ## Pull request actions
 
@@ -342,8 +341,7 @@ the status line only.
 After any action (or a refusal found on its fresh read), the server forgets the shared answers about that pull request
 (detail, checks, the list), reads the snapshots of the thread links to it again (announcing those threads on the badge
 feed) and sends a refetch signal, so every open list, detail and thread panel shows the new state. A thread link's
-snapshot keeps the head commit (`headSha`) a merge from the thread panel is pinned to; a snapshot saved before that is
-read again by the sweep within minutes, and offers no Merge until then.
+snapshot keeps the head commit (`headSha`) a merge from the thread panel is pinned to.
 
 **Handing a prompt to a thread.** An island has no API of its own for a thread's composer: it emits two page commands,
 in this order, from one update, as `IslandEvents.RunCommand`: `thread.open { threadId }` (with `title` when the panel

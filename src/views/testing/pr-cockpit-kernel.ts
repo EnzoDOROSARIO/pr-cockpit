@@ -16,15 +16,8 @@ import type { InMemoryForgeStrategy } from '../../testing/in-memory-forge-strate
 import { answerOperation, makeFakeKernelClient, streamOperation } from './fake-kernel-client.ts'
 import type { FakeKernelClient } from './fake-kernel-client.ts'
 
-/**
- * The views' kernel for tests: PR Cockpit's real server (src/server/pull-requests/: the PR list and the pull request
- * details) over in-memory forges, a fixed project list and fixed git origins, answering `prCockpit.pullRequests.list`,
- * `.detail`, `.checks`, `.invalidate` and `.refetchSignals`, and the project list (`projects.list`), wired as the plugin
- * entry wires them, through a `FakeKernelClient` that sends every value as JSON.
- */
 export interface PrCockpitKernelOptions {
   readonly projects: ReadonlyArray<ProjectRef>
-  /** Each project's origin, by path; a project left out is not a git repository. */
   readonly origins: Readonly<Record<string, RepositoryRef>>
   readonly forges: ReadonlyArray<InMemoryForgeStrategy>
 }

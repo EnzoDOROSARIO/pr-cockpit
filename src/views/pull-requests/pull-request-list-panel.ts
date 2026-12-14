@@ -39,35 +39,6 @@ import {
   PullRequestListToolbar,
 } from './pull-request-list-view.ts'
 
-/**
- * The Pull requests panel (`pr-cockpit.pull-requests`): every pull request in the repositories of every NOTREcode
- * project, grouped by the viewer's involvement, filtered, sorted and searched, as a prebuilt Effect UI island. It fills
- * the main area's pane (`pageColumn: false`), its rows stretching to the pane's width.
- *
- * Its filters, sort and search are the panel's params (`PullRequestListParams`), kept with the layout through
- * `IslandEvents.ParamsChanged`, so a reload opens the list as it was left. The layout mounts the body again on new
- * params, so the panel sends them only on a deliberate change (a filter, the sort, Enter in the search box) and when the
- * window loses focus, never while a search is being typed; the first page read for each set of filters is kept in the
- * island's module (pull-request-list-memo.ts), which outlives the remount, so a filter seen moments ago draws at once;
- * and the focus is handed over to the new body (focus-after-remount.ts).
- *
- * The panel reads the server through Commands into its Model (`list`, `more`, `projects`), not through `@effect/ui`'s
- * `Query`, which the NOTREcode page does not lend a prebuilt island. A filter change reads at once, a typed search once
- * typing has held still for 250 ms (`ReadPullRequestList` is switched: a newer read cancels an older one).
- *
- * A plain press on a row opens the Pull request panel on it beside the list (`IslandEvents.OpenPanel`, `beside`); a
- * middle or modifier click opens the forge's page in a new tab.
- *
- * It is a full view, so it shows in the main area only: mounted in a sidebar (a left rail tab an older PR Cockpit put
- * there, which the layout keeps), it asks the page to move it to the main area (`page.panel.open` with `to: 'main'`,
- * through `IslandEvents.RunCommand`), which moves this one instance and leaves the sidebar's rail without it.
- *
- * The list reads again every 5 minutes while the page shows, on a window focus or a remount once it is 10 seconds old,
- * on every `prCockpit.pullRequests.refetchSignals` signal, and on Refresh (`prCockpit.pullRequests.invalidate`, then a
- * read).
- */
-
-/** Reads the panel's params, as the layout hands them over to this instance. */
 export class ReadPanelParams extends Command.Service<ReadPanelParams>()('pr-cockpit/ReadPanelParams', {
   args: {},
   success: PullRequestListPanelMessage,
@@ -80,7 +51,6 @@ export class ReadPanelParams extends Command.Service<ReadPanelParams>()('pr-cock
   )
 }
 
-/** The Refresh button: forgets the server's shared answers (`prCockpit.pullRequests.invalidate`); the list is read again after. */
 export class RefreshPullRequestList extends Command.Service<RefreshPullRequestList>()('pr-cockpit/RefreshPullRequestList', {
   args: {},
   success: PullRequestListPanelMessage,
@@ -100,19 +70,12 @@ export class RefreshPullRequestList extends Command.Service<RefreshPullRequestLi
   )
 }
 
-/** How long a typed search holds still before the list is read for it. */
 const SEARCH_SETTLE_MILLIS = 250
 
-/** How old the list may be, in milliseconds, before a window focus or a remount reads it again. */
 const STALE_AFTER_MILLIS = 10_000
 
-/** How often the list is read again while the page shows. */
 const READ_AGAIN_EVERY_MILLIS = 5 * 60_000
 
-/**
- * Reads the first page of the list for `args`, after `delayMillis` (a typed search settling), and keeps it in the memo.
- * Switched: a newer read cancels an older one, so the list shows the answer for the latest args.
- */
 export class ReadPullRequestList extends Command.Service<ReadPullRequestList>()('pr-cockpit/ReadPullRequestList', {
   args: { args: ListPullRequestsArgs, delayMillis: Schema.Int },
   success: PullRequestListPanelMessage,
@@ -135,7 +98,6 @@ export class ReadPullRequestList extends Command.Service<ReadPullRequestList>()(
   )
 }
 
-/** Reads the page of the list for `args` after `cursor`: "Load more". */
 export class ReadMorePullRequests extends Command.Service<ReadMorePullRequests>()('pr-cockpit/ReadMorePullRequests', {
   args: { args: ListPullRequestsArgs, cursor: Schema.Record(Schema.String, Schema.String) },
   success: PullRequestListPanelMessage,
@@ -156,7 +118,6 @@ export class ReadMorePullRequests extends Command.Service<ReadMorePullRequests>(
   )
 }
 
-/** Reads the NOTREcode projects, the project filter's options. */
 export class ReadProjects extends Command.Service<ReadProjects>()('pr-cockpit/ReadProjects', {
   args: {},
   success: PullRequestListPanelMessage,
@@ -177,7 +138,6 @@ export class ReadProjects extends Command.Service<ReadProjects>()('pr-cockpit/Re
   )
 }
 
-/** What the memo kept for `args` (pull-request-list-memo.ts), and whether it is 10 seconds old, by the `Clock`. */
 export class RecallPullRequestList extends Command.Service<RecallPullRequestList>()('pr-cockpit/RecallPullRequestList', {
   args: { args: ListPullRequestsArgs },
   success: PullRequestListPanelMessage,
@@ -199,7 +159,6 @@ export class RecallPullRequestList extends Command.Service<RecallPullRequestList
   )
 }
 
-/** Whether the list that arrived at `receivedAtMillis` is 10 seconds old, by the `Clock`. */
 export class CheckPullRequestListAge extends Command.Service<CheckPullRequestListAge>()('pr-cockpit/CheckPullRequestListAge', {
   args: { receivedAtMillis: Schema.Int },
   success: PullRequestListPanelMessage,
@@ -214,7 +173,6 @@ export class CheckPullRequestListAge extends Command.Service<CheckPullRequestLis
   )
 }
 
-/** Notes the control to focus once the body mounts again on the params about to be sent. */
 export class RememberFocusForRemount extends Command.Service<RememberFocusForRemount>()('pr-cockpit/RememberFocusForRemount', {
   args: { focus: PanelFocusTarget },
   success: PullRequestListPanelMessage,
@@ -228,7 +186,6 @@ export class RememberFocusForRemount extends Command.Service<RememberFocusForRem
   )
 }
 
-/** Every refetch signal the server sends while the panel is mounted; a stream that fails ends quietly. */
 const refetchSignals = Stream.unwrap(
   Effect.gen(function* () {
     const client = yield* KernelClient
@@ -240,21 +197,13 @@ const refetchSignals = Stream.unwrap(
 )
 
 export const PullRequestListPanelModel = Schema.Struct({
-  /** The params are read from the layout: until then nothing is asked for. */
   restored: Schema.Boolean,
-  /** The filters, sort and search the list shows. */
   params: PullRequestListParams,
-  /** The params as the layout holds them: what a reload would open on. */
   persisted: PullRequestListParams,
-  /** The panel's own Refresh is running. */
   refreshing: Schema.Boolean,
-  /** Why the last Refresh could not reach the server, until the next one. */
   refreshFailure: Schema.NullOr(Schema.String),
-  /** The pages of the list read for the current args, or for earlier args while those are read. */
   list: RemoteAnswer(PullRequestListPages, PullRequestListUnreadable),
-  /** How reading the next page stands. */
   more: PullRequestListMoreState,
-  /** The NOTREcode projects, the project filter's options; none until read, or when they cannot be. */
   projects: Schema.Array(ProjectRef),
 })
 export type PullRequestListPanelModel = typeof PullRequestListPanelModel.Type
@@ -266,7 +215,6 @@ const PullRequestListPanelDef = Html.component({
   events: IslandEvents,
 })
 
-/** The params are read: the memo draws what it kept for them, and the projects are read. */
 const readParamsCompleted = PullRequestListPanelDef.update('CompletedReadPanelParams', ($, { params }) => {
   const read = readPullRequestListParams(params)
   return $.evolve({ restored: true, params: read, persisted: read, list: readingAnswer }).run(
@@ -275,17 +223,13 @@ const readParamsCompleted = PullRequestListPanelDef.update('CompletedReadPanelPa
   )
 })
 
-/** What every update function of the panel is given. */
 type PullRequestListPanelUpdate = Parameters<typeof readParamsCompleted>[0]
 
-/** Reads the first page of the list for `params`, after `delayMillis`; "Load more" starts over. */
 const readListFor = ($: PullRequestListPanelUpdate, params: PullRequestListParams, delayMillis: number) =>
   $.evolve({ params, list: readingAnswer, more: { _tag: 'Idle' } }).run(ReadPullRequestList.make({ args: pullRequestListArgsOf(params), delayMillis }))
 
-/** Reads the first page of the list for the current params again, at once. */
 const readList = ($: PullRequestListPanelUpdate) => readListFor($, $.model.params, 0)
 
-/** The memo answered: what it kept shows now (quieter when it is another args' list), and a stale one is read again. */
 const recallCompleted = PullRequestListPanelDef.update('CompletedRecallPullRequestList', ($, { recalled, stale }) => {
   if (recalled === null) {
     return readList($)
@@ -294,7 +238,6 @@ const recallCompleted = PullRequestListPanelDef.update('CompletedRecallPullReque
   return stale ? shown.run(ReadPullRequestList.make({ args: pullRequestListArgsOf($.model.params), delayMillis: 0 })) : shown
 })
 
-/** Whether `args` are the list's current args: an answer for args since left is dropped. */
 const forCurrentArgs = ($: PullRequestListPanelUpdate, args: ListPullRequestsArgs) =>
   pullRequestListArgsKey(args) === pullRequestListArgsKey(pullRequestListArgsOf($.model.params))
 
@@ -306,7 +249,6 @@ const readListFailed = PullRequestListPanelDef.update('FailedReadPullRequestList
   forCurrentArgs($, args) ? $.evolve({ list: answer => failedWith(answer, failure) }) : $.model,
 )
 
-/** "Load more": the page after the last one held for the current args, once at a time. */
 const clickedLoadMore = PullRequestListPanelDef.update('ClickedLoadMore', $ => {
   const held = $.model.list._tag === 'Success' ? $.model.list.value : null
   const last = held?.pages.at(-1)
@@ -327,14 +269,12 @@ const readMoreFailed = PullRequestListPanelDef.update('FailedReadMorePullRequest
   forCurrentArgs($, args) ? $.evolve({ more: { _tag: 'Failed', failure } }) : $.model,
 )
 
-/** The focus is noted: the params the list shows now go to the layout, which mounts the body again on them. */
 const rememberFocusCompleted = PullRequestListPanelDef.update('CompletedRememberFocusForRemount', $ =>
   samePullRequestListParams($.model.params, $.model.persisted)
     ? $.model
     : $.evolve({ persisted: $.model.params }).emit(IslandEvents.ParamsChanged({ params: writePullRequestListParams($.model.params) })),
 )
 
-/** The window lost focus: a typed search the layout lacks is kept now, while the remount is out of sight. */
 const windowBlurred = PullRequestListPanelDef.update('BlurredWindow', $ =>
   !$.model.restored || samePullRequestListParams($.model.params, $.model.persisted)
     ? $.model
@@ -345,17 +285,14 @@ const refreshRequested = PullRequestListPanelDef.update($ =>
   $.model.refreshing ? $.model : $.evolve({ refreshing: true, refreshFailure: null }).run(RefreshPullRequestList.make()),
 )
 
-/** The params change to `next`: the list is read for them when its args change (after `delayMillis`), else kept. */
 const withParams = ($: PullRequestListPanelUpdate, next: PullRequestListParams, delayMillis: number) =>
   pullRequestListArgsKey(pullRequestListArgsOf(next)) === pullRequestListArgsKey(pullRequestListArgsOf($.model.params))
     ? $.evolve({ params: next })
     : readListFor($, next, delayMillis)
 
-/** A filter, the sort or the search changed: the list follows at once, then the layout keeps it, handing the focus over. */
 const changedParams = ($: PullRequestListPanelUpdate, next: PullRequestListParams, focus: PanelFocusTarget) =>
   samePullRequestListParams(next, $.model.params) ? $.model : withParams($, next, 0).run(RememberFocusForRemount.make({ focus }))
 
-/** A window focus reads the list again once it is 10 seconds old; while it is being read, nothing more is asked. */
 const windowFocused = PullRequestListPanelDef.update('FocusedWindow', $ => {
   const list = $.model.list
   const received = list._tag === 'Success' && !list.waiting ? Option.fromUndefinedOr(list.value.pages[0]?.receivedAtMillis) : Option.none()
@@ -365,14 +302,10 @@ const windowFocused = PullRequestListPanelDef.update('FocusedWindow', $ => {
   })
 })
 
-/** Reads the list again unless a Refresh or a read already runs: what the timer and the refetch signals ask for. */
 const readListUnlessBusy = ($: PullRequestListPanelUpdate) => ($.model.refreshing || $.model.list.waiting ? $.model : readList($))
 
 const styles = {
-  /**
-   * The whole pane, rows stretching to its width: the kind brings no column (`pageColumn: false`), so this is the host's
-   * page (`panelClasses.page`: its inset, its gaps, its narrow-pane and phone insets) without the 1200 px cap.
-   */
+  /** The host's page (`panelClasses.page`) caps its width at 1200 px. */
   page: css.class({
     boxSizing: 'border-box',
     display: 'flex',
@@ -427,7 +360,6 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
     ClickedResetFilters: $ => changedParams($, { ...defaultPullRequestListParams, sort: $.model.params.sort, search: $.model.params.search }, 'state'),
     ClickedRefresh: refreshRequested,
     ClickedRetry: refreshRequested,
-    // However the invalidate ended, the list is read again: a refresh that could not reach the server still retries it.
     SucceededRefreshPullRequestList: $ => readList($).evolve({ refreshing: false }),
     FailedRefreshPullRequestList: ($, { message }) => readList($).evolve({ refreshing: false, refreshFailure: message }),
     CompletedRecallPullRequestList: recallCompleted,
@@ -437,7 +369,6 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
     SucceededReadMorePullRequests: readMoreSucceeded,
     FailedReadMorePullRequests: readMoreFailed,
     SucceededReadProjects: ($, { projects }) => $.evolve({ projects }),
-    // The filter then offers the projects the list answer names.
     FailedReadProjects: $ => $.model,
     TickedListTimer: readListUnlessBusy,
     CompletedLocatePanel: ($, { inSidebar }) =>
@@ -469,7 +400,6 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
   },
 })
 
-/** The panel with the Commands it runs, each reading this instance's own params and the page's connection. */
 export const PullRequestListPanel = PullRequestListPanelNoDeps.pipe(
   Component.provide(
     [

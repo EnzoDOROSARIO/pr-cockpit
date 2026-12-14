@@ -13,7 +13,6 @@ import {
   prCockpitThreadsUnlinkPullRequest,
 } from './thread-pull-requests-contracts.ts'
 
-/** Every operation PR Cockpit defines, all `prCockpit.*` and all for its own views only (never agent tools). */
 export const prCockpitOperations = [
   prCockpitPullRequestsList,
   prCockpitReviewRequestCount,
