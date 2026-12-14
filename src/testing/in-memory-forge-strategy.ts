@@ -174,17 +174,18 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     if (detail.state === 'merged') {
       return done
     }
+    if (detail.state === 'closed') {
+      return { _tag: 'Blocked', message: 'In-memory forge: the pull request is closed' } satisfies PullRequestActionResult
+    }
     const refusal = !may.includes('merge')
       ? 'In-memory forge: the viewer may not merge this pull request'
-      : detail.state === 'closed'
-        ? 'In-memory forge: the pull request is closed'
-        : detail.mergeability === 'conflicting'
-          ? 'In-memory forge: the branch conflicts with its base'
-          : detail.merge.status === 'blocked'
-            ? 'In-memory forge: the repository’s rules block this merge'
-            : !detail.merge.allowedMergeMethods.includes(action.method)
-              ? `In-memory forge: the repository does not allow ${action.method}`
-              : null
+      : detail.mergeability === 'conflicting'
+        ? 'In-memory forge: the branch conflicts with its base'
+        : detail.merge.status === 'blocked'
+          ? 'In-memory forge: the repository’s rules block this merge'
+          : !detail.merge.allowedMergeMethods.includes(action.method)
+            ? `In-memory forge: the repository does not allow ${action.method}`
+            : null
     if (refusal !== null) {
       return may.includes('merge')
         ? ({ _tag: 'Blocked', message: refusal } satisfies PullRequestActionResult)
