@@ -11,6 +11,8 @@ import { layerPullRequestDetails, PullRequestDetails } from '../server/pull-requ
 import type { PullRequestDetailsShape } from '../server/pull-requests/pull-request-details.ts'
 import { layerPullRequestList, PullRequestList } from '../server/pull-requests/pull-request-list.ts'
 import type { PullRequestListShape } from '../server/pull-requests/pull-request-list.ts'
+import { layerPullRequestThreadStart, PullRequestThreadStart } from '../server/pull-requests/pull-request-thread-start.ts'
+import type { PullRequestThreadStartShape } from '../server/pull-requests/pull-request-thread-start.ts'
 import { layerRefetchSignals, RefetchSignals } from '../server/pull-requests/refetch-signals.ts'
 import type { RefetchSignalsShape } from '../server/pull-requests/refetch-signals.ts'
 import { Repositories, RepositoryUnreadable } from '../server/repositories/repositories.ts'
@@ -41,6 +43,7 @@ export interface ThreadLinksTestServer {
   readonly store: ThreadPullRequestLinkStoreShape
   readonly details: PullRequestDetailsShape
   readonly actions: PullRequestActionsShape
+  readonly threadStart: PullRequestThreadStartShape
   readonly pullRequestList: PullRequestListShape
   readonly rateLimits: ForgeRateLimitsShape
   readonly refetchSignals: RefetchSignalsShape
@@ -70,7 +73,7 @@ export const makeThreadLinksTestServer = (options: ThreadLinksTestServerOptions)
       layerForgeRateLimits,
     )
     const services = yield* Layer.build(
-      layerPullRequestActions.pipe(
+      Layer.mergeAll(layerPullRequestActions, layerPullRequestThreadStart).pipe(
         Layer.provideMerge(layerThreadLinks),
         Layer.orDie,
         Layer.provideMerge(layerPullRequestDetails),
@@ -86,6 +89,7 @@ export const makeThreadLinksTestServer = (options: ThreadLinksTestServerOptions)
       store: Context.get(services, ThreadPullRequestLinkStore),
       details: Context.get(services, PullRequestDetails),
       actions: Context.get(services, PullRequestActions),
+      threadStart: Context.get(services, PullRequestThreadStart),
       pullRequestList: Context.get(services, PullRequestList),
       rateLimits: Context.get(services, ForgeRateLimits),
       refetchSignals: Context.get(services, RefetchSignals),

@@ -11,6 +11,7 @@ import { permittedPullRequestActions } from '../../domain/forge-capabilities.ts'
 import type { ForgeSignIn } from '../../domain/forge-sign-in.ts'
 import { countChecksByStanding, sortChecksFailingFirst } from '../../domain/pull-request-checks.ts'
 import type { PullRequestCheck, PullRequestChecks } from '../../domain/pull-request-checks.ts'
+import { headBranchLabelOf } from '../../domain/pull-request-branch-checkout.ts'
 import type { PullRequestDetail, PullRequestReviewer } from '../../domain/pull-request-detail.ts'
 import type { ChecksState } from '../../domain/pull-request.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
@@ -267,9 +268,7 @@ const HeaderFacts = (h: H, found: FoundPullRequest) => {
         .class(styles.branches)
         .attr('aria-label', `Merging ${detail.headBranch} into ${detail.baseBranch}`)
         .attr('data-pr-branches', '')
-        .children(
-          `${detail.baseBranch} ← ${detail.isCrossRepository && detail.headRepositoryOwner !== null ? `${detail.headRepositoryOwner}:` : ''}${detail.headBranch}`,
-        ),
+        .children(`${detail.baseBranch} ← ${headBranchLabelOf(detail)}`),
       detail.changeSize !== null &&
         h.span
           .attr('data-pr-files-changed', String(detail.changeSize.changedFiles))
@@ -279,8 +278,20 @@ const HeaderFacts = (h: H, found: FoundPullRequest) => {
   )
 }
 
-const PullRequestLinks = (h: H, found: FoundPullRequest, linkCopy: 'idle' | 'copied' | 'failed') =>
+const StartThreadButton = (h: H, detail: PullRequestDetail, threadStart: ThreadStartView) =>
+  h.button
+    .attr('type', 'button')
+    .class(buttonClasses.secondarySm)
+    .attr('title', `Start a thread in a new workspace on ${headBranchLabelOf(detail)}`)
+    .attr('data-pr-start-thread', '')
+    .attr('aria-busy', threadStart.starting ? 'true' : 'false')
+    .disabled(threadStart.starting)
+    .on('click', PullRequestDetailPanelMessage.ClickedStartThread())
+    .children(h.span.class(`${iconMasks.branch} ${styles.linkIcon}`).attr('aria-hidden', 'true'), threadStart.starting ? 'Starting thread…' : 'Start thread')
+
+const PullRequestLinks = (h: H, found: FoundPullRequest, linkCopy: 'idle' | 'copied' | 'failed', threadStart: ThreadStartView) =>
   h.div.class(styles.links).children(
+    found.detail.state === 'open' && StartThreadButton(h, found.detail, threadStart),
     h.a
       .class(buttonClasses.secondarySm)
       .attr('href', found.detail.url)
@@ -415,6 +426,11 @@ const CommentsSection = (h: H, detail: PullRequestDetail) =>
     ],
   })
 
+export interface ThreadStartView {
+  readonly starting: boolean
+  readonly problem: string | null
+}
+
 export interface FoundPullRequestOptions {
   readonly found: FoundPullRequest
   readonly checks: ChecksDisplay
@@ -425,6 +441,7 @@ export interface FoundPullRequestOptions {
   readonly linkCopy: 'idle' | 'copied' | 'failed'
   readonly action: PullRequestActionState
   readonly mergeDialog: MergeDialogState | null
+  readonly threadStart: ThreadStartView
 }
 
 const actionMessages = {
@@ -468,7 +485,9 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
         state: options.action,
         messages: actionMessages,
       }),
-      PullRequestLinks(h, options.found, options.linkCopy),
+      PullRequestLinks(h, options.found, options.linkCopy, options.threadStart),
+      options.threadStart.problem !== null &&
+        PanelParts.error(h, { id: 'pull-request-start-thread-problem', message: `Start thread: ${options.threadStart.problem}` }),
       DescriptionSection(h, detail.body),
       ReviewersSection(h, detail.reviewers),
       LabelsSection(h, detail),

@@ -14,6 +14,7 @@ import { prCockpitPullRequestsDetail } from './contracts/pull-request-detail-con
 import { prCockpitPullRequestsLinkedThreads } from './contracts/pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
+import { prCockpitPullRequestsStartThread } from './contracts/pull-request-start-thread-contract.ts'
 import { prCockpitReviewRequestCount } from './contracts/review-request-count-contract.ts'
 import {
   prCockpitThreadsLinkPullRequest,
@@ -29,10 +30,12 @@ import { makeKernelProjectDirectory, ProjectDirectory } from './server/projects/
 import { PullRequestActions } from './server/pull-requests/pull-request-actions.ts'
 import { PullRequestDetails } from './server/pull-requests/pull-request-details.ts'
 import { PullRequestList } from './server/pull-requests/pull-request-list.ts'
+import { PullRequestThreadStart } from './server/pull-requests/pull-request-thread-start.ts'
 import { RefetchSignals } from './server/pull-requests/refetch-signals.ts'
 import { ThreadLinkSweep } from './server/thread-links/thread-link-sweep.ts'
 import { ThreadPullRequests } from './server/thread-links/thread-pull-requests.ts'
 import { makeKernelThreadDirectory, ThreadDirectory } from './server/threads/thread-directory.ts'
+import { makeKernelThreadWorkspaces, ThreadWorkspaces } from './server/workspaces/thread-workspaces.ts'
 import { prCockpitViewExposures } from './exposures.ts'
 import { prCockpitUiContributions } from './ui-metadata.ts'
 
@@ -46,6 +49,16 @@ const withCallerThreads = <A, E>(read: Effect.Effect<A, E, ThreadDirectory>): Ef
   Effect.gen(function* () {
     const kernel = yield* Kernel
     return yield* Effect.provideService(read, ThreadDirectory, makeKernelThreadDirectory(kernel))
+  })
+
+const withCallerWorkspaces = <A, E>(run: Effect.Effect<A, E, ProjectDirectory | ThreadDirectory | ThreadWorkspaces>): Effect.Effect<A, E, Kernel> =>
+  Effect.gen(function* () {
+    const kernel = yield* Kernel
+    return yield* run.pipe(
+      Effect.provideService(ProjectDirectory, makeKernelProjectDirectory(kernel)),
+      Effect.provideService(ThreadDirectory, makeKernelThreadDirectory(kernel)),
+      Effect.provideService(ThreadWorkspaces, makeKernelThreadWorkspaces(kernel)),
+    )
   })
 
 const decodePurgedThreads = Schema.decodeUnknownOption(Schema.Struct({ purged: Schema.Array(ThreadId) }))
@@ -68,6 +81,7 @@ export default definePlugin({
     const pullRequestActions = Context.get(services, PullRequestActions)
     const threadPullRequests = Context.get(services, ThreadPullRequests)
     const threadLinkSweep = Context.get(services, ThreadLinkSweep)
+    const pullRequestThreadStart = Context.get(services, PullRequestThreadStart)
 
     yield* threadPullRequests.forgetDeletedThreads.pipe(
       Effect.provideService(ThreadDirectory, pluginThreads),
@@ -85,6 +99,10 @@ export default definePlugin({
       contribute(prCockpitPullRequestsLinkedThreads).impl({
         name: 'pr-cockpit',
         run: input => withCallerThreads(threadPullRequests.linkedThreads(input)),
+      }),
+      contribute(prCockpitPullRequestsStartThread).impl({
+        name: 'pr-cockpit',
+        run: input => withCallerWorkspaces(pullRequestThreadStart.start(input.pullRequest)),
       }),
       contribute(prCockpitForgesList).impl({ name: 'pr-cockpit', run: () => listForgeSummaries(registry) }),
       contribute(prCockpitPullRequestsInvalidate).impl({

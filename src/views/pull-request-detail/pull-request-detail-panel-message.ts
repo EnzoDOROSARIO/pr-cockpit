@@ -2,6 +2,7 @@ import { UiSchema } from '@effect/ui'
 import { Schema } from 'effect'
 import { PullRequestActionOutput } from '../../contracts/pull-request-action-contract.ts'
 import { PullRequestLinkedThreadsOutput } from '../../contracts/pull-request-linked-threads-contract.ts'
+import { StartPullRequestThreadOutput } from '../../contracts/pull-request-start-thread-contract.ts'
 import { RefetchReason } from '../../contracts/pull-request-refresh-contracts.ts'
 import { MergeMethod } from '../../domain/forge-capabilities.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
@@ -40,5 +41,8 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   ClickedReviewNewCommits: {},
   ClickedFixChecks: {},
   ClickedResolveConflicts: {},
+  ClickedStartThread: {},
+  SucceededStartPullRequestThread: { output: StartPullRequestThreadOutput },
+  FailedStartPullRequestThread: { message: Schema.String },
 })
 export type PullRequestDetailPanelMessage = typeof PullRequestDetailPanelMessage.Type

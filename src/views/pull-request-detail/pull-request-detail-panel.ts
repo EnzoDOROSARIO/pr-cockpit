@@ -9,8 +9,11 @@ import { Effect, Option, Schema, Stream } from 'effect'
 import { prCockpitPullRequestsRunAction } from '../../contracts/pull-request-action-contract.ts'
 import { PullRequestLinkedThreadsOutput } from '../../contracts/pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from '../../contracts/pull-request-refresh-contracts.ts'
+import { prCockpitPullRequestsStartThread } from '../../contracts/pull-request-start-thread-contract.ts'
+import type { StartPullRequestThreadOutput } from '../../contracts/pull-request-start-thread-contract.ts'
 import type { RefetchReason } from '../../contracts/pull-request-refresh-contracts.ts'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
+import { headBranchLabelOf } from '../../domain/pull-request-branch-checkout.ts'
 import { PullRequestTarget, pullRequestTargetKey, samePullRequestTarget } from '../../domain/pull-request-target.ts'
 import { copyTextToClipboard } from '../components/copy-to-clipboard.ts'
 import {
@@ -23,7 +26,14 @@ import {
   settledPullRequestAction,
   startedPullRequestAction,
 } from '../pull-request-actions/pull-request-action-state.ts'
-import { failingChecksOf, fixChecksPrompt, resolveConflictsPrompt, threadHandoffEvents } from '../pull-request-actions/thread-handoff.ts'
+import {
+  failingChecksOf,
+  fixChecksPrompt,
+  pullRequestThreadPrompt,
+  resolveConflictsPrompt,
+  THREAD_OPEN_PAGE_COMMAND,
+  threadHandoffEvents,
+} from '../pull-request-actions/thread-handoff.ts'
 import {
   PullRequestChecksPage,
   pullRequestChecksReadAgainMillis,
@@ -156,6 +166,25 @@ export class RunPullRequestAction extends Command.Service<RunPullRequestAction>(
   )
 }
 
+export class StartPullRequestThread extends Command.Service<StartPullRequestThread>()('pr-cockpit/StartPullRequestThread', {
+  args: { pullRequest: PullRequestTarget },
+  success: PullRequestDetailPanelMessage,
+  mode: 'queue',
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* KernelClient
+      return ({ pullRequest }) =>
+        client.invoke(prCockpitPullRequestsStartThread, { pullRequest }).pipe(
+          Effect.match({
+            onSuccess: output => PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output }),
+            onFailure: error => PullRequestDetailPanelMessage.FailedStartPullRequestThread({ message: explainError(error).text }),
+          }),
+        )
+    }),
+  )
+}
+
 const DETAIL_STALE_AFTER_MILLIS = 60_000
 
 const DETAIL_READ_AGAIN_EVERY_MILLIS = 10 * 60_000
@@ -206,6 +235,11 @@ export const signalConcernsPullRequest = (
 
 const LinkCopy = Schema.Literals(['idle', 'copied', 'failed'])
 
+export const ThreadStartState = Schema.Struct({ starting: Schema.Boolean, problem: Schema.NullOr(Schema.String) })
+export type ThreadStartState = typeof ThreadStartState.Type
+
+const idleThreadStart: ThreadStartState = { starting: false, problem: null }
+
 export const PullRequestDetailPanelModel = Schema.Struct({
   restored: Schema.Boolean,
   target: Schema.NullOr(PullRequestTarget),
@@ -215,6 +249,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   linkCopy: LinkCopy,
   action: PullRequestActionState,
   mergeDialog: Schema.NullOr(MergeDialogState),
+  threadStart: ThreadStartState,
   detail: RemoteAnswer(PullRequestDetailPage, PullRequestDetailUnreadable),
   checks: RemoteAnswer(PullRequestChecksPage, PullRequestChecksUnreadable),
   linkedThreads: RemoteAnswer(PullRequestLinkedThreadsOutput, PullRequestLinkedThreadsUnreadable),
@@ -314,7 +349,7 @@ const clickedMerge = PullRequestDetailPanelDef.update('ClickedMerge', $ => {
     number: detail.number,
     title: detail.title,
     baseBranch: detail.baseBranch,
-    headBranch: detail.isCrossRepository && detail.headRepositoryOwner !== null ? `${detail.headRepositoryOwner}:${detail.headBranch}` : detail.headBranch,
+    headBranch: headBranchLabelOf(detail),
     headSha: detail.headSha,
     methods: read.facts.permitted.mergeMethods,
     defaultMethod: detail.merge.defaultMergeMethod,
@@ -376,6 +411,52 @@ const handedOff = ($: PullRequestDetailPanelUpdate, kind: 'fix' | 'resolve') => 
   )
 }
 
+const clickedStartThread = PullRequestDetailPanelDef.update('ClickedStartThread', $ => {
+  const read = actionFactsOf($.model)
+  const { target } = $.model
+  return read === null || target === null || $.model.threadStart.starting || read.found.detail.state !== 'open'
+    ? $.model
+    : $.evolve({ threadStart: { starting: true, problem: null } }).run(StartPullRequestThread.make({ pullRequest: target }))
+})
+
+const threadStartProblemOf = (output: Exclude<StartPullRequestThreadOutput, { readonly _tag: 'Started' }>): string => {
+  switch (output._tag) {
+    case 'SignInRequired':
+      return `${output.message} ${output.hint}`
+    case 'ForgeRequestFailed':
+      return `${output.forgeName} could not be read: ${output.message}`
+    case 'NoCheckout':
+    case 'StartFailed':
+    case 'NotFound':
+    case 'UnsupportedHost':
+      return output.message
+  }
+}
+
+const succeededStartThread = PullRequestDetailPanelDef.update('SucceededStartPullRequestThread', ($, { output }) => {
+  if (output._tag !== 'Started') {
+    return $.evolve({ threadStart: { starting: false, problem: threadStartProblemOf(output) } })
+  }
+  const started = $.evolve({
+    threadStart: {
+      starting: false,
+      problem: output.linkFailure === null ? null : `The thread started, but is not linked to this pull request: ${output.linkFailure}`,
+    },
+  })
+  const read = actionFactsOf($.model)
+  const { target } = $.model
+  const reread = target === null ? started : started.evolve({ linkedThreads: readingAnswer }).run(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+  if (read === null) {
+    return reread.emit(IslandEvents.RunCommand({ command: THREAD_OPEN_PAGE_COMMAND, input: { threadId: output.threadId, title: output.title } }))
+  }
+  const { detail } = read.found
+  const prompt = pullRequestThreadPrompt(
+    { number: detail.number, title: detail.title, url: detail.url, headBranch: detail.headBranch, baseBranch: detail.baseBranch },
+    { vcs: output.vcs, base: output.base },
+  )
+  return reread.emit(...threadHandoffEvents({ threadId: output.threadId, threadTitle: output.title, prompt }))
+})
+
 export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
   init: $ =>
     $.set({
@@ -387,6 +468,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       linkCopy: 'idle',
       action: idlePullRequestActionState,
       mergeDialog: null,
+      threadStart: idleThreadStart,
       detail: notAskedAnswer,
       checks: notAskedAnswer,
       linkedThreads: notAskedAnswer,
@@ -437,6 +519,9 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     ClickedReviewNewCommits: clickedReviewNewCommits,
     ClickedFixChecks: $ => handedOff($, 'fix'),
     ClickedResolveConflicts: $ => handedOff($, 'resolve'),
+    ClickedStartThread: clickedStartThread,
+    SucceededStartPullRequestThread: succeededStartThread,
+    FailedStartPullRequestThread: ($, { message }) => $.evolve({ threadStart: { starting: false, problem: message } }),
   },
   view: (h, model) =>
     h.main
@@ -452,6 +537,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           linkCopy: model.linkCopy,
           action: model.action,
           mergeDialog: model.mergeDialog,
+          threadStart: model.threadStart,
         }),
       ),
 })
@@ -467,6 +553,7 @@ export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
       CheckPullRequestDetailAge.layer,
       CopyPullRequestLink.layer,
       RunPullRequestAction.layer,
+      StartPullRequestThread.layer,
     ],
     { local: true },
   ),

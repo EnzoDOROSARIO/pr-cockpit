@@ -6,6 +6,7 @@ import { prCockpitPullRequestsDetail } from './contracts/pull-request-detail-con
 import { prCockpitPullRequestsLinkedThreads } from './contracts/pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
+import { prCockpitPullRequestsStartThread } from './contracts/pull-request-start-thread-contract.ts'
 import { prCockpitReviewRequestCount } from './contracts/review-request-count-contract.ts'
 import {
   prCockpitThreadsLinkPullRequest,
@@ -32,6 +33,11 @@ export const prCockpitViewExposures: ReadonlyArray<ViewExposure> = [
     _tag: 'View',
     operation: prCockpitPullRequestsLinkedThreads.id,
     reason: 'The PR Cockpit Pull request panel names the thread its Fix checks and Resolve conflicts hand over to.',
+  },
+  {
+    _tag: 'View',
+    operation: prCockpitPullRequestsStartThread.id,
+    reason: 'The PR Cockpit Pull request panel’s Start thread button, pressed by a person; agents start threads with workspaces.startThread.',
   },
   { _tag: 'View', operation: prCockpitForgesList.id, reason: 'PR Cockpit views gate their controls and their sign-in state on it.' },
   { _tag: 'View', operation: prCockpitPullRequestsInvalidate.id, reason: 'The PR Cockpit refresh buttons.' },

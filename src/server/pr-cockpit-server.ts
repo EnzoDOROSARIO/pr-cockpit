@@ -9,6 +9,7 @@ import { makeGitHubStrategy } from './github/github-strategy.ts'
 import { layerPullRequestActions } from './pull-requests/pull-request-actions.ts'
 import { layerPullRequestDetails } from './pull-requests/pull-request-details.ts'
 import { layerPullRequestList } from './pull-requests/pull-request-list.ts'
+import { layerPullRequestThreadStart } from './pull-requests/pull-request-thread-start.ts'
 import { layerRefetchSignals } from './pull-requests/refetch-signals.ts'
 import { layerGitRepositories } from './repositories/repositories.ts'
 import { layerThreadLinkSweep } from './thread-links/thread-link-sweep.ts'
@@ -36,7 +37,7 @@ export const layerThreadLinks = Layer.mergeAll(layerThreadPullRequests, layerThr
   Layer.provideMerge(layerSqlThreadPullRequestLinkStore),
 )
 
-export const layerPrCockpitServer = layerPullRequestActions.pipe(
+export const layerPrCockpitServer = Layer.mergeAll(layerPullRequestActions, layerPullRequestThreadStart).pipe(
   Layer.provideMerge(layerThreadLinks),
   Layer.provideMerge(layerPullRequestDetails),
   Layer.provideMerge(layerPullRequestList),

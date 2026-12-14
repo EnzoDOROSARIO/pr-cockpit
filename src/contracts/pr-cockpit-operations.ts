@@ -5,6 +5,7 @@ import { prCockpitPullRequestsDetail } from './pull-request-detail-contract.ts'
 import { prCockpitPullRequestsLinkedThreads } from './pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './pull-request-refresh-contracts.ts'
+import { prCockpitPullRequestsStartThread } from './pull-request-start-thread-contract.ts'
 import { prCockpitReviewRequestCount } from './review-request-count-contract.ts'
 import {
   prCockpitThreadsLinkPullRequest,
@@ -23,6 +24,7 @@ export const prCockpitOperations = [
   prCockpitPullRequestsRefetchSignals,
   prCockpitPullRequestsRunAction,
   prCockpitPullRequestsLinkedThreads,
+  prCockpitPullRequestsStartThread,
   prCockpitThreadsPullRequests,
   prCockpitThreadsLinkPullRequest,
   prCockpitThreadsUnlinkPullRequest,

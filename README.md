@@ -9,7 +9,8 @@ where it stands), opened beside the list from a row; and **Linked pull requests*
 thread (found from its branch or linked by you), opened from an icon in every thread header. A badge on each thread
 list row shows the thread's current pull request. Where a pull request stands, both of the last two panels offer its
 next action: **Ready for review**, **Merge** (after a confirmation, pinned to the commits you saw), and **Fix checks** or
-**Resolve conflicts**, which put a prepared prompt into a linked thread's message box for you to review and send.
+**Resolve conflicts**, which put a prepared prompt into a linked thread's message box for you to review and send. The
+**Pull request** panel also starts a new thread on an open pull request's branch, in a workspace of its own.
 
 ## Requirements
 
@@ -90,6 +91,7 @@ All `prCockpit.*` operations are for PR Cockpit's own views (`View` exposures): 
 | `prCockpit.pullRequests.checks`             | query        | Every check on one pull request's head commit, with their rollup                              |
 | `prCockpit.pullRequests.runAction`          | mutation     | Runs one action on a pull request (`{ pullRequest, action }`): mark ready, or merge           |
 | `prCockpit.pullRequests.linkedThreads`      | query        | The threads one pull request is linked to (`{ host, repository, number }`), newest link first |
+| `prCockpit.pullRequests.startThread`        | mutation     | Starts a thread in a new workspace on an open pull request's branch (`{ pullRequest }`)       |
 | `prCockpit.forges.list`                     | query        | Each forge's capabilities and who you are signed in as, or what to run to sign in             |
 | `prCockpit.pullRequests.invalidate`         | mutation     | The refresh buttons: forgets shared answers (all, or one pull request's) and signals views    |
 | `prCockpit.pullRequests.refetchSignals`     | subscription | One signal each time open views should read again, naming the pull request when it is one     |
@@ -231,7 +233,8 @@ pull request is found (`IslandEvents.TitleChanged`).
   rules, Waiting for someone who can merge, Merged, Closed without merging. Fix checks and Resolve conflicts hand over
   to the most recently linked thread (`prCockpit.pullRequests.linkedThreads`); when several threads link the pull
   request, the button names it (`Fix checks in “Queue merges”`), and its tooltip says so either way.
-- **Links.** Open on GitHub (the forge's name), Copy link, and Refresh in the header.
+- **Links.** Start thread (open pull requests only, see [Starting a thread on a pull request](#starting-a-thread-on-a-pull-request)),
+  Open on GitHub (the forge's name), Copy link, and Refresh in the header.
 - **Sections.** Description; Reviewers, each with their state; Labels; Checks, a rollup line ("2 failing, 1 in
   progress, 8 successful") then every check failing first, each linking to its details page, required ones marked;
   Comments, with the commit count.
@@ -350,6 +353,30 @@ shows the thread at once: a tab already showing it is activated, else the focuse
 tab opens where the focus is); the page applies that within the same update (`shownNow` in NOTREcode's
 `apps/web/src/web/shell/shell-update.ts`), so `composer.type`, which writes into the current thread tab's message box,
 writes into that thread. The prompt replaces what the message box held. Nothing is sent.
+
+## Starting a thread on a pull request
+
+**Start thread** in the Pull request panel runs `prCockpit.pullRequests.startThread { pullRequest }`, which:
+
+1. reads the pull request again, and refuses one that is closed or merged (`NoCheckout`);
+2. picks the first NOTREcode project (`projects.list` order) whose `origin` holds the head branch: for a pull request
+   from the repository itself, a project whose `origin` is that repository; for one from a fork, a project whose
+   `origin` is a fork of the pull request's repository owned by the head's owner. None, or a project of several
+   repositories (`workspaces.startOptions` answers `multi`), is `NoCheckout` with what to clone;
+3. fetches `origin` (`vcs.fetch`), then calls NOTREcode's `workspaces.startThread { title: '#7 Title', project, base }`
+   with `origin/<branch>` (git) or `<branch>@origin` (jj), the names `workspaces.startOptions` lists. NOTREcode creates
+   the thread, then its workspace beside the project, and archives the thread again when the workspace cannot be made
+   (`StartFailed`, with git's or jj's words);
+4. links the pull request to the new thread (`linkPullRequest` with its address); a link that fails is reported in
+   `linkFailure` and the thread stays started.
+
+The panel then opens the thread and writes a prompt into its message box (the two page commands of
+[Handing a prompt to a thread](#pull-request-actions)), sending nothing: the pull request, the base the workspace
+starts from, and how to push. NOTREcode's `workspaces.create` always checks a workspace out on a branch of its own
+(`thread-<id>`, git) or a new change (jj), never on the pull request's branch itself, so the prompt names the push that
+updates the pull request: `git push origin HEAD:<branch>`, or tracking and moving the `<branch>` bookmark then
+`jj git push --bookmark <branch>`. The thread's link, not its branch, is what ties it to the pull request: the branch
+sweep would never find `thread-<id>`.
 
 ## Scripts
 

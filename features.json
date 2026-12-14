@@ -305,6 +305,40 @@
           "test": "opens this thread and types a Resolve conflicts prompt into its message box, sending nothing"
         }
       ]
+    },
+    {
+      "id": "pull-request-start-thread",
+      "title": "Start a thread on a pull request's branch",
+      "summary": "Start thread in the Pull request panel starts a NOTREcode thread in a new workspace of its own on an open pull request's branch: PR Cockpit picks the project whose `origin` holds the branch (the repository's clone, or the head owner's fork), fetches `origin`, starts the thread from `origin/<branch>` (git) or `<branch>@origin` (jj) through `workspaces.startThread`, links the pull request to it, then opens the thread with a prompt in its message box naming the pull request and how to push to its branch, sending nothing. A pull request no project can check out says which clone is missing.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.startThread"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-thread-start.test.ts",
+          "test": "starts a thread in a new workspace from the branch on the origin of the project that clones the repository, and links it"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-thread-start.test.ts",
+          "test": "starts a pull request from a fork in the project whose origin is that fork, not in the clone of the repository it targets"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-thread-start.test.ts",
+          "test": "says which clone is missing, and touches no repository, when no project has the branch on its origin"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/workspaces/thread-workspaces.test.ts",
+          "test": "reads the project’s version control, fetches one remote and starts a thread with its workspace through NOTREcode"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel-actions.scene.test.ts",
+          "test": "starts a thread on the branch, busy while it runs, then opens it with the pull request in its message box, sending nothing"
+        }
+      ]
     }
   ]
 }
