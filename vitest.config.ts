@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
-import { LENT } from './scripts/lent-modules.ts'
+import { LENT, unlent, UNLENT_HINT } from './scripts/lent-modules.ts'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 /** The folder NOTREcode loads (`plugins.directories`): it writes its shims into `src/node_modules/`. */
@@ -76,6 +76,16 @@ const lentPackagesForViews = (): Plugin => ({
     }
     return LENT_PACKAGES.has(source) && runsInAnIsland(importer) ? `\0${LENT_STAND_IN}${source}` : null
   },
+  transform(code, id) {
+    if (!runsInAnIsland(id)) {
+      return null
+    }
+    const refused = unlent(code)
+    if (refused.length > 0) {
+      this.error(`${id} imports ${refused.join(', ')}, which the NOTREcode page does not lend to plugin islands. ${UNLENT_HINT}`)
+    }
+    return null
+  },
   async load(id) {
     if (!id.startsWith(`\0${LENT_STAND_IN}`)) {
       return null
@@ -120,6 +130,7 @@ export default defineConfig({
   plugins: [lentPackagesForViews(), hostModulesForTests()],
   test: {
     include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
+    setupFiles: ['test/no-network.ts'],
     exclude: ['**/node_modules/**', 'repos/**'],
   },
 })

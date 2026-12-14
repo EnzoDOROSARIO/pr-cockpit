@@ -21,7 +21,7 @@ import { build } from 'vite'
 import type { Plugin } from 'vite'
 import { yumcssExtractVite } from 'yumcss/vite'
 import { css } from '../src/views/design/css.ts'
-import { isLent, LENT, LENT_GLOBAL } from './lent-modules.ts'
+import { IMPORT_CLAUSE, isLent, LENT_GLOBAL, PAGE_OWNED, unlent, UNLENT_HINT } from './lent-modules.ts'
 
 /** One island: the view module (default-exporting `{ component, events }`) and the name of its files under `ui/`. */
 interface IslandEntry {
@@ -36,9 +36,6 @@ const ISLANDS: ReadonlyArray<IslandEntry> = [
   // One per thread list row: it imports the badge feed, the badge Schema and the state glyphs, nothing of the panels.
   { entry: 'src/views/thread-pull-request-badge/thread-pull-request-badge.ts', name: 'thread-pull-request-badge' },
 ]
-
-/** Packages whose second copy would split the page's runtime: an island never bundles them. */
-const PAGE_OWNED = /^(?:effect|@effect\/ui)(?:\/|$)/u
 
 const ENTRY_PREFIX = '\0pr-cockpit-island:'
 
@@ -75,43 +72,6 @@ const rewriteLentImports = (code: string): string =>
       isLent(specifier.slice(1, -1)) ? `globalThis.${LENT_GLOBAL}.load(${specifier})` : all,
     )
 
-/** One static import with its clause and specifier, type-only imports aside. */
-const IMPORT_CLAUSE = /\bimport\s+(?!type\b)([^;]*?)\s*from\s*["']([^"']+)["']/gu
-
-/** What one module imports that the page does not lend: a page-owned module, a name or a member it does not lend. */
-const unlent = (code: string): ReadonlyArray<string> =>
-  [...code.matchAll(IMPORT_CLAUSE)].flatMap(match => {
-    const clause = match[1] ?? ''
-    const specifier = match[2] ?? ''
-    const lends = LENT[specifier]
-    if (lends === undefined) {
-      return PAGE_OWNED.test(specifier) ? [specifier] : []
-    }
-    if (lends === 'module') {
-      return []
-    }
-    if (/^\s*(?:\*|[\w$]+\s*(?:,|$))/u.test(clause)) {
-      return [`${specifier} (whole)`]
-    }
-    const named = /\{([^}]*)\}/u.exec(clause)?.[1] ?? ''
-    return named
-      .split(',')
-      .map(binding => binding.trim())
-      .filter(binding => binding !== '' && !binding.startsWith('type '))
-      .flatMap(binding => {
-        const [name = '', local = name] = binding.split(/\s+as\s+/u)
-        const members = lends[name]
-        if (members === undefined) {
-          return [`${name} from ${specifier}`]
-        }
-        if (members === 'all') {
-          return []
-        }
-        const used = [...code.matchAll(new RegExp(`(?<![\\w$.])${local.replace('$', String.raw`\$`)}\\.([A-Za-z_$][\\w$]*)`, 'gu'))].map(use => use[1] ?? '')
-        return [...new Set(used)].flatMap(member => (members.includes(member) ? [] : [`${name}.${member} from ${specifier}`]))
-      })
-  })
-
 /** How many imports of a lent module `code` holds, however they are written: what `unlent` must have read, all of them. */
 const lentImportCount = (code: string): number => [...code.matchAll(/\bfrom\s*["']([^"']+)["']/gu)].filter(match => isLent(match[1] ?? '')).length
 
@@ -132,7 +92,9 @@ const lendFromPage = (): Plugin => ({
       return { id: source, external: true }
     }
     if (PAGE_OWNED.test(source)) {
-      this.error(`${importer ?? 'the island'} imports ${source}, which the NOTREcode page does not lend: bundling it would run a second copy beside the page's`)
+      this.error(
+        `${importer ?? 'the island'} imports ${source}, which the NOTREcode page does not lend: bundling it would run a second copy beside the page's. ${UNLENT_HINT}`,
+      )
     }
     return null
   },
@@ -142,9 +104,7 @@ const lendFromPage = (): Plugin => ({
     }
     const refused = unlent(code)
     if (refused.length > 0) {
-      this.error(
-        `${id} imports ${refused.join(', ')}, which the NOTREcode page does not lend to plugin islands: use what LENT in scripts/lent-modules.ts lists`,
-      )
+      this.error(`${id} imports ${refused.join(', ')}, which the NOTREcode page does not lend to plugin islands. ${UNLENT_HINT}`)
     }
     return null
   },
@@ -155,9 +115,7 @@ const lendFromPage = (): Plugin => ({
     }
     const refused = unlent(code)
     if (refused.length > 0) {
-      this.error(
-        `${chunk.fileName} would read ${refused.join(', ')} from the NOTREcode page, which does not lend it to plugin islands (LENT in scripts/lent-modules.ts)`,
-      )
+      this.error(`${chunk.fileName} would read ${refused.join(', ')} from the NOTREcode page, which does not lend it to plugin islands. ${UNLENT_HINT}`)
     }
     return { code: rewriteLentImports(code), map: null }
   },

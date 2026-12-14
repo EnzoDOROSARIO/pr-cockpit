@@ -77,3 +77,53 @@ export const unlentNames = (specifier: string, names: ReadonlyArray<string>): Re
   }
   return lends === 'module' ? [] : names.flatMap(name => (Object.hasOwn(lends, name) ? [] : [`${name} from ${specifier}`]))
 }
+
+/**
+ * What to do instead, in every message that refuses an unlent import: the build's, the tests' (vitest.config.ts) and
+ * the bundle check's. A view cannot use `Query`, `Stream.tick` or any other unlent name, however the Effect UI docs show it.
+ */
+export const UNLENT_HINT = [
+  'A view reads the server with a Command that answers a RemoteAnswer into its Model (src/views/queries/),',
+  'reads again with readAgainEvery (src/views/queries/read-again-every.ts) and on refetch signals; there is no Query.',
+  'Use only what LENT in scripts/lent-modules.ts lists.',
+].join(' ')
+
+/** Packages whose second copy would split the page's runtime: an island never bundles them. */
+export const PAGE_OWNED = /^(?:effect|@effect\/ui)(?:\/|$)/u
+
+/** One static import with its clause and specifier, type-only imports aside. */
+export const IMPORT_CLAUSE = /\bimport\s+(?!type\b)([^;]*?)\s*from\s*["']([^"']+)["']/gu
+
+/** What one module imports that the page does not lend: a page-owned module, a name or a member it does not lend. */
+export const unlent = (code: string): ReadonlyArray<string> =>
+  [...code.matchAll(IMPORT_CLAUSE)].flatMap(match => {
+    const clause = match[1] ?? ''
+    const specifier = match[2] ?? ''
+    const lends = LENT[specifier]
+    if (lends === undefined) {
+      return PAGE_OWNED.test(specifier) ? [specifier] : []
+    }
+    if (lends === 'module') {
+      return []
+    }
+    if (/^\s*(?:\*|[\w$]+\s*(?:,|$))/u.test(clause)) {
+      return [`${specifier} (whole)`]
+    }
+    const named = /\{([^}]*)\}/u.exec(clause)?.[1] ?? ''
+    return named
+      .split(',')
+      .map(binding => binding.trim())
+      .filter(binding => binding !== '' && !binding.startsWith('type '))
+      .flatMap(binding => {
+        const [name = '', local = name] = binding.split(/\s+as\s+/u)
+        const members = lends[name]
+        if (members === undefined) {
+          return [`${name} from ${specifier}`]
+        }
+        if (members === 'all') {
+          return []
+        }
+        const used = [...code.matchAll(new RegExp(`(?<![\\w$.])${local.replace('$', String.raw`\$`)}\\.([A-Za-z_$][\\w$]*)`, 'gu'))].map(use => use[1] ?? '')
+        return [...new Set(used)].flatMap(member => (members.includes(member) ? [] : [`${name}.${member} from ${specifier}`]))
+      })
+  })
