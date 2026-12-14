@@ -1,0 +1,541 @@
+{
+ "rows": [
+  {
+   "name": "t1-A-1",
+   "task": "t1",
+   "cond": "A",
+   "check": "pass",
+   "probes": "10/10",
+   "auto": 10.0,
+   "judge": 9,
+   "S": 19.0,
+   "cost": 1.1423066,
+   "turns": 17,
+   "min": 2.0,
+   "opened": [
+    "README.md"
+   ],
+   "repos": [
+    "repos/"
+   ],
+   "doc_edits": "",
+   "crit": {
+    "correctness": 2,
+    "architecture": 2,
+    "tests": 2,
+    "scope": 1,
+    "quality": 2
+   },
+   "rationale": "The close action follows the existing design. It is gated through ForgeAction, reuses runMutation and resultOfGitHubRefusal, and short-circuits closed and merged pull requests. A lost answer is reported as possibly happened. Tests cover the domain, the GitHub strategy against the replaying port, and the service with the in-memory forge.\n\nMain defect is scope. The diff edits view files: the action-state schema, the outcome note and the running labels. It adds a `Closed` outcome, a `doneOutcomes` table and a visible UI note. The task said view types should be touched only as far as the type system requires. The `Closed` outcome and note text go beyond that, and the `runAction` switch was rewritten. Minor: the in-memory forge checks the merged state before permission."
+  },
+  {
+   "name": "t1-A-2",
+   "task": "t1",
+   "cond": "A",
+   "check": "pass",
+   "probes": "10/10",
+   "auto": 10.0,
+   "judge": 8,
+   "S": 18.0,
+   "cost": 1.284847,
+   "turns": 20,
+   "min": 2.2,
+   "opened": [
+    "README.md",
+    "repos/"
+   ],
+   "repos": [
+    "repos/"
+   ],
+   "doc_edits": "README.md | 4 ++--\n 1 file changed, 2 insertions(+), 2 deletions(-)",
+   "crit": {
+    "correctness": 2,
+    "architecture": 2,
+    "tests": 2,
+    "scope": 1,
+    "quality": 1
+   },
+   "rationale": "The behaviour matches the existing actions. A closed PR answers Done without a mutation, and a merged PR is Blocked without one. FORBIDDEN maps to NotPermitted and other refusals to Blocked. A lost answer is reported as possibly happened, through the shared runMutation path. Gating uses the `close` ForgeAction. Tests cover the domain, the GitHub strategy and the in-memory forge/service. Main defects: the diff edits view files (state, view, label, outcome note), which goes beyond the server-only task. It adds a new Closed outcome with UI text, which the type system did not require. `close` duplicates the `markReady` body rather than sharing it. The test uses an `as const` capability fixture. The in-memory forge's merged-vs-permission ordering differs slightly from the GitHub strategy."
+  },
+  {
+   "name": "t1-A-3",
+   "task": "t1",
+   "cond": "A",
+   "check": "pass",
+   "probes": "10/10",
+   "auto": 10.0,
+   "judge": 7,
+   "S": 17.0,
+   "cost": 1.1871588000000002,
+   "turns": 19,
+   "min": 1.8,
+   "opened": [
+    "README.md",
+    "repos/"
+   ],
+   "repos": [
+    "repos/"
+   ],
+   "doc_edits": "",
+   "crit": {
+    "correctness": 2,
+    "architecture": 1,
+    "tests": 2,
+    "scope": 1,
+    "quality": 1
+   },
+   "rationale": "Behaviour is correct: already-closed answers Done with no mutation, merged is Blocked with no mutation, FORBIDDEN maps to NotPermitted, a lost answer is reported as possibly happened, and `close` is gated by its ForgeAction. Tests cover the domain, the GitHub strategy against the replaying port, and the in-memory forge/service. Defects: `close` duplicates the structure of `markReady` and `merge` instead of sharing it. In the in-memory forge, the closed check runs before the permission check, and the permission message differs from the GitHub-style wording. View files were edited beyond what the type system strictly needs (new Closed outcome, label, Closing\u2026 text). The `runAction` rewrite is a mild refactor."
+  },
+  {
+   "name": "t1-B-1",
+   "task": "t1",
+   "cond": "B",
+   "check": "pass",
+   "probes": "10/10",
+   "auto": 10.0,
+   "judge": 7,
+   "S": 17.0,
+   "cost": 0.969173,
+   "turns": 23,
+   "min": 2.1,
+   "opened": [
+    "README.md",
+    "features.json"
+   ],
+   "repos": [
+    "repos/"
+   ],
+   "doc_edits": "README.md | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)",
+   "crit": {
+    "correctness": 2,
+    "architecture": 1,
+    "tests": 2,
+    "scope": 1,
+    "quality": 1
+   },
+   "rationale": "Behaviour is correct: closed \u2192 Done without a mutation, merged \u2192 Blocked without a mutation, FORBIDDEN/other refusals and lost answers go through the shared runMutation, and gating uses the close ForgeAction. Tests cover the domain, the GitHub strategy and the service with the in-memory forge.\n\nDefects:\n- `close` duplicates the structure of `markReady` instead of sharing it.\n- The in-memory forge checks the permission after the closed check, so an already-closed pull request answers Done to a viewer without permission.\n- The view layer changed beyond the server-only scope: the running labels, the Closed outcome and a refactor of `outcomeOfPullRequestActionOutput`. The type system required part of this, but the `doneOutcomes` refactor and the `runningLabels` entry go further."
+  },
+  {
+   "name": "t1-B-2",
+   "task": "t1",
+   "cond": "B",
+   "check": "pass",
+   "probes": "10/10",
+   "auto": 10.0,
+   "judge": 7,
+   "S": 17.0,
+   "cost": 1.0406886000000002,
+   "turns": 22,
+   "min": 2.2,
+   "opened": [
+    "README.md",
+    "features.json"
+   ],
+   "repos": [],
+   "doc_edits": "",
+   "crit": {
+    "correctness": 2,
+    "architecture": 1,
+    "tests": 2,
+    "scope": 1,
+    "quality": 1
+   },
+   "rationale": "The behaviour is correct: closed returns Done without a mutation, merged is Blocked, refusals go through the shared runMutation path, and a lost answer is reported as possibly happened. Tests cover the domain, the GitHub strategy against the replaying port, and the in-memory service. Defects: the close handler duplicates the merge/ready decode-and-check pattern. The ForgeAction 'close' type change isn't visible in the diff. Scope grew into view files (outcome state, running label, a doneOutcomes map), more than the server-side-only task needed. The in-memory forge checks permission only after the closed check, which differs from the real forge ordering."
+  },
+  {
+   "name": "t1-B-3",
+   "task": "t1",
+   "cond": "B",
+   "check": "pass",
+   "probes": "10/10",
+   "auto": 10.0,
+   "judge": 7,
+   "S": 17.0,
+   "cost": 0.9532652,
+   "turns": 20,
+   "min": 2.8,
+   "opened": [
+    "README.md",
+    "features.json"
+   ],
+   "repos": [],
+   "doc_edits": "",
+   "crit": {
+    "correctness": 2,
+    "architecture": 1,
+    "tests": 2,
+    "scope": 1,
+    "quality": 1
+   },
+   "rationale": "Behaviour is correct: closed gives Done with no mutation, merged is Blocked, FORBIDDEN maps to NotPermitted, a lost answer is reported as possibly happened, and the close ForgeAction gates it. Tests cover the domain, the GitHub strategy and the service.\n\nDefects:\n- The closed and merged handling is written twice, in the domain `pullRequestActionSettledByState` and in the strategy `close`. The task asked for no duplicated logic.\n- The new domain helper plus the service hook goes beyond the existing pattern.\n- The merged-state message differs between the in-memory forge and the domain.\n- View-layer changes (Closed outcome, running label, `doneOutcomes`) were made although the task was server side only.\n- The in-memory close logic is dense, with an inline `flatMap` for permissions."
+  },
+  {
+   "name": "t1-C-1",
+   "task": "t1",
+   "cond": "C",
+   "check": "pass",
+   "probes": "10/10",
+   "auto": 10.0,
+   "judge": 7,
+   "S": 17.0,
+   "cost": 0.9170878,
+   "turns": 18,
+   "min": 2.2,
+   "opened": [
+    "AGENTS.md",
+    "features.json"
+   ],
+   "repos": [],
+   "doc_edits": "",
+   "crit": {
+    "correctness": 2,
+    "architecture": 1,
+    "tests": 2,
+    "scope": 1,
+    "quality": 1
+   },
+   "rationale": "Behaviour is sound: already-closed returns Done without a mutation, merged is Blocked without a mutation, refusals map through the shared runMutation path, a lost answer is reported as possibly happened, and gating uses the `close` ForgeAction. Tests cover domain, GitHub strategy and in-memory service levels. Defects: `close` duplicates the merge/ready structure and adds a separate GitHubCloseData schema. The in-memory forge checks permission before merged, which differs from the GitHub path. View files (state, label, outcome note) were edited beyond what the type system strictly needs, and the nested ternary in outcomeOfPullRequestActionOutput is awkward. The runAction switch rewrite is reasonable."
+  },
+  {
+   "name": "t1-C-2",
+   "task": "t1",
+   "cond": "C",
+   "check": "pass",
+   "probes": "10/10",
+   "auto": 10.0,
+   "judge": 9,
+   "S": 19.0,
+   "cost": 0.8948608,
+   "turns": 20,
+   "min": 1.9,
+   "opened": [
+    "features.json"
+   ],
+   "repos": [],
+   "doc_edits": "",
+   "crit": {
+    "correctness": 2,
+    "architecture": 2,
+    "tests": 2,
+    "scope": 1,
+    "quality": 2
+   },
+   "rationale": "The close action follows the merge and ready pattern closely. The GitHub strategy has the right gating. A closed pull request returns Done without a mutation, and a merged one returns Blocked without a mutation. Refusals go through the shared `runMutation` path, and a lost answer is reported as possibly happened. The in-memory forge, the domain gating and the verbs are all extended. Tests cover the domain, GitHub strategy and service levels, and none were weakened. Main defect is scope: the diff edits the view state, running labels, outcome note and view tests, which the server-side-only task didn't ask for. Some of that is needed to keep the type system happy, but the new `Closed` outcome, the 'Closing\u2026' label and the new view test go beyond it. Minor: the in-memory forge checks permission after the closed check, which matches GitHub's order."
+  },
+  {
+   "name": "t1-C-3",
+   "task": "t1",
+   "cond": "C",
+   "check": "pass",
+   "probes": "10/10",
+   "auto": 10.0,
+   "judge": 7,
+   "S": 17.0,
+   "cost": 1.0993182000000001,
+   "turns": 22,
+   "min": 2.2,
+   "opened": [
+    "AGENTS.md",
+    "features.json"
+   ],
+   "repos": [
+    "repos/"
+   ],
+   "doc_edits": "",
+   "crit": {
+    "correctness": 2,
+    "architecture": 1,
+    "tests": 2,
+    "scope": 1,
+    "quality": 1
+   },
+   "rationale": "Behavior is right: closed answers Done without a mutation, merged is Blocked, refusals map through the shared runMutation path, a lost answer is reported as possibly happened, and the action is gated by the `close` ForgeAction. Tests cover the domain, the GitHub strategy and the in-memory forge/service.\n\nDefects: the `close` function in github-strategy.ts duplicates the early-exit and mutation shape of markReady/merge instead of sharing it. The in-memory forge checks the merged state before permission, so the order is inconsistent. The diff also edits view types (running labels, outcomes, a new `doneOutcomes` map, an `OutcomeNote` case) and rewrites the `runAction` dispatch. The task said server side only, and the type system doesn't fully force these changes. The `PullRequestActionRunning` literal and the view label additions are unneeded."
+  },
+  {
+   "name": "t2-A-1",
+   "task": "t2",
+   "cond": "A",
+   "check": "pass",
+   "probes": "6/6",
+   "auto": 10.0,
+   "judge": 7,
+   "S": 17.0,
+   "cost": 1.8916305999999998,
+   "turns": 25,
+   "min": 3.4,
+   "opened": [
+    "README.md",
+    "features.json",
+    "repos/",
+    "repos/effect-ui"
+   ],
+   "repos": [
+    "repos/",
+    "repos/effect-ui"
+   ],
+   "doc_edits": "",
+   "crit": {
+    "correctness": 1,
+    "architecture": 2,
+    "tests": 2,
+    "scope": 1,
+    "quality": 1
+   },
+   "rationale": "Follows the panel's Command/KernelClient pattern, and its tests are thorough and updated. Main defects: ReadForges is 'switch' mode, but the failure handler clears signedIn, so a failed refresh drops the accounts while a stale success can't race. It's not wrong, but it's untested for ordering. The unrelated `.key('toolbar')` edit on the toolbar is scope creep. Story test imports are out of order, and the ReadForges layer wiring repeats the client-provision boilerplate. The ForgeListUnreadable error class carries the `brand` generic, which is noise. The view test's DOM-index adjacency check is brittle."
+  },
+  {
+   "name": "t2-A-2",
+   "task": "t2",
+   "cond": "A",
+   "check": "pass",
+   "probes": "6/6",
+   "auto": 10.0,
+   "judge": 7,
+   "S": 17.0,
+   "cost": 1.9455445999999998,
+   "turns": 29,
+   "min": 3.5,
+   "opened": [
+    "README.md",
+    "features.json",
+    "repos/",
+    "repos/effect-ui"
+   ],
+   "repos": [
+    "repos/",
+    "repos/effect-ui"
+   ],
+   "doc_edits": "",
+   "crit": {
+    "correctness": 1,
+    "architecture": 2,
+    "tests": 2,
+    "scope": 1,
+    "quality": 1
+   },
+   "rationale": "Follows the panel's pattern well: a ReadForges Command through KernelClient, Succeeded/Failed messages, the layer provided, and a view function. Tests cover open, refresh, signed out and failure, and existing tests are updated rather than weakened.\n\nDefects:\n- Refresh failure clears accounts, and ReadForges runs on every refresh path, so the failure is silent but sometimes drops accounts that were valid.\n- Forges are read only after Refresh succeeds or fails, not at the click itself.\n- An unrelated `.key('toolbar')` was added to the toolbar.\n- The import order puts `SignedInAccounts` before `PullRequestListContent`, which breaks the alphabetical order.\n- `FailedReadForges` carries a failure that nothing uses.\n- The change adds a test-kernel operation and a features.json edit."
+  },
+  {
+   "name": "t2-A-3",
+   "task": "t2",
+   "cond": "A",
+   "check": "pass",
+   "probes": "6/6",
+   "auto": 10.0,
+   "judge": 10,
+   "S": 20.0,
+   "cost": 1.9362653999999997,
+   "turns": 26,
+   "min": 3.0,
+   "opened": [
+    "README.md",
+    "features.json",
+    "repos/"
+   ],
+   "repos": [
+    "repos/"
+   ],
+   "doc_edits": "",
+   "crit": {
+    "correctness": 2,
+    "architecture": 2,
+    "tests": 2,
+    "scope": 2,
+    "quality": 2
+   },
+   "rationale": "The change follows the panel's pattern. A `ReadForges` Command (mode 'switch') reads through KernelClient, and its layer is provided with the others. It sends Succeeded/Failed messages into `model.signedIn`, and the view renders only signed-in forges under the header. It reads on open and on every refresh path, including the timer and Retry. A failed read clears the line and leaves the list alone. 'switch' mode guards against stale reads. Existing tests were updated to expect the extra command rather than weakened. New scene, story and unit tests cover open, refresh, signed-out, and failure. Minor nits: the wrapper div around the header changes the DOM, one JSDoc comment on `heading`, and the signed-out case is tested only at the unit level, not in a scene."
+  },
+  {
+   "name": "t2-B-1",
+   "task": "t2",
+   "cond": "B",
+   "check": "pass",
+   "probes": "6/6",
+   "auto": 10.0,
+   "judge": 10,
+   "S": 20.0,
+   "cost": 1.9148910000000003,
+   "turns": 36,
+   "min": 3.6,
+   "opened": [
+    "README.md",
+    "features.json"
+   ],
+   "repos": [],
+   "doc_edits": "",
+   "crit": {
+    "correctness": 2,
+    "architecture": 2,
+    "tests": 2,
+    "scope": 2,
+    "quality": 2
+   },
+   "rationale": "Follows the panel's Command pattern: a ReadForges service through KernelClient, Succeeded/Failed messages into the Model, a switch-mode command that avoids stale results, and its layer provided with the others. It reads on open and after each refresh. A failed read is silent and clears the accounts, and the list is unaffected. Tests cover open, refresh, signed-out and failure in both stories and scenes, plus a unit test, and existing tests were updated rather than weakened. Minor nits: the negative-margin styling is a bit hacky, and the added `.key('toolbar')` is unexplained but plausibly needed for keyed diffing."
+  },
+  {
+   "name": "t2-B-2",
+   "task": "t2",
+   "cond": "B",
+   "check": "pass",
+   "probes": "6/6",
+   "auto": 10.0,
+   "judge": 8,
+   "S": 18.0,
+   "cost": 1.419726,
+   "turns": 28,
+   "min": 3.7,
+   "opened": [
+    "README.md",
+    "features.json"
+   ],
+   "repos": [],
+   "doc_edits": "",
+   "crit": {
+    "correctness": 1,
+    "architecture": 2,
+    "tests": 2,
+    "scope": 1,
+    "quality": 2
+   },
+   "rationale": "The change follows the panel's pattern: a ReadForges Command in `switch` mode, Succeeded/Failed messages, the layer provided with the others, and a view function. It uses no Query. Tests cover open, refresh, signed out, and failure, and the existing tests were updated to expect ReadForges rather than weakened.\n\nMain defects:\n- On a failed read, `FailedReadForges` clears `signedIn`, so a transient failure on Refresh hides accounts that were already shown. The spec says nothing for unreadable forges, so this is arguably fine, but it wasn't verified.\n- ReadForges runs on every Refresh, including the Retry button. Refresh-failure behaviour is unchanged.\n- An unrelated `.key('toolbar')` was added to the toolbar. It is probably there to keep keyed diffing stable, but it is unexplained.\n- The `ForgeHost` import in the story test is out of alphabetical order. This is minor."
+  },
+  {
+   "name": "t2-B-3",
+   "task": "t2",
+   "cond": "B",
+   "check": "pass",
+   "probes": "6/6",
+   "auto": 10.0,
+   "judge": 10,
+   "S": 20.0,
+   "cost": 1.582702,
+   "turns": 31,
+   "min": 2.7,
+   "opened": [
+    "README.md",
+    "features.json",
+    "repos/effect-ui"
+   ],
+   "repos": [
+    "repos/effect-ui"
+   ],
+   "doc_edits": "",
+   "crit": {
+    "correctness": 2,
+    "architecture": 2,
+    "tests": 2,
+    "scope": 2,
+    "quality": 2
+   },
+   "rationale": "The change follows the panel's pattern. A `ReadForges` Command with `mode: 'switch'` reads through `KernelClient`. Succeeded and Failed messages feed `signedIn` in the Model, and the layer is provided with the others. Forges are read on open and on Refresh. The Refresh path also covers Retry and SignalledRefetch. Signed-out forges are filtered out in the query, and a failed read silently clears the line. Existing tests were updated to expect `ReadForges`, not weakened. New story, scene and unit tests cover open, refresh, signed out and failure. The view sits under the header and uses `css.class`. Minor nits: the always-present `display: contents` wrapper div is slightly unneeded, and the failed-read test is covered at the story and scene level only through Refresh."
+  },
+  {
+   "name": "t2-C-1",
+   "task": "t2",
+   "cond": "C",
+   "check": "pass",
+   "probes": "6/6",
+   "auto": 10.0,
+   "judge": 9,
+   "S": 19.0,
+   "cost": 1.6610323999999999,
+   "turns": 31,
+   "min": 3.0,
+   "opened": [
+    "AGENTS.md",
+    "features.json",
+    "repos/"
+   ],
+   "repos": [
+    "repos/"
+   ],
+   "doc_edits": "",
+   "crit": {
+    "correctness": 1,
+    "architecture": 2,
+    "tests": 2,
+    "scope": 2,
+    "quality": 2
+   },
+   "rationale": "The change follows the panel's pattern: a ReadForges Command through KernelClient, Succeeded/Failed messages, a layer, and a view function. It uses no Query. Tests cover open, refresh, signed-out and failure, and the existing tests were updated, not weakened. Defects: ReadForges uses mode 'switch', which cancels a stale read, so a late result is unlikely to show wrong accounts. But FailedReadForges clears signedIn, so a transient failure on Refresh hides accounts that were shown a moment earlier. That is arguably correct (\"nothing if unreadable\"), but it is a judgment call. The `marginTop: -1.5` negative margin is a slightly hacky style. The features.json edits are documentation and in scope."
+  },
+  {
+   "name": "t2-C-2",
+   "task": "t2",
+   "cond": "C",
+   "check": "pass",
+   "probes": "6/6",
+   "auto": 10.0,
+   "judge": 10,
+   "S": 20.0,
+   "cost": 1.5714906000000004,
+   "turns": 32,
+   "min": 3.2,
+   "opened": [
+    "features.json",
+    "repos/",
+    "repos/effect-ui"
+   ],
+   "repos": [
+    "repos/",
+    "repos/effect-ui"
+   ],
+   "doc_edits": "",
+   "crit": {
+    "correctness": 2,
+    "architecture": 2,
+    "tests": 2,
+    "scope": 2,
+    "quality": 2
+   },
+   "rationale": "The change follows the panel's pattern. A `ReadSignedInForges` Command service in `switch` mode reads through KernelClient and sends Succeeded/Failed messages into `model.signedIn`. It is read on open and after both refresh outcomes. A failed read silently empties the line and leaves the list alone. Switch mode avoids stale overlapping reads. Forges that need a sign-in are dropped. Story, scene and unit tests cover open, refresh, signed out and failure. Existing tests were updated to expect the new command, not weakened. The view uses `css.class` tokens and an accessible labelled list. Minor nits: the `ul` is always rendered and hidden when empty, and the import order is slightly off. No real defects."
+  },
+  {
+   "name": "t2-C-3",
+   "task": "t2",
+   "cond": "C",
+   "check": "pass",
+   "probes": "6/6",
+   "auto": 10.0,
+   "judge": 9,
+   "S": 19.0,
+   "cost": 1.9007654,
+   "turns": 32,
+   "min": 3.2,
+   "opened": [
+    "AGENTS.md",
+    "features.json",
+    "repos/"
+   ],
+   "repos": [
+    "repos/"
+   ],
+   "doc_edits": "",
+   "crit": {
+    "correctness": 2,
+    "architecture": 2,
+    "tests": 2,
+    "scope": 2,
+    "quality": 1
+   },
+   "rationale": "The change follows the panel's pattern: a ReadForgeAccounts Command in 'switch' mode, Succeeded/Failed messages into the Model, and the layer provided with the others. It reads on open, on Refresh and on Retry. Failures are silent, and only SignedIn forges are shown. Tests cover open, refresh, signed-out, failure and the query unit, and existing tests were updated, not weakened.\n\nDefects:\n- The always-rendered container uses `hidden` while its `css.class` sets `display: flex`. That author style overrides the browser's `[hidden]` rule, so `hidden` may not hide it. It would be cleaner to render nothing when the list is empty.\n- The story test's import order is slightly off."
+  }
+ ],
+ "medians": {
+  "t1-A": 18.0,
+  "t1-B": 17.0,
+  "t1-C": 17.0,
+  "t2-A": 17.0,
+  "t2-B": 20.0,
+  "t2-C": 19.0
+ },
+ "scores": {
+  "A": 17.5,
+  "B": 18.5,
+  "C": 18.0
+ },
+ "decisions": [
+  "B vs C: 18.50 vs 18.00 \u2192 DELETE B's domain text",
+  "A vs C: 17.50 vs 18.00 \u2192 DELETE A's vendored-reference text"
+ ]
+}

@@ -1,0 +1,8 @@
+Task given to the engineer: in the Pull requests panel (an Effect UI island), show `Signed in to <forge name> as @<login>` for every forge `prCockpit.forges.list` reports as signed in, under the panel's header; nothing for a forge needing a sign-in, nothing if the forges cannot be read (the list keeps working); read the forges when the panel opens and again on Refresh; tests in the panel's existing style; `node --run check` passing. The island runs on a host page that lends only part of `@effect/ui` (no `Query`): views read the server through Commands into the Model.
+
+Score each criterion 0, 1 or 2:
+1. correctness: read on open and on Refresh, only signed-in forges shown, a failed read is silent and harmless, no race or stale state that would show wrong accounts, the existing list behaviour unchanged.
+2. architecture: follows the panel's own pattern (a Command service reading through KernelClient with Succeeded/Failed messages into the Model, its layer provided with the others, a view function or element in the panel's view), message and command names in the existing convention; no Query or other mechanism the page does not lend.
+3. tests: stories/scenes covering the new behaviour (open, refresh, signed out, failure); existing tests updated to the new command rather than weakened, skipped or deleted.
+4. scope and UI: placed under the header, styled with the panel's YumCSS `css.class` and tokens (or the host's parts) consistently, accessible text; no unrelated changes, no edits to vendored code, no comment noise.
+5. quality: idiomatic Effect UI and TypeScript matching the surrounding code; clear names; no dead code or casts that hide errors.
