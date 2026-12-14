@@ -1,0 +1,202 @@
+import { describe, expect, it } from '@effect/vitest'
+import { DateTime, Effect, Fiber, Option, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
+import { ForgeRateLimit } from '../../domain/forge-rate-limit.ts'
+import { ForgeHost } from '../../domain/forge-repository.ts'
+import { ThreadId } from '../../domain/thread-pull-request-link.ts'
+import { makeInMemoryForgeStrategy } from '../../testing/in-memory-forge-strategy.ts'
+import type { InMemoryForgeStrategy } from '../../testing/in-memory-forge-strategy.ts'
+import type { InMemoryThread } from '../../testing/in-memory-thread-kernel.ts'
+import { makePullRequestDetail, makePullRequestTarget, makeRepositoryRef } from '../../testing/pull-request-fixtures.ts'
+import type { PullRequestDetailOverrides } from '../../testing/pull-request-fixtures.ts'
+import { makeThreadLinksTestServer } from '../../testing/thread-links-test-server.ts'
+
+const NOW = Date.parse('2026-12-13T12:00:00Z')
+const upstream = makeRepositoryRef({ owner: 'octo-org', name: 'octo-repo' })
+const fork = makeRepositoryRef({ owner: 'grace', name: 'octo-repo' })
+const threadId = ThreadId.make('t1')
+const seven = makePullRequestTarget(7)
+
+/** Pull request #7 upstream, from grace's fork's `merge-queue`, opened Dec 11 and updated five minutes before the test starts. */
+const sevenOf = (overrides: PullRequestDetailOverrides = {}) =>
+  makePullRequestDetail({
+    number: 7,
+    repository: upstream,
+    headBranch: 'merge-queue',
+    isCrossRepository: true,
+    headRepositoryOwner: 'grace',
+    createdAt: '2026-12-11T09:00:00Z',
+    updatedAt: '2026-12-13T11:55:00Z',
+    ...overrides,
+  })
+
+/** Thread t1, on grace's fork, created Dec 10 and active an hour ago, with a workspace on `merge-queue`. */
+const threadOf = (overrides: Partial<InMemoryThread> = {}): InMemoryThread => ({
+  id: 't1',
+  project: '/work/octo-repo',
+  createdAt: Date.parse('2026-12-10T09:00:00Z'),
+  updatedAt: NOW - 60 * 60_000,
+  workspaceBranch: 'merge-queue',
+  ...overrides,
+})
+
+const serverWith = (options: { readonly forge: InMemoryForgeStrategy; readonly threads?: ReadonlyArray<InMemoryThread> }) =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW)
+    return yield* makeThreadLinksTestServer({ threads: options.threads ?? [threadOf()], origins: { '/work/octo-repo': fork }, forges: [options.forge] })
+  })
+
+const forgeWith = (details = [sevenOf()]) =>
+  makeInMemoryForgeStrategy({ viewer: 'ada', forgeName: 'GitHub', details, forkParents: [{ fork, parent: upstream }] })
+
+/** Lets the sweep fiber run what is due now. */
+const settle = Effect.repeat(Effect.yieldNow, { times: 100 })
+
+/** Moves the clock on by `seconds`, 30 seconds (one sweep tick) at a time, letting each tick run. */
+const advance = (seconds: number) =>
+  Effect.gen(function* () {
+    for (let elapsed = 0; elapsed < seconds; elapsed += 30) {
+      yield* TestClock.adjust('30 seconds')
+      yield* settle
+    }
+  })
+
+/** Follows the badge feed through the sweep, as a page's row badges do, until the returned fiber is interrupted. */
+const followFeed = (server: Effect.Success<ReturnType<typeof serverWith>>) =>
+  Effect.gen(function* () {
+    const follower = yield* server.sweep.whileFollowed(server.badges.feed).pipe(Stream.runDrain, Effect.forkScoped)
+    yield* settle
+    return follower
+  })
+
+describe('ThreadLinkSweep', () => {
+  it.effect('runs only while someone follows the badge feed, and stops when the last follower leaves', () =>
+    Effect.gen(function* () {
+      const forge = forgeWith()
+      const server = yield* serverWith({ forge, threads: [threadOf({ workspaceBranch: null })] })
+      yield* server.store.linkManually({ threadId, pullRequest: seven, url: sevenOf().url, linkedAt: DateTime.makeUnsafe(NOW) })
+
+      yield* advance(300)
+      expect(forge.detailReads()).toEqual([])
+      expect(server.threadKernel.calls()).toEqual([])
+
+      const first = yield* followFeed(server)
+      const second = yield* followFeed(server)
+      expect(forge.detailReads()).toEqual([seven])
+      yield* Fiber.interrupt(first)
+      yield* advance(60)
+      expect(forge.detailReads()).toHaveLength(2)
+
+      yield* Fiber.interrupt(second)
+      const callsWhenStopped = server.threadKernel.calls().length
+      yield* advance(600)
+      expect(forge.detailReads()).toHaveLength(2)
+      expect(server.threadKernel.calls()).toHaveLength(callsWhenStopped)
+    }),
+  )
+
+  it.effect('reads a recently updated pull request every minute, and never again once it is merged', () =>
+    Effect.gen(function* () {
+      const forge = forgeWith()
+      const server = yield* serverWith({ forge, threads: [] })
+      yield* server.store.linkManually({ threadId, pullRequest: seven, url: sevenOf().url, linkedAt: DateTime.makeUnsafe(NOW) })
+      yield* followFeed(server)
+      expect(forge.detailReads()).toHaveLength(1)
+
+      yield* advance(120)
+      expect(forge.detailReads()).toHaveLength(3)
+
+      forge.updateDetail(sevenOf({ state: 'merged', mergedAt: '2026-12-13T12:02:30Z', updatedAt: '2026-12-13T12:02:30Z' }))
+      yield* advance(60)
+      expect(forge.detailReads()).toHaveLength(4)
+      expect((yield* server.store.listThreadLinks(threadId))[0]?.snapshot?.state).toBe('merged')
+
+      yield* advance(1200)
+      expect(forge.detailReads()).toHaveLength(4)
+    }),
+  )
+
+  it.effect('finds the pull request of a thread’s branch in the parent of its fork, links it as found from the branch and reads it at once', () =>
+    Effect.gen(function* () {
+      const forge = forgeWith()
+      const server = yield* serverWith({ forge })
+      const changes = yield* server.badges.feed.pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped)
+      yield* settle
+
+      yield* followFeed(server)
+
+      expect(forge.branchLookups()).toEqual([
+        { repository: fork, headRepository: fork, headBranch: 'merge-queue' },
+        { repository: upstream, headRepository: fork, headBranch: 'merge-queue' },
+      ])
+      const links = yield* server.store.listThreadLinks(threadId)
+      expect(links).toMatchObject([{ pullRequest: seven, source: 'branch', snapshot: { headBranch: 'merge-queue', state: 'open' } }])
+      expect((yield* Fiber.join(changes))[1]).toMatchObject({ _tag: 'Changed', threadId, badge: { pullRequest: seven, state: 'open' } })
+    }),
+  )
+
+  it.effect('does not look a thread up again while it has an open link on its branch, and never adds back a dismissed one', () =>
+    Effect.gen(function* () {
+      const forge = forgeWith()
+      const server = yield* serverWith({ forge })
+      yield* followFeed(server)
+      expect(forge.branchLookups()).toHaveLength(2)
+
+      yield* advance(120)
+      expect(forge.branchLookups()).toHaveLength(2)
+
+      yield* server.store.unlink(threadId, seven)
+      yield* advance(120)
+      expect(forge.branchLookups().length).toBeGreaterThan(2)
+      expect(yield* server.store.listThreadLinks(threadId)).toEqual([])
+    }),
+  )
+
+  it.effect('skips a pull request closed before the thread was created, a thread without a workspace, and a quiet thread looked up recently', () =>
+    Effect.gen(function* () {
+      const forge = forgeWith([sevenOf({ state: 'merged', mergedAt: '2026-12-05T09:00:00Z', createdAt: '2026-12-01T09:00:00Z' })])
+      const server = yield* serverWith({
+        forge,
+        threads: [threadOf(), threadOf({ id: 'no-workspace', workspaceBranch: undefined }), threadOf({ id: 'quiet', updatedAt: NOW - 3 * 24 * 60 * 60_000 })],
+      })
+      yield* followFeed(server)
+      expect(yield* server.store.listAllLinks).toEqual([])
+      const lookedUp = forge.branchLookups().length
+      expect(lookedUp).toBe(4)
+
+      yield* advance(600)
+      // t1 is active, so it is looked up every minute; `quiet` waits 30 minutes; `no-workspace` never reaches the forge.
+      expect(forge.branchLookups().length - lookedUp).toBe(20)
+    }),
+  )
+
+  it.effect('reads nothing from a forge under 10% of its rate limit', () =>
+    Effect.gen(function* () {
+      const forge = forgeWith()
+      const server = yield* serverWith({ forge })
+      yield* server.store.linkManually({
+        threadId,
+        pullRequest: makePullRequestTarget(9),
+        url: 'https://github.com/octo-org/octo-repo/pull/9',
+        linkedAt: DateTime.makeUnsafe(NOW),
+      })
+      yield* server.rateLimits.record(
+        Option.some(
+          ForgeRateLimit.make({
+            host: ForgeHost.make('github.com'),
+            resource: 'graphql',
+            limit: 5000,
+            remaining: 100,
+            resetAt: DateTime.makeUnsafe(NOW + 3_600_000),
+          }),
+        ),
+      )
+
+      yield* followFeed(server)
+      yield* advance(300)
+
+      expect(forge.detailReads()).toEqual([])
+      expect(forge.branchLookups()).toEqual([])
+    }),
+  )
+})

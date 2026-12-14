@@ -5,9 +5,10 @@
  * This is the same build as NOTREcode's `buildIslands` (`apps/web/src/island-build.ts` at 02f47cb42), which a plugin
  * kept outside the NOTREcode repository cannot import (it is a private workspace package):
  *
- * 1. What the page lends (`effect`, `@effect/ui`, `@notrecode/web-plugin`… listed in `LENT` below, copied from
- *    `packages/web-plugin/src/shared-modules.ts`) stays out of the bundle and is read from the page when the island
- *    loads, so the island runs on the page's own Effect, Schema classes, `KernelClient` and `IslandParams`.
+ * 1. What the page lends (`effect`, `@effect/ui`, `@notrecode/web-plugin`… listed in `LENT`, scripts/lent-modules.ts,
+ *    as the page really answers it) stays out of the bundle and is read from the page when the island loads, so the
+ *    island runs on the page's own Effect, Schema classes, `KernelClient` and `IslandParams`. The build refuses a source
+ *    that imports anything else of a lent module, and a bundle that would read from the page a name it does not lend.
  * 2. Every `css.class()` call is folded into class names by `yumcssExtractVite`; the sheet keeps only the island's atoms,
  *    so the page's `:root` tokens (and the theme the person picked) win.
  * 3. Everything else the view imports is bundled into the one file: a module imported from `data:` has no siblings.
@@ -19,6 +20,7 @@ import { build } from 'vite'
 import type { Plugin } from 'vite'
 import { yumcssExtractVite } from 'yumcss/vite'
 import { css } from '../src/ui/design/css.ts'
+import { isLent, LENT, LENT_GLOBAL } from './lent-modules.ts'
 
 /** One island: the view module (default-exporting `{ component, events }`) and the name of its files under `ui/`. */
 interface IslandEntry {
@@ -26,47 +28,18 @@ interface IslandEntry {
   readonly name: string
 }
 
-const ISLANDS: ReadonlyArray<IslandEntry> = [{ entry: 'src/ui/hello-chef.ts', name: 'hello-chef' }]
-
-/** `'module'`: lent whole; otherwise lent by named export, each whole (`'all'`) or by member. */
-type Lends = 'module' | Readonly<Record<string, 'all' | ReadonlyArray<string>>>
-
-/** What the page lends a prebuilt island, as NOTREcode 02f47cb42 lists it (`LentModules`). */
-const LENT: Readonly<Record<string, Lends>> = {
-  effect: {
-    Duration: ['millis', 'seconds'],
-    Effect: 'all',
-    Option: 'all',
-    Queue: ['offerUnsafe'],
-    Redacted: 'all',
-    Schema: 'all',
-    Stream: ['callback', 'catch', 'catchCause', 'changes', 'debounce', 'empty', 'filter', 'make', 'map', 'mapEffect', 'merge', 'runForEach', 'unwrap'],
-  },
-  '@effect/ui': 'module',
-  '@effect/ui/html': 'module',
-  '@effect/ui-kit': { Dialog: 'all' },
-  'effect/encoding': { Base64: 'all' },
-  '@notrecode/kernel': { defineOperation: 'all' },
-  '@notrecode/runtime-contracts/page-commands': { PageCommands: 'all' },
-  '@notrecode/runtime-contracts/redacted-string': { RedactedString: 'all' },
-  '@notrecode/web-plugin': 'module',
-  '@notrecode/web-plugin/button-classes': 'module',
-  '@notrecode/web-plugin/client': 'module',
-  '@notrecode/web-plugin/errors': 'module',
-  '@notrecode/web-plugin/icons': 'module',
-  '@notrecode/web-plugin/panel': 'module',
-  '@notrecode/web-plugin/select-field': 'module',
-}
-
-/** The global the page's loaders sit on while a prebuilt island loads (`LentModules.global`). */
-const LENT_GLOBAL = '__notrecodeWebApi'
+const ISLANDS: ReadonlyArray<IslandEntry> = [
+  { entry: 'src/ui/pull-requests/pull-request-list-panel.ts', name: 'pull-request-list' },
+  { entry: 'src/ui/pull-request-detail/pull-request-detail-panel.ts', name: 'pull-request-detail' },
+  { entry: 'src/ui/thread-pull-requests/thread-pull-requests-panel.ts', name: 'thread-pull-requests' },
+  // One per thread list row: it imports the badge feed, the badge Schema and the state glyphs, nothing of the panels.
+  { entry: 'src/ui/thread-pull-request-badge/thread-pull-request-badge.ts', name: 'thread-pull-request-badge' },
+]
 
 /** Packages whose second copy would split the page's runtime: an island never bundles them. */
 const PAGE_OWNED = /^(?:effect|@effect\/ui)(?:\/|$)/u
 
 const ENTRY_PREFIX = '\0pr-cockpit-island:'
-
-const isLent = (specifier: string) => Object.hasOwn(LENT, specifier)
 
 /** The bindings of one rendered import clause, as a destructuring pattern: `{ a, b as c }` → `{ a, b: c }`. */
 const pattern = (named: string) =>
@@ -101,9 +74,12 @@ const rewriteLentImports = (code: string): string =>
       isLent(specifier.slice(1, -1)) ? `globalThis.${LENT_GLOBAL}.load(${specifier})` : all,
     )
 
-/** What one source file imports that the page does not lend: a page-owned module, a name or a member it does not lend. */
+/** One static import with its clause and specifier, type-only imports aside. */
+const IMPORT_CLAUSE = /\bimport\s+(?!type\b)([^;]*?)\s*from\s*["']([^"']+)["']/gu
+
+/** What one module imports that the page does not lend: a page-owned module, a name or a member it does not lend. */
 const unlent = (code: string): ReadonlyArray<string> =>
-  [...code.matchAll(/\bimport\s+(?!type\b)([^;]*?)\s*from\s*["']([^"']+)["']/gu)].flatMap(match => {
+  [...code.matchAll(IMPORT_CLAUSE)].flatMap(match => {
     const clause = match[1] ?? ''
     const specifier = match[2] ?? ''
     const lends = LENT[specifier]
@@ -135,22 +111,55 @@ const unlent = (code: string): ReadonlyArray<string> =>
       })
   })
 
-/** Keeps the lent modules out of the bundle, refuses what the page does not lend, and reads them from the page. */
+/** How many imports of a lent module `code` holds, however they are written: what `unlent` must have read, all of them. */
+const lentImportCount = (code: string): number => [...code.matchAll(/\bfrom\s*["']([^"']+)["']/gu)].filter(match => isLent(match[1] ?? '')).length
+
+/**
+ * Keeps the lent modules out of the bundle, refuses what the page does not lend, and reads them from the page:
+ *
+ * - a page-owned module the page does not lend (`effect/Stream`, `@effect/ui/Query`) is refused wherever it is
+ *   imported, `node_modules` included: bundling it would run a second copy beside the page's;
+ * - each source is checked as it is transformed, names and members (`Stream.tick`) included;
+ * - the rendered chunk, before it is minified, is checked again the same way, so nothing bundled reads from the page a
+ *   name or a member the page does not lend; a chunk whose lent imports cannot all be read is refused too.
+ */
 const lendFromPage = (): Plugin => ({
   name: 'pr-cockpit-island-lend',
   enforce: 'pre',
-  resolveId: source => (isLent(source) ? { id: source, external: true } : null),
+  resolveId(source, importer) {
+    if (isLent(source)) {
+      return { id: source, external: true }
+    }
+    if (PAGE_OWNED.test(source)) {
+      this.error(`${importer ?? 'the island'} imports ${source}, which the NOTREcode page does not lend: bundling it would run a second copy beside the page's`)
+    }
+    return null
+  },
   transform(code, id) {
     if (id.includes('/node_modules/')) {
       return null
     }
     const refused = unlent(code)
     if (refused.length > 0) {
-      this.error(`${id} imports ${refused.join(', ')}, which the NOTREcode page does not lend to plugin islands: use what LENT in scripts/build-ui.ts lists`)
+      this.error(
+        `${id} imports ${refused.join(', ')}, which the NOTREcode page does not lend to plugin islands: use what LENT in scripts/lent-modules.ts lists`,
+      )
     }
     return null
   },
-  renderChunk: code => ({ code: rewriteLentImports(code), map: null }),
+  renderChunk(code, chunk) {
+    const read = [...code.matchAll(IMPORT_CLAUSE)].filter(match => isLent(match[2] ?? '')).length
+    if (read !== lentImportCount(code)) {
+      this.error(`${chunk.fileName}: ${lentImportCount(code) - read} of its imports of lent modules could not be read, so they cannot be checked`)
+    }
+    const refused = unlent(code)
+    if (refused.length > 0) {
+      this.error(
+        `${chunk.fileName} would read ${refused.join(', ')} from the NOTREcode page, which does not lend it to plugin islands (LENT in scripts/lent-modules.ts)`,
+      )
+    }
+    return { code: rewriteLentImports(code), map: null }
+  },
 })
 
 /** An atom rule: a class selector, alone or inside an at-rule (`@media (…){.x{…}}`). */

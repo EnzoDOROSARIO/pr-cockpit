@@ -1,8 +1,23 @@
 {
   "id": "pr-cockpit",
   "name": "PR Cockpit",
-  "description": "Says hello to the chef.",
+  "description": "Pull requests across the repositories of your NOTREcode projects, in one panel, and the pull requests of each thread.",
   "version": "0.1.0",
   "entry": "pr-cockpit.plugin.ts",
-  "capabilities": { "operations": [], "permissions": [] }
+  "capabilities": {
+    "operations": [
+      "prCockpit.pullRequests.list",
+      "prCockpit.pullRequests.reviewRequestCount",
+      "prCockpit.pullRequests.detail",
+      "prCockpit.pullRequests.checks",
+      "prCockpit.forges.list",
+      "prCockpit.pullRequests.invalidate",
+      "prCockpit.pullRequests.refetchSignals",
+      "prCockpit.threads.pullRequests",
+      "prCockpit.threads.linkPullRequest",
+      "prCockpit.threads.unlinkPullRequest",
+      "prCockpit.threads.pullRequestBadges"
+    ],
+    "permissions": []
+  }
 }

@@ -1,0 +1,83 @@
+import { describe, expect, it } from '@effect/vitest'
+import { IslandEvents } from '@notrecode/web-plugin'
+import { makePullRequestCheck } from '../../../plugin/testing/pull-request-fixtures.ts'
+import { failingChecksOf, fixChecksPrompt, resolveConflictsPrompt, threadHandoffEvents } from './thread-handoff.ts'
+
+const seven = {
+  number: 7,
+  title: 'Add the merge queue',
+  url: 'https://github.com/octo-org/octo-repo/pull/7',
+  headBranch: 'merge-queue',
+  baseBranch: 'main',
+}
+
+describe('fixChecksPrompt', () => {
+  it('names the pull request, lists each failing check with its details link, and asks to fix them and push to the head branch', () => {
+    expect(
+      fixChecksPrompt(seven, [
+        { name: 'test', workflow: 'CI', detailsUrl: 'https://ci.example/runs/1' },
+        { name: 'lint', workflow: null, detailsUrl: null },
+      ]),
+    ).toBe(
+      [
+        'Fix the failing checks on pull request #7 "Add the merge queue": https://github.com/octo-org/octo-repo/pull/7',
+        '',
+        'Failing checks:',
+        '- CI / test: https://ci.example/runs/1',
+        '- lint',
+        '',
+        'Find out why each one fails, fix the cause, run the checks locally where you can, then push the fix to the `merge-queue` branch.',
+      ].join('\n'),
+    )
+  })
+
+  it('points at the pull request’s page when the failing checks could not be listed', () => {
+    expect(fixChecksPrompt(seven, [])).toBe(
+      [
+        'Fix the failing checks on pull request #7 "Add the merge queue": https://github.com/octo-org/octo-repo/pull/7',
+        '',
+        'The failing checks are listed on the pull request’s page. Find out why each one fails, fix the cause, run the checks locally where you can, then push the fix to the `merge-queue` branch.',
+      ].join('\n'),
+    )
+  })
+})
+
+describe('resolveConflictsPrompt', () => {
+  it('names the pull request and asks to bring the head up to date with the base, keep both sides’ intent, run the checks and push', () => {
+    expect(resolveConflictsPrompt(seven)).toBe(
+      [
+        'Resolve the merge conflicts on pull request #7 "Add the merge queue": https://github.com/octo-org/octo-repo/pull/7',
+        '',
+        'Bring the `merge-queue` branch up to date with `main` and resolve the conflicts, keeping the intent of both sides. Then run the project’s checks and push `merge-queue`.',
+      ].join('\n'),
+    )
+  })
+})
+
+describe('failingChecksOf', () => {
+  it('keeps the failed and cancelled checks, required ones first', () => {
+    const checks = [
+      makePullRequestCheck({ name: 'docs', status: 'success' }),
+      makePullRequestCheck({ name: 'e2e', status: 'cancelled', detailsUrl: null }),
+      makePullRequestCheck({ name: 'build', status: 'pending' }),
+      makePullRequestCheck({ name: 'test', status: 'failure', isRequired: true, detailsUrl: 'https://ci.example/runs/9' }),
+    ]
+
+    expect(failingChecksOf(checks)).toEqual([
+      { name: 'test', workflow: 'CI', detailsUrl: 'https://ci.example/runs/9' },
+      { name: 'e2e', workflow: 'CI', detailsUrl: null },
+    ])
+  })
+})
+
+describe('threadHandoffEvents', () => {
+  it('opens the thread, then types the prompt into its message box without sending it', () => {
+    expect(threadHandoffEvents({ threadId: 't1', threadTitle: 'Queue merges', prompt: 'Fix the checks.' })).toEqual([
+      IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't1', title: 'Queue merges' } }),
+      IslandEvents.RunCommand({ command: 'composer.type', input: { text: 'Fix the checks.' } }),
+    ])
+    expect(threadHandoffEvents({ threadId: 't1', threadTitle: null, prompt: 'Fix the checks.' })[0]).toEqual(
+      IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't1' } }),
+    )
+  })
+})

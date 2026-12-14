@@ -1,0 +1,276 @@
+import { describe, expect, it } from '@effect/vitest'
+import { Effect } from 'effect'
+import type { Schema } from 'effect'
+import { ForgeHost } from '../../domain/forge-repository.ts'
+import { makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
+import { makeReplayingGitHubPort } from '../../testing/replaying-github-port.ts'
+import type { GraphqlReplay } from '../../testing/replaying-github-port.ts'
+import { GitHubAuthUnavailable, GitHubRequestFailed } from './github-port.ts'
+import { makeGitHubStrategy } from './github-strategy.ts'
+
+const host = ForgeHost.make('github.com')
+const target = makePullRequestTarget(7)
+
+/**
+ * One pull request as GitHub answers `PrCockpitPullRequestDetail` (shape recorded 2026-12-13 against a public pull
+ * request with `gh api graphql`), values handwritten.
+ */
+const detailNode = (overrides: Readonly<Record<string, Schema.Json>> = {}) => ({
+  number: 7,
+  title: 'Add the merge queue',
+  url: 'https://github.com/octo-org/octo-repo/pull/7',
+  state: 'OPEN',
+  isDraft: false,
+  body: '## Summary\n- Queue merges.\n\nFixes #6.',
+  createdAt: '2026-12-10T09:00:00Z',
+  updatedAt: '2026-12-12T15:30:00Z',
+  mergedAt: null,
+  closedAt: null,
+  additions: 120,
+  deletions: 8,
+  changedFiles: 5,
+  headRefName: 'merge-queue',
+  baseRefName: 'main',
+  headRefOid: 'df52a2691ec8df8e545c0762920b09795c74d3d2',
+  isCrossRepository: true,
+  headRepositoryOwner: { login: 'grace' },
+  mergeable: 'MERGEABLE',
+  mergeStateStatus: 'BLOCKED',
+  reviewDecision: 'REVIEW_REQUIRED',
+  viewerCanUpdate: true,
+  viewerCanClose: true,
+  viewerCanReopen: true,
+  author: { login: 'grace', avatarUrl: 'https://avatars.example/grace' },
+  repository: { name: 'octo-repo', owner: { login: 'octo-org' } },
+  labels: { nodes: [{ name: 'feature', color: 'a2eeef' }] },
+  latestReviews: {
+    nodes: [
+      { state: 'APPROVED', author: { login: 'ada' } },
+      { state: 'CHANGES_REQUESTED', author: { login: 'linus' } },
+      { state: 'COMMENTED', author: { login: 'copilot-pull-request-reviewer' } },
+      { state: 'DISMISSED', author: { login: 'barbara' } },
+      { state: 'COMMENTED', author: null },
+    ],
+  },
+  reviewRequests: {
+    nodes: [
+      { requestedReviewer: { __typename: 'User', login: 'linus' } },
+      { requestedReviewer: { __typename: 'Team', slug: 'reviewers', organization: { login: 'octo-org' } } },
+      { requestedReviewer: null },
+    ],
+  },
+  comments: { totalCount: 2 },
+  commits: { totalCount: 3, nodes: [{ commit: { statusCheckRollup: { state: 'PENDING' } } }] },
+  ...overrides,
+})
+
+const repositoryAnswer = (pullRequest: unknown, repository: Readonly<Record<string, Schema.Json>> = {}) =>
+  ({
+    _tag: 'Answer',
+    data: {
+      repository: {
+        mergeCommitAllowed: false,
+        squashMergeAllowed: true,
+        rebaseMergeAllowed: true,
+        viewerDefaultMergeMethod: 'SQUASH',
+        viewerPermission: 'WRITE',
+        ...repository,
+        pullRequest,
+      },
+    },
+  }) satisfies GraphqlReplay
+
+const detailWith = (answer: GraphqlReplay, viewer: string | GitHubAuthUnavailable = 'ada') =>
+  Effect.gen(function* () {
+    const replaying = makeReplayingGitHubPort({ viewer, answer: () => answer })
+    const strategy = yield* makeGitHubStrategy(replaying.port)
+    const detail = yield* strategy.pullRequestDetail(target)
+    return { detail, calls: replaying.graphqlCalls() }
+  })
+
+/** The viewer permissions a detail answer maps to, for a repository permission and the pull request's own flags. */
+const permissionsOf = (viewerPermission: string, flags: Readonly<Record<string, Schema.Json>>) =>
+  detailWith(repositoryAnswer(detailNode(flags), { viewerPermission })).pipe(Effect.map(({ detail }) => detail.merge.viewerPermissions))
+
+describe('GitHubStrategy.pullRequestDetail', () => {
+  it.effect('asks GitHub for one pull request by owner, name and number', () =>
+    Effect.gen(function* () {
+      const { calls } = yield* detailWith(repositoryAnswer(detailNode()))
+
+      expect(calls).toEqual([{ operationName: 'PrCockpitPullRequestDetail', variables: { owner: 'octo-org', name: 'octo-repo', number: 7 } }])
+    }),
+  )
+
+  it.effect('maps the answer onto a forge-neutral detail: the list entry, the description, counts, head commit and branches', () =>
+    Effect.gen(function* () {
+      const { detail } = yield* detailWith(repositoryAnswer(detailNode()))
+
+      expect({
+        ...detail,
+        createdAt: detail.createdAt.epochMilliseconds,
+        updatedAt: detail.updatedAt.epochMilliseconds,
+        reviewers: detail.reviewers.length,
+      }).toEqual({
+        repository: { host: 'github.com', owner: 'octo-org', name: 'octo-repo' },
+        number: 7,
+        title: 'Add the merge queue',
+        url: 'https://github.com/octo-org/octo-repo/pull/7',
+        state: 'open',
+        isDraft: false,
+        author: { login: 'grace', avatarUrl: 'https://avatars.example/grace' },
+        headBranch: 'merge-queue',
+        baseBranch: 'main',
+        labels: [{ name: 'feature', color: 'a2eeef' }],
+        checksState: 'pending',
+        reviewDecision: 'review-required',
+        mergeability: 'mergeable',
+        changeSize: { additions: 120, deletions: 8, changedFiles: 5 },
+        createdAt: Date.parse('2026-12-10T09:00:00Z'),
+        updatedAt: Date.parse('2026-12-12T15:30:00Z'),
+        involvement: 'other',
+        body: '## Summary\n- Queue merges.\n\nFixes #6.',
+        reviewers: 4,
+        commentCount: 2,
+        commitCount: 3,
+        headSha: 'df52a2691ec8df8e545c0762920b09795c74d3d2',
+        isCrossRepository: true,
+        headRepositoryOwner: 'grace',
+        mergedAt: null,
+        closedAt: null,
+        merge: {
+          status: 'blocked',
+          allowedMergeMethods: ['squash', 'rebase'],
+          defaultMergeMethod: 'squash',
+          viewerPermissions: ['merge', 'ready', 'close', 'reopen'],
+        },
+      })
+    }),
+  )
+
+  it.effect('lists each reviewer once: a pending request over an older review, teams by organization/team, dismissed reviews left out', () =>
+    Effect.gen(function* () {
+      const { detail } = yield* detailWith(repositoryAnswer(detailNode()))
+
+      expect(detail.reviewers).toEqual([
+        { login: 'linus', kind: 'person', state: 'pending-request' },
+        { login: 'octo-org/reviewers', kind: 'team', state: 'pending-request' },
+        { login: 'ada', kind: 'person', state: 'approved' },
+        { login: 'copilot-pull-request-reviewer', kind: 'person', state: 'commented' },
+      ])
+    }),
+  )
+
+  it.effect('reads a merged pull request: its dates, an unknown merge status, and no head repository once the fork is deleted', () =>
+    Effect.gen(function* () {
+      const { detail } = yield* detailWith(
+        repositoryAnswer(
+          detailNode({
+            state: 'MERGED',
+            mergedAt: '2026-12-11T16:11:48Z',
+            closedAt: '2026-12-11T16:11:48Z',
+            mergeable: 'UNKNOWN',
+            mergeStateStatus: 'UNKNOWN',
+            headRepositoryOwner: null,
+            reviewDecision: null,
+            latestReviews: { nodes: [] },
+            reviewRequests: { nodes: [] },
+          }),
+        ),
+      )
+
+      expect(detail.state).toBe('merged')
+      expect(detail.mergedAt?.epochMilliseconds).toBe(Date.parse('2026-12-11T16:11:48Z'))
+      expect(detail.closedAt?.epochMilliseconds).toBe(Date.parse('2026-12-11T16:11:48Z'))
+      expect(detail.headRepositoryOwner).toBeNull()
+      expect(detail.reviewers).toEqual([])
+      expect(detail.merge.status).toBe('unknown')
+      expect(detail.reviewDecision).toBe('none')
+    }),
+  )
+
+  it.effect("maps GitHub's merge states, conflicts included, and the repository's merge methods", () =>
+    Effect.gen(function* () {
+      const statusOf = (mergeStateStatus: string, mergeable = 'MERGEABLE') =>
+        detailWith(repositoryAnswer(detailNode({ mergeStateStatus, mergeable }))).pipe(Effect.map(({ detail }) => [detail.merge.status, detail.mergeability]))
+
+      expect(yield* statusOf('CLEAN')).toEqual(['clean', 'mergeable'])
+      expect(yield* statusOf('HAS_HOOKS')).toEqual(['clean', 'mergeable'])
+      expect(yield* statusOf('BEHIND')).toEqual(['behind', 'mergeable'])
+      expect(yield* statusOf('UNSTABLE')).toEqual(['unstable', 'mergeable'])
+      expect(yield* statusOf('DIRTY', 'CONFLICTING')).toEqual(['conflicting', 'conflicting'])
+      expect(yield* statusOf('DRAFT')).toEqual(['draft', 'mergeable'])
+
+      const { detail } = yield* detailWith(
+        repositoryAnswer(detailNode(), { mergeCommitAllowed: true, squashMergeAllowed: false, rebaseMergeAllowed: false, viewerDefaultMergeMethod: 'MERGE' }),
+      )
+      expect(detail.merge.allowedMergeMethods).toEqual(['merge'])
+      expect(detail.merge.defaultMergeMethod).toBe('merge')
+    }),
+  )
+
+  it.effect("tells what the viewer may do from GitHub's permissions: merge with write access, the rest from the pull request's own flags", () =>
+    Effect.gen(function* () {
+      expect(yield* permissionsOf('READ', { viewerCanUpdate: false, viewerCanClose: false, viewerCanReopen: false })).toEqual([])
+      expect(yield* permissionsOf('TRIAGE', { viewerCanUpdate: false, viewerCanClose: true, viewerCanReopen: true })).toEqual(['close', 'reopen'])
+      expect(yield* permissionsOf('READ', { viewerCanUpdate: true, viewerCanClose: true, viewerCanReopen: false })).toEqual(['ready', 'close'])
+      expect(yield* permissionsOf('MAINTAIN', { viewerCanUpdate: true, viewerCanClose: true, viewerCanReopen: true })).toEqual([
+        'merge',
+        'ready',
+        'close',
+        'reopen',
+      ])
+      expect(yield* permissionsOf('ADMIN', { viewerCanUpdate: true, viewerCanClose: true, viewerCanReopen: true })).toContain('merge')
+    }),
+  )
+
+  it.effect("tells the viewer's involvement as the list does", () =>
+    Effect.gen(function* () {
+      const authored = yield* detailWith(repositoryAnswer(detailNode({ author: { login: 'Ada', avatarUrl: '' } })))
+      const asked = yield* detailWith(
+        repositoryAnswer(detailNode({ reviewRequests: { nodes: [{ requestedReviewer: { __typename: 'User', login: 'ada' } }] } })),
+      )
+
+      expect(authored.detail.involvement).toBe('authored')
+      expect(asked.detail.involvement).toBe('review-requested')
+    }),
+  )
+
+  it.effect('reports a pull request or a repository GitHub does not show the viewer as not found', () =>
+    Effect.gen(function* () {
+      const missingNumber = yield* Effect.flip(
+        detailWith({
+          ...repositoryAnswer(null),
+          errors: [{ type: 'NOT_FOUND', message: 'Could not resolve to a PullRequest with the number of 7.' }],
+        }),
+      )
+      const missingRepository = yield* Effect.flip(
+        detailWith({
+          _tag: 'Answer',
+          data: { repository: null },
+          errors: [{ type: 'NOT_FOUND', message: "Could not resolve to a Repository with the name 'octo-org/octo-repo'." }],
+        }),
+      )
+
+      expect(missingNumber).toMatchObject({ _tag: 'ForgePullRequestNotFound', pullRequest: target })
+      expect(missingNumber.message).toContain('Could not resolve to a PullRequest with the number of 7.')
+      expect(missingRepository).toMatchObject({ _tag: 'ForgePullRequestNotFound', pullRequest: target })
+    }),
+  )
+
+  it.effect('asks the viewer to sign in, and reports an unreadable answer or a failed request as a failed request', () =>
+    Effect.gen(function* () {
+      const signedOut = yield* Effect.flip(
+        detailWith(repositoryAnswer(detailNode()), new GitHubAuthUnavailable({ host, reason: 'signed-out', message: 'GitHub CLI not signed in' })),
+      )
+      const unreadable = yield* Effect.flip(detailWith({ _tag: 'Answer', data: null, errors: [{ message: 'Something went wrong', type: undefined }] }))
+      const failed = yield* Effect.flip(
+        detailWith({ _tag: 'Failure', error: new GitHubRequestFailed({ host, status: 403, message: 'GitHub request failed: graphql answered 403' }) }),
+      )
+
+      expect(signedOut).toMatchObject({ _tag: 'ForgeSignInRequired', reason: 'signed-out', hint: 'Run `gh auth login --hostname github.com`.' })
+      expect(unreadable).toMatchObject({ _tag: 'ForgeRequestFailed', host: 'github.com' })
+      expect(unreadable.message).toContain('Something went wrong')
+      expect(failed).toMatchObject({ _tag: 'ForgeRequestFailed', message: 'GitHub request failed: graphql answered 403' })
+    }),
+  )
+})

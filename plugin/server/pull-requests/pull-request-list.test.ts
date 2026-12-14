@@ -1,0 +1,405 @@
+import { describe, expect, it } from '@effect/vitest'
+import { DateTime, Effect, Fiber, Option, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
+import type { PullRequestListInput, PullRequestListOutput } from '../../contracts/pull-request-list-contract.ts'
+import { ForgeRateLimit } from '../../domain/forge-rate-limit.ts'
+import { ForgeHost, repositoryKey } from '../../domain/forge-repository.ts'
+import type { ProjectRef, RepositoryRef } from '../../domain/forge-repository.ts'
+import { makeInMemoryForgeStrategy } from '../../testing/in-memory-forge-strategy.ts'
+import type { InMemoryForgeStrategy } from '../../testing/in-memory-forge-strategy.ts'
+import { makePullRequestListEntry, makeRepositoryRef } from '../../testing/pull-request-fixtures.ts'
+import { makeForgeRegistry } from '../forge/forge-registry.ts'
+import { ForgeRequestFailed, ForgeSignInRequired } from '../forge/forge-strategy.ts'
+import { ForgeRateLimits, makeForgeRateLimits } from '../forge/forge-rate-limits.ts'
+import { ForgeRegistry } from '../forge/forge-registry.ts'
+import { ProjectDirectory } from '../projects/project-directory.ts'
+import { Repositories, RepositoryUnreadable } from '../repositories/repositories.ts'
+import { makePullRequestList } from './pull-request-list.ts'
+import { makeRefetchSignals, RefetchSignals } from './refetch-signals.ts'
+
+const octoRepo = makeRepositoryRef()
+const toolsRepo = makeRepositoryRef({ name: 'octo-tools' })
+const projectA: ProjectRef = { path: '/work/octo-repo', name: 'octo-repo' }
+const projectB: ProjectRef = { path: '/work/octo-repo-worktree', name: 'octo-repo-worktree' }
+const projectTools: ProjectRef = { path: '/work/octo-tools', name: 'octo-tools' }
+
+interface HarnessOptions {
+  readonly projects: ReadonlyArray<ProjectRef>
+  /** Each project's origin, by path; a project left out is not a git repository. */
+  readonly origins: Readonly<Record<string, RepositoryRef>>
+  readonly forges: ReadonlyArray<InMemoryForgeStrategy>
+}
+
+/** The list service over in-memory forges, a fixed project list and fixed git origins. */
+const makeHarness = (options: HarnessOptions) =>
+  Effect.gen(function* () {
+    const refetchSignals = yield* makeRefetchSignals
+    const repositories = Repositories.of({
+      originOf: projectPath => {
+        const origin = options.origins[projectPath]
+        return origin === undefined
+          ? Effect.fail(
+              new RepositoryUnreadable({ projectPath, reason: 'not-a-repository', message: `Project folder is not a git repository: ${projectPath}` }),
+            )
+          : Effect.succeed(origin)
+      },
+    })
+    const service = yield* makePullRequestList.pipe(
+      Effect.provideService(Repositories, repositories),
+      Effect.provideService(ForgeRegistry, makeForgeRegistry(options.forges.map(forge => forge.strategy))),
+      Effect.provideService(RefetchSignals, refetchSignals),
+      Effect.provideService(ForgeRateLimits, yield* makeForgeRateLimits),
+    )
+    const projectDirectory = ProjectDirectory.of({ listProjects: Effect.succeed(options.projects) })
+    return {
+      service,
+      refetchSignals,
+      list: (input: PullRequestListInput = {}) => service.list(input).pipe(Effect.provideService(ProjectDirectory, projectDirectory)),
+      reviewRequestCount: () => service.reviewRequestCount.pipe(Effect.provideService(ProjectDirectory, projectDirectory)),
+    }
+  })
+
+const listed = (output: PullRequestListOutput) => {
+  if (output._tag !== 'Listed') {
+    throw new Error(`Expected a Listed answer, got ${output._tag}`)
+  }
+  return output
+}
+
+const numbersOf = (output: PullRequestListOutput) => listed(output).entries.map(entry => entry.number)
+
+describe('PullRequestList.list', () => {
+  it.effect("lists the pull requests of every project's repository, once per repository, in merge-readiness order", () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        pullRequests: [
+          makePullRequestListEntry({ number: 1, checksState: 'failing' }),
+          makePullRequestListEntry({ number: 2, checksState: 'passing', reviewDecision: 'approved' }),
+          makePullRequestListEntry({ number: 3, repository: toolsRepo, checksState: 'passing' }),
+        ],
+      })
+      const harness = yield* makeHarness({
+        projects: [projectA, projectB, projectTools],
+        origins: { [projectA.path]: octoRepo, [projectB.path]: octoRepo, [projectTools.path]: toolsRepo },
+        forges: [forge],
+      })
+
+      const output = listed(yield* harness.list())
+
+      expect(output.entries.map(entry => entry.number)).toEqual([2, 3, 1])
+      expect(output.problems).toEqual([])
+      expect(output.hasMore).toBe(false)
+      expect(output.repositories).toEqual([
+        { repository: octoRepo, projects: [projectA, projectB], forkParent: null },
+        { repository: toolsRepo, projects: [projectTools], forkParent: null },
+      ])
+      expect(forge.searches().map(search => search.repositories.map(repositoryKey))).toEqual([
+        ['github.com/octo-org/octo-repo', 'github.com/octo-org/octo-tools'],
+      ])
+    }),
+  )
+
+  it.effect("also lists the parent repository of a project's fork", () =>
+    Effect.gen(function* () {
+      const fork = makeRepositoryRef({ owner: 'ada' })
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        forkParents: [{ fork, parent: octoRepo }],
+        pullRequests: [makePullRequestListEntry({ number: 9, involvement: 'authored' })],
+      })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: fork }, forges: [forge] })
+
+      const output = listed(yield* harness.list())
+
+      expect(output.entries.map(entry => entry.number)).toEqual([9])
+      expect(output.repositories).toEqual([
+        { repository: fork, projects: [projectA], forkParent: octoRepo },
+        { repository: octoRepo, projects: [projectA], forkParent: null },
+      ])
+    }),
+  )
+
+  it.effect('reports what it could not cover beside what it listed: unreadable projects, unsupported hosts, unseen repositories', () =>
+    Effect.gen(function* () {
+      const gitlabRepo = makeRepositoryRef({ host: 'gitlab.com', owner: 'team', name: 'project' })
+      const scratch: ProjectRef = { path: '/work/scratch', name: 'scratch' }
+      const gitlabProject: ProjectRef = { path: '/work/project', name: 'project' }
+      const forge = makeInMemoryForgeStrategy({ viewer: 'ada', hiddenRepositories: [toolsRepo], pullRequests: [makePullRequestListEntry({ number: 1 })] })
+      const harness = yield* makeHarness({
+        projects: [projectA, scratch, gitlabProject, projectTools],
+        origins: { [projectA.path]: octoRepo, [gitlabProject.path]: gitlabRepo, [projectTools.path]: toolsRepo },
+        forges: [forge],
+      })
+
+      const output = listed(yield* harness.list())
+
+      expect(output.entries.map(entry => entry.number)).toEqual([1])
+      expect(output.problems.map(problem => problem._tag)).toEqual(['RepositoryUnreadable', 'UnsupportedHost', 'RepositoryNotFound'])
+      expect(output.problems[0]).toMatchObject({ project: scratch, reason: 'not-a-repository' })
+      expect(output.problems[1]).toMatchObject({ repository: gitlabRepo, projects: [gitlabProject] })
+      expect(output.problems[2]).toMatchObject({ repository: toolsRepo, projects: [projectTools] })
+      expect(forge.searches().flatMap(search => search.repositories.map(repositoryKey))).toEqual(['github.com/octo-org/octo-repo'])
+    }),
+  )
+
+  it.effect('covers only the repositories of one project when asked', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        pullRequests: [makePullRequestListEntry({ number: 1 }), makePullRequestListEntry({ number: 2, repository: toolsRepo })],
+      })
+      const harness = yield* makeHarness({
+        projects: [projectA, projectTools],
+        origins: { [projectA.path]: octoRepo, [projectTools.path]: toolsRepo },
+        forges: [forge],
+      })
+
+      expect(numbersOf(yield* harness.list({ project: projectTools.path }))).toEqual([2])
+    }),
+  )
+
+  it.effect('applies every filter itself, whatever the forge could filter', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        appliesFilters: false,
+        pullRequests: [
+          makePullRequestListEntry({ number: 1, title: 'Fix the login redirect', involvement: 'authored' }),
+          makePullRequestListEntry({ number: 2, title: 'Fix the login form', state: 'merged', involvement: 'authored' }),
+          makePullRequestListEntry({ number: 3, title: 'Login copy', involvement: 'other' }),
+          makePullRequestListEntry({ number: 4, title: 'Fix the login page', isDraft: true, involvement: 'authored' }),
+        ],
+      })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      expect(numbersOf(yield* harness.list({ search: 'fix login', involvement: 'authored', draft: 'hide' }))).toEqual([1])
+      expect(forge.searches()[0]?.filters).toEqual({ state: 'open', involvement: 'authored', draft: 'hide', review: 'any', checks: 'any', search: 'fix login' })
+    }),
+  )
+
+  it.effect('answers with the sign-in state when every forge needs a sign-in and nothing could be listed', () =>
+    Effect.gen(function* () {
+      const host = ForgeHost.make('github.com')
+      const forge = makeInMemoryForgeStrategy({
+        viewer: new ForgeSignInRequired({
+          host,
+          reason: 'signed-out',
+          message: 'GitHub CLI not signed in',
+          hint: 'Run `gh auth login --hostname github.com`.',
+        }),
+        forgeName: 'GitHub',
+      })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      const output = yield* harness.list()
+
+      expect(output).toEqual({
+        _tag: 'SignInRequired',
+        forges: [
+          {
+            host: 'github.com',
+            forgeName: 'GitHub',
+            reason: 'signed-out',
+            message: 'GitHub CLI not signed in',
+            hint: 'Run `gh auth login --hostname github.com`.',
+          },
+        ],
+        problems: [],
+      })
+    }),
+  )
+
+  it.effect('lists the forges that answer and reports the ones that need a sign-in or fail', () =>
+    Effect.gen(function* () {
+      const enterpriseRepo = makeRepositoryRef({ host: 'github.example.com' })
+      const brokenRepo = makeRepositoryRef({ host: 'git.example.org' })
+      const enterpriseProject: ProjectRef = { path: '/work/enterprise', name: 'enterprise' }
+      const brokenProject: ProjectRef = { path: '/work/broken', name: 'broken' }
+      const working = makeInMemoryForgeStrategy({ viewer: 'ada', pullRequests: [makePullRequestListEntry({ number: 1 })] })
+      const signedOut = makeInMemoryForgeStrategy({
+        host: 'github.example.com',
+        viewer: new ForgeSignInRequired({ host: enterpriseRepo.host, reason: 'cli-missing', message: 'GitHub CLI not installed', hint: 'Install gh.' }),
+      })
+      const failing = makeInMemoryForgeStrategy({
+        host: 'git.example.org',
+        forgeName: 'Example forge',
+        viewer: new ForgeRequestFailed({ host: brokenRepo.host, message: 'Example forge answered 502' }),
+      })
+      const harness = yield* makeHarness({
+        projects: [projectA, enterpriseProject, brokenProject],
+        origins: { [projectA.path]: octoRepo, [enterpriseProject.path]: enterpriseRepo, [brokenProject.path]: brokenRepo },
+        forges: [working, signedOut, failing],
+      })
+
+      const output = listed(yield* harness.list())
+
+      expect(output.entries.map(entry => entry.number)).toEqual([1])
+      expect(output.problems).toEqual([
+        {
+          _tag: 'SignInRequired',
+          host: 'github.example.com',
+          forgeName: 'In-memory forge',
+          reason: 'cli-missing',
+          message: 'GitHub CLI not installed',
+          hint: 'Install gh.',
+        },
+        { _tag: 'ForgeRequestFailed', host: 'git.example.org', forgeName: 'Example forge', message: 'Example forge answered 502' },
+      ])
+    }),
+  )
+
+  it.effect('hands back a cursor when more pull requests match, and continues from it', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        pullRequests: Array.from({ length: 5 }, (_, index) => makePullRequestListEntry({ number: index + 1, updatedAt: `2026-12-0${index + 1}T10:00:00Z` })),
+      })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      const first = listed(yield* harness.list({ limit: 3 }))
+      const second = listed(yield* harness.list({ limit: 3, ...(first.cursor === null ? null : { cursor: first.cursor }) }))
+
+      expect(first.entries.map(entry => entry.number)).toEqual([5, 4, 3])
+      expect(first.hasMore).toBe(true)
+      expect(second.entries.map(entry => entry.number)).toEqual([2, 1])
+      expect(second.hasMore).toBe(false)
+      expect(second.cursor).toBeNull()
+    }),
+  )
+
+  it.effect('shares one answer for 30 seconds, then reads the forge again', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({ viewer: 'ada', pullRequests: [makePullRequestListEntry()] })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      yield* harness.list()
+      yield* harness.list()
+      expect(forge.searches()).toHaveLength(1)
+
+      yield* harness.list({ state: 'merged' })
+      expect(forge.searches()).toHaveLength(2)
+
+      yield* TestClock.adjust('31 seconds')
+      yield* harness.list()
+      expect(forge.searches()).toHaveLength(3)
+    }),
+  )
+
+  it.effect('forgets the shared answers on invalidate and tells every follower to read again', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({ viewer: 'ada', pullRequests: [makePullRequestListEntry()] })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+      const follower = yield* harness.refetchSignals.signals.pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
+      yield* Effect.yieldNow
+
+      yield* harness.list()
+      const { invalidatedAt } = yield* harness.service.invalidate
+      yield* harness.list()
+
+      expect(forge.searches()).toHaveLength(2)
+      expect(yield* Fiber.join(follower)).toEqual([{ reason: 'invalidated', at: invalidatedAt }])
+    }),
+  )
+
+  it.effect("reports each forge's rate limit from its last answer", () =>
+    Effect.gen(function* () {
+      const rateLimit = ForgeRateLimit.make({
+        host: octoRepo.host,
+        resource: 'graphql',
+        limit: 5000,
+        remaining: 4321,
+        resetAt: DateTime.makeUnsafe('2026-12-13T12:00:00Z'),
+      })
+      const forge = makeInMemoryForgeStrategy({ viewer: 'ada', rateLimit, pullRequests: [makePullRequestListEntry()] })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      expect(listed(yield* harness.list()).rateLimits).toEqual([rateLimit])
+    }),
+  )
+})
+
+describe('PullRequestList.reviewRequestCount', () => {
+  it.effect("counts the open pull requests awaiting the viewer's review, drafts included", () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        pullRequests: [
+          makePullRequestListEntry({ number: 1, involvement: 'review-requested' }),
+          makePullRequestListEntry({ number: 2, involvement: 'review-requested', isDraft: true }),
+          makePullRequestListEntry({ number: 3, involvement: 'review-requested', state: 'merged' }),
+          makePullRequestListEntry({ number: 4, involvement: 'authored' }),
+        ],
+      })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      expect(yield* harness.reviewRequestCount()).toEqual({ count: 2, problems: [] })
+    }),
+  )
+
+  it.effect('skips a forge with under 10% of its rate limit left, as a background read', () =>
+    Effect.gen(function* () {
+      const nearlySpent = ForgeRateLimit.make({
+        host: octoRepo.host,
+        resource: 'graphql',
+        limit: 5000,
+        remaining: 100,
+        resetAt: DateTime.makeUnsafe('2027-01-01T00:00:00Z'),
+      })
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        rateLimit: nearlySpent,
+        pullRequests: [makePullRequestListEntry({ involvement: 'review-requested' })],
+      })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      yield* harness.list({ state: 'merged' })
+      const count = yield* harness.reviewRequestCount()
+
+      expect(count).toEqual({
+        count: 0,
+        problems: [{ _tag: 'RateLimited', host: 'github.com', forgeName: 'In-memory forge', resetAt: nearlySpent.resetAt }],
+      })
+      expect(forge.searches()).toHaveLength(1)
+    }),
+  )
+
+  it.effect("reuses the list's shared answer for the same filters instead of reading again", () =>
+    Effect.gen(function* () {
+      const nearlySpent = ForgeRateLimit.make({
+        host: octoRepo.host,
+        resource: 'graphql',
+        limit: 5000,
+        remaining: 100,
+        resetAt: DateTime.makeUnsafe('2027-01-01T00:00:00Z'),
+      })
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        rateLimit: nearlySpent,
+        pullRequests: [makePullRequestListEntry({ involvement: 'review-requested' })],
+      })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      yield* harness.list({ involvement: 'reviewing' })
+      const count = yield* harness.reviewRequestCount()
+
+      expect(count).toEqual({ count: 1, problems: [] })
+      expect(forge.searches()).toHaveLength(1)
+    }),
+  )
+})
+
+describe('PullRequestList forge-neutrality', () => {
+  it.effect('needs nothing from a forge beyond the strategy interface', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({ host: 'forge.example.net', forgeName: 'Example forge', viewer: 'ada', pullRequests: [] })
+      const repository = makeRepositoryRef({ host: 'forge.example.net' })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: repository }, forges: [forge] })
+
+      const output = listed(yield* harness.list())
+
+      expect(output.problems).toEqual([])
+      expect(Option.isSome(Option.fromNullishOr(output.repositories[0]))).toBe(true)
+    }),
+  )
+})

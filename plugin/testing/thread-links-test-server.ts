@@ -1,0 +1,105 @@
+import { Context, Effect, Layer } from 'effect'
+import type { Scope } from 'effect'
+import { layerInMemorySqlClient } from '../../test/node-sqlite-sql-client.ts'
+import type { RepositoryRef } from '../domain/forge-repository.ts'
+import { ForgeRateLimits, layerForgeRateLimits } from '../server/forge/forge-rate-limits.ts'
+import type { ForgeRateLimitsShape } from '../server/forge/forge-rate-limits.ts'
+import { ForgeRegistry, makeForgeRegistry } from '../server/forge/forge-registry.ts'
+import { layerPullRequestActions, PullRequestActions } from '../server/pull-requests/pull-request-actions.ts'
+import type { PullRequestActionsShape } from '../server/pull-requests/pull-request-actions.ts'
+import { layerPullRequestDetails, PullRequestDetails } from '../server/pull-requests/pull-request-details.ts'
+import type { PullRequestDetailsShape } from '../server/pull-requests/pull-request-details.ts'
+import { layerPullRequestList, PullRequestList } from '../server/pull-requests/pull-request-list.ts'
+import type { PullRequestListShape } from '../server/pull-requests/pull-request-list.ts'
+import { layerRefetchSignals, RefetchSignals } from '../server/pull-requests/refetch-signals.ts'
+import type { RefetchSignalsShape } from '../server/pull-requests/refetch-signals.ts'
+import { Repositories, RepositoryUnreadable } from '../server/repositories/repositories.ts'
+import { layerThreadLinks } from '../server/pr-cockpit-server.ts'
+import { ThreadLinkSweep } from '../server/thread-links/thread-link-sweep.ts'
+import type { ThreadLinkSweepShape } from '../server/thread-links/thread-link-sweep.ts'
+import { ThreadPullRequestBadges } from '../server/thread-links/thread-pull-request-badges.ts'
+import type { ThreadPullRequestBadgesShape } from '../server/thread-links/thread-pull-request-badges.ts'
+import { ThreadPullRequestLinkStore } from '../server/thread-links/thread-pull-request-link-store.ts'
+import type { ThreadPullRequestLinkStoreShape } from '../server/thread-links/thread-pull-request-link-store.ts'
+import { ThreadPullRequests } from '../server/thread-links/thread-pull-requests.ts'
+import type { ThreadPullRequestsShape } from '../server/thread-links/thread-pull-requests.ts'
+import { makeKernelThreadDirectory, ThreadDirectory } from '../server/threads/thread-directory.ts'
+import type { InMemoryForgeStrategy } from './in-memory-forge-strategy.ts'
+import { makeInMemoryThreadKernel } from './in-memory-thread-kernel.ts'
+import type { InMemoryThread, InMemoryThreadKernel } from './in-memory-thread-kernel.ts'
+
+/**
+ * PR Cockpit's thread link server for tests, wired as the plugin wires it: the real link store on an in-memory SQLite
+ * database (migrated as the plugin's setup migrates it), the real badge feed, thread operations and sweep, the real pull
+ * request details and actions over in-memory forges, NOTREcode's threads and workspaces from an in-memory kernel, and fixed git
+ * origins. The server's tests and the views' test kernel both build on it.
+ */
+export interface ThreadLinksTestServerOptions {
+  readonly threads: ReadonlyArray<InMemoryThread>
+  /** Each project's origin, by path; a project left out is not a git repository. */
+  readonly origins: Readonly<Record<string, RepositoryRef>>
+  readonly forges: ReadonlyArray<InMemoryForgeStrategy>
+}
+
+/** The built server's services, and the in-memory kernel its thread directory reads. */
+export interface ThreadLinksTestServer {
+  readonly threadPullRequests: ThreadPullRequestsShape
+  readonly badges: ThreadPullRequestBadgesShape
+  readonly sweep: ThreadLinkSweepShape
+  readonly store: ThreadPullRequestLinkStoreShape
+  readonly details: PullRequestDetailsShape
+  readonly actions: PullRequestActionsShape
+  readonly pullRequestList: PullRequestListShape
+  readonly rateLimits: ForgeRateLimitsShape
+  readonly refetchSignals: RefetchSignalsShape
+  readonly threadKernel: InMemoryThreadKernel
+  /** The thread directory the operations read, as the caller's kernel would provide it. */
+  readonly provideDirectory: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, Exclude<R, ThreadDirectory>>
+}
+
+/** Builds the server in the current scope: its sweep fiber and its database close with it. */
+export const makeThreadLinksTestServer = (options: ThreadLinksTestServerOptions): Effect.Effect<ThreadLinksTestServer, never, Scope.Scope> =>
+  Effect.gen(function* () {
+    const threadKernel = makeInMemoryThreadKernel(options.threads)
+    const directory = makeKernelThreadDirectory(threadKernel.kernel)
+    const repositories = Repositories.of({
+      originOf: projectPath => {
+        const origin = options.origins[projectPath]
+        return origin === undefined
+          ? Effect.fail(
+              new RepositoryUnreadable({ projectPath, reason: 'not-a-repository', message: `Project folder is not a git repository: ${projectPath}` }),
+            )
+          : Effect.succeed(origin)
+      },
+    })
+    const layerForges = Layer.mergeAll(
+      Layer.succeed(ForgeRegistry, makeForgeRegistry(options.forges.map(forge => forge.strategy))),
+      Layer.succeed(Repositories, repositories),
+      Layer.succeed(ThreadDirectory, directory),
+      layerRefetchSignals,
+      layerForgeRateLimits,
+    )
+    const services = yield* Layer.build(
+      layerPullRequestActions.pipe(
+        Layer.provideMerge(layerThreadLinks),
+        Layer.orDie,
+        Layer.provideMerge(layerPullRequestDetails),
+        Layer.provideMerge(layerPullRequestList),
+        Layer.provideMerge(layerForges),
+        Layer.provide(layerInMemorySqlClient),
+      ),
+    )
+    return {
+      threadPullRequests: Context.get(services, ThreadPullRequests),
+      badges: Context.get(services, ThreadPullRequestBadges),
+      sweep: Context.get(services, ThreadLinkSweep),
+      store: Context.get(services, ThreadPullRequestLinkStore),
+      details: Context.get(services, PullRequestDetails),
+      actions: Context.get(services, PullRequestActions),
+      pullRequestList: Context.get(services, PullRequestList),
+      rateLimits: Context.get(services, ForgeRateLimits),
+      refetchSignals: Context.get(services, RefetchSignals),
+      threadKernel,
+      provideDirectory: effect => Effect.provideService(effect, ThreadDirectory, directory),
+    }
+  })

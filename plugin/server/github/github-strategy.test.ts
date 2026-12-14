@@ -1,0 +1,377 @@
+import { describe, expect, it } from '@effect/vitest'
+import { DateTime, Effect, Option } from 'effect'
+import type { Schema } from 'effect'
+import { ForgeRateLimit } from '../../domain/forge-rate-limit.ts'
+import { ForgeHost } from '../../domain/forge-repository.ts'
+import { defaultPullRequestFilters } from '../../domain/pull-request-filters.ts'
+import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
+import { makeRepositoryRef } from '../../testing/pull-request-fixtures.ts'
+import { makeReplayingGitHubPort } from '../../testing/replaying-github-port.ts'
+import type { GraphqlReplay, ReplayedGraphqlCall } from '../../testing/replaying-github-port.ts'
+import { GitHubAuthUnavailable, GitHubRequestFailed } from './github-port.ts'
+import { makeGitHubStrategy } from './github-strategy.ts'
+
+const host = ForgeHost.make('github.com')
+const octoRepo = makeRepositoryRef()
+
+/** One search result node, shaped as GitHub answers `PrCockpitPullRequestSearch` (recorded 2026-12-13), values handwritten. */
+const searchNode = (overrides: Readonly<Record<string, Schema.Json>> = {}) => ({
+  number: 7,
+  title: 'Add the merge queue',
+  url: 'https://github.com/octo-org/octo-repo/pull/7',
+  state: 'OPEN',
+  isDraft: false,
+  createdAt: '2026-12-10T09:00:00Z',
+  updatedAt: '2026-12-12T15:30:00Z',
+  additions: 120,
+  deletions: 8,
+  changedFiles: 5,
+  headRefName: 'merge-queue',
+  baseRefName: 'main',
+  mergeable: 'MERGEABLE',
+  reviewDecision: 'APPROVED',
+  author: { login: 'grace', avatarUrl: 'https://avatars.example/grace' },
+  repository: { name: 'octo-repo', owner: { login: 'octo-org' } },
+  labels: { nodes: [{ name: 'feature', color: 'a2eeef' }] },
+  reviewRequests: { nodes: [] },
+  commits: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] },
+  ...overrides,
+})
+
+const searchAnswer = (
+  nodes: ReadonlyArray<unknown>,
+  page: { readonly hasNextPage?: boolean; readonly endCursor?: string | null; readonly issueCount?: number } = {},
+) =>
+  ({
+    _tag: 'Answer',
+    data: {
+      search: {
+        issueCount: page.issueCount ?? nodes.length,
+        pageInfo: { hasNextPage: page.hasNextPage ?? false, endCursor: page.endCursor ?? null },
+        nodes,
+      },
+    },
+  }) satisfies GraphqlReplay
+
+const listWith = (
+  answer: (call: ReplayedGraphqlCall) => GraphqlReplay,
+  filters: Partial<PullRequestFilters> = {},
+  viewer: string | GitHubAuthUnavailable = 'ada',
+) =>
+  Effect.gen(function* () {
+    const replaying = makeReplayingGitHubPort({ viewer, answer })
+    const strategy = yield* makeGitHubStrategy(replaying.port)
+    const page = yield* strategy.listPullRequests({
+      repositories: [octoRepo],
+      filters: { ...defaultPullRequestFilters, ...filters },
+      limit: 100,
+      after: Option.none(),
+    })
+    return { page, calls: replaying.graphqlCalls() }
+  })
+
+const queryFor = (filters: Partial<PullRequestFilters>) =>
+  listWith(() => searchAnswer([]), filters).pipe(Effect.map(({ calls }) => calls[0]?.variables['searchQuery']))
+
+const forkParentOf = (answer: GraphqlReplay) =>
+  Effect.gen(function* () {
+    const replaying = makeReplayingGitHubPort({ viewer: 'ada', answer: () => answer })
+    const strategy = yield* makeGitHubStrategy(replaying.port)
+    return yield* strategy.forkParent(octoRepo)
+  })
+
+describe('GitHubStrategy.listPullRequests', () => {
+  it.effect('maps a search answer onto forge-neutral list entries', () =>
+    Effect.gen(function* () {
+      const { page } = yield* listWith(() => searchAnswer([searchNode()]))
+
+      expect(page.entries).toHaveLength(1)
+      const entry = page.entries[0]
+      expect({ ...entry, createdAt: entry?.createdAt.epochMilliseconds, updatedAt: entry?.updatedAt.epochMilliseconds }).toEqual({
+        repository: { host: 'github.com', owner: 'octo-org', name: 'octo-repo' },
+        number: 7,
+        title: 'Add the merge queue',
+        url: 'https://github.com/octo-org/octo-repo/pull/7',
+        state: 'open',
+        isDraft: false,
+        author: { login: 'grace', avatarUrl: 'https://avatars.example/grace' },
+        headBranch: 'merge-queue',
+        baseBranch: 'main',
+        labels: [{ name: 'feature', color: 'a2eeef' }],
+        checksState: 'passing',
+        reviewDecision: 'approved',
+        mergeability: 'mergeable',
+        changeSize: { additions: 120, deletions: 8, changedFiles: 5 },
+        createdAt: Date.parse('2026-12-10T09:00:00Z'),
+        updatedAt: Date.parse('2026-12-12T15:30:00Z'),
+        involvement: 'other',
+      })
+      expect(page.totalCount).toBe(1)
+      expect(Option.isNone(page.cursor)).toBe(true)
+    }),
+  )
+
+  it.effect("maps GitHub's states, mergeability, review decisions and check rollups", () =>
+    Effect.gen(function* () {
+      const { page } = yield* listWith(() =>
+        searchAnswer([
+          searchNode({ number: 1, state: 'MERGED', mergeable: 'UNKNOWN', reviewDecision: null, commits: { nodes: [] } }),
+          searchNode({
+            number: 2,
+            state: 'CLOSED',
+            mergeable: 'CONFLICTING',
+            reviewDecision: 'CHANGES_REQUESTED',
+            commits: { nodes: [{ commit: { statusCheckRollup: { state: 'ERROR' } } }] },
+          }),
+          searchNode({
+            number: 3,
+            isDraft: true,
+            reviewDecision: 'REVIEW_REQUIRED',
+            commits: { nodes: [{ commit: { statusCheckRollup: { state: 'EXPECTED' } } }] },
+          }),
+          searchNode({ number: 4, commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE' } } }] } }),
+          searchNode({ number: 5, commits: { nodes: [{ commit: { statusCheckRollup: null } }] }, author: null }),
+        ]),
+      )
+
+      expect(
+        page.entries.map(entry => [entry.number, entry.state, entry.isDraft, entry.mergeability, entry.reviewDecision, entry.checksState, entry.author]),
+      ).toEqual([
+        [1, 'merged', false, 'unknown', 'none', 'none', { login: 'grace', avatarUrl: 'https://avatars.example/grace' }],
+        [2, 'closed', false, 'conflicting', 'changes-requested', 'failing', { login: 'grace', avatarUrl: 'https://avatars.example/grace' }],
+        [3, 'open', true, 'mergeable', 'review-required', 'pending', { login: 'grace', avatarUrl: 'https://avatars.example/grace' }],
+        [4, 'open', false, 'mergeable', 'approved', 'failing', { login: 'grace', avatarUrl: 'https://avatars.example/grace' }],
+        [5, 'open', false, 'mergeable', 'approved', 'none', null],
+      ])
+    }),
+  )
+
+  it.effect("tells the viewer's involvement: authored, review requested from them, or other", () =>
+    Effect.gen(function* () {
+      const { page } = yield* listWith(() =>
+        searchAnswer([
+          searchNode({ number: 1, author: { login: 'Ada', avatarUrl: '' } }),
+          searchNode({ number: 2, reviewRequests: { nodes: [{ requestedReviewer: {} }, { requestedReviewer: { login: 'ada' } }] } }),
+          searchNode({ number: 3, reviewRequests: { nodes: [{ requestedReviewer: { login: 'grace' } }] } }),
+        ]),
+      )
+
+      expect(page.entries.map(entry => entry.involvement)).toEqual(['authored', 'review-requested', 'other'])
+    }),
+  )
+
+  it.effect('searches open pull requests of the repositories, most recently updated first, by default', () =>
+    Effect.gen(function* () {
+      const { calls } = yield* listWith(() => searchAnswer([]))
+
+      expect(calls).toEqual([
+        {
+          operationName: 'PrCockpitPullRequestSearch',
+          variables: { searchQuery: 'is:pr is:open repo:octo-org/octo-repo sort:updated-desc', first: 50, after: null },
+        },
+      ])
+    }),
+  )
+
+  it.effect('pushes the filters GitHub can apply into the search', () =>
+    Effect.gen(function* () {
+      expect(yield* queryFor({ state: 'closed', involvement: 'authored', draft: 'hide' })).toBe(
+        'is:pr is:closed is:unmerged author:ada draft:false repo:octo-org/octo-repo sort:updated-desc',
+      )
+      expect(yield* queryFor({ state: 'merged', involvement: 'reviewing', review: 'approved', checks: 'failing' })).toBe(
+        'is:pr is:merged review-requested:ada review:approved status:failure repo:octo-org/octo-repo sort:updated-desc',
+      )
+      expect(yield* queryFor({ state: 'all', draft: 'only', review: 'changes-requested', checks: 'pending' })).toBe(
+        'is:pr draft:true review:changes_requested status:pending repo:octo-org/octo-repo sort:updated-desc',
+      )
+      expect(yield* queryFor({ review: 'none', checks: 'none', search: 'login' })).toBe('is:pr is:open repo:octo-org/octo-repo sort:updated-desc')
+    }),
+  )
+
+  it.effect('counts every non-authored result of a review-requested search as review requested (team requests included)', () =>
+    Effect.gen(function* () {
+      const { page } = yield* listWith(() => searchAnswer([searchNode({ reviewRequests: { nodes: [{ requestedReviewer: {} }] } })]), {
+        involvement: 'reviewing',
+      })
+
+      expect(page.entries.map(entry => entry.involvement)).toEqual(['review-requested'])
+    }),
+  )
+
+  it.effect('pages through results 50 at a time, and hands back a cursor when the limit stops it early', () =>
+    Effect.gen(function* () {
+      // 160 matching pull requests, served as GitHub serves them: `first` from where `after` points.
+      const total = 160
+      const replaying = makeReplayingGitHubPort({
+        viewer: 'ada',
+        answer: call => {
+          const start = call.variables['after'] === null ? 0 : Number(call.variables['after'])
+          const end = Math.min(total, start + Number(call.variables['first']))
+          const nodes = Array.from({ length: end - start }, (_, index) => searchNode({ number: start + index + 1 }))
+          return searchAnswer(nodes, { hasNextPage: end < total, endCursor: String(end), issueCount: total })
+        },
+      })
+      const strategy = yield* makeGitHubStrategy(replaying.port)
+      const request = { repositories: [octoRepo], filters: defaultPullRequestFilters, limit: 150 }
+
+      const first = yield* strategy.listPullRequests({ ...request, after: Option.none() })
+      const second = yield* strategy.listPullRequests({ ...request, after: first.cursor })
+
+      expect(first.entries.map(entry => entry.number)).toEqual(Array.from({ length: 150 }, (_, index) => index + 1))
+      expect(first.totalCount).toBe(160)
+      expect(Option.isSome(first.cursor)).toBe(true)
+      expect(second.entries.map(entry => entry.number)).toEqual(Array.from({ length: 10 }, (_, index) => index + 151))
+      expect(Option.isNone(second.cursor)).toBe(true)
+      expect(replaying.graphqlCalls().map(call => [call.variables['first'], call.variables['after']])).toEqual([
+        [50, null],
+        [50, '50'],
+        [50, '100'],
+        [50, '150'],
+      ])
+    }),
+  )
+
+  it.effect('splits many repositories into several searches that each fit the search query limit', () =>
+    Effect.gen(function* () {
+      const repositories = Array.from({ length: 12 }, (_, index) => makeRepositoryRef({ owner: 'an-organisation-name', name: `a-repository-name-${index}` }))
+      const replaying = makeReplayingGitHubPort({ viewer: 'ada', answer: () => searchAnswer([searchNode()], { issueCount: 4 }) })
+      const strategy = yield* makeGitHubStrategy(replaying.port)
+
+      const page = yield* strategy.listPullRequests({ repositories, filters: defaultPullRequestFilters, limit: 100, after: Option.none() })
+
+      const queries = replaying.graphqlCalls().map(call => String(call.variables['searchQuery']))
+      expect(queries.length).toBeGreaterThan(1)
+      expect(queries.every(query => query.length <= 256)).toBe(true)
+      expect(queries.flatMap(query => query.split(' ').filter(word => word.startsWith('repo:')))).toHaveLength(12)
+      expect(page.totalCount).toBe(4 * queries.length)
+    }),
+  )
+
+  it.effect('reports the rate limit of the last answer', () =>
+    Effect.gen(function* () {
+      const rateLimit = ForgeRateLimit.make({ host, resource: 'graphql', limit: 5000, remaining: 4200, resetAt: DateTime.makeUnsafe('2026-12-13T12:00:00Z') })
+      const { page } = yield* listWith(() => ({ ...searchAnswer([]), rateLimit }))
+
+      expect(Option.getOrNull(page.rateLimit)?.remaining).toBe(4200)
+    }),
+  )
+
+  it.effect('asks for the viewer once and reuses it', () =>
+    Effect.gen(function* () {
+      const replaying = makeReplayingGitHubPort({ viewer: 'ada', answer: () => searchAnswer([]) })
+      const strategy = yield* makeGitHubStrategy(replaying.port)
+      const request = { repositories: [octoRepo], filters: defaultPullRequestFilters, limit: 100, after: Option.none() }
+
+      yield* strategy.listPullRequests(request)
+      yield* strategy.listPullRequests(request)
+
+      expect(yield* strategy.viewer).toEqual({ login: 'ada' })
+      expect(replaying.viewerLookups()).toBe(1)
+    }),
+  )
+
+  it.effect('asks the viewer to sign in with gh when gh has no login, and to install gh when it is missing', () =>
+    Effect.gen(function* () {
+      const signedOut = yield* Effect.flip(
+        listWith(() => searchAnswer([]), {}, new GitHubAuthUnavailable({ host, reason: 'signed-out', message: 'GitHub CLI not signed in' })),
+      )
+      const missing = yield* Effect.flip(
+        listWith(() => searchAnswer([]), {}, new GitHubAuthUnavailable({ host, reason: 'cli-missing', message: 'GitHub CLI not installed' })),
+      )
+
+      expect(signedOut).toMatchObject({
+        _tag: 'ForgeSignInRequired',
+        host: 'github.com',
+        reason: 'signed-out',
+        hint: 'Run `gh auth login --hostname github.com`.',
+      })
+      expect(missing).toMatchObject({ _tag: 'ForgeSignInRequired', reason: 'cli-missing' })
+      expect(missing._tag === 'ForgeSignInRequired' ? missing.hint : '').toContain('gh auth login --hostname github.com')
+    }),
+  )
+
+  it.effect('tries a search page once more when GitHub times out (502, 503, 504), and gives up after that', () =>
+    Effect.gen(function* () {
+      let attempts = 0
+      const timingOut = new GitHubRequestFailed({ host, status: 502, message: 'GitHub request failed: graphql answered 502' })
+      const recovered = yield* listWith(() => {
+        attempts += 1
+        return attempts === 1 ? { _tag: 'Failure', error: timingOut } : searchAnswer([searchNode()])
+      })
+      const failed = yield* Effect.flip(listWith(() => ({ _tag: 'Failure', error: timingOut })))
+
+      expect(recovered.page.entries).toHaveLength(1)
+      expect(recovered.calls).toHaveLength(2)
+      expect(failed).toMatchObject({ _tag: 'ForgeRequestFailed', message: 'GitHub request failed: graphql answered 502' })
+    }),
+  )
+
+  it.effect('does not retry what a retry cannot fix', () =>
+    Effect.gen(function* () {
+      const replaying = makeReplayingGitHubPort({
+        viewer: 'ada',
+        answer: () => ({ _tag: 'Failure', error: new GitHubRequestFailed({ host, status: 403, message: 'GitHub request failed: graphql answered 403' }) }),
+      })
+      const strategy = yield* makeGitHubStrategy(replaying.port)
+
+      yield* Effect.flip(strategy.listPullRequests({ repositories: [octoRepo], filters: defaultPullRequestFilters, limit: 10, after: Option.none() }))
+
+      expect(replaying.graphqlCalls()).toHaveLength(1)
+    }),
+  )
+
+  it.effect('reports an unreadable answer as a failed request', () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(listWith(() => ({ _tag: 'Answer', data: null, errors: [{ message: 'Something went wrong', type: undefined }] })))
+
+      expect(error).toMatchObject({ _tag: 'ForgeRequestFailed', host: 'github.com' })
+      expect(error.message).toContain('Something went wrong')
+    }),
+  )
+})
+
+describe('GitHubStrategy.forkParent', () => {
+  it.effect('names the parent of a fork, on the same host', () =>
+    Effect.gen(function* () {
+      const parent = yield* forkParentOf({
+        _tag: 'Answer',
+        data: { repository: { isFork: true, parent: { name: 'upstream-repo', owner: { login: 'upstream-org' } } } },
+      })
+
+      expect(Option.getOrNull(parent)).toEqual({ host: 'github.com', owner: 'upstream-org', name: 'upstream-repo' })
+    }),
+  )
+
+  it.effect('is none for a repository that is not a fork', () =>
+    Effect.gen(function* () {
+      const parent = yield* forkParentOf({ _tag: 'Answer', data: { repository: { isFork: false, parent: null } } })
+
+      expect(Option.isNone(parent)).toBe(true)
+    }),
+  )
+
+  it.effect('reports a repository GitHub does not show the viewer', () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        forkParentOf({
+          _tag: 'Answer',
+          data: { repository: null },
+          errors: [{ type: 'NOT_FOUND', message: "Could not resolve to a Repository with the name 'octo-org/octo-repo'." }],
+        }),
+      )
+
+      expect(error).toMatchObject({ _tag: 'ForgeRepositoryNotFound', repository: { owner: 'octo-org', name: 'octo-repo' } })
+    }),
+  )
+})
+
+describe('GitHubStrategy.capabilities', () => {
+  it.effect('offers merge, ready, close and reopen, with every GitHub merge method', () =>
+    Effect.gen(function* () {
+      const strategy = yield* makeGitHubStrategy(makeReplayingGitHubPort({ viewer: 'ada', answer: () => searchAnswer([]) }).port)
+
+      expect(strategy.capabilities).toEqual({ actions: ['merge', 'ready', 'close', 'reopen'], mergeMethods: ['merge', 'squash', 'rebase'] })
+      expect(strategy.forgeName).toBe('GitHub')
+    }),
+  )
+})

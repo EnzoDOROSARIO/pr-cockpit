@@ -18,6 +18,6 @@
     "noEmit": true,
     "plugins": [{ "name": "@effect/language-service", "diagnostics": false }]
   },
-  "include": ["src", "plugin/*.ts", "scripts", "types", "oxlint.config.ts"],
-  "exclude": ["repos", "node_modules"]
+  "include": ["src", "plugin/**/*.ts", "scripts", "test", "types", "oxlint.config.ts", "vitest.config.ts"],
+  "exclude": ["repos", "node_modules", "plugin/node_modules", "plugin/ui"]
 }

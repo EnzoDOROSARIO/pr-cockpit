@@ -1,0 +1,47 @@
+import { describe, expect, it } from '@effect/vitest'
+import { DateTime, Schema } from 'effect'
+import { ForgeHost } from '../domain/forge-repository.ts'
+import { makePullRequestListEntry, makeRepositoryRef } from '../testing/pull-request-fixtures.ts'
+import { PullRequestListInput, PullRequestListOutput } from './pull-request-list-contract.ts'
+import type { PullRequestListOutput as PullRequestListOutputType } from './pull-request-list-contract.ts'
+
+// The kernel encodes every operation's input and output with `Schema.toCodecJson` (`Codecs.json` in packages/kernel).
+const outputJson = Schema.toCodecJson(PullRequestListOutput)
+const inputJson = Schema.toCodecJson(PullRequestListInput)
+
+describe('prCockpit.pullRequests.list contract', () => {
+  it('sends a list answer as plain JSON, dates as ISO strings, and reads it back unchanged', () => {
+    const repository = makeRepositoryRef()
+    const listed: PullRequestListOutputType = {
+      _tag: 'Listed',
+      entries: [makePullRequestListEntry({ number: 3, updatedAt: '2026-12-12T15:30:00Z' })],
+      repositories: [{ repository, projects: [{ path: '/work/octo-repo', name: 'octo-repo' }], forkParent: null }],
+      problems: [{ _tag: 'RateLimited', host: ForgeHost.make('github.com'), forgeName: 'GitHub', resetAt: DateTime.makeUnsafe('2026-12-13T12:00:00Z') }],
+      totalCount: 1,
+      hasMore: true,
+      cursor: { 'github.com': 'opaque' },
+      rateLimits: [],
+      fetchedAt: DateTime.makeUnsafe('2026-12-13T11:00:00Z'),
+    }
+
+    const text = JSON.stringify(Schema.encodeSync(outputJson)(listed))
+    const wire: unknown = JSON.parse(text)
+
+    expect(wire).toMatchObject({
+      _tag: 'Listed',
+      entries: [{ number: 3, updatedAt: '2026-12-12T15:30:00.000Z' }],
+      problems: [{ _tag: 'RateLimited', resetAt: '2026-12-13T12:00:00.000Z' }],
+      cursor: '{"github.com":"opaque"}',
+      fetchedAt: '2026-12-13T11:00:00.000Z',
+    })
+    expect(Schema.decodeUnknownSync(outputJson)(wire)).toEqual(listed)
+  })
+
+  it('takes an empty input, and refuses a malformed cursor before the list runs', () => {
+    const decodeInput = Schema.decodeSync(inputJson)
+    expect(decodeInput({})).toEqual({})
+    expect(decodeInput({ cursor: '{"github.com":"opaque"}' })).toEqual({ cursor: { 'github.com': 'opaque' } })
+    expect(() => decodeInput({ cursor: 'not json' })).toThrow()
+    expect(() => decodeInput({ limit: 501 })).toThrow()
+  })
+})

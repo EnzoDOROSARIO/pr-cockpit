@@ -1,0 +1,20 @@
+/** Test stand-in for `@notrecode/web-plugin/button-classes`: each button class stands for a class of its own. */
+export const buttonClasses = {
+  primary: 'button-primary',
+  primarySm: 'button-primary-sm',
+  accent: 'button-accent',
+  accentSm: 'button-accent-sm',
+  secondary: 'button-secondary',
+  secondarySm: 'button-secondary-sm',
+  choice: 'button-choice',
+  choiceHint: 'button-choice-hint',
+  ghost: 'button-ghost',
+  ghostSm: 'button-ghost-sm',
+  ghostXs: 'button-ghost-xs',
+  danger: 'button-danger',
+  dangerGhost: 'button-danger-ghost',
+  icon: 'button-icon',
+  iconSm: 'button-icon-sm',
+  iconHeader: 'button-icon-header',
+  iconSquare: 'button-icon-square',
+} as const

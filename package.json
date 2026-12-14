@@ -2,7 +2,7 @@
   "name": "pr-cockpit",
   "version": "0.1.0",
   "private": true,
-  "description": "A NOTREcode plugin: an Effect UI view styled with YumCSS.",
+  "description": "A NOTREcode plugin: a Pull requests panel built with Effect UI and styled with YumCSS.",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -14,12 +14,16 @@
     "lint:fix": "oxlint --disable-nested-config --fix",
     "fmt": "oxfmt . --config .oxfmtrc.json",
     "fmt:check": "oxfmt --check . --config .oxfmtrc.json",
-    "check": "node --run fmt:check && node --run lint && node --run typecheck && node --run build"
+    "check": "node --run fmt:check && node --run lint && node --run typecheck && node --run build && node --run test",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "devDependencies": {
     "@cloudflare/oxlint-config": "0.3.0",
     "@effect/tsgo": "0.77.1",
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@4d6d7ec",
+    "@effect/ui-kit": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@4d6d7ec",
+    "@effect/vitest": "4.1.7",
     "@types/node": "24.19.2",
     "@yumcss/lint-plugin": "0.1.4",
     "effect": "4.1.7",
@@ -28,6 +32,7 @@
     "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.0.2",
     "vite": "8.4.1",
+    "vitest": "5.1.2",
     "yumcss": "0.1.4"
   },
   "engines": {
