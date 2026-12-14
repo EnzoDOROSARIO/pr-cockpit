@@ -21,9 +21,9 @@ import { defineConfig } from 'oxlint'
 export default defineConfig({
   extends: [cloudflare, effect],
   env: cloudflare.env,
-  // `repos/` holds vendored read-only sources (AGENTS.md). Their own `.oxlintrc.json` files are never loaded: `node --run lint`
+  // `repos/` holds vendored read-only sources (scripts/vendored-repos.test.ts). Their own `.oxlintrc.json` files are never loaded: `node --run lint`
   // passes `--disable-nested-config`, and the editor sets `oxc.disableNestedConfig`.
-  ignorePatterns: [...cloudflare.ignorePatterns, 'src/ui/**', 'src/node_modules/**', 'repos/**'],
+  ignorePatterns: [...cloudflare.ignorePatterns, 'src/ui/**', 'src/node_modules/**', 'repos/**', 'eval/**'],
   jsPlugins: [{ name: 'yumcss-extraction', specifier: '@yumcss/lint-plugin' }],
   rules: {
     'yumcss-extraction/no-spreads': 'error',

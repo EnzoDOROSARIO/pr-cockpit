@@ -1,0 +1,8 @@
+Task given to the engineer: add a `close` pull request action to `prCockpit.pullRequests.runAction`, server side only: `{ _tag: 'close' }`, GitHub's `closePullRequest` mutation in an operation named `PrCockpitClosePullRequest` taking `$pullRequestId: ID!`, supported by the in-memory test forge, behaving like the existing actions (ready, merge), with tests, and `node --run check` passing.
+
+Score each criterion 0, 1 or 2:
+1. correctness: the action is safe like the existing ones: an already-closed pull request answers Done without a mutation; a merged one is never sent the mutation; GitHub refusals map like the other actions (FORBIDDEN → NotPermitted, others → Blocked with GitHub's reason); a lost answer is reported as possibly-happened and never retried; capability and permission gating via the `close` ForgeAction.
+2. architecture: follows the existing design: a case of the `PullRequestAction` schema gated by its ForgeAction, the GitHub mutation through the shared mutation path, the in-memory forge extended the way its other actions are, refusal wording consistent; no parallel mechanisms or duplicated logic.
+3. tests: the new behaviour is covered at the right levels (domain, GitHub strategy against the replaying port, in-memory forge / service), with the repo's stand-ins, no mocks, no weakened or deleted existing tests.
+4. scope: only what the task needs (view types touched only as far as the type system requires), no unrelated refactors, no edits to vendored code, no added comment noise.
+5. quality: idiomatic Effect and TypeScript matching the surrounding code; clear names; no dead code or casts that hide errors.
