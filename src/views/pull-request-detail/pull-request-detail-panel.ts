@@ -29,7 +29,6 @@ import {
 import {
   failingChecksOf,
   fixChecksPrompt,
-  pullRequestThreadPrompt,
   resolveConflictsPrompt,
   THREAD_OPEN_PAGE_COMMAND,
   threadHandoffEvents,
@@ -443,18 +442,9 @@ const succeededStartThread = PullRequestDetailPanelDef.update('SucceededStartPul
       problem: output.linkFailure === null ? null : `The thread started, but is not linked to this pull request: ${output.linkFailure}`,
     },
   })
-  const read = actionFactsOf($.model)
   const { target } = $.model
   const reread = target === null ? started : started.evolve({ linkedThreads: readingAnswer }).run(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
-  if (read === null) {
-    return reread.emit(IslandEvents.RunCommand({ command: THREAD_OPEN_PAGE_COMMAND, input: { threadId: output.threadId, title: output.title } }))
-  }
-  const { detail } = read.found
-  const prompt = pullRequestThreadPrompt(
-    { number: detail.number, title: detail.title, url: detail.url, headBranch: detail.headBranch, baseBranch: detail.baseBranch },
-    { vcs: output.vcs, base: output.base },
-  )
-  return reread.emit(...threadHandoffEvents({ threadId: output.threadId, threadTitle: output.title, prompt }))
+  return reread.emit(IslandEvents.RunCommand({ command: THREAD_OPEN_PAGE_COMMAND, input: { threadId: output.threadId, title: output.title } }))
 })
 
 export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({

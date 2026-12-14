@@ -12,7 +12,7 @@ import { ThreadId } from '../../domain/thread-pull-request-link.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
 import { makePullRequestCheck, makePullRequestDetail, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
 import type { PullRequestDetailOverrides } from '../../testing/pull-request-fixtures.ts'
-import { fixChecksPrompt, pullRequestThreadPrompt, resolveConflictsPrompt } from '../pull-request-actions/thread-handoff.ts'
+import { fixChecksPrompt, resolveConflictsPrompt } from '../pull-request-actions/thread-handoff.ts'
 import { GITHUB_CAPABILITIES, makeFoundChecksPage, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
 import {
   PullRequestDetailPanel,
@@ -305,13 +305,9 @@ describe('PullRequestDetailPanel Start thread', () => {
     linkFailure: null,
   } as const
 
-  it.effect('starts a thread on the branch, busy while it runs, then opens it with the pull request in its message box, sending nothing', () =>
+  it.effect('starts a thread on the branch, busy while it runs, then opens it with nothing typed in its message box', () =>
     Effect.gen(function* () {
       const s = yield* sceneWith()
-      const prompt = pullRequestThreadPrompt(
-        { number: 7, title: 'Add the merge queue', url: 'https://github.com/octo-org/octo-repo/pull/7', headBranch: 'merge-queue', baseBranch: 'main' },
-        { vcs: 'git', base: 'origin/merge-queue' },
-      )
       s.expect(button('Start thread'))
         .toHaveAttribute('title', 'Start a thread in a new workspace on grace:merge-queue')
         .click(button('Start thread'))
@@ -320,10 +316,7 @@ describe('PullRequestDetailPanel Start thread', () => {
         .toHaveAttribute('disabled', '')
         .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: startedThread }))
         .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
-        .emitted(
-          IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't9', title: '#7 Add the merge queue' } }),
-          IslandEvents.RunCommand({ command: 'composer.type', input: { text: prompt } }),
-        )
+        .emitted(IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't9', title: '#7 Add the merge queue' } }))
         .resolve(
           ReadPullRequestLinkedThreads,
           PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({
@@ -335,7 +328,6 @@ describe('PullRequestDetailPanel Start thread', () => {
         .expect(HtmlLocator.role('alert'))
         .toBeAbsent()
         .expectNone()
-      expect(prompt).toContain('push your commits with `git push origin HEAD:merge-queue` to update the pull request.')
     }),
   )
 
@@ -356,10 +348,6 @@ describe('PullRequestDetailPanel Start thread', () => {
   it.effect('opens the started thread but says so when it could not be linked to the pull request', () =>
     Effect.gen(function* () {
       const s = yield* sceneWith({ detail: detailOf({ isCrossRepository: false }) })
-      const prompt = pullRequestThreadPrompt(
-        { number: 7, title: 'Add the merge queue', url: 'https://github.com/octo-org/octo-repo/pull/7', headBranch: 'merge-queue', baseBranch: 'main' },
-        { vcs: 'jj', base: 'merge-queue@origin' },
-      )
       s.click(button('Start thread'))
         .resolve(
           StartPullRequestThread,
@@ -370,10 +358,7 @@ describe('PullRequestDetailPanel Start thread', () => {
         .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
         .expect(HtmlLocator.role('alert'))
         .toHaveText('Start thread: The thread started, but is not linked to this pull request: GitHub could not be read: timeout')
-        .emitted(
-          IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't9', title: '#7 Add the merge queue' } }),
-          IslandEvents.RunCommand({ command: 'composer.type', input: { text: prompt } }),
-        )
+        .emitted(IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't9', title: '#7 Add the merge queue' } }))
         .resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }))
         .expectNone()
     }),

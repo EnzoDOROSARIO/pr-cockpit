@@ -309,7 +309,7 @@
     {
       "id": "pull-request-start-thread",
       "title": "Start a thread on a pull request's branch",
-      "summary": "Start thread in the Pull request panel starts a NOTREcode thread in a new workspace of its own on an open pull request's branch: PR Cockpit picks the project whose `origin` holds the branch (the repository's clone, or the head owner's fork), fetches `origin`, starts the thread from `origin/<branch>` (git) or `<branch>@origin` (jj) through `workspaces.startThread`, links the pull request to it, then opens the thread with a prompt in its message box naming the pull request and how to push to its branch, sending nothing. A pull request no project can check out says which clone is missing.",
+      "summary": "Start thread in the Pull request panel starts a NOTREcode thread in a new workspace of its own on an open pull request's branch: PR Cockpit picks the project whose `origin` holds the branch (the repository's clone, or the head owner's fork), fetches `origin`, starts the thread from `origin/<branch>` (git) or `<branch>@origin` (jj) through `workspaces.startThread`, links the pull request to it, then opens the thread with an empty message box. A pull request no project can check out says which clone is missing.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.startThread"],
       "proof": [
@@ -336,7 +336,7 @@
         {
           "kind": "scene",
           "file": "src/views/pull-request-detail/pull-request-detail-panel-actions.scene.test.ts",
-          "test": "starts a thread on the branch, busy while it runs, then opens it with the pull request in its message box, sending nothing"
+          "test": "starts a thread on the branch, busy while it runs, then opens it with nothing typed in its message box"
         }
       ]
     }

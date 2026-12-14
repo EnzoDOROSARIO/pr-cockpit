@@ -1,6 +1,4 @@
 import { IslandEvents } from '@notrecode/web-plugin'
-import { BRANCH_REMOTE } from '../../domain/pull-request-branch-checkout.ts'
-import type { CheckoutVcs } from '../../domain/pull-request-branch-checkout.ts'
 import { sortChecksFailingFirst } from '../../domain/pull-request-checks.ts'
 import type { PullRequestCheck } from '../../domain/pull-request-checks.ts'
 
@@ -47,25 +45,6 @@ export const resolveConflictsPrompt = (pullRequest: PullRequestForPrompt): strin
     pullRequestLine('Resolve the merge conflicts', pullRequest),
     '',
     `Bring the \`${pullRequest.headBranch}\` branch up to date with \`${pullRequest.baseBranch}\` and resolve the conflicts, keeping the intent of both sides. Then run the project’s checks and push \`${pullRequest.headBranch}\`.`,
-  ].join('\n')
-
-export interface PullRequestCheckoutForPrompt {
-  readonly vcs: CheckoutVcs
-  readonly base: string
-}
-
-const pushInstructionOf = (headBranch: string, checkout: PullRequestCheckoutForPrompt): string =>
-  checkout.vcs === 'git'
-    ? `push your commits with \`git push ${BRANCH_REMOTE} HEAD:${headBranch}\` to update the pull request.`
-    : `to update the pull request, track and move the \`${headBranch}\` bookmark onto your work (\`jj bookmark track ${headBranch}@${BRANCH_REMOTE}\`, \`jj bookmark set ${headBranch} -r <revision>\`), then run \`jj git push --bookmark ${headBranch}\`.`
-
-export const pullRequestThreadPrompt = (pullRequest: PullRequestForPrompt, checkout: PullRequestCheckoutForPrompt): string =>
-  [
-    pullRequestLine('Work', pullRequest),
-    '',
-    `This thread’s workspace starts from \`${checkout.base}\`, the pull request’s branch, on a ${checkout.vcs === 'git' ? 'branch' : 'change'} of its own: ${pushInstructionOf(pullRequest.headBranch, checkout)}`,
-    '',
-    '',
   ].join('\n')
 
 /**

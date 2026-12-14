@@ -370,13 +370,11 @@ writes into that thread. The prompt replaces what the message box held. Nothing 
 4. links the pull request to the new thread (`linkPullRequest` with its address); a link that fails is reported in
    `linkFailure` and the thread stays started.
 
-The panel then opens the thread and writes a prompt into its message box (the two page commands of
-[Handing a prompt to a thread](#pull-request-actions)), sending nothing: the pull request, the base the workspace
-starts from, and how to push. NOTREcode's `workspaces.create` always checks a workspace out on a branch of its own
-(`thread-<id>`, git) or a new change (jj), never on the pull request's branch itself, so the prompt names the push that
-updates the pull request: `git push origin HEAD:<branch>`, or tracking and moving the `<branch>` bookmark then
-`jj git push --bookmark <branch>`. The thread's link, not its branch, is what ties it to the pull request: the branch
-sweep would never find `thread-<id>`.
+The panel then opens the thread (`thread.open`) with an empty message box. NOTREcode's `workspaces.create` always
+checks a workspace out on a branch of its own (`thread-<id>`, git) or a new change (jj), never on the pull request's
+branch itself, so commits reach the pull request only when they are pushed to its branch (`git push origin
+HEAD:<branch>`, or tracking and moving the `<branch>` bookmark then `jj git push --bookmark <branch>`). The thread's
+link, not its branch, is what ties it to the pull request: the branch sweep would never find `thread-<id>`.
 
 ## Scripts
 
