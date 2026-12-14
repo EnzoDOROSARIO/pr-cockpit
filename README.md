@@ -11,6 +11,8 @@ badge on each thread list row shows the thread's current pull request. Both pull
 conflicts**, which put a prepared prompt into a linked thread's message box for you to review and send. The
 **Pull request** panel also starts a new thread on an open pull request's branch, in a workspace of its own.
 
+![The Pull requests panel in NOTREcode: pull requests of three repositories grouped by involvement, with filters, state, size and age](docs/pull-requests-panel.png)
+
 `features.json` lists every feature with the operations it uses and the tests that prove it.
 
 ## Requirements
