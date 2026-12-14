@@ -7,17 +7,18 @@
  * Copied from NOTREcode at `LENT_MODULES_STAMP` (`LentModules` in packages/web-plugin/src/shared-modules.ts), with one
  * correction: the page declares `@effect/ui` and `@effect/ui/html` lent whole (`'module'`), but its production build
  * tree-shakes each barrel down to the namespaces the page itself imports, so `load('@effect/ui')` answers no `Query`,
- * `Feature`, `Router`… (read from the page served by that commit's `apps/web/dist`: `assets/ui-*.js` builds its namespace
- * object of `Command`, `Component`, `Head`, `Mount`, `Subscription`, `UiSchema` and `View` only). Those two are listed
- * here by the namespaces the page answers; the members of each are whole. When NOTREcode moves, update this table from
- * its `shared-modules.ts` and from what the served page's `load` answers, then the stamp.
+ * `Feature`, `Router`… (what the page served by that commit's `apps/web/dist` answers, called in the page once a prebuilt
+ * island has loaded: `load('@effect/ui')` holds `Command`, `Component`, `Head`, `Mount`, `Subscription`, `UiSchema` and
+ * `View` only, `load('@effect/ui/html')` `BrowserHost`, `Html`, `HtmlCommand`, `HtmlFiles` and `HtmlSubscription`). Those
+ * two are listed here by the namespaces the page answers; the members of each are whole. When NOTREcode moves, update
+ * this table from its `shared-modules.ts` and from what the served page's `load` answers, then the stamp.
  */
 
 /** `'module'`: lent whole; otherwise lent by named export, each whole (`'all'`) or by member. */
 export type Lends = 'module' | Readonly<Record<string, 'all' | ReadonlyArray<string>>>
 
 /** The NOTREcode commit this table was copied from and checked against. */
-export const LENT_MODULES_STAMP = 'f71c533d0'
+export const LENT_MODULES_STAMP = '5996f265b'
 
 /** What the page lends a prebuilt island, by specifier. */
 export const LENT: Readonly<Record<string, Lends>> = {
@@ -35,7 +36,7 @@ export const LENT: Readonly<Record<string, Lends>> = {
   '@effect/ui/html': { BrowserHost: 'all', Html: 'all', HtmlCommand: 'all', HtmlFiles: 'all', HtmlSubscription: 'all' },
   '@effect/ui-kit': { Dialog: 'all' },
   'effect/encoding': { Base64: 'all' },
-  '@notrecode/kernel': { defineOperation: 'all' },
+  '@notrecode/kernel/operation': { defineOperation: 'all' },
   '@notrecode/runtime-contracts/page-commands': { PageCommands: 'all' },
   '@notrecode/runtime-contracts/redacted-string': { RedactedString: 'all' },
   '@notrecode/threads/contracts': { threadsWatch: 'all' },

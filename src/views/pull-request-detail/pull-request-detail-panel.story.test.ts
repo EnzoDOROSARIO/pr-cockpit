@@ -1,0 +1,257 @@
+import { Story } from '@effect/ui/testing'
+import { describe, expect, it } from '@effect/vitest'
+import { IslandEvents } from '@notrecode/web-plugin'
+import { Effect, Option } from 'effect'
+import { makePullRequestCheck, makePullRequestDetail, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
+import { PullRequestChecksUnreadable } from '../queries/get-pull-request-checks.ts'
+import { PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
+import { makeDetailOutcomePage, makeFoundChecksPage, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
+import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
+import {
+  CheckPullRequestDetailAge,
+  CopyPullRequestLink,
+  PullRequestDetailPanel,
+  ReadPullRequestChecks,
+  ReadPullRequestDetail,
+  ReadPullRequestLinkedThreads,
+  ReadPullRequestPanelParams,
+  RefreshPullRequest,
+} from './pull-request-detail-panel.ts'
+import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
+import { readPullRequestPanelParams, writePullRequestPanelParams } from './pull-request-panel-params.ts'
+
+const target = makePullRequestTarget(7)
+const otherTarget = makePullRequestTarget(8)
+const detail = makePullRequestDetail({ number: 7, title: 'Add the merge queue' })
+
+/** The three reads the panel runs on its pull request, in the order it runs them. */
+const reads = [
+  ReadPullRequestDetail.make({ pullRequest: target }),
+  ReadPullRequestChecks.make({ pullRequest: target }),
+  ReadPullRequestLinkedThreads.make({ pullRequest: target }),
+] as const
+
+/** The Subscription keys of the panel on #7, its checks read again every `checksEveryMillis`. */
+const subscriptionsOn = (checksEveryMillis: number) => [
+  'refetch-signals',
+  '@effect/ui/html/window:"focus"',
+  'pull-request-detail-timer:"github.com/octo-org/octo-repo#7"',
+  `pull-request-checks-timer:"github.com/octo-org/octo-repo#7",${checksEveryMillis}`,
+]
+
+/** A story past the panel's first step: its params read from the layout (pull request #7 unless given), its reads pending. */
+const restoredStory = (params: Readonly<Record<string, string>> = writePullRequestPanelParams(target)) =>
+  Effect.gen(function* () {
+    const s = yield* Story.make(PullRequestDetailPanel, {})
+    s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params }))
+    if (Option.isSome(readPullRequestPanelParams(params))) {
+      s.expectExact(...reads)
+    }
+    return s
+  })
+
+/** A story with pull request #7 found (its tab named), its checks read, and no thread linked to it. */
+const loadedStory = () =>
+  Effect.gen(function* () {
+    const s = yield* restoredStory()
+    return settleDetailReads(s, { detail: makeFoundDetailPage(detail), checks: makeFoundChecksPage([makePullRequestCheck()]) })
+  })
+
+describe('PullRequestDetailPanel story', () => {
+  it.effect('reads the pull request from its params before it asks for anything, then reads its detail, checks and linked threads', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(PullRequestDetailPanel, {})
+      s.expectExact(ReadPullRequestPanelParams)
+      expect(s.subscriptions).toEqual([])
+
+      s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
+      expect(s.model.target).toEqual(target)
+      s.expectExact(...reads)
+      expect(s.model.detail).toEqual({ _tag: 'Initial', waiting: true })
+      expect(s.model.checks).toEqual({ _tag: 'Initial', waiting: true })
+      expect(s.model.linkedThreads).toEqual({ _tag: 'Initial', waiting: true })
+      // Before the first answer, the checks timer keeps the settled pace; the read runs meanwhile.
+      expect(s.subscriptions).toEqual(subscriptionsOn(60_000))
+
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail) })
+      // No check has reported yet (CI not started): read again every 45 seconds until they settle.
+      expect(s.subscriptions).toEqual(subscriptionsOn(45_000))
+      expect(s.model.detail).toEqual({ _tag: 'Success', value: makeFoundDetailPage(detail), waiting: false })
+      expect(s.model.linkedThreads).toEqual({ _tag: 'Success', value: { threads: [] }, waiting: false })
+      s.expectNone()
+    }),
+  )
+
+  it.effect('asks for nothing, and listens to nothing, when its params name no pull request', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredStory({ host: 'github.com', repository: 'octo-repo', number: '7' })
+
+      expect(s.model).toMatchObject({ restored: true, target: null, detail: { _tag: 'Initial', waiting: false } })
+      s.expectNone()
+      expect(s.subscriptions).toEqual([])
+    }),
+  )
+
+  it.effect('names its tab #number title once the pull request is found, and again only when the title changes', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredStory()
+      s.resolve(ReadPullRequestChecks, PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page: makeFoundChecksPage([]) })).resolve(
+        ReadPullRequestLinkedThreads,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }),
+      )
+
+      s.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detail) })).emitted(
+        IslandEvents.TitleChanged({ title: '#7 Add the merge queue' }),
+      )
+
+      s.send(PullRequestDetailPanelMessage.TickedDetailTimer()).expectExact(ReadPullRequestDetail.make({ pullRequest: target }))
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detail, PAGE_RECEIVED_AT + 60_000) }),
+      )
+      expect(s.current.emitted).toEqual([])
+
+      s.send(PullRequestDetailPanelMessage.TickedDetailTimer())
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage({ ...detail, title: 'Add the merge queue, take two' }) }),
+      ).emitted(IslandEvents.TitleChanged({ title: '#7 Add the merge queue, take two' }))
+      expect(s.model.tabTitle).toBe('#7 Add the merge queue, take two')
+    }),
+  )
+
+  it.effect('keeps the kind’s title when the pull request is not found', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredStory()
+      settleDetailReads(s, { detail: makeDetailOutcomePage({ _tag: 'NotFound', message: 'GitHub shows no pull request github.com/octo-org/octo-repo#7' }) })
+      expect(s.current.emitted).toEqual([])
+      expect(s.model.tabTitle).toBeNull()
+    }),
+  )
+
+  it.effect('keeps the answer it holds when a later read fails, and says why', () =>
+    Effect.gen(function* () {
+      const s = yield* loadedStory()
+
+      s.send(PullRequestDetailPanelMessage.TickedDetailTimer())
+      expect(s.model.detail).toEqual({ _tag: 'Success', value: makeFoundDetailPage(detail), waiting: true })
+      const failure = new PullRequestDetailUnreadable({ message: 'the connection dropped' })
+      s.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.FailedReadPullRequestDetail({ failure }))
+      expect(s.model.detail).toEqual({ _tag: 'Failure', failure, previous: makeFoundDetailPage(detail), waiting: false })
+
+      s.send(PullRequestDetailPanelMessage.TickedChecksTimer())
+      const checksFailure = new PullRequestChecksUnreadable({ message: 'the connection dropped' })
+      s.resolve(ReadPullRequestChecks, PullRequestDetailPanelMessage.FailedReadPullRequestChecks({ failure: checksFailure }))
+      expect(s.model.checks).toMatchObject({ _tag: 'Failure', previous: makeFoundChecksPage([makePullRequestCheck()]) })
+    }),
+  )
+
+  it.effect('reads again on each timer tick, unless that read already runs', () =>
+    Effect.gen(function* () {
+      const s = yield* loadedStory()
+
+      s.send(PullRequestDetailPanelMessage.TickedDetailTimer()).expectExact(ReadPullRequestDetail.make({ pullRequest: target }))
+      s.send(PullRequestDetailPanelMessage.TickedDetailTimer()).expectExact(ReadPullRequestDetail.make({ pullRequest: target }))
+      s.send(PullRequestDetailPanelMessage.TickedChecksTimer()).expectExact(
+        ReadPullRequestDetail.make({ pullRequest: target }),
+        ReadPullRequestChecks.make({ pullRequest: target }),
+      )
+      s.send(PullRequestDetailPanelMessage.TickedChecksTimer()).expectExact(
+        ReadPullRequestDetail.make({ pullRequest: target }),
+        ReadPullRequestChecks.make({ pullRequest: target }),
+      )
+      s.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detail) })).resolve(
+        ReadPullRequestChecks,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page: makeFoundChecksPage([makePullRequestCheck()]) }),
+      )
+    }),
+  )
+
+  it.effect('reads the checks again every 45 seconds while they move, and every 60 seconds once they have settled', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredStory()
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail), checks: makeFoundChecksPage([makePullRequestCheck({ status: 'pending' })]) })
+      expect(s.subscriptions).toEqual(subscriptionsOn(45_000))
+
+      s.send(PullRequestDetailPanelMessage.TickedChecksTimer())
+      s.resolve(ReadPullRequestChecks, PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page: makeFoundChecksPage([makePullRequestCheck()]) }))
+      expect(s.subscriptions).toEqual(subscriptionsOn(60_000))
+    }),
+  )
+
+  it.effect('refreshes this pull request once at a time, ignores the refetch signal its own refresh sends, then reads it again', () =>
+    Effect.gen(function* () {
+      const s = yield* loadedStory()
+
+      s.send(PullRequestDetailPanelMessage.ClickedRefresh()).expectExact(RefreshPullRequest)
+      expect(s.pending[0]?.command.args).toEqual({ pullRequest: target })
+      expect(s.model.refreshing).toBe(true)
+      s.send(PullRequestDetailPanelMessage.ClickedRefresh()).expectExact(RefreshPullRequest)
+      s.send(PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target })).expectExact(RefreshPullRequest)
+      s.resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest()).expectExact(...reads)
+      expect(s.model.refreshing).toBe(false)
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail) })
+    }),
+  )
+
+  it.effect('says why a refresh failed, still reads the pull request again, and clears the failure on Retry', () =>
+    Effect.gen(function* () {
+      const s = yield* loadedStory()
+      s.send(PullRequestDetailPanelMessage.ClickedRefresh())
+      s.resolve(RefreshPullRequest, PullRequestDetailPanelMessage.FailedRefreshPullRequest({ message: 'the connection dropped' })).expectExact(...reads)
+      expect(s.model.refreshFailure).toBe('the connection dropped')
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail) })
+
+      s.send(PullRequestDetailPanelMessage.ClickedRetry()).expectExact(RefreshPullRequest)
+      expect(s.model.refreshFailure).toBeNull()
+      s.resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail) })
+    }),
+  )
+
+  it.effect('reads again on a signal about everything or a refresh of this pull request, and not on one about another or its own change', () =>
+    Effect.gen(function* () {
+      const s = yield* loadedStory()
+
+      s.send(PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: null })).expectExact(...reads)
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail) })
+      s.send(PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target })).expectExact(...reads)
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail) })
+      s.send(PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: otherTarget })).expectNone()
+      s.send(PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'pull-request-changed', pullRequest: target })).expectNone()
+      s.send(PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'pull-request-changed', pullRequest: otherTarget })).expectNone()
+    }),
+  )
+
+  it.effect('reads again on a window focus only once the detail is a minute old, and not while a read runs', () =>
+    Effect.gen(function* () {
+      const s = yield* loadedStory()
+
+      s.send(PullRequestDetailPanelMessage.FocusedWindow()).expectExact(CheckPullRequestDetailAge)
+      expect(s.pending[0]?.command.args).toEqual({ receivedAtMillis: PAGE_RECEIVED_AT })
+      s.resolve(CheckPullRequestDetailAge, PullRequestDetailPanelMessage.CompletedCheckPullRequestDetailAge({ stale: false })).expectNone()
+
+      s.send(PullRequestDetailPanelMessage.FocusedWindow())
+      s.resolve(CheckPullRequestDetailAge, PullRequestDetailPanelMessage.CompletedCheckPullRequestDetailAge({ stale: true })).expectExact(...reads)
+
+      s.send(PullRequestDetailPanelMessage.FocusedWindow()).expectExact(...reads)
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail) })
+    }),
+  )
+
+  it.effect('copies the pull request’s address, and says whether it worked', () =>
+    Effect.gen(function* () {
+      const s = yield* loadedStory()
+
+      s.send(PullRequestDetailPanelMessage.ClickedCopyLink({ url: detail.url })).expectExact(CopyPullRequestLink)
+      expect(s.pending[0]?.command.args).toEqual({ url: 'https://github.com/octo-org/octo-repo/pull/7' })
+      s.resolve(CopyPullRequestLink, PullRequestDetailPanelMessage.SucceededCopyPullRequestLink())
+      expect(s.model.linkCopy).toBe('copied')
+
+      s.send(PullRequestDetailPanelMessage.ClickedCopyLink({ url: detail.url }))
+      expect(s.model.linkCopy).toBe('idle')
+      s.resolve(CopyPullRequestLink, PullRequestDetailPanelMessage.FailedCopyPullRequestLink({ message: 'Clipboard unavailable here' }))
+      expect(s.model.linkCopy).toBe('failed')
+    }),
+  )
+})

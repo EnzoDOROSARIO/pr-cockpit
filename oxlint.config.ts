@@ -23,7 +23,7 @@ export default defineConfig({
   env: cloudflare.env,
   // `repos/` holds vendored read-only sources (AGENTS.md). Their own `.oxlintrc.json` files are never loaded: `node --run lint`
   // passes `--disable-nested-config`, and the editor sets `oxc.disableNestedConfig`.
-  ignorePatterns: [...cloudflare.ignorePatterns, 'plugin/ui/**', 'plugin/node_modules/**', 'repos/**'],
+  ignorePatterns: [...cloudflare.ignorePatterns, 'src/ui/**', 'src/node_modules/**', 'repos/**'],
   jsPlugins: [{ name: 'yumcss-extraction', specifier: '@yumcss/lint-plugin' }],
   rules: {
     'yumcss-extraction/no-spreads': 'error',
@@ -40,7 +40,7 @@ export default defineConfig({
     {
       // The views are Effect UI by design, and every `@effect/ui` API is marked experimental: the rule stays on elsewhere.
       // The stand-ins for the page's lent parts are Effect UI views too.
-      files: ['src/ui/**', 'test/notrecode-host/**'],
+      files: ['src/views/**', 'test/notrecode-host/**'],
       rules: { 'effecttsgo/experimental-api-usage': 'off' },
     },
     {
@@ -52,11 +52,11 @@ export default defineConfig({
       // `effect/process` is how NOTREcode lets a plugin spawn (`git`, `gh`; plugin-author guide §3), and Effect marks the
       // whole module unstable. Only the files that spawn, or fake spawning for tests, use it.
       files: [
-        'plugin/server/process/**',
-        'plugin/server/repositories/repositories.ts',
-        'plugin/server/github/gh-auth-token.ts',
-        'plugin/server/pr-cockpit-server.ts',
-        'plugin/testing/scripted-child-process-spawner.ts',
+        'src/server/process/**',
+        'src/server/repositories/repositories.ts',
+        'src/server/github/gh-auth-token.ts',
+        'src/server/pr-cockpit-server.ts',
+        'src/testing/scripted-child-process-spawner.ts',
       ],
       rules: { 'effecttsgo/unstable-api-usage': 'off' },
     },
@@ -64,7 +64,7 @@ export default defineConfig({
       // `effect/sql` is the database API NOTREcode hands a plugin (`SqlClient` on its one SQLite database, plugin-author
       // guide), and Effect marks the whole module unstable. Only the link store, and the test SQL client and storage
       // stand-in that run it, use it.
-      files: ['plugin/server/thread-links/thread-pull-request-link-store.ts', 'test/node-sqlite-sql-client.ts', 'test/notrecode-host/storage.ts'],
+      files: ['src/server/thread-links/thread-pull-request-link-store.ts', 'test/node-sqlite-sql-client.ts', 'test/notrecode-host/storage.ts'],
       rules: { 'effecttsgo/unstable-api-usage': 'off' },
     },
     {

@@ -3,5 +3,5 @@
   "printWidth": 160,
   "semi": false,
   "singleQuote": true,
-  "ignorePatterns": ["**/dist/**", "**/node_modules/**", "**/pnpm-lock.yaml", "plugin/ui/**", "repos/**"]
+  "ignorePatterns": ["**/dist/**", "**/node_modules/**", "**/pnpm-lock.yaml", "src/ui/**", "repos/**"]
 }

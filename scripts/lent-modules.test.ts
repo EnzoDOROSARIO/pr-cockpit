@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from '@effect/vitest'
 import { LENT, LENT_GLOBAL, unlentNames } from './lent-modules.ts'
 
-const outDir = fileURLToPath(new URL('../plugin/ui/', import.meta.url))
+const outDir = fileURLToPath(new URL('../src/ui/', import.meta.url))
 
 /** The island bundles `node --run build` writes (scripts/build-ui.ts `ISLANDS`). */
 const ISLAND_BUNDLES = ['pull-request-list.js', 'pull-request-detail.js', 'thread-pull-requests.js', 'thread-pull-request-badge.js']
@@ -59,6 +59,9 @@ describe('what the built islands read from the page', () => {
     expect(unlentNames('@effect/ui', ['Command', 'Query'])).toEqual(['Query from @effect/ui'])
     expect(unlentNames('@notrecode/web-plugin/panel', ['PanelParts'])).toEqual([])
     expect(unlentNames('effect/Stream', ['tick'])).toEqual(['tick from effect/Stream'])
+    // The kernel has no root module: a contract's `defineOperation` is lent from its subpath only.
+    expect(unlentNames('@notrecode/kernel/operation', ['defineOperation'])).toEqual([])
+    expect(unlentNames('@notrecode/kernel', ['defineOperation'])).toEqual(['defineOperation from @notrecode/kernel'])
     // A view's `@effect/ui` and `effect` in the tests: only what the page lends (vitest.config.ts `lentPackagesForViews`).
     const ui: object = await import(/* @vite-ignore */ `${'pr-cockpit-lent:'}@effect/ui`)
     expect(Object.keys(ui).toSorted()).toEqual(Object.keys(LENT['@effect/ui'] ?? {}).toSorted())

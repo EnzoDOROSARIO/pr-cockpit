@@ -1,0 +1,310 @@
+{
+  "plugin": "pr-cockpit",
+  "features": [
+    {
+      "id": "pull-requests-list",
+      "title": "Every pull request in your projects' repositories, in one list",
+      "summary": "The Pull requests panel lists the pull requests of every NOTREcode project's repository, and of each fork's parent, read with your `gh` login. It opens in the main area from a button in the left rail, whose pill counts the open pull requests awaiting your review, or from the palette (Open pull requests). Rows are grouped as Authored, Review requested and Others, sorted by merge readiness (or recently updated, or newest), filtered by state, involvement, project, drafts, review and checks, and searched as you type; the filters, sort and search are kept with the layout. A row shows the state, checks, review, size, author, repository, labels and age; what could not be listed (an unsupported host, an unreadable repository, a rate limit) shows under the rows, and a missing sign-in says what to run. The list is read again on a timer while the page shows, on window focus, on Refresh and whenever a pull request is seen to change.",
+      "surfaces": ["web"],
+      "operations": [
+        "prCockpit.pullRequests.list",
+        "prCockpit.pullRequests.reviewRequestCount",
+        "prCockpit.forges.list",
+        "prCockpit.pullRequests.invalidate",
+        "prCockpit.pullRequests.refetchSignals"
+      ],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-list.test.ts",
+          "test": "lists the pull requests of every project's repository, once per repository, in merge-readiness order"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-list.test.ts",
+          "test": "also lists the parent repository of a project's fork"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-list.test.ts",
+          "test": "reports what it could not cover beside what it listed: unreadable projects, unsupported hosts, unseen repositories"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-list.test.ts",
+          "test": "counts the open pull requests awaiting the viewer's review, drafts included"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-list.test.ts",
+          "test": "forgets the shared answers on invalidate and tells every follower to read again"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
+          "test": "groups everyone’s pull requests as Authored, Review requested and Others, each in merge-readiness order"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
+          "test": "says what to run when the forge needs a sign-in, and retries"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
+          "test": "moves itself to the main area when it mounts in a sidebar, as a left rail tab an older PR Cockpit placed shows it"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/pull-request-list-panel.story.test.ts",
+          "test": "asks for the list again on a filter change, then keeps every param with the layout and hands the focus over"
+        }
+      ]
+    },
+    {
+      "id": "pull-request-panel",
+      "title": "One pull request in full, beside the list",
+      "summary": "Pressing a row opens the Pull request panel beside the list, one tab per pull request, named `#number title`. It shows the header (state, repository, author, branches, size), where the pull request stands with its next action, a conflict notice, the description as plain text with its links, the reviewers and where each review stands, the labels, the checks rolled up in one line then listed failing first with their details links, and the comment and commit counts, with Open on GitHub, Copy link and Refresh. The detail and checks are read again on a timer while the page shows, on window focus, on Refresh and after an action; a fresh read that finds the pull request changed has open lists read it again.",
+      "surfaces": ["web"],
+      "operations": [
+        "prCockpit.pullRequests.detail",
+        "prCockpit.pullRequests.checks",
+        "prCockpit.pullRequests.invalidate",
+        "prCockpit.pullRequests.refetchSignals"
+      ],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-details.test.ts",
+          "test": "answers the pull request in full, with the forge’s name and capabilities"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-details.test.ts",
+          "test": "answers every check on the head commit with their rollup, shared for 15 seconds"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-details.test.ts",
+          "test": "signals a pull request changed, and has the list read the forge again, when a fresh detail differs from the last"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/pull-request-list-panel.story.test.ts",
+          "test": "opens the Pull request panel beside the list for a pressed row, changing nothing of its own"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
+          "test": "heads the panel with the title, then the repository, #number, state, author, update, branches and size"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
+          "test": "rolls the checks up in one line, then lists them failing first, each linking to its page, required ones marked"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
+          "test": "shows the description as text with its web addresses as links, never as markup"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.story.test.ts",
+          "test": "reads again on a signal about everything or a refresh of this pull request, and not on one about another or its own change"
+        }
+      ]
+    },
+    {
+      "id": "thread-links",
+      "title": "The pull requests of each thread, from its header and its row",
+      "summary": "A thread has zero or more linked pull requests, found from its branch or linked by you from an address or `#42`, kept in NOTREcode's SQLite database. An icon in every thread header opens the Linked pull requests panel beside the thread: the current pull request first, each with its state, checks, review, size, branches and next action, a footer of open, linked and last synced, and Link pull request, Open on GitHub, Copy link and Unlink (Dismiss for one found from the branch). Each thread list row shows a badge with the thread's current pull request and `+N` for the other open ones. Links survive archiving and go with the thread's deletion.",
+      "surfaces": ["web"],
+      "operations": [
+        "prCockpit.threads.pullRequests",
+        "prCockpit.threads.linkPullRequest",
+        "prCockpit.threads.unlinkPullRequest",
+        "prCockpit.threads.pullRequestBadges"
+      ],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/server/thread-links/thread-pull-requests.test.ts",
+          "test": "links a pull request from its address, read from its forge, and announces the thread on the badge feed"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/thread-links/thread-pull-requests.test.ts",
+          "test": "lists the thread’s links, current one first, each with its forge, and the current pull request"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/thread-links/thread-pull-requests.test.ts",
+          "test": "forgets the links of a thread NOTREcode deleted, and keeps an archived thread’s"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/thread-links/thread-pull-request-link-store.test.ts",
+          "test": "revives a dismissed branch link as the person’s own when they link it by hand"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/thread-pull-requests/thread-pull-requests-panel.scene.test.ts",
+          "test": "lists the current pull request first with its state, checks, review, size, author, repository, branches and next action"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/thread-pull-requests/thread-pull-requests-panel.scene.test.ts",
+          "test": "links a pull request from the dialog: a refusal shows under the field, a link closes it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/thread-pull-request-badge/thread-pull-request-badge.scene.test.ts",
+          "test": "names the current pull request, its state and title, as one image with a tooltip"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/thread-pull-request-badge/thread-pull-request-badges-feed.test.ts",
+          "test": "follows the one badge stream with the same input for every row, and keeps one thread’s badge"
+        }
+      ]
+    },
+    {
+      "id": "branch-detection-sweep",
+      "title": "Finds a thread's pull request from its branch and keeps links fresh",
+      "summary": "While a page follows the badge feed, a sweep looks up the pull request of each thread's workspace branch in its project's repository (the fork's parent first) and links a new one as found from the branch, never re-adding one you dismissed or one closed before the thread was created. It reads linked pull requests again, every minute while recently updated, every 5 minutes otherwise, never again once merged, and skips a forge under 10% of its rate limit. A read that changes what a badge or row shows announces the threads that link it.",
+      "surfaces": ["server"],
+      "operations": ["prCockpit.threads.pullRequestBadges"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/server/thread-links/thread-link-sweep.test.ts",
+          "test": "runs only while someone follows the badge feed, and stops when the last follower leaves"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/thread-links/thread-link-sweep.test.ts",
+          "test": "finds the pull request of a thread’s branch in the parent of its fork, links it as found from the branch and reads it at once"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/thread-links/thread-link-sweep.test.ts",
+          "test": "does not look a thread up again while it has an open link on its branch, and never adds back a dismissed one"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/thread-links/thread-link-sweep.test.ts",
+          "test": "reads a recently updated pull request every minute, and never again once it is merged"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/thread-links/thread-link-sweep.test.ts",
+          "test": "reads nothing from a forge under 10% of its rate limit"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/thread-links/thread-link-sweep-schedule.test.ts",
+          "test": "looks again every minute for a thread active in the last 24 hours, every 30 minutes otherwise"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-branch-pull-request.test.ts",
+          "test": "keeps only pull requests whose head lives in the head repository: another fork’s branch of the same name is not the thread’s"
+        }
+      ]
+    },
+    {
+      "id": "ready-and-merge",
+      "title": "Mark ready for review, or merge after a confirmation pinned to what you saw",
+      "summary": "Where a pull request stands, the Pull request panel and each Linked pull requests row offer its next action, gated on the forge's capabilities and your permissions. Ready for review marks a draft ready at once. Merge opens a dialog with the methods the repository allows, its default chosen, and merges only the head commit you saw when it opened: new commits pushed since are refused and offered for review, and a blocked or refused merge shows the forge's reason. Only a person pressing the button runs an action: the operation is never an agent or MCP tool. Afterwards every open list, detail and thread panel reads the pull request again.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.runAction"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-actions.test.ts",
+          "test": "merges with the method and the head commit the person saw, then tells every open view and refreshes the thread links"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-actions.test.ts",
+          "test": "answers the new head when commits were pushed since the person looked, merging nothing"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-actions.test.ts",
+          "test": "refuses, without asking the forge, an action the forge cannot run or a method the repository does not allow"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-actions.test.ts",
+          "test": "merges with `mergePullRequest`, passing the pull request’s node id, the method and the head commit the person saw"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-actions.test.ts",
+          "test": "answers done for a merge already landed at the head the person saw, so a retry after a lost answer merges nothing twice"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel-actions.scene.test.ts",
+          "test": "opens a merge dialog naming the pull request and its branches, offering only the repository’s methods with its default chosen"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel-actions.scene.test.ts",
+          "test": "merges with the chosen method, pinned to the head seen when the dialog opened, once however often Merge is pressed"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel-actions.scene.test.ts",
+          "test": "marks a draft ready for review at once, busy while it runs, then says so until the refreshed pull request shows it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/thread-pull-requests/thread-pull-requests-panel-actions.scene.test.ts",
+          "test": "merges a row through the dialog: the repository’s methods with its default chosen, pinned to the head the row showed, once"
+        }
+      ]
+    },
+    {
+      "id": "hand-over-to-thread",
+      "title": "Hand failing checks or conflicts to a linked thread",
+      "summary": "When a linked thread exists, Fix checks (failing checks) and Resolve conflicts (a branch that conflicts with its base) open that thread and put a prepared prompt into its message box, sending nothing: you read it, change it if you want, and send it. Fix checks names the pull request and lists each failing check with its details link; Resolve conflicts asks to bring the head branch up to date with the base, keep both sides' intent, run the project's checks and push. The Pull request panel hands over to the most recently linked thread and names it when several link the pull request.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.linkedThreads", "prCockpit.pullRequests.checks"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-actions/thread-handoff.test.ts",
+          "test": "names the pull request, lists each failing check with its details link, and asks to fix them and push to the head branch"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-actions/thread-handoff.test.ts",
+          "test": "opens the thread, then types the prompt into its message box without sending it"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/thread-links/thread-pull-requests.test.ts",
+          "test": "names the threads linking a pull request, most recently linked first, leaving out dismissed links and archived or deleted threads"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel-actions.scene.test.ts",
+          "test": "puts a Fix checks prompt into the linked thread’s message box: opens the thread, then types the prompt, sending nothing"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel-actions.scene.test.ts",
+          "test": "hands Resolve conflicts to the most recently linked thread, naming it when several threads link the pull request"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/thread-pull-requests/thread-pull-requests-panel-actions.scene.test.ts",
+          "test": "opens this thread and types a Resolve conflicts prompt into its message box, sending nothing"
+        }
+      ]
+    }
+  ]
+}

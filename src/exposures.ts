@@ -1,0 +1,51 @@
+import type { ViewExposure } from '@notrecode/runtime-contracts/exposure'
+import { prCockpitForgesList } from './contracts/forges-list-contract.ts'
+import { prCockpitPullRequestsRunAction } from './contracts/pull-request-action-contract.ts'
+import { prCockpitPullRequestsChecks } from './contracts/pull-request-checks-contract.ts'
+import { prCockpitPullRequestsDetail } from './contracts/pull-request-detail-contract.ts'
+import { prCockpitPullRequestsLinkedThreads } from './contracts/pull-request-linked-threads-contract.ts'
+import { prCockpitPullRequestsList } from './contracts/pull-request-list-contract.ts'
+import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
+import { prCockpitReviewRequestCount } from './contracts/review-request-count-contract.ts'
+import {
+  prCockpitThreadsLinkPullRequest,
+  prCockpitThreadsPullRequestBadges,
+  prCockpitThreadsPullRequests,
+  prCockpitThreadsUnlinkPullRequest,
+} from './contracts/thread-pull-requests-contracts.ts'
+
+/**
+ * How every `prCockpit.*` operation is exposed: to PR Cockpit's own views only (`View`), never as an agent or MCP tool.
+ * That includes `runAction`, so no agent marks ready or merges through PR Cockpit: only a person pressing a button does.
+ */
+export const prCockpitViewExposures: ReadonlyArray<ViewExposure> = [
+  { _tag: 'View', operation: prCockpitPullRequestsList.id, reason: 'The PR Cockpit list view reads it; agents have their own forge tools.' },
+  { _tag: 'View', operation: prCockpitReviewRequestCount.id, reason: 'The PR Cockpit badge reads it.' },
+  {
+    _tag: 'View',
+    operation: prCockpitPullRequestsDetail.id,
+    reason: 'The PR Cockpit Pull request panel reads it; agents have their own forge tools.',
+  },
+  { _tag: 'View', operation: prCockpitPullRequestsChecks.id, reason: 'The PR Cockpit Pull request panel lists the checks it reads.' },
+  {
+    _tag: 'View',
+    operation: prCockpitPullRequestsRunAction.id,
+    reason: 'The PR Cockpit Ready for review and Merge buttons, pressed by a person; never an agent tool, so no agent merges through it.',
+  },
+  {
+    _tag: 'View',
+    operation: prCockpitPullRequestsLinkedThreads.id,
+    reason: 'The PR Cockpit Pull request panel names the thread its Fix checks and Resolve conflicts hand over to.',
+  },
+  { _tag: 'View', operation: prCockpitForgesList.id, reason: 'PR Cockpit views gate their controls and their sign-in state on it.' },
+  { _tag: 'View', operation: prCockpitPullRequestsInvalidate.id, reason: 'The PR Cockpit refresh buttons.' },
+  { _tag: 'View', operation: prCockpitPullRequestsRefetchSignals.id, reason: 'Open PR Cockpit views follow it to read the list again.' },
+  { _tag: 'View', operation: prCockpitThreadsPullRequests.id, reason: 'The PR Cockpit Linked pull requests panel lists a thread’s links.' },
+  { _tag: 'View', operation: prCockpitThreadsLinkPullRequest.id, reason: 'The PR Cockpit Linked pull requests panel’s Link pull request dialog.' },
+  { _tag: 'View', operation: prCockpitThreadsUnlinkPullRequest.id, reason: 'The PR Cockpit Linked pull requests panel’s Unlink from thread.' },
+  {
+    _tag: 'View',
+    operation: prCockpitThreadsPullRequestBadges.id,
+    reason: 'The PR Cockpit row badges, thread header and thread panel follow it; agents have their own forge tools.',
+  },
+]

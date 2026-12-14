@@ -1,5 +1,5 @@
 /**
- * Test stand-in for `@notrecode/web-plugin/panel` (NOTREcode `packages/web-plugin/src/panel.ts` at f71c533d0). The
+ * Test stand-in for `@notrecode/web-plugin/panel` (NOTREcode `packages/web-plugin/src/panel.ts` at 5996f265b). The
  * markup of `PanelParts` is copied as the host draws it (roles, labels, attributes and text), so a scene sees what the
  * page shows; the classes are names of their own, since the host's are folded from its own preset.
  */

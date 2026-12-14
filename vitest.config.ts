@@ -4,7 +4,8 @@ import { defineConfig } from 'vitest/config'
 import { LENT } from './scripts/lent-modules.ts'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
-const pluginDirectory = `${root}plugin/`
+/** The folder NOTREcode loads (`plugins.directories`): it writes its shims into `src/node_modules/`. */
+const pluginDirectory = `${root}src/`
 
 /**
  * `effect` and its subpaths: the ones NOTREcode lends a plugin file (`effect`, `effect/process`, `effect/encoding`,
@@ -19,7 +20,7 @@ const EFFECT_MODULES = /^(?:effect(?:\/.+)?|@effect\/platform-node\/NodeSocket)$
  * rest, is not tested here.
  */
 const HOST_MODULE_STAND_INS: Readonly<Record<string, string>> = {
-  '@notrecode/kernel': `${root}test/notrecode-host/kernel.ts`,
+  '@notrecode/kernel/operation': `${root}test/notrecode-host/kernel-operation.ts`,
   '@notrecode/storage': `${root}test/notrecode-host/storage.ts`,
   '@notrecode/threads/projects': `${root}test/notrecode-host/threads-projects.ts`,
   '@notrecode/web-plugin': `${root}test/notrecode-host/web-plugin.ts`,
@@ -34,10 +35,10 @@ const HOST_MODULE_STAND_INS: Readonly<Record<string, string>> = {
 }
 
 /**
- * Runs `plugin/**` and `src/**` under plain vitest, outside NOTREcode. Inside `plugin/`, a bare `effect` import resolves
- * to the shim NOTREcode writes into `plugin/node_modules/` (it re-exports the host's copy and throws anywhere else), so
- * this resolves every `effect` entry point from the repository root instead: the same `effect@4.1.7` that
- * `@effect/vitest`, `@effect/ui` and the typecheck use. Each NOTREcode module a tested file imports resolves to its
+ * Runs `src/**` under plain vitest, outside NOTREcode. Inside `src/`, a bare `effect` import resolves to the shim
+ * NOTREcode writes into `src/node_modules/` once it has loaded the plugin (it re-exports the host's copy and throws
+ * anywhere else), so this resolves every `effect` entry point from the repository root instead: the same
+ * `effect@4.1.7` that `@effect/vitest`, `@effect/ui` and the typecheck use. Each NOTREcode module a tested file imports resolves to its
  * stand-in under test/notrecode-host/. Any other `@notrecode/*` import fails loudly: give it a stand-in first.
  */
 /**
@@ -56,9 +57,9 @@ const LENT_STAND_IN = 'pr-cockpit-lent:'
 const runsInAnIsland = (importer: string | undefined): boolean =>
   importer !== undefined &&
   !importer.endsWith('.test.ts') &&
-  ((importer.startsWith(`${root}src/ui/`) && !importer.startsWith(`${root}src/ui/testing/`)) ||
-    importer.startsWith(`${root}plugin/domain/`) ||
-    importer.startsWith(`${root}plugin/contracts/`))
+  ((importer.startsWith(`${root}src/views/`) && !importer.startsWith(`${root}src/views/testing/`)) ||
+    importer.startsWith(`${root}src/domain/`) ||
+    importer.startsWith(`${root}src/contracts/`))
 
 /**
  * Resolves each lent package a view imports to a stand-in that exports only what the page lends: whole namespaces, and
@@ -118,7 +119,7 @@ const hostModulesForTests = (): Plugin => ({
 export default defineConfig({
   plugins: [lentPackagesForViews(), hostModulesForTests()],
   test: {
-    include: ['plugin/**/*.test.ts', 'src/**/*.test.ts', 'scripts/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
     exclude: ['**/node_modules/**', 'repos/**'],
   },
 })

@@ -18,38 +18,64 @@ next action: **Ready for review**, **Merge** (after a confirmation, pinned to th
   `gh auth token --hostname <host>` and kept in memory only; it is never logged or written to disk. Without `gh`, or
   without a login, the list answers a sign-in state that says what to run.
 - **`git`**, to read each project's `origin` remote.
-- **Hot reload of the server code** under `plugin/` needs the NOTREcode setting `plugins.imports` set to `closure`
-  (`notre config set plugins.imports closure`). With the default (`file`), NOTREcode reloads `plugin/pr-cockpit.plugin.ts`
+- **Hot reload of the server code** under `src/` needs the NOTREcode setting `plugins.imports` set to `closure`
+  (`notre config set plugins.imports closure`). With the default (`file`), NOTREcode reloads `src/pr-cockpit.plugin.ts`
   alone and keeps the files it imports as they were.
 
 ## Layout
 
-| Path                                    | What it is                                                                                                                                                                                                                                                                                                                         |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/ui/pull-requests/`                 | The Pull requests panel: the island (`pull-request-list-panel.ts`, default-exporting NOTREcode's `IslandModule`), its messages, view, params and focus hand-over                                                                                                                                                                   |
-| `src/ui/pull-request-detail/`           | The Pull request panel: the island (`pull-request-detail-panel.ts`), its messages, view and params                                                                                                                                                                                                                                 |
-| `src/ui/thread-pull-requests/`          | The Linked pull requests panel: the island (`thread-pull-requests-panel.ts`), its messages, view and params                                                                                                                                                                                                                        |
-| `src/ui/thread-pull-request-badge/`     | The thread list's row badge (`thread-pull-request-badge.ts`) and the one badge feed every row, panel and header follows                                                                                                                                                                                                            |
-| `src/ui/pull-request-actions/`          | The pull request actions both panels draw: which control a pull request gets and the action state (`pull-request-action-state.ts`), the action place and the merge dialog (`pull-request-action-view.ts`), the hand-over prompts and page commands (`thread-handoff.ts`)                                                           |
-| `src/ui/components/`                    | Presentation pieces the panels share: the PR row, state, checks, check and reviewer icons, label chips, author, change size, relative time, the status line, the sign-in state, Refresh, linked text, the clipboard                                                                                                                |
-| `src/ui/queries/`                       | What the views read from the server: `readPullRequestListPage` (the list, page by page), `readProjects` (the project filter), `readPullRequestDetail`, `readPullRequestChecks`, `readPullRequestLinkedThreads` and `readThreadPullRequests`; the answer a panel holds (`RemoteAnswer`) and its read-again timer (`readAgainEvery`) |
-| `src/ui/testing/`                       | The views' test kernels: a JSON-faithful fake `KernelClient`, the real PR server (list and details) and thread link server over in-memory forges, answer pages                                                                                                                                                                     |
-| `src/ui/design/`                        | The YumCSS preset (NOTREcode's `--notre-*` styling contract as tokens) and the one `css` instance                                                                                                                                                                                                                                  |
-| `scripts/build-ui.ts`                   | Builds each view into `plugin/ui/<name>.js` + `.css`, the way NOTREcode's own `buildIslands` does                                                                                                                                                                                                                                  |
-| `scripts/lent-modules.ts`               | What the NOTREcode page really lends a prebuilt island (`LENT`, stamped with the NOTREcode commit it was checked against): the build, the tests' stand-ins and the bundle check read it                                                                                                                                            |
-| `plugin/`                               | What NOTREcode loads: `pr-cockpit.plugin.ts` (operations, the panel, serves `ui/`), `notrecode.plugin.json`, `ui/`                                                                                                                                                                                                                 |
-| `plugin/contracts/pr-cockpit-panels.ts` | The panel kinds' ids and params, shared by the plugin entry and the views                                                                                                                                                                                                                                                          |
-| `plugin/domain/`                        | Forge-neutral Schemas and pure rules (pull request targets, details and checks, merge readiness, sorts, grouping, checks rollup, next action, permitted actions, actions and their refusals, filters, thread links, the current pull request, link text, branch pull requests)                                                     |
-| `plugin/contracts/`                     | The `prCockpit.*` operation contracts: what a view calls and decodes                                                                                                                                                                                                                                                               |
-| `plugin/server/`                        | Their implementation: the PR list, pull request detail and pull request action services, the forge strategy, registry and rate limits, the GitHub strategy and port, git, NOTREcode's threads, the thread links (store, operations, badge feed, sweep)                                                                             |
-| `plugin/testing/`                       | Reusable test implementations: an in-memory forge strategy, a replaying GitHub port, a scripted process spawner, an in-memory thread kernel, the thread link server on in-memory SQLite, fixtures                                                                                                                                  |
-| `types/notrecode-host.d.ts`             | Types for the NOTREcode modules the plugin imports, hand-copied from NOTREcode; the installation provides them                                                                                                                                                                                                                     |
-| `test/notrecode-host/`                  | Test stand-ins for those modules (the kernel's `defineOperation`, the storage helpers' `migrate`, what the page lends the views), used by vitest only                                                                                                                                                                              |
-| `test/node-sqlite-sql-client.ts`        | A test-only `SqlClient` over an in-memory `node:sqlite` database, for the link store's SQL                                                                                                                                                                                                                                         |
+All hand-written plugin source is under `src/`, which is the folder NOTREcode loads; the build's output sits in `src/ui/`
+and holds no source.
 
-Every server-side file lives under `plugin/`: a file outside it would resolve a second copy of `effect` and break Schema
-and service identity with the host. Files under `plugin/domain/` and `plugin/contracts/` import from `effect` only what
-the NOTREcode page lends a prebuilt island (`LENT` in `scripts/lent-modules.ts`), so the views can import them.
+| Path                                   | What it is                                                                                                                                                                                                                                                                                                                         |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/pr-cockpit.plugin.ts`             | The plugin entry NOTREcode loads, wiring only: the operations' implementations, the `threads.purge` observer, `exposeTools`, `serveUiFolder` (which serves `src/ui/`) and `contributeUi`                                                                                                                                           |
+| `src/ui-metadata.ts`                   | The UI contributions as data (`satisfies UiContribution`): the three panel kinds, the left rail's button, the thread header's launcher (`threadLauncher`), the thread list's row badge and the palette entry (`paletteLabel`)                                                                                                      |
+| `src/exposures.ts`                     | How every `prCockpit.*` operation is exposed: to PR Cockpit's own views only (`View`)                                                                                                                                                                                                                                              |
+| `src/contracts/pr-cockpit-panels.ts`   | The panel kinds' ids and params, shared by the UI contributions and the views                                                                                                                                                                                                                                                      |
+| `src/contracts/`                       | The `prCockpit.*` operation contracts: what a view calls and decodes                                                                                                                                                                                                                                                               |
+| `src/domain/`                          | Forge-neutral Schemas and pure rules (pull request targets, details and checks, merge readiness, sorts, grouping, checks rollup, next action, permitted actions, actions and their refusals, filters, thread links, the current pull request, link text, branch pull requests)                                                     |
+| `src/server/`                          | The operations' implementation: the PR list, pull request detail and pull request action services, the forge strategy, registry and rate limits, the GitHub strategy and port, git, NOTREcode's threads, the thread links (store, operations, badge feed, sweep)                                                                   |
+| `src/testing/`                         | Reusable test implementations: an in-memory forge strategy, a replaying GitHub port, a scripted process spawner, an in-memory thread kernel, the thread link server on in-memory SQLite, fixtures                                                                                                                                  |
+| `src/views/pull-requests/`             | The Pull requests panel: the island (`pull-request-list-panel.ts`, default-exporting NOTREcode's `IslandModule`), its messages, view, params and focus hand-over                                                                                                                                                                   |
+| `src/views/pull-request-detail/`       | The Pull request panel: the island (`pull-request-detail-panel.ts`), its messages, view and params                                                                                                                                                                                                                                 |
+| `src/views/thread-pull-requests/`      | The Linked pull requests panel: the island (`thread-pull-requests-panel.ts`), its messages, view and params                                                                                                                                                                                                                        |
+| `src/views/thread-pull-request-badge/` | The thread list's row badge (`thread-pull-request-badge.ts`) and the one badge feed every row, panel and header follows                                                                                                                                                                                                            |
+| `src/views/pull-request-actions/`      | The pull request actions both panels draw: which control a pull request gets and the action state (`pull-request-action-state.ts`), the action place and the merge dialog (`pull-request-action-view.ts`), the hand-over prompts and page commands (`thread-handoff.ts`)                                                           |
+| `src/views/components/`                | Presentation pieces the panels share: the PR row, state, checks, check and reviewer icons, label chips, author, change size, relative time, the status line, the sign-in state, Refresh, linked text, the clipboard                                                                                                                |
+| `src/views/queries/`                   | What the views read from the server: `readPullRequestListPage` (the list, page by page), `readProjects` (the project filter), `readPullRequestDetail`, `readPullRequestChecks`, `readPullRequestLinkedThreads` and `readThreadPullRequests`; the answer a panel holds (`RemoteAnswer`) and its read-again timer (`readAgainEvery`) |
+| `src/views/testing/`                   | The views' test kernels: a JSON-faithful fake `KernelClient`, the real PR server (list and details) and thread link server over in-memory forges, answer pages                                                                                                                                                                     |
+| `src/views/design/`                    | The YumCSS preset (NOTREcode's `--notre-*` styling contract as tokens) and the one `css` instance                                                                                                                                                                                                                                  |
+| `src/ui/`                              | Build output, gitignored, no source: the island bundles `node --run build` writes from `src/views/` (`<name>.js` + `.css`)                                                                                                                                                                                                         |
+| `src/node_modules/`                    | Written by NOTREcode when it loads the plugin, gitignored by its own `.gitignore`: shims that make `effect` and `@notrecode/*` resolve to the host's copies. Leave them alone                                                                                                                                                      |
+| `notrecode.plugin.json`                | The manifest `notre plugins install` reads (`entry: src/pr-cockpit.plugin.ts`). A plugin loaded from `plugins.directories` ignores it                                                                                                                                                                                              |
+| `features.json`                        | What PR Cockpit does, one entry per feature with its operations and the tests that prove it, in the format of NOTREcode's own plugins                                                                                                                                                                                              |
+| `scripts/build-ui.ts`                  | Builds each view into `src/ui/<name>.js` + `.css`, the way NOTREcode's own `buildIslands` does                                                                                                                                                                                                                                     |
+| `scripts/lent-modules.ts`              | What the NOTREcode page really lends a prebuilt island (`LENT`, stamped with the NOTREcode commit it was checked against): the build, the tests' stand-ins and the bundle check read it                                                                                                                                            |
+| `types/notrecode-host.d.ts`            | Types for the NOTREcode modules the plugin imports, hand-copied from NOTREcode; the installation provides them                                                                                                                                                                                                                     |
+| `test/notrecode-host/`                 | Test stand-ins for those modules (the kernel's `defineOperation`, the storage helpers' `migrate`, what the page lends the views), used by vitest only                                                                                                                                                                              |
+| `test/node-sqlite-sql-client.ts`       | A test-only `SqlClient` over an in-memory `node:sqlite` database, for the link store's SQL                                                                                                                                                                                                                                         |
+
+Every server-side file lives under `src/`: a file outside it would resolve a second copy of `effect` and break Schema and
+service identity with the host. Files under `src/domain/` and `src/contracts/` import from `effect` only what the
+NOTREcode page lends a prebuilt island (`LENT` in `scripts/lent-modules.ts`), so the views can import them.
+
+Why this shape, from NOTREcode's plugin host (`packages/plugin-host/src/`) at the commit `types/notrecode-host.d.ts`
+names:
+
+- **`src/` is the plugin directory.** NOTREcode loads only the `*.plugin.ts` files directly inside a directory listed in
+  `plugins.directories` (`history.ts`, a non-recursive read), and gives such a plugin no manifest: `notrecode.plugin.json`
+  and its `entry` are read only by `notre plugins install`. So the entry sits at `src/pr-cockpit.plugin.ts`.
+- **Shims go beside the entry.** Before loading it, NOTREcode writes `<directory>/node_modules/` shims for `effect`,
+  `effect/*` and `@notrecode/*` (`plugin-api.ts`, `writePluginApiShims`), so everything under `src/` resolves the host's
+  instances. It never overwrites a package it did not write: listing the repository root instead would leave the
+  repository's own `effect` in place, a second copy at runtime.
+- **The views' bundles must be `src/ui/`.** With `plugins.imports: closure`, a plugin's version is its relative import
+  graph plus the `ui/` folder beside the entry (`closure.ts`), so a rebuilt island loads as a new version and open panels
+  pick it up. That is also the folder `serveUiFolder` serves. The view source therefore lives in `src/views/`.
+- **What a save reloads.** The host watches `src/` recursively, `node_modules` and dot folders aside: a save of any `.ts`
+  there, a view or a test included, makes it hash the entry's import graph again; only a change inside that graph, or in
+  `src/ui/`, is a new version, so an edit to a view or a test reloads nothing.
 
 ## Operations
 
@@ -93,7 +119,7 @@ forge's own reason, such as a conflict, a required review or the repository's ru
 `{ threads: [{ threadId, title, linkedAt }] }`, most recently linked first, leaving out dismissed links and archived or
 deleted threads; its failure is `PrCockpitThreadLinksUnavailable`. More actions (close, reopen, convert to draft, update
 the branch, auto-merge) are more cases of the same action Schema (`PullRequestAction` in
-`plugin/domain/pull-request-action.ts`), each tagged with the `ForgeAction` that gates it: callers do not change.
+`src/domain/pull-request-action.ts`), each tagged with the `ForgeAction` that gates it: callers do not change.
 
 The thread operations answer outcomes as values too. `pullRequests` answers `Listed` (`entries`: each link with its
 forge's name and capabilities, `current`: `{ pullRequest, otherOpenCount }`, `signIn`: forges that need a sign-in) or
@@ -105,7 +131,7 @@ forge's name and capabilities, `current`: `{ pullRequest, otherOpenCount }`, `si
 badge being `{ pullRequest, title, state (draft, open, merged, closed, unknown), isDraft, checksState, otherOpenCount }`.
 Their store and thread failures are the operations' error, `PrCockpitThreadLinksUnavailable` (`message`, `hint`).
 
-The server talks to forges only through `ForgeStrategy` (`plugin/server/forge/forge-strategy.ts`), in domain types;
+The server talks to forges only through `ForgeStrategy` (`src/server/forge/forge-strategy.ts`), in domain types;
 `ForgeRegistry` picks the strategy from a repository's host (`github.com` → the GitHub strategy; any other host is
 reported unsupported). The GitHub strategy reaches the network only through `GitHubPort`, whose real adapter calls
 GitHub's API with the global `fetch` (NOTREcode lends a plugin no HTTP client). List answers are shared for 30 seconds,
@@ -310,7 +336,7 @@ the status line only.
   and sends it. Fix checks names the pull request (`#n`, title, address), lists the failing checks with their details
   links (the thread panel reads them first), and asks to find out why each fails, fix the cause and push to the head
   branch; Resolve conflicts asks to bring the head branch up to date with the base, keeping both sides' intent, run the
-  project's checks and push. The prompts are pure functions (`src/ui/pull-request-actions/thread-handoff.ts`).
+  project's checks and push. The prompts are pure functions (`src/views/pull-request-actions/thread-handoff.ts`).
 - **Pending checks** show "Checks running", with no button.
 
 After any action (or a refusal found on its fresh read), the server forgets the shared answers about that pull request
@@ -331,12 +357,12 @@ writes into that thread. The prompt replaces what the message box held. Nothing 
 
 ```sh
 pnpm install
-node --run build       # src/ui → plugin/ui
+node --run build       # src/views → src/ui
 node --run dev         # the same, rebuilding on save
 node --run typecheck
 node --run lint        # oxlint: @cloudflare/oxlint-config + Effect's recommended rules + @yumcss/lint-plugin
 node --run fmt         # oxfmt, NOTREcode's config
-node --run test        # vitest: plugin/**/*.test.ts and src/**/*.test.ts, outside NOTREcode
+node --run test        # vitest: src/**/*.test.ts and scripts/**/*.test.ts, outside NOTREcode
 node --run check       # fmt:check, lint, typecheck, build, test
 ```
 
@@ -345,25 +371,25 @@ node --run check       # fmt:check, lint, typecheck, build, test
 `node --run test` runs vitest with `@effect/vitest` (4.1.7, matching `effect`). The tests run outside NOTREcode, which
 takes two arrangements, both in `vitest.config.ts`:
 
-- **`effect` from the repository.** Inside `plugin/`, a bare `effect` import resolves to the shim NOTREcode writes into
-  `plugin/node_modules/` when it loads the plugin; the shim re-exports the host's copy and throws anywhere else. The
-  config resolves `effect` and every `effect/*` subpath imported from `plugin/` from the repository root instead, so
+- **`effect` from the repository.** Inside `src/`, a bare `effect` import resolves to the shim NOTREcode writes into
+  `src/node_modules/` when it loads the plugin; the shim re-exports the host's copy and throws anywhere else. The
+  config resolves `effect` and every `effect/*` subpath imported from `src/` from the repository root instead, so
   tests, `@effect/vitest` and the typecheck share the one `effect@4.1.7` in `node_modules`.
-- **What the page lends, as it lends it.** A view module (any non-test file under `src/ui/` but the test kernels, and
-  `plugin/domain/` and `plugin/contracts/`) that imports `effect`, `@effect/ui`, `@effect/ui/html` or `@effect/ui-kit`
+- **What the page lends, as it lends it.** A view module (any non-test file under `src/views/` but the test kernels, and
+  `src/domain/` and `src/contracts/`) that imports `effect`, `@effect/ui`, `@effect/ui/html` or `@effect/ui-kit`
   gets a stand-in generated from `LENT` that exports only what the page lends: a namespace lent by member is an object of
   those members. A view reading `Query` or `Stream.tick` fails its tests as it fails in the page. Tests import the full
-  packages. `scripts/lent-modules.test.ts` reads every built bundle (`plugin/ui/*.js`, so it runs after the build, as
+  packages. `scripts/lent-modules.test.ts` reads every built bundle (`src/ui/*.js`, so it runs after the build, as
   `node --run check` does) and checks each name it reads from the page against `LENT`.
-- **Stand-ins for NOTREcode modules.** `@notrecode/kernel` resolves to `test/notrecode-host/kernel.ts`, which carries
-  the one export the contracts import (`defineOperation`, an identity function in the kernel too), and
+- **Stand-ins for NOTREcode modules.** `@notrecode/kernel/operation` resolves to `test/notrecode-host/kernel-operation.ts`,
+  which carries the one export the contracts import (`defineOperation`, an identity function in the kernel too), and
   `@notrecode/storage` to a copy of its `migrate` and `transaction`. Each module the page
   lends the views (`@notrecode/web-plugin` and its `client`, `panel`, `icons`, `button-classes`, `design`,
   `dialog-chrome`, `errors` and `select-field`, and `@notrecode/threads/projects`) resolves to a stand-in beside it that copies what the host defines
   (`IslandEvents`, `PanelParts`' markup, `explainError`), with class names of its own. Any other `@notrecode/*` import
   fails the test run with a pointer to the config.
 
-The typecheck covers `plugin/**/*.ts` and `src/`: `tsc` finds no types in the shims, so it reads `effect` from the root
+The typecheck covers `src/` (its shims and build output aside), `scripts/`, `test/` and `types/`: `tsc` finds no types in the shims, so it reads `effect` from the root
 `node_modules`, and the NOTREcode modules from `types/notrecode-host.d.ts`.
 
 The tests cross real interfaces with faithful stand-ins, never module mocks: the domain rules directly; the GitHub
@@ -371,7 +397,7 @@ strategy against `makeReplayingGitHubPort` (GraphQL answers shaped as GitHub sen
 scripted `fetch` (token re-read on a 401 included); `gh` and `git` against `makeScriptedChildProcessSpawner`; and the
 PR list and the pull request details (caches, outcomes, refresh, change signals) against `makeInMemoryForgeStrategy`, a
 forge that knows nothing of GitHub. That last one lives in
-`plugin/testing/` so the views' tests reuse it.
+`src/testing/` so the views' tests reuse it.
 
 The thread links are tested the same way: the link store's SQL against a real SQLite database
 (`test/node-sqlite-sql-client.ts`, an Effect `SqlClient` over Node's in-memory `node:sqlite`, migrated with the
@@ -429,32 +455,42 @@ installed `typescript`, `oxlint` and `oxlint-tsgolint` after every `pnpm install
 
 ## Try it in NOTREcode
 
-The `plugin/` folder is a plugin directory: a `*.plugin.ts` file there loads in-process as a "hot" plugin, which a
-prebuilt Effect UI island needs.
+The `src/` folder is a plugin directory: a `*.plugin.ts` file there loads in-process as a "hot" plugin, which a prebuilt
+Effect UI island needs.
 
 ```sh
 node --run build
-notre config set plugins.directories '["/Users/enzodorosario/oss/pr-cockpit/plugin"]'
+notre config set plugins.directories '["/Users/enzodorosario/oss/pr-cockpit/src"]'
 notre plugins list pr-cockpit      # ● pr-cockpit  hot  0.1.0+…  enabled
 ```
 
-A running `notre serve` or web app applies the setting without a restart (a new server file under `plugin/server/`
-needs the restart described below). In the web UI, press the **Pull requests** button in the left rail; or open the palette (⌘K), type **Open pull requests**, press Enter, and the panel opens in the
-main area. You can also open it from a group's "+" menu. Press a row to open its **Pull request** panel beside the list.
+A running `notre serve` or web app applies the setting without a restart (a new server file under `src/server/` needs the
+restart described below). If the plugin fails to load as the setting applies, the server keeps the directories it had and
+stops watching this one: `notre plugins history` shows the rejection, and once the plugin is fixed a save does not
+retry it there; restart `notre serve` (or apply the setting again) to load it. In the web UI, press the **Pull requests** button in the left rail; or open the palette (⌘K),
+type **Open pull requests**, press Enter, and the panel opens in the main area. You can also open it from a group's "+"
+menu. Press a row to open its **Pull request** panel beside the list.
 
-While developing, keep `node --run dev` running and reload the page after a save: `ui.module` reads `plugin/ui/` from
-disk each time, so the new build shows up without reloading the plugin. A change to `plugin/pr-cockpit.plugin.ts`
-(another panel, an operation) reloads the plugin on save; a change to a file it imports (`plugin/server/…`) does too only
+While developing, keep `node --run dev` running. A rebuilt island changes `src/ui/`, which with `plugins.imports` set to
+`closure` is part of the plugin's version: the plugin reloads and open panels load the new bundle (with `file`, reload the
+page; `ui.module` reads `src/ui/` from disk each time). A change to `src/pr-cockpit.plugin.ts` (another panel, an
+operation) reloads the plugin on save; a change to a file it imports (`src/server/…`, `src/ui-metadata.ts`) does too only
 with `plugins.imports` set to `closure` (see Requirements). That setting applies when `notre serve` restarts: until then
 the files a plugin imports stay as first loaded, so a new version of `pr-cockpit.plugin.ts` that needs a new export of
 one of them is rejected (`notre plugins history` says which) and the previous version keeps serving.
 
 To stop loading it: `notre config unset plugins.directories` (or remove the path from the list).
 
-To share it later, `notre plugins install <dir | github:…>` reads `plugin/notrecode.plugin.json`. Two things to know:
-`plugin/ui/` is gitignored, so a git install needs the built files committed or a release step. An installed plugin
-also runs isolated unless it is granted `trusted` (`--grant trusted`), and an isolated plugin can only show `Frame`
-views, not islands.
+To share it later, `notre plugins install <dir | github:…>` reads `notrecode.plugin.json` at the repository root, whose
+`entry` is `src/pr-cockpit.plugin.ts`. Two things to know: `src/ui/` is gitignored, so a git install needs the built
+files committed or a release step. An installed plugin also runs isolated unless it is granted `trusted`
+(`--grant trusted`), and an isolated plugin can only show `Frame` views, not islands.
 
-NOTREcode writes shims for its own modules into `plugin/node_modules/` when it loads the plugin. Leave them alone:
-they are how `@notrecode/kernel` and `effect` resolve to the host's copies.
+`features.json` follows the format of NOTREcode's own plugins (`verification/src/features/schema.ts`: each feature's
+`id`, `title`, `summary`, `surfaces`, `operations` and `proof`). NOTREcode reads that file only from the plugins in its
+own checkout, at build time, for its marketplace: a plugin loaded from `plugins.directories` shows none of it.
+
+NOTREcode writes shims for its own modules into `src/node_modules/` when it loads the plugin. Leave them alone: they are
+how `@notrecode/kernel/*`, `@notrecode/runtime-contracts/*` and `effect` resolve to the host's copies. Each shim package's
+`package.json` lists only the subpaths the running NOTREcode provides, so a file left over from an older NOTREcode (such
+as `@notrecode/docklayout/serve-ui.mjs`) cannot be imported and does no harm.

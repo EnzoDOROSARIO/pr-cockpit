@@ -1,5 +1,5 @@
 /**
- * Test stand-in for `@notrecode/web-plugin` (NOTREcode `packages/web-plugin/src/island.ts` at f71c533d0), which the page
+ * Test stand-in for `@notrecode/web-plugin` (NOTREcode `packages/web-plugin/src/island.ts` at 5996f265b), which the page
  * lends a prebuilt island at load time (vitest.config.ts maps the specifier here). `IslandParams` and `IslandEvents` are
  * copied as the host defines them; their types come from types/notrecode-host.d.ts.
  */

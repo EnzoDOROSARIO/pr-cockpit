@@ -1,9 +1,9 @@
 /**
- * Test stand-in for `@notrecode/threads/projects` (NOTREcode `plugins/threads/src/projects-contracts.ts` at f71c533d0):
+ * Test stand-in for `@notrecode/threads/projects` (NOTREcode `plugins/threads/src/projects-contracts.ts` at 5996f265b):
  * the `projects.list` contract the page lends, with the Schemas the host defines it with.
  */
 import { Schema } from 'effect'
-import { defineOperation } from './kernel.ts'
+import { defineOperation } from './kernel-operation.ts'
 
 const KnownProject = Schema.Struct({
   path: Schema.String,

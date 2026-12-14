@@ -3,7 +3,7 @@
  * (the thread link store and its migrations). NOTREcode hands a plugin its `SqlClient` on its one SQLite database; this
  * is the same dialect and the same client interface, cut down from `@effect/sql-sqlite-node`'s `SqliteClient`
  * (repos/effect/packages/sql/sqlite-node/src/SqliteClient.ts at effect@4.1.7): one connection, statements prepared on
- * each call, no WAL, no backups. Test-only: files the host loads under plugin/ never import `node:*`.
+ * each call, no WAL, no backups. Test-only: the files the host loads (the import graph of src/pr-cockpit.plugin.ts) never import `node:*`.
  */
 import { DatabaseSync } from 'node:sqlite'
 import type { SQLInputValue } from 'node:sqlite'

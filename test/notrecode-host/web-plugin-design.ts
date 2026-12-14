@@ -1,5 +1,5 @@
 /**
- * Test stand-in for `@notrecode/web-plugin/design` (NOTREcode `packages/web-plugin/src/design.ts` at f71c533d0): the
+ * Test stand-in for `@notrecode/web-plugin/design` (NOTREcode `packages/web-plugin/src/design.ts` at 5996f265b): the
  * shared classes as names of their own, and `classes` as the host writes it.
  */
 export const truncate = 'design-truncate'

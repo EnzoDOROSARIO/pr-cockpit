@@ -1,6 +1,6 @@
 /**
  * Test stand-in for `@notrecode/web-plugin/dialog-chrome` (NOTREcode `packages/web-plugin/src/dialog-chrome.ts` at
- * f71c533d0): the frame every dialog a view draws itself shares. The classes are names of their own (a test never reads
+ * 5996f265b): the frame every dialog a view draws itself shares. The classes are names of their own (a test never reads
  * a style); `closeButton` is copied as the host draws it, a ghost icon button named `Close` unless told otherwise. Its
  * types come from types/notrecode-host.d.ts.
  */

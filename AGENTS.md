@@ -1,6 +1,7 @@
 # pr-cockpit
 
-A NOTREcode plugin: Effect UI views styled with YumCSS, built into `plugin/ui/` (see README.md).
+A NOTREcode plugin: Effect UI views styled with YumCSS. All source is under `src/`, the folder NOTREcode loads; the views
+in `src/views/` are built into `src/ui/` (see README.md).
 
 ## Vendored Repositories
 

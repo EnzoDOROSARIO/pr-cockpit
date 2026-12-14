@@ -1,5 +1,5 @@
 node_modules/
 dist/
-# Built by `node --run build` from src/ui (scripts/build-ui.ts).
-plugin/ui/
+# Built by `node --run build` from src/views (scripts/build-ui.ts): the island bundles NOTREcode serves. No source here.
+src/ui/
 .DS_Store

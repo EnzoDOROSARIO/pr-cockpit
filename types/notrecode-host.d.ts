@@ -1,22 +1,25 @@
 /**
  * The NOTREcode modules this repository imports at runtime. They are not on npm: the installation answers each import
- * with the copy it runs. A plugin file reads them through the shims NOTREcode writes into `plugin/node_modules/`
+ * with the copy it runs. A plugin file reads them through the shims NOTREcode writes into `src/node_modules/`
  * (docs/guide/plugin-author.md §1, `packages/runtime/src/plugin-api-modules.ts`); a prebuilt view reads the ones the page
- * lends (`LENT` in scripts/build-ui.ts) from the page when it loads. These declarations type the part this repository
- * uses, copied from NOTREcode at f71c533d0; update them with the host when a signature moves.
+ * lends (`LENT` in scripts/lent-modules.ts) from the page when it loads. These declarations type the part this repository
+ * uses, copied from NOTREcode at 5996f265b; update them with the host when a signature moves.
  *
  * Under vitest, each of these modules resolves to its stand-in under test/notrecode-host/ instead (vitest.config.ts).
  */
 
-declare module '@notrecode/kernel' {
-  import type { Context, Effect, Schema, Scope, Stream } from 'effect'
+// NOTREcode's kernel has no root module: each part is imported from its own subpath (`packages/kernel/package.json`
+// `exports`), as `packages/runtime/src/plugin-api-modules.ts` lends them to a plugin file.
+
+declare module '@notrecode/kernel/operation' {
+  import type { Effect, Schema, Stream } from 'effect'
 
   /** `packages/kernel/src/operation.ts`. */
   export type UnaryKind = 'query' | 'mutation'
   export type StreamKind = 'stream' | 'subscription'
   export type Kind = UnaryKind | StreamKind
 
-  /** An operation contract (`packages/kernel/src/operation.ts`), with the fields this plugin sets. */
+  /** An operation contract (`OperationDef` in `packages/kernel/src/operation.ts`), with the fields this plugin sets. */
   export interface OperationDef<I, O, E, K extends Kind> {
     readonly id: string
     readonly kind: K
@@ -35,7 +38,9 @@ declare module '@notrecode/kernel' {
 
   /** What an implementation produces: an Effect for unary kinds, a Stream for streaming kinds. */
   export type RunOf<K extends Kind, O, E, R> = K extends UnaryKind ? Effect.Effect<O, E, R> : Stream.Stream<O, E, R>
+}
 
+declare module '@notrecode/kernel/errors' {
   /**
    * The kernel errors an encoded call returns (`WireError`) and an invoke from a contribution adds (`InvokeError`), in
    * `packages/kernel/src/errors.ts`: Schema tagged errors, typed here by the fields this plugin reads.
@@ -50,6 +55,11 @@ declare module '@notrecode/kernel' {
     readonly _tag: 'OperationDenied' | 'ApprovalRequired' | 'ResolutionError' | 'InvalidInput' | 'PlanDrift'
     readonly message: string
   }
+}
+
+declare module '@notrecode/kernel/kernel-service' {
+  import type { WireError } from '@notrecode/kernel/errors'
+  import type { Context, Effect, Schema } from 'effect'
 
   /** The kernel as a contribution reaches it at call time (`KernelShape` in `kernel-service.ts`): the member this plugin calls. */
   export interface KernelShape {
@@ -79,6 +89,13 @@ declare module '@notrecode/kernel' {
   }
   /** Provided to every plugin setup (`Context.Reference` in `kernel-service.ts`). */
   export const KernelHandle: Context.Reference<KernelHandleShape>
+}
+
+declare module '@notrecode/kernel/contribution' {
+  import type { InvokeError } from '@notrecode/kernel/errors'
+  import type { Kernel } from '@notrecode/kernel/kernel-service'
+  import type { AnyOperation, Kind, OperationDef, RunOf } from '@notrecode/kernel/operation'
+  import type { Effect } from 'effect'
 
   /** One contribution to an operation (an `impl`, `around`, `finalize`…), opaque to a plugin. */
   export interface Contribution {
@@ -116,16 +133,27 @@ declare module '@notrecode/kernel' {
   }
   export const contributeEach: (each: EachContribution) => EachContribution
 
-  /** Typed contribution builders (`packages/kernel/src/contribution.ts`): the `impl` phase this plugin contributes. */
+  /** Typed contribution builders (`contribute` in `contribution.ts`): the `impl` phase this plugin contributes. */
   export const contribute: <I, O, E, K extends Kind>(
     operation: OperationDef<I, O, E, K>,
   ) => {
     readonly impl: (spec: { readonly name: string; readonly run: (input: I) => RunOf<K, O, E | InvokeError, Kernel> }) => Contribution
   }
+}
 
-  /** Contributes only when the target operation is in the generation (mcp's `tools.exposed` may not be loaded). */
+declare module '@notrecode/kernel/when-loaded' {
+  import type { Contribution, EachContribution } from '@notrecode/kernel/contribution'
+
+  /** Contributes only when the target operation is in the generation (`tools.exposed` may not be loaded). */
   export const whenLoaded: (contribution: Contribution) => EachContribution
+}
 
+declare module '@notrecode/kernel/plugin' {
+  import type { Contribution, EachContribution } from '@notrecode/kernel/contribution'
+  import type { AnyOperation } from '@notrecode/kernel/operation'
+  import type { Effect, Scope } from 'effect'
+
+  /** `Plugin` in `packages/kernel/src/plugin.ts`. */
   export interface Plugin<R = never> {
     readonly id: string
     readonly version: string
@@ -166,25 +194,27 @@ declare module '@notrecode/storage' {
   }) => Effect.Effect<ReadonlyArray<string>, SqlError.SqlError, SqlClient.SqlClient>
 }
 
-declare module '@notrecode/mcp' {
-  import type { Contribution } from '@notrecode/kernel'
+declare module '@notrecode/runtime-contracts/exposure' {
+  import type { Contribution } from '@notrecode/kernel/contribution'
 
   /**
    * An operation a plugin's own views call and nothing else does: listed by `tools.ids` under `views`, never offered as a
-   * tool (`ViewExposure` in `plugins/mcp/src/contracts.ts`).
+   * tool (`ViewExposure` in `packages/runtime-contracts/src/exposure.ts`).
    */
   export interface ViewExposure {
     readonly _tag: 'View'
     readonly operation: string
+    /** Set by `exposeTools({ defaults: true })` for a former row of the mcp plugin's harness catalog; a plugin leaves it out. */
+    readonly harnessDefault?: boolean
     readonly reason: string
   }
 
   /** Adds entries to `tools.exposed` (a `finalize` contribution); this plugin passes only `View` entries. */
-  export const exposeTools: (options: { readonly name: string; readonly entries: ReadonlyArray<ViewExposure> }) => Contribution
+  export const exposeTools: (options: { readonly name: string; readonly entries: ReadonlyArray<ViewExposure>; readonly defaults?: boolean }) => Contribution
 }
 
 declare module '@notrecode/runtime-contracts/ui' {
-  import type { EachContribution } from '@notrecode/kernel'
+  import type { EachContribution } from '@notrecode/kernel/contribution'
   import type { Schema } from 'effect'
 
   /** Where a contribution's code comes from (`UiSource` in packages/runtime-contracts/src/ui.ts). */
@@ -300,11 +330,14 @@ declare module '@notrecode/runtime-contracts/ui' {
   export const contributeUi: (options: { readonly plugin: string; readonly entries: ReadonlyArray<UiContribution>; readonly part?: string }) => EachContribution
 }
 
-declare module '@notrecode/docklayout/serve-ui' {
-  import type { EachContribution } from '@notrecode/kernel'
+declare module '@notrecode/runtime-contracts/ui-host' {
+  import type { EachContribution } from '@notrecode/kernel/contribution'
   import type { Effect, Scope } from 'effect'
 
-  /** Serves the plugin's own `ui/` folder (`.js`, `.mjs`, `.css`, `.html`) through the `ui.module` operation. */
+  /**
+   * Serves the plugin's own `ui/` folder under `root` (`.js`, `.mjs`, `.css`, `.html`) through the `ui.module` operation
+   * (`serveUiFolder` in `packages/runtime-contracts/src/ui-host.ts`).
+   */
   export const serveUiFolder: (options: { readonly plugin: string; readonly root: string | undefined }) => Effect.Effect<EachContribution, never, Scope.Scope>
 }
 
@@ -314,7 +347,8 @@ declare module '@notrecode/docklayout/serve-ui' {
 // ---------------------------------------------------------------------------------------------------------------------
 
 declare module '@notrecode/web-plugin/client' {
-  import type { InvokeError, OperationDef, StreamKind, UnaryKind } from '@notrecode/kernel'
+  import type { InvokeError } from '@notrecode/kernel/errors'
+  import type { OperationDef, StreamKind, UnaryKind } from '@notrecode/kernel/operation'
   import type { Context, Effect, Stream } from 'effect'
 
   /** `packages/transport/src/errors.ts`: the transport's own failures, Schema tagged errors. */
@@ -666,7 +700,7 @@ declare module '@notrecode/web-plugin/select-field' {
 }
 
 declare module '@notrecode/threads/projects' {
-  import type { OperationDef } from '@notrecode/kernel'
+  import type { OperationDef } from '@notrecode/kernel/operation'
 
   /** A folder threads run in (`KnownProject` in plugins/threads/src/projects-contracts.ts). */
   export interface KnownProject {

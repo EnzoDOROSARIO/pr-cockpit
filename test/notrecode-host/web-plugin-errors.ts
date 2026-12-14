@@ -1,5 +1,5 @@
 /**
- * Test stand-in for `@notrecode/web-plugin/errors` (NOTREcode `packages/web-plugin/src/errors.ts` at f71c533d0), copied
+ * Test stand-in for `@notrecode/web-plugin/errors` (NOTREcode `packages/web-plugin/src/errors.ts` at 5996f265b), copied
  * as the host writes it so a test sees the words the page shows for a failed call.
  */
 import { Option, Schema } from 'effect'

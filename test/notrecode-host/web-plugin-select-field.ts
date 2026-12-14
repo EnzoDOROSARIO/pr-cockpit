@@ -1,6 +1,6 @@
 /**
  * Test stand-in for `@notrecode/web-plugin/select-field` (NOTREcode `packages/web-plugin/src/select-field.ts` at
- * f71c533d0): a component named `SelectField` with the host's props and its one event, `Changed`. The host draws it
+ * 5996f265b): a component named `SelectField` with the host's props and its one event, `Changed`. The host draws it
  * with ui-kit's `Select`, which the page bundles; here a plain trigger stands in, since a parent's scene never renders a
  * child's view and reaches it with `childEmit(SelectField, key, SelectFieldEvents.Changed(...))`.
  */

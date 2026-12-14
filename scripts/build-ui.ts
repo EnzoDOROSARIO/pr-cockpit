@@ -1,8 +1,9 @@
 /**
- * Builds PR Cockpit's Effect UI islands into `plugin/ui/`: `<name>.js` is the island module NOTREcode loads
- * (`UiSource.Island` `path`) and `<name>.css` its YumCSS atoms (`style`).
+ * Builds PR Cockpit's Effect UI islands from `src/views/` into `src/ui/`: `<name>.js` is the island module NOTREcode
+ * loads (`UiSource.Island` `path`) and `<name>.css` its YumCSS atoms (`style`). `src/ui/` holds build output only: it is
+ * the `ui/` folder beside the plugin entry that `serveUiFolder` serves and NOTREcode's closure versioning watches.
  *
- * This is the same build as NOTREcode's `buildIslands` (`apps/web/src/island-build.ts` at 02f47cb42), which a plugin
+ * This is the same build as NOTREcode's `buildIslands` (`apps/web/src/island-build.ts` at 5996f265b), which a plugin
  * kept outside the NOTREcode repository cannot import (it is a private workspace package):
  *
  * 1. What the page lends (`effect`, `@effect/ui`, `@notrecode/web-plugin`… listed in `LENT`, scripts/lent-modules.ts,
@@ -19,7 +20,7 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 import type { Plugin } from 'vite'
 import { yumcssExtractVite } from 'yumcss/vite'
-import { css } from '../src/ui/design/css.ts'
+import { css } from '../src/views/design/css.ts'
 import { isLent, LENT, LENT_GLOBAL } from './lent-modules.ts'
 
 /** One island: the view module (default-exporting `{ component, events }`) and the name of its files under `ui/`. */
@@ -29,11 +30,11 @@ interface IslandEntry {
 }
 
 const ISLANDS: ReadonlyArray<IslandEntry> = [
-  { entry: 'src/ui/pull-requests/pull-request-list-panel.ts', name: 'pull-request-list' },
-  { entry: 'src/ui/pull-request-detail/pull-request-detail-panel.ts', name: 'pull-request-detail' },
-  { entry: 'src/ui/thread-pull-requests/thread-pull-requests-panel.ts', name: 'thread-pull-requests' },
+  { entry: 'src/views/pull-requests/pull-request-list-panel.ts', name: 'pull-request-list' },
+  { entry: 'src/views/pull-request-detail/pull-request-detail-panel.ts', name: 'pull-request-detail' },
+  { entry: 'src/views/thread-pull-requests/thread-pull-requests-panel.ts', name: 'thread-pull-requests' },
   // One per thread list row: it imports the badge feed, the badge Schema and the state glyphs, nothing of the panels.
-  { entry: 'src/ui/thread-pull-request-badge/thread-pull-request-badge.ts', name: 'thread-pull-request-badge' },
+  { entry: 'src/views/thread-pull-request-badge/thread-pull-request-badge.ts', name: 'thread-pull-request-badge' },
 ]
 
 /** Packages whose second copy would split the page's runtime: an island never bundles them. */
@@ -195,7 +196,7 @@ const islandEntry = (island: IslandEntry, file: string): Plugin => ({
 })
 
 const root = fileURLToPath(new URL('..', import.meta.url))
-const outDir = `${root}plugin/ui`
+const outDir = `${root}src/ui`
 const watch = process.argv.includes('--watch')
 
 for (const island of ISLANDS) {
@@ -220,13 +221,13 @@ for (const island of ISLANDS) {
         input: { [island.name]: `${ENTRY_PREFIX}${island.name}` },
         preserveEntrySignatures: 'strict',
         // Every `css.class()` call is folded, so the preset is dead code: its builders are marked pure in
-        // src/ui/design/preset.ts, and reading a token group has no side effect to keep.
+        // src/views/design/preset.ts, and reading a token group has no side effect to keep.
         treeshake: { propertyReadSideEffects: false },
         output: { format: 'es', entryFileNames: '[name].js', assetFileNames: `${island.name}[extname]`, codeSplitting: false },
       },
     },
   })
   if (!watch) {
-    process.stdout.write(`built plugin/ui/${island.name}.js and plugin/ui/${island.name}.css\n`)
+    process.stdout.write(`built src/ui/${island.name}.js and src/ui/${island.name}.css\n`)
   }
 }
