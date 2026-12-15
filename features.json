@@ -64,7 +64,7 @@
     {
       "id": "pull-request-panel",
       "title": "One pull request in full, beside the list",
-      "summary": "Pressing a row opens the Pull request panel beside the list, one tab per pull request, named `#number title`. It shows the header (state, repository, author, branches, size), where the pull request stands with its next action, a conflict notice, the description as plain text with its links, the reviewers and where each review stands, the labels, the checks rolled up in one line then listed failing first with their details links, and the comment and commit counts, with Open on GitHub, Copy link and Refresh. The detail and checks are read again on a timer while the page shows, on window focus, on Refresh and after an action; a fresh read that finds the pull request changed has open lists read it again.",
+      "summary": "Pressing a row opens the Pull request panel beside the list, one tab per pull request, named `#number title`. It shows the header (state, repository, author, branches, size), where the pull request stands with its next action, a conflict notice, the description's Markdown (with the HTML it holds, sanitized), the reviewers and where each review stands, the labels, the checks rolled up in one line then listed failing first with their details links, and the comment and commit counts, with Open on GitHub, Copy link and Refresh. The detail and checks are read again on a timer while the page shows, on window focus, on Refresh and after an action; a fresh read that finds the pull request changed has open lists read it again.",
       "surfaces": ["web"],
       "operations": [
         "prCockpit.pullRequests.detail",
@@ -106,7 +106,17 @@
         {
           "kind": "scene",
           "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
-          "test": "shows the description as text with its web addresses as links, never as markup"
+          "test": "draws the description’s Markdown: headings under the panel’s own, lists, tasks, code, tables and links"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
+          "test": "draws the HTML a description holds: screenshots, details and links, without the template’s comments"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
+          "test": "never runs what a description holds: no script, handler, style, frame or unsafe address"
         },
         {
           "kind": "unit",

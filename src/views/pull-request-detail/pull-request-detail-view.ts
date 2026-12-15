@@ -16,7 +16,7 @@ import type { PullRequestDetail, PullRequestReviewer } from '../../domain/pull-r
 import type { ChecksState } from '../../domain/pull-request.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
 import { ForgeSignInState } from '../components/forge-sign-in-state.ts'
-import { LinkedText } from '../components/linked-text.ts'
+import { Markdown, parseMarkdown } from '../components/markdown.ts'
 import { AuthorMark, ChangeSize, LabelChips } from '../components/pull-request-meta.ts'
 import {
   CheckStatusIcon,
@@ -218,7 +218,6 @@ const styles = {
   links: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }),
   linkIcon: css.class({ marginInlineEnd: 0.5 }),
   copyNote: css.class({ color: 'fg-muted', fontSize: 'sm' }),
-  description: css.class({ margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 'sm', lineHeight: 'base' }),
   quiet: css.class({ margin: 0, color: 'fg-muted', fontSize: 'sm' }),
   reviewers: css.class({ display: 'flex', flexDirection: 'column', gap: 0.75, margin: 0, padding: 0, listStyle: 'none' }),
   reviewer: css.class({ display: 'flex', alignItems: 'center', gap: 1, fontSize: 'sm', minWidth: 0 }),
@@ -310,14 +309,27 @@ const PullRequestLinks = (h: H, found: FoundPullRequest, linkCopy: 'idle' | 'cop
       .children(linkCopy === 'copied' ? 'Link copied' : linkCopy === 'failed' ? 'Could not copy the link: select it in your browser and copy it.' : ''),
   )
 
-const DescriptionSection = (h: H, body: string) =>
+const parsedDescriptions = new Map<string, { readonly body: string; readonly document: ReturnType<typeof parseMarkdown> }>()
+
+/** The panel draws on every Message and reads the detail again on a timer: a description is parsed again only once it changed. */
+const parsedDescriptionOf = (detail: PullRequestDetail) => {
+  const held = parsedDescriptions.get(detail.url)
+  if (held?.body === detail.body) {
+    return held.document
+  }
+  const document = parseMarkdown(detail.body)
+  parsedDescriptions.set(detail.url, { body: detail.body, document })
+  return document
+}
+
+const DescriptionSection = (h: H, detail: PullRequestDetail) =>
   Section(h, {
     key: 'description',
     title: 'Description',
     children: [
-      body.trim() === ''
+      detail.body.trim() === ''
         ? h.p.class(styles.quiet).children('No description provided.')
-        : h.p.class(styles.description).attr('data-pr-description', '').children(LinkedText(h, body)),
+        : Markdown(h, { document: parsedDescriptionOf(detail), baseUrl: detail.url }).attr('data-pr-description', ''),
     ],
   })
 
@@ -488,7 +500,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
       PullRequestLinks(h, options.found, options.linkCopy, options.threadStart),
       options.threadStart.problem !== null &&
         PanelParts.error(h, { id: 'pull-request-start-thread-problem', message: `Start thread: ${options.threadStart.problem}` }),
-      DescriptionSection(h, detail.body),
+      DescriptionSection(h, detail),
       ReviewersSection(h, detail.reviewers),
       LabelsSection(h, detail),
       ChecksSection(h, options.checks),

@@ -58,6 +58,14 @@ const namesOf = (s: { readonly root: Locator.Node; all(locator: Locator.Locator)
 
 const section = (name: string) => HtmlLocator.role('region', { name })
 
+const description = Locator.attr('data-pr-description')
+
+const descriptionTextOf = (s: { all(locator: Locator.Locator): ReadonlyArray<Locator.Node> }) =>
+  s
+    .all(description)
+    .map(node => Locator.textOf(node))
+    .join('')
+
 describe('PullRequestDetailPanel scene', () => {
   it.effect('shows a skeleton until the params are read and the pull request arrives', () =>
     Effect.gen(function* () {
@@ -115,19 +123,113 @@ describe('PullRequestDetailPanel scene', () => {
     }),
   )
 
-  it.effect('shows the description as text with its web addresses as links, never as markup', () =>
+  it.effect('draws the description’s Markdown: headings under the panel’s own, lists, tasks, code, tables and links', () =>
     Effect.gen(function* () {
-      const s = yield* foundScene(detailOf({ body: 'Fixes the queue. <img src="x" onerror="alert(1)"> See https://ci.example/runs/9.' }))
+      const body = [
+        '## Summary',
+        'Queues **merges** with `queue()`.',
+        'See https://ci.example/runs/9.',
+        '',
+        '- [x] Tested',
+        '- [ ] Documented, see [the guide][guide]',
+        '',
+        '```ts',
+        'const a = 1',
+        '```',
+        '',
+        '| File | Lines |',
+        '| --- | ---: |',
+        '| queue.ts | 12 |',
+        '',
+        '[guide]: ../blob/main/GUIDE.md',
+      ].join('\n')
+      const s = yield* foundScene(detailOf({ body }))
 
-      s.expect(Locator.attr('data-pr-description')).toHaveText('Fixes the queue. <img src="x" onerror="alert(1)"> See https://ci.example/runs/9.')
-      expect(s.all(Locator.inside(Locator.attr('data-pr-description'), Locator.tag('img')))).toEqual([])
-      s.expect(Locator.inside(section('Description'), HtmlLocator.role('link', { name: 'https://ci.example/runs/9' }))).toHaveAttribute(
-        'href',
-        'https://ci.example/runs/9',
-      )
+      expect(namesOf(s, Locator.inside(description, HtmlLocator.role('heading', { level: 4 })))).toEqual(['Summary'])
+      s.expect(Locator.inside(description, Locator.tag('strong'))).toHaveText('merges')
+      s.expect(Locator.inside(Locator.inside(description, Locator.tag('p')), Locator.tag('code'))).toHaveText('queue()')
+      expect(s.all(Locator.inside(Locator.inside(description, Locator.tag('p')), Locator.tag('br')))).toHaveLength(1)
+      s.expect(Locator.inside(description, Locator.tag('pre'))).toHaveText('const a = 1')
+      expect(namesOf(s, Locator.inside(description, HtmlLocator.role('checkbox')))).toEqual(['Done', 'Not done'])
+      expect(s.all(Locator.inside(description, Locator.tag('th'))).map(node => Locator.textOf(node))).toEqual(['File', 'Lines'])
+      expect(s.all(Locator.inside(description, Locator.tag('td'))).map(node => Locator.textOf(node))).toEqual(['queue.ts', '12'])
+      s.expect(Locator.inside(description, HtmlLocator.role('link', { name: 'https://ci.example/runs/9' })))
+        .toHaveAttribute('href', 'https://ci.example/runs/9')
+        .expect(Locator.inside(description, HtmlLocator.role('link', { name: 'the guide' })))
+        .toHaveAttribute('href', 'https://github.com/octo-org/octo-repo/blob/main/GUIDE.md')
+        .expect(Locator.inside(description, HtmlLocator.role('link', { name: 'the guide' })))
+        .toHaveAttribute('target', '_blank')
 
       const empty = yield* foundScene(detailOf({ body: '  ' }))
       empty.expect(Locator.inside(section('Description'), Locator.tag('p'))).toHaveText('No description provided.')
+    }),
+  )
+
+  it.effect('draws the HTML a description holds: screenshots, details and links, without the template’s comments', () =>
+    Effect.gen(function* () {
+      const body = [
+        '<!-- Describe your change -->',
+        '<img width="400" alt="The queue" src="https://github.com/user-attachments/assets/1" />',
+        '',
+        '<details>',
+        '<summary>Release notes</summary>',
+        '<ul><li><a href="https://example.com/1.2">1.2</a> is out</li></ul>',
+        '',
+        '**Full** changelog',
+        '</details>',
+      ].join('\n')
+      const s = yield* foundScene(detailOf({ body }))
+
+      expect(descriptionTextOf(s)).not.toContain('Describe your change')
+      s.expect(Locator.inside(description, Locator.tag('img')))
+        .toHaveAttribute('src', 'https://github.com/user-attachments/assets/1')
+        .expect(Locator.inside(description, Locator.tag('img')))
+        .toHaveAttribute('width', '400')
+        .expect(Locator.inside(description, HtmlLocator.role('link', { name: 'The queue' })))
+        .toHaveAttribute('href', 'https://github.com/user-attachments/assets/1')
+        .expect(Locator.inside(Locator.inside(description, Locator.tag('details')), Locator.tag('summary')))
+        .toHaveText('Release notes')
+        .expect(Locator.inside(Locator.inside(description, Locator.tag('details')), Locator.tag('strong')))
+        .toHaveText('Full')
+        .expect(Locator.inside(Locator.inside(description, Locator.tag('li')), HtmlLocator.role('link', { name: '1.2' })))
+        .toHaveAttribute('href', 'https://example.com/1.2')
+    }),
+  )
+
+  it.effect('never runs what a description holds: no script, handler, style, frame or unsafe address', () =>
+    Effect.gen(function* () {
+      const body = [
+        'Safe <img src="x.png" onerror="alert(1)" style="position:fixed"> text',
+        '',
+        '<script>alert(2)</script><iframe src="https://evil.example"></iframe><style>* { display: none }</style>',
+        '',
+        '[one](javascript:alert(3)) <a href="java&#10;script:alert(4)" onclick="alert(5)">two</a> ![three](data:text/html,x)',
+        '',
+        '<form action="https://evil.example"><input type="password" name="token"><button>four</button></form>',
+      ].join('\n')
+      const s = yield* foundScene(detailOf({ body }))
+
+      for (const tag of ['script', 'iframe', 'style', 'form', 'button']) {
+        expect(s.all(Locator.inside(description, Locator.tag(tag)))).toEqual([])
+      }
+      for (const attribute of ['onerror', 'onclick', 'style']) {
+        expect(s.all(Locator.inside(description, Locator.attr(attribute)))).toEqual([])
+      }
+      expect(descriptionTextOf(s)).not.toContain('alert')
+      s.expect(Locator.inside(description, Locator.tag('input'))).toHaveAttribute('type', 'checkbox')
+      expect(namesOf(s, Locator.inside(description, HtmlLocator.role('link')))).toEqual(['Image'])
+      expect(descriptionTextOf(s)).toContain('one two three')
+    }),
+  )
+
+  it.effect('shows a description nested too deep to parse as it was written', () =>
+    Effect.gen(function* () {
+      const body = `${'<div>'.repeat(13_000)}deep`
+      const s = yield* foundScene(detailOf({ body }))
+      s.expect(description).toHaveText(body)
+
+      const nested = yield* foundScene(detailOf({ body: `${'> '.repeat(500)}deep` }))
+      expect(descriptionTextOf(nested)).toContain('deep')
     }),
   )
 

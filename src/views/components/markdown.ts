@@ -1,0 +1,278 @@
+import type { View } from '@effect/ui'
+import type { Html } from '@effect/ui/html'
+import type { Element, Nodes, Properties } from 'hast'
+import { raw } from 'hast-util-raw'
+import { defaultSchema, sanitize } from 'hast-util-sanitize'
+import { fromMarkdown } from 'mdast-util-from-markdown'
+import { gfmFromMarkdown } from 'mdast-util-gfm'
+import { newlineToBreak } from 'mdast-util-newline-to-break'
+import { toHast } from 'mdast-util-to-hast'
+import { gfm } from 'micromark-extension-gfm'
+import { css } from '../design/css.ts'
+
+const cell = css.class({
+  paddingBlock: 0.75,
+  paddingInline: 1.25,
+  borderWidth: '1px',
+  borderStyle: 'solid',
+  borderColor: 'border',
+  verticalAlign: 'top',
+})
+
+const styles = {
+  markdown: css.class({
+    fontSize: 'sm',
+    lineHeight: 'base',
+    overflowWrap: 'anywhere',
+    minWidth: 0,
+    '& :is(p, ul, ol, dl, dd, blockquote, pre, h3, h4, h5, h6)': { margin: 0 },
+    '& > :not(:first-child), & :is(blockquote, details, li, div, section, td, th) > :is(p, ul, ol, dl, blockquote, pre, details, div, h3, h4, h5, h6):not(:first-child)':
+      {
+        marginTop: 1.5,
+      },
+    '& li > :is(ul, ol):not(:first-child), & li + li': { marginTop: 0.5 },
+    '& :is(ul, ol)': { paddingLeft: 2.5 },
+    '& li::marker': { color: 'fg-muted' },
+    '& :is(strong, b, dt)': { fontWeight: 'semibold' },
+  }),
+  topHeading: css.class({ fontSize: 'heading', fontWeight: 'semibold', lineHeight: 'snug' }),
+  heading: css.class({ fontSize: 'base', fontWeight: 'semibold', lineHeight: 'snug' }),
+  link: css.class({ color: 'accent-ink', textUnderlineOffset: '3px' }),
+  inlineCode: css.class({ paddingInline: 0.5, borderRadius: 'sm', backgroundColor: 'bg-muted', fontFamily: 'mono', fontSize: 'code' }),
+  codeBlock: css.class({
+    paddingBlock: 1.25,
+    paddingInline: 1.5,
+    borderRadius: 'lg',
+    backgroundColor: 'bg-code',
+    overflowX: 'auto',
+    fontFamily: 'mono',
+    fontSize: 'xs',
+    lineHeight: 'code',
+    overflowWrap: 'normal',
+    '& code': { font: 'inherit' },
+  }),
+  quote: css.class({ paddingLeft: 1.5, borderWidth: '0 0 0 3px', borderStyle: 'solid', borderColor: 'border-strong', color: 'fg-muted' }),
+  rule: css.class({ borderWidth: '1px 0 0', borderStyle: 'solid', borderColor: 'border', marginBottom: 0 }),
+  summary: css.class({ cursor: 'pointer', fontWeight: 'medium' }),
+  task: css.class({ listStyle: 'none' }),
+  checkbox: css.class({ marginInlineStart: '-1.5', marginInlineEnd: 0.5, marginBlock: 0, verticalAlign: 'middle' }),
+  image: css.class({ maxWidth: '100%', height: 'auto', verticalAlign: 'middle' }),
+  tableScroll: css.class({ maxWidth: '100%', overflowX: 'auto' }),
+  table: css.class({ borderCollapse: 'collapse', overflowWrap: 'normal' }),
+  headerCell: css.class({ fontWeight: 'semibold', backgroundColor: 'bg-muted' }),
+}
+
+const alignments: Readonly<Record<string, string>> = {
+  left: css.class({ textAlign: 'left' }),
+  center: css.class({ textAlign: 'center' }),
+  right: css.class({ textAlign: 'right' }),
+}
+
+/** The elements drawn as they are written, with at most an alignment; the others drawn have a case of their own. */
+const PLAIN_TAGS = [
+  'b',
+  'dd',
+  'del',
+  'div',
+  'dl',
+  'dt',
+  'em',
+  'i',
+  'ins',
+  'kbd',
+  'p',
+  'q',
+  's',
+  'samp',
+  'section',
+  'span',
+  'strong',
+  'sub',
+  'sup',
+  'tbody',
+  'tfoot',
+  'thead',
+  'tr',
+  'ul',
+  'var',
+] as const
+
+type PlainTag = (typeof PLAIN_TAGS)[number]
+
+const isPlainTag = (tag: string): tag is PlainTag => PLAIN_TAGS.some(plain => plain === tag)
+
+const DRAWN_TAGS = [
+  ...PLAIN_TAGS,
+  'a',
+  'blockquote',
+  'br',
+  'code',
+  'details',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'hr',
+  'img',
+  'input',
+  'li',
+  'ol',
+  'pre',
+  'summary',
+  'table',
+  'td',
+  'th',
+]
+
+/** GitHub's own allowlist, less the elements `Markdown` does not draw: those leave their content. */
+const SANITIZE_SCHEMA = { ...defaultSchema, tagNames: DRAWN_TAGS, strip: ['script', 'style', 'title', 'textarea', 'iframe', 'noscript'] }
+
+/**
+ * Parses a description written in GitHub's dialect: a line break in the source is one on the page, and the HTML it
+ * holds is parsed as a browser would, then sanitized. The parsers recurse, so a source nested thousands deep overflows
+ * the stack: it is shown as it was written.
+ */
+export const parseMarkdown = (source: string): Nodes => {
+  try {
+    const document = fromMarkdown(source, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] })
+    newlineToBreak(document)
+    return sanitize(raw(toHast(document, { allowDangerousHtml: true })), SANITIZE_SCHEMA)
+  } catch {
+    return { type: 'text', value: source }
+  }
+}
+
+/** Elements nested deeper than this leave their content, as browsers do with HTML at a depth of their own. */
+const MAX_DRAWN_DEPTH = 100
+
+const LINK_PROTOCOLS: ReadonlySet<string> = new Set(['http:', 'https:', 'mailto:'])
+const IMAGE_PROTOCOLS: ReadonlySet<string> = new Set(['http:', 'https:'])
+
+/** The address `url` names from the page at `baseUrl`, or `null` for one whose scheme is not allowed (`javascript:`, `data:`). */
+const resolveUrl = (url: string, baseUrl: string, protocols: ReadonlySet<string>): string | null => {
+  const resolved = url === '' ? null : URL.parse(url, baseUrl)
+  return resolved !== null && protocols.has(resolved.protocol) ? resolved.href : null
+}
+
+const textOf = (properties: Properties, name: string): string | undefined => {
+  const value = properties[name]
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : undefined
+}
+
+interface Place {
+  readonly depth: number
+  readonly inLink: boolean
+  readonly inCodeBlock: boolean
+}
+
+/**
+ * Draws a parsed description as elements, never as `innerHTML`: its headings placed under the panel's own `h2`, its
+ * relative addresses read from `baseUrl` (the page it was written on).
+ */
+export const Markdown = <M>(h: Html.H<M>, options: { readonly document: Nodes; readonly baseUrl: string }) => {
+  type Content = View.Children<M>[number]
+  const { document, baseUrl } = options
+
+  const link = (href: string, children: ReadonlyArray<Content>): Content =>
+    h.a.class(styles.link).attr('href', href).attr('target', '_blank').attr('rel', 'noreferrer').children(children)
+
+  /** An image opens in full on press: the forge's page shows a private repository's, which this page may not load. */
+  const image = (properties: Properties, place: Place): ReadonlyArray<Content> => {
+    const alt = textOf(properties, 'alt') ?? ''
+    const src = resolveUrl(textOf(properties, 'src') ?? '', baseUrl, IMAGE_PROTOCOLS)
+    if (src === null) {
+      return [alt]
+    }
+    const drawn = h.img
+      .class(styles.image)
+      .attr('src', src)
+      .attr('alt', alt === '' ? 'Image' : alt)
+      .attr('width', textOf(properties, 'width'))
+      .attr('loading', 'lazy')
+      .attr('referrerpolicy', 'no-referrer')
+    return [place.inLink ? drawn : link(src, [drawn])]
+  }
+
+  const element = (node: Element, place: Place): ReadonlyArray<Content> => {
+    const { tagName, properties } = node
+    const children = (inside: Partial<Place> = {}) => contents(node.children, { ...place, ...inside, depth: place.depth + 1 })
+    const alignment = alignments[textOf(properties, 'align') ?? '']
+    if (place.depth > MAX_DRAWN_DEPTH) {
+      return children()
+    }
+    if (isPlainTag(tagName)) {
+      return [h[tagName].class(alignment).children(children())]
+    }
+    switch (tagName) {
+      case 'a': {
+        // A footnote's links lead to places of this document, which has no addresses here.
+        if ('dataFootnoteBackref' in properties) {
+          return []
+        }
+        const href = 'dataFootnoteRef' in properties ? null : resolveUrl(textOf(properties, 'href') ?? '', baseUrl, LINK_PROTOCOLS)
+        return href === null ? children() : [link(href, children({ inLink: true }))]
+      }
+      case 'img':
+        return image(properties, place)
+      case 'br':
+        return [h.br]
+      case 'hr':
+        return [h.hr.class(styles.rule)]
+      case 'h1':
+        return [h.h3.class(`${styles.topHeading} ${alignment ?? ''}`).children(children())]
+      case 'h2':
+        return [h.h4.class(`${styles.topHeading} ${alignment ?? ''}`).children(children())]
+      case 'h3':
+        return [h.h5.class(`${styles.heading} ${alignment ?? ''}`).children(children())]
+      case 'h4':
+      case 'h5':
+      case 'h6':
+        return [h.h6.class(`${styles.heading} ${alignment ?? ''}`).children(children())]
+      case 'blockquote':
+        return [h.blockquote.class(styles.quote).children(children())]
+      case 'pre':
+        return [h.pre.class(styles.codeBlock).children(children({ inCodeBlock: true }))]
+      case 'code':
+        return [h.code.class(place.inCodeBlock ? undefined : styles.inlineCode).children(children())]
+      case 'details':
+        return [h.details.attr('open', properties['open'] === true ? '' : undefined).children(children())]
+      case 'summary':
+        return [h.summary.class(styles.summary).children(children())]
+      case 'ol':
+        return [h.ol.attr('start', textOf(properties, 'start')).children(children())]
+      case 'li':
+        return [h.li.class(Array.isArray(properties['className']) ? styles.task : undefined).children(children())]
+      case 'input':
+        return [
+          h.input
+            .class(styles.checkbox)
+            .attr('type', 'checkbox')
+            .attr('aria-label', properties['checked'] === true ? 'Done' : 'Not done')
+            .attr('checked', properties['checked'] === true ? '' : undefined)
+            .disabled(true),
+        ]
+      case 'table':
+        return [h.div.class(styles.tableScroll).children(h.table.class(styles.table).children(children()))]
+      case 'th':
+      case 'td':
+        return [
+          h[tagName]
+            .class(`${cell} ${tagName === 'th' ? styles.headerCell : ''} ${alignment ?? alignments['left'] ?? ''}`)
+            .attr('colspan', textOf(properties, 'colSpan'))
+            .attr('rowspan', textOf(properties, 'rowSpan'))
+            .children(children()),
+        ]
+      default:
+        return children()
+    }
+  }
+
+  const contents = (nodes: ReadonlyArray<Nodes>, place: Place): ReadonlyArray<Content> =>
+    nodes.flatMap(node => (node.type === 'text' ? [node.value] : node.type === 'element' ? element(node, place) : []))
+
+  return h.div
+    .class(styles.markdown)
+    .children(contents(document.type === 'root' ? document.children : [document], { depth: 0, inLink: false, inCodeBlock: false }))
+}
