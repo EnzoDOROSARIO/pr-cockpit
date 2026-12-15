@@ -118,7 +118,7 @@ packages:
       effect: ^4.1.4
 
   '@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@4d6d7ec':
-    resolution: {tarball: https://pkg.pr.new/Effect-TS/ui/@effect/ui@4d6d7ec}
+    resolution: {integrity: sha512-Bftx+Wlw0LGYRceKjAxZ4OlsgnjL65nVavKyp7fyfvf8P3UtHt3yGeBsCtiM8g/J+HOGmA/pZQYmTXrt7XUc7g==, tarball: https://pkg.pr.new/Effect-TS/ui/@effect/ui@4d6d7ec}
     version: 0.0.0
     peerDependencies:
       effect: ^4.1.4
