@@ -166,7 +166,7 @@ for (const island of ISLANDS) {
     plugins: [
       lendFromPage(),
       islandEntry(island, `${root}${island.entry}`),
-      yumcssExtractVite(css, { root, include: [/\/src\//], exclude: [/\/repos\//] }),
+      yumcssExtractVite(css, { root, include: [/[\\/]src[\\/]/], exclude: [/[\\/]repos[\\/]/] }),
       atomsOnly(),
     ],
     build: {
