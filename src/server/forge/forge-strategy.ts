@@ -8,6 +8,7 @@ import { ForgeSignInReason } from '../../domain/forge-sign-in.ts'
 import type { PullRequestAction, PullRequestActionResult } from '../../domain/pull-request-action.ts'
 import type { PullRequestChecks } from '../../domain/pull-request-checks.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
+import type { PullRequestFiles } from '../../domain/pull-request-files.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
@@ -80,6 +81,7 @@ export interface ForgeStrategy {
   readonly listPullRequests: (request: PullRequestSearchRequest) => Effect.Effect<PullRequestSearchPage, ForgeError>
   readonly pullRequestDetail: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestDetail, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestChecks: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestChecks, ForgeError | ForgePullRequestNotFound>
+  readonly pullRequestFiles: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestFiles, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestForBranch: (request: BranchPullRequestRequest) => Effect.Effect<BranchPullRequestAnswer, ForgeError | ForgeRepositoryNotFound>
   readonly pullRequestTargetFromUrl: (url: URL) => Option.Option<PullRequestTarget>
   readonly runAction: (

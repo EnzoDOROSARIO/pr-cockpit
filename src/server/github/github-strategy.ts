@@ -7,6 +7,8 @@ import { repositorySlug } from '../../domain/forge-repository.ts'
 import type { RepositoryRef } from '../../domain/forge-repository.ts'
 import { makePullRequestChecks } from '../../domain/pull-request-checks.ts'
 import type { PullRequestCheck } from '../../domain/pull-request-checks.ts'
+import { withinPatchLimit } from '../../domain/pull-request-files.ts'
+import type { PullRequestFile, PullRequestFiles } from '../../domain/pull-request-files.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import { repositoryOfTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
@@ -40,6 +42,13 @@ import {
 } from './github-pull-request-actions.ts'
 import { GITHUB_PULL_REQUEST_CHECKS_QUERY, GitHubPullRequestChecksData, toPullRequestChecksPage } from './github-pull-request-checks.ts'
 import { GITHUB_PULL_REQUEST_DETAIL_QUERY, GitHubPullRequestDetailData, toPullRequestDetail } from './github-pull-request-detail.ts'
+import {
+  GITHUB_FILES_PAGE_LIMIT,
+  GITHUB_FILES_PAGE_SIZE,
+  gitHubPullRequestFilesPath,
+  GitHubPullRequestFilesPage,
+  toPullRequestFile,
+} from './github-pull-request-files.ts'
 import { GITHUB_PULL_REQUEST_SEARCH_QUERY, GitHubPullRequestSearchData, toPullRequestListEntry } from './github-pull-request-mapping.ts'
 import type { GitHubGraphqlResponse, GitHubGraphqlVariables, GitHubPort, GitHubPortError } from './github-port.ts'
 import { batchRepositoriesForGitHubSearch, gitHubSearchQueryFor } from './github-search-query.ts'
@@ -74,6 +83,7 @@ const GITHUB_CHECKS_PAGE_LIMIT = 10
 const decodeSearchData = Schema.decodeUnknownEffect(GitHubPullRequestSearchData)
 const decodeDetailData = Schema.decodeUnknownEffect(GitHubPullRequestDetailData)
 const decodeChecksData = Schema.decodeUnknownEffect(GitHubPullRequestChecksData)
+const decodeFilesPage = Schema.decodeUnknownEffect(GitHubPullRequestFilesPage)
 const decodeForkParentData = Schema.decodeUnknownEffect(GitHubForkParentData)
 const decodeBranchData = Schema.decodeUnknownEffect(GitHubBranchPullRequestsData)
 const decodeActionTargetData = Schema.decodeUnknownEffect(GitHubActionTargetData)
@@ -259,6 +269,31 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     return makePullRequestChecks(headSha, checks)
   })
 
+  const pullRequestFiles = Effect.fn('GitHubStrategy.pullRequestFiles')(function* (pullRequest: PullRequestTarget) {
+    const files: Array<PullRequestFile> = []
+    let truncated = false
+    for (let page = 1; page <= GITHUB_FILES_PAGE_LIMIT; page += 1) {
+      const response = yield* port.rest({ method: 'GET', path: gitHubPullRequestFilesPath(pullRequest, page) }).pipe(
+        Effect.retry({ times: 1, while: isGitHubTimeout }),
+        Effect.mapError(error =>
+          error._tag === 'GitHubRequestFailed' && error.status === 404
+            ? new ForgePullRequestNotFound({ pullRequest, message: `GitHub shows no pull request ${host}/${pullRequest.repository}#${pullRequest.number}` })
+            : toForgeError(error),
+        ),
+      )
+      const read = yield* decodeFilesPage(response.body).pipe(
+        Effect.mapError(error => new ForgeRequestFailed({ host, message: `GitHub changed files answer unreadable: ${error.message}` })),
+      )
+      files.push(...read.map(toPullRequestFile))
+      truncated = read.length === GITHUB_FILES_PAGE_SIZE
+      if (!truncated) {
+        break
+      }
+    }
+    const found: PullRequestFiles = { files: withinPatchLimit(files), truncated }
+    return found
+  })
+
   const pullRequestForBranch = Effect.fn('GitHubStrategy.pullRequestForBranch')(function* (request: BranchPullRequestRequest) {
     const login = (yield* viewerLogin).trim()
     const { owner, name } = request.repository
@@ -384,6 +419,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     listPullRequests,
     pullRequestDetail,
     pullRequestChecks,
+    pullRequestFiles,
     pullRequestForBranch,
     pullRequestTargetFromUrl: url => gitHubPullRequestTargetFromUrl(host, url),
     runAction,

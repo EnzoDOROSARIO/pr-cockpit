@@ -75,14 +75,15 @@ export const LabelChips = <M>(h: Html.H<M>, labels: ReadonlyArray<PullRequestLab
     )
 }
 
-export const ChangeSize = <M>(h: Html.H<M>, size: PullRequestChangeSize | null) =>
-  size !== null &&
+export const LineCounts = <M>(h: Html.H<M>, counts: { readonly additions: number; readonly deletions: number }) =>
   h.span
     .class(styles.size)
     .attr('role', 'img')
     .attr(
       'aria-label',
-      `${size.additions} ${size.additions === 1 ? 'addition' : 'additions'}, ${size.deletions} ${size.deletions === 1 ? 'deletion' : 'deletions'}`,
+      `${counts.additions} ${counts.additions === 1 ? 'addition' : 'additions'}, ${counts.deletions} ${counts.deletions === 1 ? 'deletion' : 'deletions'}`,
     )
-    .attr('data-tip', `${size.changedFiles} ${size.changedFiles === 1 ? 'file' : 'files'} changed`)
-    .children(h.span.class(styles.additions).children(`+${size.additions}`), h.span.class(styles.deletions).children(`−${size.deletions}`))
+    .children(h.span.class(styles.additions).children(`+${counts.additions}`), h.span.class(styles.deletions).children(`−${counts.deletions}`))
+
+export const ChangeSize = <M>(h: Html.H<M>, size: PullRequestChangeSize | null) =>
+  size !== null && LineCounts(h, size).attr('data-tip', `${size.changedFiles} ${size.changedFiles === 1 ? 'file' : 'files'} changed`)

@@ -3,6 +3,7 @@ import { prCockpitForgesList } from './contracts/forges-list-contract.ts'
 import { prCockpitPullRequestsRunAction } from './contracts/pull-request-action-contract.ts'
 import { prCockpitPullRequestsChecks } from './contracts/pull-request-checks-contract.ts'
 import { prCockpitPullRequestsDetail } from './contracts/pull-request-detail-contract.ts'
+import { prCockpitPullRequestsFiles } from './contracts/pull-request-files-contract.ts'
 import { prCockpitPullRequestsLinkedThreads } from './contracts/pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
@@ -24,6 +25,7 @@ export const prCockpitViewExposures: ReadonlyArray<ViewExposure> = [
     reason: 'The PR Cockpit Pull request panel reads it; agents have their own forge tools.',
   },
   { _tag: 'View', operation: prCockpitPullRequestsChecks.id, reason: 'The PR Cockpit Pull request panel lists the checks it reads.' },
+  { _tag: 'View', operation: prCockpitPullRequestsFiles.id, reason: 'The PR Cockpit Pull request panel draws the diffs it reads.' },
   {
     _tag: 'View',
     operation: prCockpitPullRequestsRunAction.id,

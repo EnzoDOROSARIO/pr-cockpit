@@ -9,6 +9,7 @@ import type { InMemoryForgeStrategy } from '../../testing/in-memory-forge-strate
 import {
   makePullRequestCheck,
   makePullRequestDetail,
+  makePullRequestFile,
   makePullRequestListEntry,
   makePullRequestTarget,
   makeRepositoryRef,
@@ -213,6 +214,43 @@ describe('PullRequestDetails.invalidate', () => {
       expect(forge.searches()).toHaveLength(2)
       expect(forge.detailReads()).toHaveLength(2)
       expect(yield* Fiber.join(follower)).toEqual([{ reason: 'invalidated', at: invalidatedAt }])
+    }),
+  )
+})
+
+describe('PullRequestDetails.files', () => {
+  it.effect('answers the changed files, shared for 60 seconds and read again once the pull request is seen to change', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile()
+      const forge = forgeWith({ files: [{ pullRequest: target, files: [file] }] })
+      const { service } = yield* makeHarness([forge])
+      yield* service.detail(target)
+
+      expect(yield* service.files(target)).toMatchObject({ _tag: 'Found', files: { files: [file], truncated: false } })
+      yield* service.files(target)
+      expect(forge.filesReads()).toHaveLength(1)
+
+      yield* TestClock.adjust('61 seconds')
+      yield* service.files(target)
+      expect(forge.filesReads()).toHaveLength(2)
+
+      forge.updateDetail({ ...openDetail, headSha: '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567' })
+      yield* service.detail(target)
+      yield* service.files(target)
+      expect(forge.filesReads()).toHaveLength(3)
+
+      yield* service.invalidate(Option.some(target))
+      yield* service.files(target)
+      expect(forge.filesReads()).toHaveLength(4)
+    }),
+  )
+
+  it.effect('answers a missing pull request and an unsupported host as outcomes', () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness([forgeWith({ details: [] })])
+
+      expect(yield* service.files(target)).toMatchObject({ _tag: 'NotFound' })
+      expect(yield* service.files(PullRequestTarget.make({ ...target, host: ForgeHost.make('forge.example') }))).toMatchObject({ _tag: 'UnsupportedHost' })
     }),
   )
 })

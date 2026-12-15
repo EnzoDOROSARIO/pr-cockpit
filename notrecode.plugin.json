@@ -10,6 +10,7 @@
       "prCockpit.pullRequests.reviewRequestCount",
       "prCockpit.pullRequests.detail",
       "prCockpit.pullRequests.checks",
+      "prCockpit.pullRequests.files",
       "prCockpit.pullRequests.runAction",
       "prCockpit.pullRequests.linkedThreads",
       "prCockpit.forges.list",

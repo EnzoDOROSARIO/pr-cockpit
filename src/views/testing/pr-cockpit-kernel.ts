@@ -2,6 +2,7 @@ import { projectsList } from '@notrecode/threads/projects'
 import { Effect, Option } from 'effect'
 import { prCockpitPullRequestsChecks } from '../../contracts/pull-request-checks-contract.ts'
 import { prCockpitPullRequestsDetail } from '../../contracts/pull-request-detail-contract.ts'
+import { prCockpitPullRequestsFiles } from '../../contracts/pull-request-files-contract.ts'
 import { prCockpitPullRequestsList } from '../../contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from '../../contracts/pull-request-refresh-contracts.ts'
 import type { ProjectRef, RepositoryRef } from '../../domain/forge-repository.ts'
@@ -52,6 +53,7 @@ export const makePrCockpitKernel = (options: PrCockpitKernelOptions): Effect.Eff
       answerOperation(prCockpitPullRequestsList, input => pullRequestList.list(input).pipe(Effect.provideService(ProjectDirectory, projectDirectory))),
       answerOperation(prCockpitPullRequestsDetail, input => pullRequestDetails.detail(input)),
       answerOperation(prCockpitPullRequestsChecks, input => pullRequestDetails.checks(input)),
+      answerOperation(prCockpitPullRequestsFiles, input => pullRequestDetails.files(input)),
       answerOperation(prCockpitPullRequestsInvalidate, input => pullRequestDetails.invalidate(Option.fromUndefinedOr(input.pullRequest))),
       answerOperation(projectsList, () =>
         Effect.succeed({

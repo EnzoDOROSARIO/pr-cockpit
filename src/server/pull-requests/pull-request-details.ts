@@ -1,6 +1,7 @@
 import { Cache, Context, DateTime, Duration, Effect, Exit, Layer, Option, Ref } from 'effect'
 import type { PullRequestChecksOutput } from '../../contracts/pull-request-checks-contract.ts'
 import type { PullRequestDetailOutput } from '../../contracts/pull-request-detail-contract.ts'
+import type { PullRequestFilesOutput } from '../../contracts/pull-request-files-contract.ts'
 import type { RefetchSignal } from '../../contracts/pull-request-refresh-contracts.ts'
 import type { PullRequestChecks } from '../../domain/pull-request-checks.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
@@ -14,6 +15,7 @@ import { RefetchSignals } from './refetch-signals.ts'
 const DETAIL_TIME_TO_LIVE = Duration.seconds(60)
 const MERGED_DETAIL_TIME_TO_LIVE = Duration.minutes(10)
 const CHECKS_TIME_TO_LIVE = Duration.seconds(15)
+const FILES_TIME_TO_LIVE = Duration.seconds(60)
 
 const caseFoldedTarget = (target: PullRequestTarget): PullRequestTarget => ({
   host: target.host,
@@ -52,6 +54,7 @@ export interface PullRequestDetailsShape {
   readonly detail: (target: PullRequestTarget) => Effect.Effect<PullRequestDetailOutput>
   readonly readFreshDetail: (target: PullRequestTarget) => Effect.Effect<PullRequestDetailOutput>
   readonly checks: (target: PullRequestTarget) => Effect.Effect<PullRequestChecksOutput>
+  readonly files: (target: PullRequestTarget) => Effect.Effect<PullRequestFilesOutput>
   readonly invalidate: (target: Option.Option<PullRequestTarget>) => Effect.Effect<{ readonly invalidatedAt: DateTime.Utc }>
 }
 
@@ -63,10 +66,31 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
   const pullRequestList = yield* PullRequestList
   const lastListFacts = yield* Ref.make<ReadonlyMap<string, string>>(new Map())
 
+  const readFiles = Effect.fn('PullRequestDetails.readFiles')(function* (target: PullRequestTarget) {
+    const strategy = registry.strategyFor(target.host)
+    if (Option.isNone(strategy)) {
+      const unsupported: PullRequestFilesOutput = { _tag: 'UnsupportedHost', host: target.host, message: `No forge PR Cockpit knows serves ${target.host}` }
+      return unsupported
+    }
+    const read = yield* Effect.result(strategy.value.pullRequestFiles(target))
+    if (read._tag === 'Failure') {
+      return pullRequestReadFailureOf(strategy.value, read.failure)
+    }
+    const found: PullRequestFilesOutput = { _tag: 'Found', files: read.success, fetchedAt: yield* DateTime.now }
+    return found
+  })
+
+  // An answer holds up to 4 million characters of patches, so few are kept.
+  const files = yield* Cache.makeWith(readFiles, {
+    capacity: 20,
+    timeToLive: exit => (Exit.isSuccess(exit) && exit.value._tag === 'Found' ? FILES_TIME_TO_LIVE : Duration.zero),
+  })
+
   const noteListFacts = Effect.fnUntraced(function* (factsKey: string, target: PullRequestTarget, facts: string) {
     const previous = (yield* Ref.get(lastListFacts)).get(factsKey)
     yield* Ref.update(lastListFacts, known => new Map([...known, [factsKey, facts]]))
     if (previous !== undefined && previous !== facts) {
+      yield* Cache.invalidate(files, caseFoldedTarget(target))
       yield* pullRequestList.forgetAnswers
       const signal: RefetchSignal = { reason: 'pull-request-changed', at: yield* DateTime.now, pullRequest: target }
       yield* refetchSignals.publish(signal)
@@ -129,12 +153,14 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
         Effect.gen(function* () {
           yield* Cache.invalidateAll(details)
           yield* Cache.invalidateAll(checks)
+          yield* Cache.invalidateAll(files)
           return yield* pullRequestList.invalidate
         }),
       onSome: pullRequest =>
         Effect.gen(function* () {
           yield* Cache.invalidate(details, caseFoldedTarget(pullRequest))
           yield* Cache.invalidate(checks, caseFoldedTarget(pullRequest))
+          yield* Cache.invalidate(files, caseFoldedTarget(pullRequest))
           const invalidatedAt = yield* DateTime.now
           const signal: RefetchSignal = { reason: 'invalidated', at: invalidatedAt, pullRequest }
           yield* refetchSignals.publish(signal)
@@ -149,6 +175,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
         Effect.withSpan('PullRequestDetails.readFreshDetail'),
       ),
     checks: target => Cache.get(checks, caseFoldedTarget(target)),
+    files: target => Cache.get(files, caseFoldedTarget(target)),
     invalidate,
   })
 })

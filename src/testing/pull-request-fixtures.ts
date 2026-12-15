@@ -2,6 +2,7 @@ import { DateTime } from 'effect'
 import { ForgeHost, RepositoryRef } from '../domain/forge-repository.ts'
 import { PullRequestCheck } from '../domain/pull-request-checks.ts'
 import { PullRequestDetail } from '../domain/pull-request-detail.ts'
+import { PullRequestFile } from '../domain/pull-request-files.ts'
 import { PullRequestTarget, pullRequestTargetOf } from '../domain/pull-request-target.ts'
 import { PullRequestListEntry, PullRequestNumber } from '../domain/pull-request.ts'
 
@@ -94,3 +95,14 @@ export const makePullRequestCheck = (overrides: PullRequestCheckOverrides = {}):
     completedAt: completedAt === null ? null : DateTime.makeUnsafe(completedAt),
   })
 }
+
+export const makePullRequestFile = (overrides: Partial<PullRequestFile> = {}): PullRequestFile =>
+  PullRequestFile.make({
+    path: 'src/queue.ts',
+    previousPath: null,
+    status: 'modified',
+    additions: 1,
+    deletions: 1,
+    patch: '@@ -1,2 +1,2 @@ export const queue\n const size = 1\n-const open = false\n+const open = true',
+    ...overrides,
+  })

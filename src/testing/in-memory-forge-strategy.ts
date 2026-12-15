@@ -8,6 +8,7 @@ import type { PullRequestAction, PullRequestActionResult } from '../domain/pull-
 import { makePullRequestChecks } from '../domain/pull-request-checks.ts'
 import type { PullRequestCheck } from '../domain/pull-request-checks.ts'
 import type { PullRequestDetail } from '../domain/pull-request-detail.ts'
+import type { PullRequestFile } from '../domain/pull-request-files.ts'
 import { matchesPullRequestFilters } from '../domain/pull-request-filters.ts'
 import { PullRequestTarget as PullRequestTargetSchema, pullRequestTargetKey, pullRequestTargetOf } from '../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../domain/pull-request-target.ts'
@@ -35,6 +36,7 @@ export interface InMemoryForgeOptions {
   readonly rateLimit?: ForgeRateLimit
   readonly details?: ReadonlyArray<PullRequestDetail>
   readonly checks?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly checks: ReadonlyArray<PullRequestCheck> }>
+  readonly files?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly files: ReadonlyArray<PullRequestFile> }>
 }
 
 export interface InMemoryActionRun {
@@ -47,6 +49,7 @@ export interface InMemoryForgeStrategy {
   readonly searches: () => ReadonlyArray<PullRequestSearchRequest>
   readonly detailReads: () => ReadonlyArray<PullRequestTarget>
   readonly checksReads: () => ReadonlyArray<PullRequestTarget>
+  readonly filesReads: () => ReadonlyArray<PullRequestTarget>
   readonly branchLookups: () => ReadonlyArray<BranchPullRequestRequest>
   readonly updateDetail: (detail: PullRequestDetail) => void
   readonly updateChecks: (pullRequest: PullRequestTarget, checks: ReadonlyArray<PullRequestCheck>) => void
@@ -97,6 +100,8 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
 
   const details = new Map((options.details ?? []).map(detail => [pullRequestTargetKey(pullRequestTargetOf(detail)), detail]))
   const checks = new Map((options.checks ?? []).map(entry => [pullRequestTargetKey(entry.pullRequest), entry.checks]))
+  const files = new Map((options.files ?? []).map(entry => [pullRequestTargetKey(entry.pullRequest), entry.files]))
+  const filesReads: Array<PullRequestTarget> = []
   const detailReads: Array<PullRequestTarget> = []
   const checksReads: Array<PullRequestTarget> = []
 
@@ -118,6 +123,12 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     Effect.suspend(() => {
       checksReads.push(pullRequest)
       return Effect.map(findDetail(pullRequest), detail => makePullRequestChecks(detail.headSha, checks.get(pullRequestTargetKey(pullRequest)) ?? []))
+    })
+
+  const pullRequestFiles = (pullRequest: PullRequestTarget) =>
+    Effect.suspend(() => {
+      filesReads.push(pullRequest)
+      return Effect.map(findDetail(pullRequest), () => ({ files: files.get(pullRequestTargetKey(pullRequest)) ?? [], truncated: false }))
     })
 
   const branchLookups: Array<BranchPullRequestRequest> = []
@@ -216,6 +227,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     listPullRequests,
     pullRequestDetail,
     pullRequestChecks,
+    pullRequestFiles,
     pullRequestForBranch,
     pullRequestTargetFromUrl,
     runAction,
@@ -225,6 +237,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     searches: () => [...searches],
     detailReads: () => [...detailReads],
     checksReads: () => [...checksReads],
+    filesReads: () => [...filesReads],
     branchLookups: () => [...branchLookups],
     updateDetail: detail => {
       details.set(pullRequestTargetKey(pullRequestTargetOf(detail)), detail)

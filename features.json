@@ -126,6 +126,40 @@
       ]
     },
     {
+      "id": "pull-request-diffs",
+      "title": "Read a pull request's diffs without leaving its panel",
+      "summary": "Files changed, beside Summary in the Pull request panel, shows every changed file's unified diff with its line numbers, status and counts. Each file folds on its own or all at once; large files, and those past 1,500 changed lines, start folded. A file without text to show says why (binary, moved without changes, too large), and past 300 files the panel says it stopped. The diffs are read only once the view is opened, then again on Refresh and when new commits are pushed.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.files"],
+      "proof": [
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "reads the diffs only once Files changed is pressed, and shows them in place of the summary"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "folds and opens one file or all of them, a large one folded at first"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.story.test.ts",
+          "test": "reads the diffs again when new commits are pushed or everything is read again, only while they show"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-files.test.ts",
+          "test": "reads page after page, and says when it stopped at 300 files"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-details.test.ts",
+          "test": "answers the changed files, shared for 60 seconds and read again once the pull request is seen to change"
+        }
+      ]
+    },
+    {
       "id": "thread-links",
       "title": "The pull requests of each thread, from its header and its row",
       "summary": "A thread has zero or more linked pull requests, found from its branch or linked by you from an address or `#42`, kept in NOTREcode's SQLite database. An icon in every thread header opens the Linked pull requests panel beside the thread: the current pull request first, each with its state, checks, review, size, branches and next action, a footer of open, linked and last synced, and Link pull request, Open on GitHub, Copy link and Unlink (Dismiss for one found from the branch). Each thread list row shows a badge with the thread's current pull request and `+N` for the other open ones. Links survive archiving and go with the thread's deletion.",

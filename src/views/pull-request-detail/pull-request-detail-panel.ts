@@ -7,6 +7,7 @@ import { explainError } from '@notrecode/web-plugin/errors'
 import { panelClasses } from '@notrecode/web-plugin/panel'
 import { Effect, Option, Schema, Stream } from 'effect'
 import { prCockpitPullRequestsRunAction } from '../../contracts/pull-request-action-contract.ts'
+import { PullRequestFilesOutput } from '../../contracts/pull-request-files-contract.ts'
 import { PullRequestLinkedThreadsOutput } from '../../contracts/pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from '../../contracts/pull-request-refresh-contracts.ts'
 import { prCockpitPullRequestsStartThread } from '../../contracts/pull-request-start-thread-contract.ts'
@@ -40,14 +41,16 @@ import {
   readPullRequestChecks,
 } from '../queries/get-pull-request-checks.ts'
 import { PullRequestDetailPage, PullRequestDetailUnreadable, readPullRequestDetail } from '../queries/get-pull-request-detail.ts'
+import { PullRequestFilesUnreadable, readPullRequestFiles } from '../queries/get-pull-request-files.ts'
 import { PullRequestLinkedThreadsUnreadable, readPullRequestLinkedThreads } from '../queries/list-pull-request-linked-threads.ts'
 import { readAgainEvery } from '../queries/read-again-every.ts'
 import { answeredWith, failedWith, latestValueOf, notAskedAnswer, readingAnswer, RemoteAnswer } from '../queries/remote-answer.ts'
-import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
+import { PullRequestDetailPanelMessage, PullRequestPanelView } from './pull-request-detail-panel-message.ts'
 import {
   detailActionFactsOf,
   displayPullRequestChecks,
   displayPullRequestDetail,
+  displayPullRequestFiles,
   linkedThreadsOf,
   newestChecksRollupOf,
   PullRequestDetailContent,
@@ -119,6 +122,26 @@ export class ReadPullRequestChecks extends Command.Service<ReadPullRequestChecks
           Effect.match({
             onSuccess: page => PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page }),
             onFailure: failure => PullRequestDetailPanelMessage.FailedReadPullRequestChecks({ failure }),
+          }),
+          Effect.provideService(KernelClient, client),
+        )
+    }),
+  )
+}
+
+export class ReadPullRequestFiles extends Command.Service<ReadPullRequestFiles>()('pr-cockpit/ReadPullRequestFiles', {
+  args: { pullRequest: PullRequestTarget },
+  success: PullRequestDetailPanelMessage,
+  mode: 'switch',
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* KernelClient
+      return ({ pullRequest }) =>
+        readPullRequestFiles(pullRequest).pipe(
+          Effect.match({
+            onSuccess: output => PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output }),
+            onFailure: failure => PullRequestDetailPanelMessage.FailedReadPullRequestFiles({ failure }),
           }),
           Effect.provideService(KernelClient, client),
         )
@@ -243,6 +266,8 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   restored: Schema.Boolean,
   target: Schema.NullOr(PullRequestTarget),
   tabTitle: Schema.NullOr(Schema.String),
+  view: PullRequestPanelView,
+  fileFolds: Schema.Record(Schema.String, Schema.Boolean),
   refreshing: Schema.Boolean,
   refreshFailure: Schema.NullOr(Schema.String),
   linkCopy: LinkCopy,
@@ -251,6 +276,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   threadStart: ThreadStartState,
   detail: RemoteAnswer(PullRequestDetailPage, PullRequestDetailUnreadable),
   checks: RemoteAnswer(PullRequestChecksPage, PullRequestChecksUnreadable),
+  files: RemoteAnswer(PullRequestFilesOutput, PullRequestFilesUnreadable),
   linkedThreads: RemoteAnswer(PullRequestLinkedThreadsOutput, PullRequestLinkedThreadsUnreadable),
 })
 export type PullRequestDetailPanelModel = typeof PullRequestDetailPanelModel.Type
@@ -268,10 +294,15 @@ type PullRequestDetailPanelUpdate = Parameters<typeof closedMergeDialog>[0]
 
 type PullRequestDetailPanelStep = ReturnType<PullRequestDetailPanelUpdate['evolve']>
 
-const readPullRequestAgain = (step: PullRequestDetailPanelStep | PullRequestDetailPanelUpdate, pullRequest: PullRequestTarget) =>
-  step
+const readFilesAgain = (step: PullRequestDetailPanelStep | PullRequestDetailPanelUpdate, pullRequest: PullRequestTarget) =>
+  step.evolve({ files: readingAnswer }).run(ReadPullRequestFiles.make({ pullRequest }))
+
+const readPullRequestAgain = (step: PullRequestDetailPanelStep | PullRequestDetailPanelUpdate, pullRequest: PullRequestTarget) => {
+  const reading = step
     .evolve({ detail: readingAnswer, checks: readingAnswer, linkedThreads: readingAnswer })
     .run(ReadPullRequestDetail.make({ pullRequest }), ReadPullRequestChecks.make({ pullRequest }), ReadPullRequestLinkedThreads.make({ pullRequest }))
+  return step.model.view === 'files' ? reading.evolve({ files: readingAnswer }).run(ReadPullRequestFiles.make({ pullRequest })) : reading
+}
 
 const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullRequestPanelParams', ($, { params }) => {
   const target = Option.getOrNull(readPullRequestPanelParams(params))
@@ -279,8 +310,14 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
   return target === null ? restored : readPullRequestAgain(restored, target)
 })
 
+const headShaOf = (page: PullRequestDetailPage | null): string | null => (page?.answer._tag === 'Found' ? page.answer.detail.headSha : null)
+
 const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDetail', ($, { page }) => {
-  const read = $.evolve({ detail: answeredWith(page) })
+  const { target } = $.model
+  const knownHead = headShaOf(latestValueOf($.model.detail))
+  const pushed = knownHead !== null && headShaOf(page) !== null && headShaOf(page) !== knownHead
+  const answered = $.evolve({ detail: answeredWith(page) })
+  const read = pushed && target !== null && $.model.view === 'files' ? readFilesAgain(answered, target) : answered
   const tabTitle = tabTitleOf(page)
   return tabTitle === null || tabTitle === $.model.tabTitle ? read : read.evolve({ tabTitle }).emit(IslandEvents.TitleChanged({ title: tabTitle }))
 })
@@ -315,6 +352,20 @@ const detailTimerTicked = PullRequestDetailPanelDef.update('TickedDetailTimer', 
 const checksTimerTicked = PullRequestDetailPanelDef.update('TickedChecksTimer', $ => {
   const { target } = $.model
   return target === null || $.model.checks.waiting ? $.model : $.evolve({ checks: readingAnswer }).run(ReadPullRequestChecks.make({ pullRequest: target }))
+})
+
+const selectedView = PullRequestDetailPanelDef.update('SelectedView', ($, { view }) => {
+  const { target } = $.model
+  if (view === $.model.view) {
+    return $.model
+  }
+  const shown = $.evolve({ view })
+  return view === 'files' && target !== null ? readFilesAgain(shown, target) : shown
+})
+
+const toggledAllFiles = PullRequestDetailPanelDef.update('ToggledAllFiles', ($, { open }) => {
+  const answer = latestValueOf($.model.files)
+  return answer?._tag === 'Found' ? $.evolve({ fileFolds: Object.fromEntries(answer.files.files.map(file => [file.path, open])) }) : $.model
 })
 
 const actionFactsOf = (model: PullRequestDetailPanelModel) => {
@@ -453,6 +504,8 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       restored: false,
       target: null,
       tabTitle: null,
+      view: 'summary',
+      fileFolds: {},
       refreshing: false,
       refreshFailure: null,
       linkCopy: 'idle',
@@ -461,6 +514,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       threadStart: idleThreadStart,
       detail: notAskedAnswer,
       checks: notAskedAnswer,
+      files: notAskedAnswer,
       linkedThreads: notAskedAnswer,
     }).run(ReadPullRequestPanelParams.make()),
   subscriptions: $ => {
@@ -485,6 +539,11 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     FailedReadPullRequestChecks: ($, { failure }) => $.evolve({ checks: answer => failedWith(answer, failure) }),
     SucceededReadPullRequestLinkedThreads: ($, { output }) => $.evolve({ linkedThreads: answeredWith(output) }),
     FailedReadPullRequestLinkedThreads: ($, { failure }) => $.evolve({ linkedThreads: answer => failedWith(answer, failure) }),
+    SelectedView: selectedView,
+    SucceededReadPullRequestFiles: ($, { output }) => $.evolve({ files: answeredWith(output) }),
+    FailedReadPullRequestFiles: ($, { failure }) => $.evolve({ files: answer => failedWith(answer, failure) }),
+    ToggledFile: ($, { path, open }) => $.evolve({ fileFolds: folds => ({ ...folds, [path]: open }) }),
+    ToggledAllFiles: toggledAllFiles,
     TickedDetailTimer: detailTimerTicked,
     TickedChecksTimer: checksTimerTicked,
     ClickedRefresh: refreshRequested,
@@ -520,7 +579,10 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       .children(
         PullRequestDetailContent(h, {
           display: displayPullRequestDetail({ restored: model.restored, hasTarget: model.target !== null, result: model.detail }),
+          view: model.view,
           checks: displayPullRequestChecks(model.checks),
+          files: displayPullRequestFiles(model.files),
+          fileFolds: model.fileFolds,
           linkedThreads: linkedThreadsOf(model.linkedThreads),
           refreshing: model.refreshing,
           refreshFailure: model.refreshFailure,
@@ -539,6 +601,7 @@ export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
       RefreshPullRequest.layer,
       ReadPullRequestDetail.layer,
       ReadPullRequestChecks.layer,
+      ReadPullRequestFiles.layer,
       ReadPullRequestLinkedThreads.layer,
       CheckPullRequestDetailAge.layer,
       CopyPullRequestLink.layer,

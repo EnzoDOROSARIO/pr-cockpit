@@ -1,0 +1,66 @@
+import { Schema } from 'effect'
+
+export const PullRequestFileStatus = Schema.Literals(['added', 'modified', 'removed', 'renamed', 'copied', 'unchanged'])
+export type PullRequestFileStatus = typeof PullRequestFileStatus.Type
+
+export const PullRequestFile = Schema.Struct({
+  path: Schema.String,
+  previousPath: Schema.NullOr(Schema.String),
+  status: PullRequestFileStatus,
+  additions: Schema.Int,
+  deletions: Schema.Int,
+  /** The file's unified diff hunks; `null` when the forge gives none (a binary file, a pure rename) or it is too large to carry. */
+  patch: Schema.NullOr(Schema.String),
+})
+export type PullRequestFile = typeof PullRequestFile.Type
+
+export const PullRequestFiles = Schema.Struct({
+  files: Schema.Array(PullRequestFile),
+  /** Whether the pull request changes more files than are listed. */
+  truncated: Schema.Boolean,
+})
+export type PullRequestFiles = typeof PullRequestFiles.Type
+
+/** The patch text one answer carries: past it, files keep their counts and lose their patch. */
+export const PATCH_CHARACTERS_LIMIT = 4_000_000
+
+export const withinPatchLimit = (files: ReadonlyArray<PullRequestFile>, limit: number = PATCH_CHARACTERS_LIMIT): ReadonlyArray<PullRequestFile> => {
+  let left = limit
+  return files.map(file => {
+    if (file.patch === null) {
+      return file
+    }
+    if (file.patch.length > left) {
+      return { ...file, patch: null }
+    }
+    left -= file.patch.length
+    return file
+  })
+}
+
+export type MissingPatchReason = 'too-large' | 'moved-unchanged' | 'no-text'
+
+/** Why a file has no patch: changed lines without one were too many to carry, no changed line at all is a move or not text. */
+export const missingPatchReasonOf = (file: PullRequestFile): MissingPatchReason => {
+  if (file.additions + file.deletions > 0) {
+    return 'too-large'
+  }
+  return file.status === 'renamed' || file.status === 'copied' ? 'moved-unchanged' : 'no-text'
+}
+
+const OPEN_FILE_CHANGED_LINES = 400
+const OPEN_FILES_CHANGED_LINES = 1500
+
+/** The files whose diff shows before anyone folds one: each small enough to read, and together light enough to draw. */
+export const initiallyOpenPaths = (files: ReadonlyArray<PullRequestFile>): ReadonlySet<string> => {
+  const open = new Set<string>()
+  let drawn = 0
+  for (const file of files) {
+    const changed = file.patch === null ? 0 : file.additions + file.deletions
+    if (changed <= OPEN_FILE_CHANGED_LINES && drawn + changed <= OPEN_FILES_CHANGED_LINES) {
+      open.add(file.path)
+      drawn += changed
+    }
+  }
+  return open
+}

@@ -1,8 +1,8 @@
 import { Story } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
 import { IslandEvents } from '@notrecode/web-plugin'
-import { Effect, Option } from 'effect'
-import { makePullRequestCheck, makePullRequestDetail, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
+import { DateTime, Effect, Option } from 'effect'
+import { makePullRequestCheck, makePullRequestDetail, makePullRequestFile, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
 import { PullRequestChecksUnreadable } from '../queries/get-pull-request-checks.ts'
 import { PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import { makeDetailOutcomePage, makeFoundChecksPage, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
@@ -13,6 +13,7 @@ import {
   PullRequestDetailPanel,
   ReadPullRequestChecks,
   ReadPullRequestDetail,
+  ReadPullRequestFiles,
   ReadPullRequestLinkedThreads,
   ReadPullRequestPanelParams,
   RefreshPullRequest,
@@ -246,6 +247,34 @@ describe('PullRequestDetailPanel story', () => {
       expect(s.model.linkCopy).toBe('idle')
       s.resolve(CopyPullRequestLink, PullRequestDetailPanelMessage.FailedCopyPullRequestLink({ message: 'Clipboard unavailable here' }))
       expect(s.model.linkCopy).toBe('failed')
+    }),
+  )
+
+  it.effect('reads the diffs again when new commits are pushed or everything is read again, only while they show', () =>
+    Effect.gen(function* () {
+      const s = yield* loadedStory()
+      const readDetailAt = (headSha: string) => {
+        s.send(PullRequestDetailPanelMessage.TickedDetailTimer())
+        return s.resolve(
+          ReadPullRequestDetail,
+          PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage({ ...detail, headSha }) }),
+        )
+      }
+      const files = PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({
+        output: { _tag: 'Found', files: { files: [makePullRequestFile()], truncated: false }, fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT) },
+      })
+      const readFiles = ReadPullRequestFiles.make({ pullRequest: target })
+      readDetailAt('aaaa').expectNone()
+
+      s.send(PullRequestDetailPanelMessage.SelectedView({ view: 'files' })).expectExact(readFiles)
+      s.resolve(ReadPullRequestFiles, files)
+      readDetailAt('aaaa').expectNone()
+      readDetailAt('bbbb').expectExact(readFiles)
+      s.resolve(ReadPullRequestFiles, files)
+
+      s.send(PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target })).expectExact(...reads, readFiles)
+      s.resolve(ReadPullRequestFiles, files)
+      settleDetailReads(s, { detail: makeFoundDetailPage({ ...detail, headSha: 'bbbb' }) })
     }),
   )
 })

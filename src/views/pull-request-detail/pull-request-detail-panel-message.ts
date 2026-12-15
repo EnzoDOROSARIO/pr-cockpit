@@ -1,6 +1,7 @@
 import { UiSchema } from '@effect/ui'
 import { Schema } from 'effect'
 import { PullRequestActionOutput } from '../../contracts/pull-request-action-contract.ts'
+import { PullRequestFilesOutput } from '../../contracts/pull-request-files-contract.ts'
 import { PullRequestLinkedThreadsOutput } from '../../contracts/pull-request-linked-threads-contract.ts'
 import { StartPullRequestThreadOutput } from '../../contracts/pull-request-start-thread-contract.ts'
 import { RefetchReason } from '../../contracts/pull-request-refresh-contracts.ts'
@@ -8,7 +9,11 @@ import { MergeMethod } from '../../domain/forge-capabilities.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { PullRequestChecksPage, PullRequestChecksUnreadable } from '../queries/get-pull-request-checks.ts'
 import { PullRequestDetailPage, PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
+import { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts'
 import { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request-linked-threads.ts'
+
+export const PullRequestPanelView = Schema.Literals(['summary', 'files'])
+export type PullRequestPanelView = typeof PullRequestPanelView.Type
 
 export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   CompletedReadPullRequestPanelParams: { params: Schema.Record(Schema.String, Schema.String) },
@@ -18,6 +23,11 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   FailedReadPullRequestChecks: { failure: PullRequestChecksUnreadable },
   SucceededReadPullRequestLinkedThreads: { output: PullRequestLinkedThreadsOutput },
   FailedReadPullRequestLinkedThreads: { failure: PullRequestLinkedThreadsUnreadable },
+  SelectedView: { view: PullRequestPanelView },
+  SucceededReadPullRequestFiles: { output: PullRequestFilesOutput },
+  FailedReadPullRequestFiles: { failure: PullRequestFilesUnreadable },
+  ToggledFile: { path: Schema.String, open: Schema.Boolean },
+  ToggledAllFiles: { open: Schema.Boolean },
   TickedDetailTimer: {},
   TickedChecksTimer: {},
   ClickedRefresh: {},

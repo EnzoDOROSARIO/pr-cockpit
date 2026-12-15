@@ -1,0 +1,43 @@
+import { Schema } from 'effect'
+import type { PullRequestFile, PullRequestFileStatus } from '../../domain/pull-request-files.ts'
+import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
+
+/** GitHub's maximum page size. */
+export const GITHUB_FILES_PAGE_SIZE = 100
+
+export const GITHUB_FILES_PAGE_LIMIT = 3
+
+export const gitHubPullRequestFilesPath = (pullRequest: PullRequestTarget, page: number): string =>
+  `/repos/${pullRequest.repository}/pulls/${pullRequest.number}/files?per_page=${GITHUB_FILES_PAGE_SIZE}&page=${page}`
+
+/** GitHub leaves `patch` out of a binary file, a file whose text did not change and one whose diff is too large. */
+const GitHubPullRequestFile = Schema.Struct({
+  filename: Schema.String,
+  previous_filename: Schema.optionalKey(Schema.String),
+  status: Schema.Literals(['added', 'removed', 'modified', 'renamed', 'copied', 'changed', 'unchanged']),
+  additions: Schema.Int,
+  deletions: Schema.Int,
+  patch: Schema.optionalKey(Schema.String),
+})
+
+export const GitHubPullRequestFilesPage = Schema.Array(GitHubPullRequestFile)
+
+/** `changed` is a change of the file's mode or type. */
+const fileStatuses = {
+  added: 'added',
+  removed: 'removed',
+  modified: 'modified',
+  renamed: 'renamed',
+  copied: 'copied',
+  changed: 'modified',
+  unchanged: 'unchanged',
+} as const satisfies Record<(typeof GitHubPullRequestFile.Type)['status'], PullRequestFileStatus>
+
+export const toPullRequestFile = (file: typeof GitHubPullRequestFile.Type): PullRequestFile => ({
+  path: file.filename,
+  previousPath: file.previous_filename ?? null,
+  status: fileStatuses[file.status],
+  additions: file.additions,
+  deletions: file.deletions,
+  patch: file.patch ?? null,
+})

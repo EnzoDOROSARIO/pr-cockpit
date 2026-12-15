@@ -4,6 +4,7 @@ import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { iconMasks } from '@notrecode/web-plugin/icons'
 import { panelClasses, panelIcons, PanelParts } from '@notrecode/web-plugin/panel'
 import type { PullRequestChecksOutput } from '../../contracts/pull-request-checks-contract.ts'
+import type { PullRequestFilesOutput } from '../../contracts/pull-request-files-contract.ts'
 import type { PullRequestLinkedThreadsOutput } from '../../contracts/pull-request-linked-threads-contract.ts'
 import type { PullRequestDetailOutput } from '../../contracts/pull-request-detail-contract.ts'
 import type { ForgeCapabilities, MergeMethod, PermittedPullRequestActions } from '../../domain/forge-capabilities.ts'
@@ -39,15 +40,21 @@ import type { HandoffThread, MergeDialogState, PullRequestActionControl, PullReq
 import { MergePullRequestDialog, PullRequestActionPlace } from '../pull-request-actions/pull-request-action-view.ts'
 import type { PullRequestChecksPage, PullRequestChecksUnreadable } from '../queries/get-pull-request-checks.ts'
 import type { PullRequestDetailPage, PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
+import type { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts'
 import type { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request-linked-threads.ts'
 import type { RemoteAnswer } from '../queries/remote-answer.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
+import type { PullRequestPanelView } from './pull-request-detail-panel-message.ts'
+import { FilesChanged } from './pull-request-files-view.ts'
+import type { FileFolds, FilesDisplay } from './pull-request-files-view.ts'
 
 type H = Html.H<PullRequestDetailPanelMessage>
 
 export type PullRequestDetailResult = RemoteAnswer<PullRequestDetailPage, PullRequestDetailUnreadable>
 
 export type PullRequestChecksResult = RemoteAnswer<PullRequestChecksPage, PullRequestChecksUnreadable>
+
+export type PullRequestFilesResult = RemoteAnswer<PullRequestFilesOutput, PullRequestFilesUnreadable>
 
 export type PullRequestLinkedThreadsResult = RemoteAnswer<PullRequestLinkedThreadsOutput, PullRequestLinkedThreadsUnreadable>
 
@@ -128,7 +135,7 @@ export type ChecksDisplay =
   | { readonly _tag: 'Found'; readonly checks: PullRequestChecks; readonly receivedAtMillis: number }
   | { readonly _tag: 'Failed'; readonly message: string }
 
-const checksFailureMessage = (answer: Exclude<PullRequestChecksOutput, { readonly _tag: 'Found' }>): string => {
+const readFailureMessage = (answer: Exclude<PullRequestChecksOutput | PullRequestFilesOutput, { readonly _tag: 'Found' }>): string => {
   switch (answer._tag) {
     case 'SignInRequired':
       return `${answer.message} ${answer.hint}`
@@ -143,7 +150,7 @@ const checksFailureMessage = (answer: Exclude<PullRequestChecksOutput, { readonl
 const checksDisplayOfPage = (page: { readonly answer: PullRequestChecksOutput; readonly receivedAtMillis: number }): ChecksDisplay =>
   page.answer._tag === 'Found'
     ? { _tag: 'Found', checks: page.answer.checks, receivedAtMillis: page.receivedAtMillis }
-    : { _tag: 'Failed', message: checksFailureMessage(page.answer) }
+    : { _tag: 'Failed', message: readFailureMessage(page.answer) }
 
 export const displayPullRequestChecks = (result: PullRequestChecksResult): ChecksDisplay => {
   switch (result._tag) {
@@ -153,6 +160,20 @@ export const displayPullRequestChecks = (result: PullRequestChecksResult): Check
       return checksDisplayOfPage(result.value)
     case 'Failure':
       return result.previous === null ? { _tag: 'Failed', message: result.failure.message } : checksDisplayOfPage(result.previous)
+  }
+}
+
+const filesDisplayOfAnswer = (answer: PullRequestFilesOutput, refetchFailure: string | null): FilesDisplay =>
+  answer._tag === 'Found' ? { _tag: 'Found', files: answer.files, refetchFailure } : { _tag: 'Failed', message: readFailureMessage(answer) }
+
+export const displayPullRequestFiles = (result: PullRequestFilesResult): FilesDisplay => {
+  switch (result._tag) {
+    case 'Initial':
+      return { _tag: 'Loading' }
+    case 'Success':
+      return filesDisplayOfAnswer(result.value, null)
+    case 'Failure':
+      return result.previous === null ? { _tag: 'Failed', message: result.failure.message } : filesDisplayOfAnswer(result.previous, result.failure.message)
   }
 }
 
@@ -445,7 +466,10 @@ export interface ThreadStartView {
 
 export interface FoundPullRequestOptions {
   readonly found: FoundPullRequest
+  readonly view: PullRequestPanelView
   readonly checks: ChecksDisplay
+  readonly files: FilesDisplay
+  readonly fileFolds: FileFolds
   readonly linkedThreads: ReadonlyArray<LinkedThread>
   readonly refreshing: boolean
   readonly refreshFailure: string | null
@@ -469,6 +493,18 @@ const mergeDialogMessages = {
   selectedMethod: (method: MergeMethod) => PullRequestDetailPanelMessage.SelectedMergeMethod({ method }),
   submitted: PullRequestDetailPanelMessage.SubmittedMergeForm(),
 }
+
+const ViewSwitch = (h: H, detail: PullRequestDetail, view: PullRequestPanelView) =>
+  PanelParts.segmented(h, {
+    label: 'Pull request view',
+    value: view,
+    options: [
+      { value: 'summary', label: 'Summary' },
+      { value: 'files', label: detail.changeSize === null ? 'Files changed' : `Files changed (${detail.changeSize.changedFiles})` },
+    ],
+    onPick: picked => PullRequestDetailPanelMessage.SelectedView({ view: picked === 'files' ? 'files' : 'summary' }),
+    marker: 'data-pr-view',
+  })
 
 const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
   const { detail } = options.found
@@ -500,11 +536,16 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
       PullRequestLinks(h, options.found, options.linkCopy, options.threadStart),
       options.threadStart.problem !== null &&
         PanelParts.error(h, { id: 'pull-request-start-thread-problem', message: `Start thread: ${options.threadStart.problem}` }),
-      DescriptionSection(h, detail),
-      ReviewersSection(h, detail.reviewers),
-      LabelsSection(h, detail),
-      ChecksSection(h, options.checks),
-      CommentsSection(h, detail),
+      ViewSwitch(h, detail, options.view),
+      options.view === 'files'
+        ? FilesChanged(h, options.files, options.fileFolds)
+        : [
+            DescriptionSection(h, detail),
+            ReviewersSection(h, detail.reviewers),
+            LabelsSection(h, detail),
+            ChecksSection(h, options.checks),
+            CommentsSection(h, detail),
+          ],
     ),
     options.mergeDialog !== null && MergePullRequestDialog(h, { id: 'pull-request-merge', dialog: options.mergeDialog, messages: mergeDialogMessages }),
   ]
