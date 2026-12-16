@@ -6,6 +6,8 @@ const SCP_LIKE_REMOTE = /^(?:[^@/\s]+@)?(?<host>[^:/\s]+):(?<path>[^/\s].*)$/u
 
 const NETWORK_SCHEMES = new Set(['http:', 'https:', 'ssh:', 'git:', 'git+ssh:', 'ssh+git:'])
 
+const SSH_SCHEMES = new Set(['ssh:', 'git+ssh:', 'ssh+git:'])
+
 const decodeRepositoryRef = Schema.decodeUnknownOption(RepositoryRef)
 
 const repositoryFromPath = (host: string, path: string): Option.Option<RepositoryRef> => {
@@ -28,4 +30,14 @@ export const parseGitRemoteUrl = (url: string): Option.Option<RepositoryRef> => 
   }
   const scpLike = SCP_LIKE_REMOTE.exec(trimmed)?.groups
   return scpLike?.host === undefined || scpLike.path === undefined ? Option.none() : repositoryFromPath(scpLike.host, scpLike.path)
+}
+
+const hostOfSshUrl = (url: URL): string | undefined => (SSH_SCHEMES.has(url.protocol) ? url.hostname : undefined)
+
+/** The host an SSH remote connects to as written, which may be a `~/.ssh/config` alias rather than the forge's host name. */
+export const sshHostOfGitRemote = (url: string): Option.Option<string> => {
+  const trimmed = url.trim()
+  const host = URL.canParse(trimmed) ? hostOfSshUrl(new URL(trimmed)) : SCP_LIKE_REMOTE.exec(trimmed)?.groups?.host
+  // A host starting with `-` would reach `ssh` as an option: git refuses such hosts too.
+  return host === undefined || host === '' || host.startsWith('-') ? Option.none() : Option.some(host)
 }

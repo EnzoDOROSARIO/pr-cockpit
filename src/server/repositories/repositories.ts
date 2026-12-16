@@ -1,10 +1,20 @@
-import { Context, Effect, Layer, Schema } from 'effect'
+import { Context, Effect, Layer, Option, Schema } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
-import { RepositoryUnreadableReason } from '../../domain/forge-repository.ts'
+import { ForgeHost, RepositoryUnreadableReason } from '../../domain/forge-repository.ts'
 import type { RepositoryRef } from '../../domain/forge-repository.ts'
 import { runProcessToCompletion } from '../process/run-process.ts'
 import type { FinishedProcess } from '../process/run-process.ts'
-import { parseGitRemoteUrl } from './git-remote-url.ts'
+import { parseGitRemoteUrl, sshHostOfGitRemote } from './git-remote-url.ts'
+
+/** The `hostname` line of `ssh -G`, which prints the configuration ssh would use for a host. */
+const SSH_CONFIG_HOST_NAME = /^hostname\s+(?<hostName>\S+)\s*$/mu
+
+const decodeForgeHost = Schema.decodeUnknownOption(ForgeHost)
+
+const hostNameFromSshConfig = (finished: FinishedProcess): Option.Option<ForgeHost> =>
+  finished.exitCode === 0
+    ? Option.flatMap(Option.fromNullishOr(SSH_CONFIG_HOST_NAME.exec(finished.stdout)?.groups?.hostName), hostName => decodeForgeHost(hostName.toLowerCase()))
+    : Option.none()
 
 export class RepositoryUnreadable extends Schema.TaggedError<RepositoryUnreadable, { readonly brand: unique symbol }>()('RepositoryUnreadable', {
   projectPath: Schema.String,
@@ -36,6 +46,14 @@ const unreadableFromGitFailure = (projectPath: string, finished: FinishedProcess
 export const makeGitRepositories: Effect.Effect<RepositoriesShape, never, ChildProcessSpawner.ChildProcessSpawner> = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
 
+  // An SSH remote may name a `~/.ssh/config` alias (`git@github-work:owner/name.git`, the usual setup for several
+  // accounts on one forge), which no forge strategy serves. Without ssh, or when it cannot tell, the remote's host stands.
+  const sshHostNameOf = (host: string) =>
+    runProcessToCompletion(spawner, ChildProcess.make('ssh', ['-G', '--', host], { stdin: 'ignore', forceKillAfter: '1 second' })).pipe(
+      Effect.map(hostNameFromSshConfig),
+      Effect.orElseSucceed(() => Option.none<ForgeHost>()),
+    )
+
   const originOf = Effect.fn('Repositories.originOf')(function* (projectPath: string) {
     const finished = yield* runProcessToCompletion(
       spawner,
@@ -53,7 +71,7 @@ export const makeGitRepositories: Effect.Effect<RepositoriesShape, never, ChildP
       return yield* unreadableFromGitFailure(projectPath, finished)
     }
     const remote = finished.stdout.trim()
-    return yield* Effect.fromOption(
+    const repository = yield* Effect.fromOption(
       parseGitRemoteUrl(remote),
       () =>
         new RepositoryUnreadable({
@@ -62,6 +80,8 @@ export const makeGitRepositories: Effect.Effect<RepositoriesShape, never, ChildP
           message: `Project origin names no forge repository: ${remote} (${projectPath})`,
         }),
     )
+    const sshHostName = yield* Option.match(sshHostOfGitRemote(remote), { onNone: () => Effect.succeedNone, onSome: sshHostNameOf })
+    return Option.match(sshHostName, { onNone: () => repository, onSome: host => ({ ...repository, host }) })
   })
 
   return Repositories.of({ originOf })
