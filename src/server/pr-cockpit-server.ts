@@ -41,5 +41,6 @@ export const layerPrCockpitServer = Layer.mergeAll(layerPullRequestActions, laye
   Layer.provideMerge(layerThreadLinks),
   Layer.provideMerge(layerPullRequestDetails),
   Layer.provideMerge(layerPullRequestList),
-  Layer.provideMerge(Layer.mergeAll(layerGitRepositories, layerForgeRegistry, layerRefetchSignals, layerForgeRateLimits)),
+  Layer.provideMerge(layerGitRepositories),
+  Layer.provideMerge(Layer.mergeAll(layerForgeRegistry, layerRefetchSignals, layerForgeRateLimits)),
 )

@@ -31,6 +31,11 @@
         },
         {
           "kind": "unit",
+          "file": "src/server/repositories/repositories.test.ts",
+          "test": "reads the real host of an SSH host alias from the ssh configuration"
+        },
+        {
+          "kind": "unit",
           "file": "src/server/pull-requests/pull-request-list.test.ts",
           "test": "counts the open pull requests awaiting the viewer's review, drafts included"
         },
