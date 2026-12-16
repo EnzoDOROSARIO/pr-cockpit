@@ -1,8 +1,10 @@
 import { describe, expect, it } from '@effect/vitest'
 import { Option } from 'effect'
-import { parseGitRemoteUrl } from './git-remote-url.ts'
+import { parseGitRemoteUrl, sshHostOfGitRemote } from './git-remote-url.ts'
 
 const parsed = (url: string) => Option.getOrNull(parseGitRemoteUrl(url))
+
+const sshHost = (url: string) => Option.getOrNull(sshHostOfGitRemote(url))
 
 describe('parseGitRemoteUrl', () => {
   it('reads HTTPS remotes, with or without .git and a trailing slash', () => {
@@ -32,5 +34,23 @@ describe('parseGitRemoteUrl', () => {
     expect(parsed('file:///srv/git/project.git')).toBeNull()
     expect(parsed('https://github.com/octo-repo')).toBeNull()
     expect(parsed('')).toBeNull()
+  })
+})
+
+describe('sshHostOfGitRemote', () => {
+  it('reads the host of scp-like and ssh:// remotes as written, aliases included', () => {
+    expect(sshHost('git@github-work:octo-org/octo-repo.git')).toBe('github-work')
+    expect(sshHost('ssh://git@github-work:2222/octo-org/octo-repo.git')).toBe('github-work')
+    expect(sshHost('git+ssh://git@github.com/octo-org/octo-repo.git')).toBe('github.com')
+  })
+
+  it('reads nothing from a remote that does not go through ssh', () => {
+    expect(sshHost('https://github.com/octo-org/octo-repo.git')).toBeNull()
+    expect(sshHost('git://github.com/octo-org/octo-repo')).toBeNull()
+    expect(sshHost('/srv/git/project.git')).toBeNull()
+  })
+
+  it('reads nothing from a host that ssh would take for an option', () => {
+    expect(sshHost('-oProxyCommand=touch:octo-org/octo-repo.git')).toBeNull()
   })
 })
