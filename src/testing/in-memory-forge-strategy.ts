@@ -26,6 +26,7 @@ import type {
 
 export interface InMemoryForgeOptions {
   readonly host?: string
+  readonly sshHosts?: ReadonlyArray<string>
   readonly forgeName?: string
   readonly capabilities?: ForgeCapabilities
   readonly viewer: string | ForgeError
@@ -220,6 +221,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
 
   const strategy: ForgeStrategy = {
     host,
+    sshHosts: (options.sshHosts ?? []).map(sshHost => ForgeHost.make(sshHost)),
     forgeName: options.forgeName ?? 'In-memory forge',
     capabilities: options.capabilities ?? { actions: ['merge', 'ready'], mergeMethods: ['squash'] },
     viewer,

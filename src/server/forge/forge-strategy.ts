@@ -74,6 +74,8 @@ export interface BranchPullRequestAnswer {
 
 export interface ForgeStrategy {
   readonly host: ForgeHost
+  /** Other hosts that serve this forge's repositories over SSH only: a remote there names a repository of `host`. */
+  readonly sshHosts: ReadonlyArray<ForgeHost>
   readonly forgeName: string
   readonly capabilities: ForgeCapabilities
   readonly viewer: Effect.Effect<ForgeViewer, ForgeError>

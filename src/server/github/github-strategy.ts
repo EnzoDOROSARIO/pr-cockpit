@@ -3,7 +3,7 @@ import type { ForgeCapabilities } from '../../domain/forge-capabilities.ts'
 import type { ForgeRateLimit } from '../../domain/forge-rate-limit.ts'
 import { preferredBranchPullRequest } from '../../domain/branch-pull-request.ts'
 import type { PullRequestAction, PullRequestActionResult } from '../../domain/pull-request-action.ts'
-import { repositorySlug } from '../../domain/forge-repository.ts'
+import { ForgeHost, repositorySlug } from '../../domain/forge-repository.ts'
 import type { RepositoryRef } from '../../domain/forge-repository.ts'
 import { makePullRequestChecks } from '../../domain/pull-request-checks.ts'
 import type { PullRequestCheck } from '../../domain/pull-request-checks.ts'
@@ -60,6 +60,9 @@ const gitHubCapabilities: ForgeCapabilities = { actions: ['merge', 'ready', 'clo
  * and check rollup took ~6 s on a busy repository (measured 2026-12-13), close to GitHub's 10 s GraphQL timeout (a 502).
  */
 const GITHUB_SEARCH_PAGE_SIZE = 50
+
+/** GitHub.com's SSH server on port 443, for networks that block port 22. It serves no API. */
+const GITHUB_SSH_OVER_HTTPS_PORT_HOST = ForgeHost.make('ssh.github.com')
 
 const isGitHubTimeout = (error: GitHubPortError): boolean =>
   error._tag === 'GitHubRequestFailed' && error.status !== null && error.status >= 502 && error.status <= 504
@@ -412,6 +415,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
 
   const strategy: ForgeStrategy = {
     host,
+    sshHosts: host === 'github.com' ? [GITHUB_SSH_OVER_HTTPS_PORT_HOST] : [],
     forgeName: 'GitHub',
     capabilities: gitHubCapabilities,
     viewer: Effect.map(viewerLogin, login => ({ login })),

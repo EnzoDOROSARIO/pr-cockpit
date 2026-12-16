@@ -19,7 +19,8 @@ conflicts**, which put a prepared prompt into a linked thread's message box for 
 
 - **A `gh` login** (`gh auth login`). The token is read with `gh auth token --hostname <host>`, kept in memory only,
   never logged or written. Without it the panels show what to run.
-- **`git`**, to read each project's `origin` remote.
+- **`git`**, to read each project's `origin` remote, and **`ssh`** when that remote uses a host alias from `~/.ssh/config`
+  (`git@github-work:acme/app.git`): `ssh -G` names the real host.
 - **Hot reload of the server code** needs `notre config set plugins.imports closure`; with the default (`file`),
   NOTREcode reloads `src/pr-cockpit.plugin.ts` alone.
 

@@ -1,10 +1,9 @@
 import { describe, expect, it } from '@effect/vitest'
 import { Option } from 'effect'
-import { parseGitRemoteUrl, sshHostOfGitRemote } from './git-remote-url.ts'
+import { parseGitRemoteUrl, sshDestinationOfRemoteUrl } from './git-remote-url.ts'
 
 const parsed = (url: string) => Option.getOrNull(parseGitRemoteUrl(url))
-
-const sshHost = (url: string) => Option.getOrNull(sshHostOfGitRemote(url))
+const sshDestination = (url: string) => Option.getOrNull(sshDestinationOfRemoteUrl(url))
 
 describe('parseGitRemoteUrl', () => {
   it('reads HTTPS remotes, with or without .git and a trailing slash', () => {
@@ -18,6 +17,7 @@ describe('parseGitRemoteUrl', () => {
 
   it('reads scp-like SSH remotes', () => {
     expect(parsed('git@github.com:octo-org/octo-repo.git')).toEqual({ host: 'github.com', owner: 'octo-org', name: 'octo-repo' })
+    expect(parsed('github.com:octo-org/octo-repo.git')).toEqual({ host: 'github.com', owner: 'octo-org', name: 'octo-repo' })
   })
 
   it('reads ssh:// and git:// remotes', () => {
@@ -32,25 +32,35 @@ describe('parseGitRemoteUrl', () => {
   it('reads nothing from a local path or a URL without owner and name', () => {
     expect(parsed('/srv/git/project.git')).toBeNull()
     expect(parsed('file:///srv/git/project.git')).toBeNull()
+    expect(parsed('C:/git/team/project.git')).toBeNull()
+    expect(parsed('ssh://git@github.com:octo-org/octo-repo.git')).toBeNull()
     expect(parsed('https://github.com/octo-repo')).toBeNull()
     expect(parsed('')).toBeNull()
   })
 })
 
-describe('sshHostOfGitRemote', () => {
-  it('reads the host of scp-like and ssh:// remotes as written, aliases included', () => {
-    expect(sshHost('git@github-work:octo-org/octo-repo.git')).toBe('github-work')
-    expect(sshHost('ssh://git@github-work:2222/octo-org/octo-repo.git')).toBe('github-work')
-    expect(sshHost('git+ssh://git@github.com/octo-org/octo-repo.git')).toBe('github.com')
+describe('sshDestinationOfRemoteUrl', () => {
+  it('names the user and host of scp-like and ssh:// remotes, in the case they write them', () => {
+    expect(sshDestination('git@GitHub-Work:octo-org/octo-repo.git')).toBe('git@GitHub-Work')
+    expect(sshDestination('ssh://git@GitHub-Work:2222/octo-org/octo-repo.git')).toBe('git@GitHub-Work')
+    expect(sshDestination('git+ssh://git@github-work/octo-org/octo-repo.git')).toBe('git@github-work')
   })
 
-  it('reads nothing from a remote that does not go through ssh', () => {
-    expect(sshHost('https://github.com/octo-org/octo-repo.git')).toBeNull()
-    expect(sshHost('git://github.com/octo-org/octo-repo')).toBeNull()
-    expect(sshHost('/srv/git/project.git')).toBeNull()
+  it('names the host alone for a remote without a user, and never a password', () => {
+    expect(sshDestination('github-work:octo-org/octo-repo.git')).toBe('github-work')
+    expect(sshDestination('ssh://github-work/octo-org/octo-repo.git')).toBe('github-work')
+    expect(sshDestination('ssh://git:secret@github-work/octo-org/octo-repo.git')).toBe('git@github-work')
   })
 
-  it('reads nothing from a host that ssh would take for an option', () => {
-    expect(sshHost('-oProxyCommand=touch:octo-org/octo-repo.git')).toBeNull()
+  it('names none for a remote that does not go through SSH', () => {
+    expect(sshDestination('https://github.com/octo-org/octo-repo.git')).toBeNull()
+    expect(sshDestination('git://github.com/octo-org/octo-repo')).toBeNull()
+    expect(sshDestination('/srv/git/octo-repo.git')).toBeNull()
+  })
+
+  it('names none for a user or host that ssh would take for an option', () => {
+    expect(sshDestination('-oProxyCommand=touch:octo-org/octo-repo.git')).toBeNull()
+    expect(sshDestination('git@-oProxyCommand=touch:octo-org/octo-repo.git')).toBeNull()
+    expect(sshDestination('-oProxyCommand=touch@github-work:octo-org/octo-repo.git')).toBeNull()
   })
 })

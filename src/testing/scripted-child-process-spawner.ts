@@ -10,6 +10,7 @@ export interface SpawnedCommand {
 export type ScriptedProcess =
   | { readonly _tag: 'Exited'; readonly exitCode: number; readonly stdout?: string; readonly stderr?: string }
   | { readonly _tag: 'NotInstalled' }
+  | { readonly _tag: 'NeverExits' }
 
 export interface ScriptedChildProcessSpawner {
   readonly spawner: ChildProcessSpawner.ChildProcessSpawner['Service']
@@ -43,16 +44,17 @@ export const makeScriptedChildProcessSpawner = (script: (command: SpawnedCommand
           }),
         )
       }
+      const exited = result._tag === 'Exited' ? result : undefined
       return Effect.succeed(
         ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
-          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(result.exitCode)),
-          isRunning: Effect.succeed(false),
+          exitCode: exited === undefined ? Effect.never : Effect.succeed(ChildProcessSpawner.ExitCode(exited.exitCode)),
+          isRunning: Effect.succeed(exited === undefined),
           kill: () => Effect.void,
           stdin: Sink.drain,
-          stdout: encodeText(result.stdout),
-          stderr: encodeText(result.stderr),
-          all: Stream.concat(encodeText(result.stdout), encodeText(result.stderr)),
+          stdout: encodeText(exited?.stdout),
+          stderr: encodeText(exited?.stderr),
+          all: Stream.concat(encodeText(exited?.stdout), encodeText(exited?.stderr)),
           getInputFd: () => Sink.drain,
           getOutputFd: () => Stream.empty,
           unref: Effect.succeed(Effect.void),

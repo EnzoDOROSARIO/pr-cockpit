@@ -364,6 +364,17 @@ describe('GitHubStrategy.lookUpRepository', () => {
   )
 })
 
+describe('GitHubStrategy.sshHosts', () => {
+  it.effect('names the SSH server GitHub.com keeps on port 443', () =>
+    Effect.gen(function* () {
+      const replaying = makeReplayingGitHubPort({ viewer: 'ada', answer: () => searchAnswer([]) })
+      const strategy = yield* makeGitHubStrategy(replaying.port)
+
+      expect(strategy.sshHosts).toEqual(['ssh.github.com'])
+    }),
+  )
+})
+
 describe('GitHubStrategy.capabilities', () => {
   it.effect('offers merge, ready, close and reopen, with every GitHub merge method', () =>
     Effect.gen(function* () {
