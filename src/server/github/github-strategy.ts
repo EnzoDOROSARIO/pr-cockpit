@@ -61,7 +61,6 @@ const gitHubCapabilities: ForgeCapabilities = { actions: ['merge', 'ready', 'clo
  */
 const GITHUB_SEARCH_PAGE_SIZE = 50
 
-/** GitHub.com's SSH server on port 443, for networks that block port 22. It serves no API. */
 const GITHUB_SSH_OVER_HTTPS_PORT_HOST = ForgeHost.make('ssh.github.com')
 
 const isGitHubTimeout = (error: GitHubPortError): boolean =>
@@ -415,7 +414,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
 
   const strategy: ForgeStrategy = {
     host,
-    sshHosts: host === 'github.com' ? [GITHUB_SSH_OVER_HTTPS_PORT_HOST] : [],
+    sshOnlyHosts: host === 'github.com' ? [GITHUB_SSH_OVER_HTTPS_PORT_HOST] : [],
     forgeName: 'GitHub',
     capabilities: gitHubCapabilities,
     viewer: Effect.map(viewerLogin, login => ({ login })),

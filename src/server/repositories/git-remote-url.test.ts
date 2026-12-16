@@ -29,6 +29,13 @@ describe('parseGitRemoteUrl', () => {
     expect(parsed('https://gitlab.com/group/subgroup/project.git')).toEqual({ host: 'gitlab.com', owner: 'group/subgroup', name: 'project' })
   })
 
+  it('reads nothing from an SSH remote whose user or host ssh would take for an option', () => {
+    expect(parsed('-oProxyCommand=touch:octo-org/octo-repo.git')).toBeNull()
+    expect(parsed('git@-oProxyCommand=touch:octo-org/octo-repo.git')).toBeNull()
+    expect(parsed('-oProxyCommand=touch@github-work:octo-org/octo-repo.git')).toBeNull()
+    expect(parsed('ssh://-oProxyCommand/octo-org/octo-repo.git')).toBeNull()
+  })
+
   it('reads nothing from a local path or a URL without owner and name', () => {
     expect(parsed('/srv/git/project.git')).toBeNull()
     expect(parsed('file:///srv/git/project.git')).toBeNull()
@@ -56,11 +63,5 @@ describe('sshDestinationOfRemoteUrl', () => {
     expect(sshDestination('https://github.com/octo-org/octo-repo.git')).toBeNull()
     expect(sshDestination('git://github.com/octo-org/octo-repo')).toBeNull()
     expect(sshDestination('/srv/git/octo-repo.git')).toBeNull()
-  })
-
-  it('names none for a user or host that ssh would take for an option', () => {
-    expect(sshDestination('-oProxyCommand=touch:octo-org/octo-repo.git')).toBeNull()
-    expect(sshDestination('git@-oProxyCommand=touch:octo-org/octo-repo.git')).toBeNull()
-    expect(sshDestination('-oProxyCommand=touch@github-work:octo-org/octo-repo.git')).toBeNull()
   })
 })

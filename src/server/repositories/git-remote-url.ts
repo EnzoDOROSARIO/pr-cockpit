@@ -24,17 +24,13 @@ const repositoryFromPath = (host: string, path: string): Option.Option<Repositor
 interface RemoteLocation {
   readonly host: string
   readonly path: string
-  /** What `ssh` is asked to reach (`git@github-work`); null when the remote does not go through SSH, or when `ssh` would read it as an option. */
   readonly sshDestination: string | null
 }
 
-/** None for a user or host starting with `-`, which `ssh` would read as an option: git refuses such remotes too. */
-const sshDestinationOf = (user: string | undefined, host: string): string | null => {
-  if (host.startsWith('-') || user?.startsWith('-') === true) {
-    return null
-  }
-  return user === undefined || user === '' ? host : `${user}@${host}`
-}
+const looksLikeSshOption = (part: string): boolean => part.startsWith('-')
+
+const sshLocationOf = (user: string, host: string, path: string): Option.Option<RemoteLocation> =>
+  [user, host].some(looksLikeSshOption) ? Option.none() : Option.some({ host, path, sshDestination: user === '' ? host : `${user}@${host}` })
 
 const remoteLocationOf = (url: string): Option.Option<RemoteLocation> => {
   const trimmed = url.trim()
@@ -44,14 +40,13 @@ const remoteLocationOf = (url: string): Option.Option<RemoteLocation> => {
       return Option.none()
     }
     const { protocol, username, hostname, pathname } = new URL(trimmed)
-    return NETWORK_SCHEMES.has(protocol) && hostname !== ''
-      ? Option.some({ host: hostname, path: pathname, sshDestination: SSH_SCHEMES.has(protocol) ? sshDestinationOf(username, hostname) : null })
-      : Option.none()
+    if (!NETWORK_SCHEMES.has(protocol) || hostname === '') {
+      return Option.none()
+    }
+    return SSH_SCHEMES.has(protocol) ? sshLocationOf(username, hostname, pathname) : Option.some({ host: hostname, path: pathname, sshDestination: null })
   }
   const scpLike = SCP_LIKE_REMOTE.exec(trimmed)?.groups
-  return scpLike?.host === undefined || scpLike.path === undefined
-    ? Option.none()
-    : Option.some({ host: scpLike.host, path: scpLike.path, sshDestination: sshDestinationOf(scpLike.user, scpLike.host) })
+  return scpLike?.host === undefined || scpLike.path === undefined ? Option.none() : sshLocationOf(scpLike.user ?? '', scpLike.host, scpLike.path)
 }
 
 export const parseGitRemoteUrl = (url: string): Option.Option<RepositoryRef> =>

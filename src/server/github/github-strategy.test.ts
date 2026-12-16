@@ -364,13 +364,13 @@ describe('GitHubStrategy.lookUpRepository', () => {
   )
 })
 
-describe('GitHubStrategy.sshHosts', () => {
+describe('GitHubStrategy.sshOnlyHosts', () => {
   it.effect('names the SSH server GitHub.com keeps on port 443', () =>
     Effect.gen(function* () {
       const replaying = makeReplayingGitHubPort({ viewer: 'ada', answer: () => searchAnswer([]) })
       const strategy = yield* makeGitHubStrategy(replaying.port)
 
-      expect(strategy.sshHosts).toEqual(['ssh.github.com'])
+      expect(strategy.sshOnlyHosts).toEqual(['ssh.github.com'])
     }),
   )
 })
