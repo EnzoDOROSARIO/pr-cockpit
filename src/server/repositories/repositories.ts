@@ -41,12 +41,7 @@ const SSH_CONFIGURATION_TIMEOUT = Duration.seconds(5)
 
 const decodeForgeHost = Schema.decodeUnknownOption(ForgeHost)
 
-/**
- * The real host behind an SSH host alias (`Host github-work` with `HostName github.com` in `~/.ssh/config`), as `ssh -G`
- * resolves it without connecting. A host no alias covers resolves to itself; none when `ssh` is missing, fails or hangs.
- */
 const resolveSshHostName = (spawner: ChildProcessSpawner.ChildProcessSpawner['Service'], sshDestination: string): Effect.Effect<Option.Option<ForgeHost>> =>
-  // `--`: the destination comes from a repository's configuration; `sshDestinationOfRemoteUrl` refuses option-like ones too.
   runProcessToCompletion(
     spawner,
     ChildProcess.make('ssh', ['-G', '--', sshDestination], { stdin: 'ignore', forceKillAfter: '1 second' }),

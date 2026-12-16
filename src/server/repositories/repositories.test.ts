@@ -15,7 +15,7 @@ const originOf = (git: ScriptedProcess, ssh: ScriptedProcess = { _tag: 'NotInsta
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, scripted.spawner),
     Effect.provideService(
       ForgeRegistry,
-      makeForgeRegistry([makeInMemoryForgeStrategy({ host: 'github.com', sshHosts: ['ssh.github.com'], viewer: 'ada' }).strategy]),
+      makeForgeRegistry([makeInMemoryForgeStrategy({ host: 'github.com', sshOnlyHosts: ['ssh.github.com'], viewer: 'ada' }).strategy]),
     ),
   )
 }
