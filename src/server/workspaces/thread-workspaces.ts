@@ -1,7 +1,8 @@
-import { Context, Effect, Option, Schema } from 'effect'
+import { Context, Effect, Schema } from 'effect'
 import type { WireError } from '@notrecode/kernel/errors'
 import type { KernelShape } from '@notrecode/kernel/kernel-service'
 import { ThreadId } from '../../domain/thread-pull-request-link.ts'
+import { describeWireError } from '../kernel/describe-wire-error.ts'
 
 export class ThreadWorkspaceFailed extends Schema.TaggedError<ThreadWorkspaceFailed, { readonly brand: unique symbol }>()('ThreadWorkspaceFailed', {
   message: Schema.String,
@@ -34,31 +35,9 @@ const StartThreadAnswer = Schema.Struct({
   thread: Schema.Struct({ id: ThreadId, title: Schema.String }),
   workspace: Schema.Struct({ path: Schema.String, base: Schema.String }),
 })
-const OperationErrorFields = Schema.Struct({
-  _tag: Schema.String,
-  message: Schema.optionalKey(Schema.String),
-  stderr: Schema.optionalKey(Schema.String),
-  output: Schema.optionalKey(Schema.String),
-  hint: Schema.optionalKey(Schema.String),
-})
 
 const decodeStartOptions = Schema.decodeUnknownEffect(StartOptionsAnswer)
 const decodeStartThread = Schema.decodeUnknownEffect(StartThreadAnswer)
-const decodeOperationError = Schema.decodeUnknownOption(OperationErrorFields)
-
-const ERROR_TEXT_MAX_LENGTH = 400
-
-const operationErrorText = (error: typeof OperationErrorFields.Type): string => {
-  const said = [error.message, error.stderr, error.output].find(text => text !== undefined && text.trim() !== '')?.trim() ?? error._tag
-  const text = said.length <= ERROR_TEXT_MAX_LENGTH ? said : `${said.slice(0, ERROR_TEXT_MAX_LENGTH)}…`
-  return error.hint === undefined || error.hint.trim() === '' ? text : `${text} ${error.hint.trim()}`
-}
-
-export const describeWireError = (error: WireError): string =>
-  Option.match(error._tag === 'OperationFailed' ? decodeOperationError(error.error) : Option.none(), {
-    onNone: () => `${error._tag}: ${error.message}`,
-    onSome: operationErrorText,
-  })
 
 const failedTo = (what: string) => (error: WireError | Schema.SchemaError) =>
   new ThreadWorkspaceFailed({

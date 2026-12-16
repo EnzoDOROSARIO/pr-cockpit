@@ -41,6 +41,7 @@ export const makeThreadLinkSweep = Effect.gen(function* () {
   const details = yield* PullRequestDetails
   const rateLimits = yield* ForgeRateLimits
   const lastBranchLookups = yield* Ref.make<ReadonlyMap<ThreadId, number>>(new Map())
+  const warnedBranchLookupFailures = yield* Ref.make<ReadonlyMap<ThreadId, string>>(new Map())
 
   const refreshSnapshot = Effect.fnUntraced(function* (pullRequest: PullRequestTarget, previous: PullRequestSnapshot | null) {
     if (!(yield* rateLimits.allowsBackgroundRead(pullRequest.host))) {
@@ -99,6 +100,16 @@ export const makeThreadLinkSweep = Effect.gen(function* () {
     return created ? [thread.id, ...(yield* refreshSnapshot(pullRequest, null))] : []
   })
 
+  const warnOncePerBranchLookupFailure = Effect.fnUntraced(function* (thread: ThreadSummary, failure: string) {
+    const warned = yield* Ref.getAndUpdate(warnedBranchLookupFailures, known => new Map([...known, [thread.id, failure]]))
+    if (warned.get(thread.id) !== failure) {
+      yield* Effect.logWarning(`PR Cockpit thread link sweep: branch lookup failed for thread ${thread.id} (${thread.title})`, failure)
+    }
+  })
+
+  const forgetBranchLookupFailure = (threadId: ThreadId) =>
+    Ref.update(warnedBranchLookupFailures, known => new Map([...known].filter(([warnedId]) => warnedId !== threadId)))
+
   const runPass = Effect.gen(function* () {
     const nowMillis = yield* Clock.currentTimeMillis
     const links = yield* store.listAllLinks
@@ -122,7 +133,8 @@ export const makeThreadLinkSweep = Effect.gen(function* () {
       work.branchLookups.flatMap(threadId => Option.toArray(Option.fromUndefinedOr(threadsById.get(threadId)))),
       thread =>
         lookUpBranch(thread, links, nowMillis).pipe(
-          Effect.tapError(error => Effect.logWarning('PR Cockpit thread link sweep: branch lookup failed', error.message)),
+          Effect.tap(() => forgetBranchLookupFailure(thread.id)),
+          Effect.tapError(error => warnOncePerBranchLookupFailure(thread, error.message)),
           Effect.orElseSucceed((): ReadonlyArray<ThreadId> => []),
         ),
       { concurrency: SWEEP_CONCURRENCY },

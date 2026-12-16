@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { DateTime, Effect, Fiber, Option, Stream } from 'effect'
+import { DateTime, Effect, Fiber, Logger, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { ForgeRateLimit } from '../../domain/forge-rate-limit.ts'
 import { ForgeHost } from '../../domain/forge-repository.ts'
@@ -163,6 +163,39 @@ describe('ThreadLinkSweep', () => {
       expect(forge.branchLookups().length - lookedUp).toBe(20)
     }),
   )
+
+  it.effect('warns once about a workspace it cannot read, naming the thread and what jj said, and again only after it recovered', () => {
+    const warnings: Array<unknown> = []
+    const stale = threadOf({
+      title: 'Queue merges',
+      updatedAt: NOW,
+      workspaceFailure: {
+        _tag: 'JjCommandFailed',
+        command: 'jj log',
+        exitCode: 1,
+        stderr: 'Error: The working copy is stale (not updated since operation 6e5689d9b014).\n',
+        hint: 'Read the stderr message.',
+      },
+    })
+    const staleWarning = [
+      'PR Cockpit thread link sweep: branch lookup failed for thread t1 (Queue merges)',
+      'NOTREcode workspaces unreadable: Error: The working copy is stale (not updated since operation 6e5689d9b014). Read the stderr message.',
+    ]
+    return Effect.gen(function* () {
+      const server = yield* serverWith({ forge: forgeWith(), threads: [stale] })
+      yield* followFeed(server)
+      expect(warnings).toEqual([staleWarning])
+
+      yield* advance(300)
+      expect(warnings).toHaveLength(1)
+
+      server.threadKernel.upsertThread(threadOf({ updatedAt: NOW, workspaceBranch: null }))
+      yield* advance(60)
+      server.threadKernel.upsertThread(stale)
+      yield* advance(60)
+      expect(warnings).toEqual([staleWarning, staleWarning])
+    }).pipe(Effect.provide(Logger.layer([Logger.make(({ message }) => void warnings.push(message))])))
+  })
 
   it.effect('reads nothing from a forge under 10% of its rate limit', () =>
     Effect.gen(function* () {

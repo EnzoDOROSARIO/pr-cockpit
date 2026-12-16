@@ -2,6 +2,7 @@ import { Context, Effect, Option, Schema } from 'effect'
 import type { WireError } from '@notrecode/kernel/errors'
 import type { KernelShape } from '@notrecode/kernel/kernel-service'
 import { ThreadId } from '../../domain/thread-pull-request-link.ts'
+import { describeWireError } from '../kernel/describe-wire-error.ts'
 
 export interface ThreadSummary {
   readonly id: ThreadId
@@ -64,7 +65,7 @@ const failedWith = (error: WireError, tag: string): boolean =>
 
 const unavailable = (what: string) => (error: WireError | Schema.SchemaError) =>
   new ThreadsUnavailable({
-    message: `NOTREcode ${what} unreadable: ${error._tag === 'SchemaError' ? `unexpected answer: ${error.message}` : `${error._tag}: ${error.message}`}`,
+    message: `NOTREcode ${what} unreadable: ${error._tag === 'SchemaError' ? `unexpected answer: ${error.message}` : describeWireError(error)}`,
   })
 
 export const makeKernelThreadDirectory = (kernel: Pick<KernelShape, 'invokeEncoded'>): ThreadDirectoryShape => {

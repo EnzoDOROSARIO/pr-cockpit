@@ -10,6 +10,7 @@ export interface InMemoryThread {
   readonly updatedAt: number
   readonly archivedAt?: number | null
   readonly workspaceBranch?: string | null | undefined
+  readonly workspaceFailure?: Schema.Json
 }
 
 export interface InMemoryThreadKernel {
@@ -80,6 +81,9 @@ export const makeInMemoryThreadKernel = (initial: ReadonlyArray<InMemoryThread>)
       }
       case 'workspaces.changes': {
         const thread = threads.get(threadIdOf(input))
+        if (thread?.workspaceFailure !== undefined) {
+          return Effect.fail({ ...operationFailed(operationId, thread.workspaceFailure), message: '' })
+        }
         return thread === undefined || thread.workspaceBranch === undefined
           ? Effect.fail(operationFailed(operationId, { _tag: 'WorkspaceNotFound', thread: threadIdOf(input), hint: 'Start a workspace.' }))
           : Effect.succeed({ workspace: `ws-${thread.id}`, base: 'main', branch: thread.workspaceBranch, ahead: 1, files: 2, conflicted: false })
