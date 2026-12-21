@@ -133,7 +133,7 @@
     {
       "id": "pull-request-diffs",
       "title": "Read a pull request's diffs without leaving its panel",
-      "summary": "Files changed, beside Summary in the Pull request panel, shows every changed file's unified diff with its line numbers, status and counts. Each file folds on its own or all at once; large files, and those past 1,500 changed lines, start folded. A file without text to show says why (binary, moved without changes, too large), and past 300 files the panel says it stopped. The diffs are read only once the view is opened, then again on Refresh and when new commits are pushed.",
+      "summary": "Files changed, beside Summary in the Pull request panel, shows every changed file's unified diff with its line numbers, status and counts, its lines coloured by NOTREcode's own syntax highlighter (a removed line in its old side's grammar, a language it has no grammar for left plain). Each file folds on its own or all at once; large files, and those past 1,500 changed lines, start folded. A file without text to show says why (binary, moved without changes, too large), and past 300 files the panel says it stopped. The diffs are read only once the view is opened, then again on Refresh and when new commits are pushed.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.files"],
       "proof": [
@@ -146,6 +146,16 @@
           "kind": "scene",
           "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
           "test": "folds and opens one file or all of them, a large one folded at first"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "colours each diff line with the page’s highlighter, a removed line in its old side’s grammar"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "draws a line plain once its colours no longer spell it, until the new diff is coloured"
         },
         {
           "kind": "unit",

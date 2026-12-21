@@ -11,6 +11,7 @@ import { PullRequestChecksPage, PullRequestChecksUnreadable } from '../queries/g
 import { PullRequestDetailPage, PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts'
 import { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request-linked-threads.ts'
+import { PullRequestFileTones } from './pull-request-file-tones.ts'
 
 export const PullRequestPanelView = Schema.Literals(['summary', 'files'])
 export type PullRequestPanelView = typeof PullRequestPanelView.Type
@@ -26,6 +27,7 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   SelectedView: { view: PullRequestPanelView },
   SucceededReadPullRequestFiles: { output: PullRequestFilesOutput },
   FailedReadPullRequestFiles: { failure: PullRequestFilesUnreadable },
+  CompletedHighlightPullRequestFiles: { tones: PullRequestFileTones },
   ToggledFile: { path: Schema.String, open: Schema.Boolean },
   ToggledAllFiles: { open: Schema.Boolean },
   TickedDetailTimer: {},

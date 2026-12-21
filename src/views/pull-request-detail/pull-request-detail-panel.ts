@@ -46,6 +46,7 @@ import { PullRequestLinkedThreadsUnreadable, readPullRequestLinkedThreads } from
 import { readAgainEvery } from '../queries/read-again-every.ts'
 import { answeredWith, failedWith, latestValueOf, notAskedAnswer, readingAnswer, RemoteAnswer } from '../queries/remote-answer.ts'
 import { PullRequestDetailPanelMessage, PullRequestPanelView } from './pull-request-detail-panel-message.ts'
+import { highlightToneSources, PullRequestFileTones, ToneSource, toneSourcesOf } from './pull-request-file-tones.ts'
 import {
   detailActionFactsOf,
   displayPullRequestChecks,
@@ -146,6 +147,20 @@ export class ReadPullRequestFiles extends Command.Service<ReadPullRequestFiles>(
           Effect.provideService(KernelClient, client),
         )
     }),
+  )
+}
+
+/**
+ * Colours the changed files' diffs with the page's highlighter, off the view: the first call loads shiki and each
+ * language's grammar from the page. A file in a language it has no grammar for stays plain.
+ */
+export class HighlightPullRequestFiles extends Command.Service<HighlightPullRequestFiles>()('pr-cockpit/HighlightPullRequestFiles', {
+  args: { sources: Schema.Array(ToneSource) },
+  success: PullRequestDetailPanelMessage,
+  mode: 'switch',
+}) {
+  static readonly layer = this.toLayer(({ sources }) =>
+    highlightToneSources(sources).pipe(Effect.map(tones => PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones }))),
   )
 }
 
@@ -268,6 +283,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   tabTitle: Schema.NullOr(Schema.String),
   view: PullRequestPanelView,
   fileFolds: Schema.Record(Schema.String, Schema.Boolean),
+  fileTones: PullRequestFileTones,
   refreshing: Schema.Boolean,
   refreshFailure: Schema.NullOr(Schema.String),
   linkCopy: LinkCopy,
@@ -361,6 +377,12 @@ const selectedView = PullRequestDetailPanelDef.update('SelectedView', ($, { view
   }
   const shown = $.evolve({ view })
   return view === 'files' && target !== null ? readFilesAgain(shown, target) : shown
+})
+
+const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFiles', ($, { output }) => {
+  const answered = $.evolve({ files: answeredWith(output) })
+  const sources = output._tag === 'Found' ? toneSourcesOf(output.files.files) : []
+  return sources.length === 0 ? answered : answered.run(HighlightPullRequestFiles.make({ sources }))
 })
 
 const toggledAllFiles = PullRequestDetailPanelDef.update('ToggledAllFiles', ($, { open }) => {
@@ -506,6 +528,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       tabTitle: null,
       view: 'summary',
       fileFolds: {},
+      fileTones: {},
       refreshing: false,
       refreshFailure: null,
       linkCopy: 'idle',
@@ -540,7 +563,8 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     SucceededReadPullRequestLinkedThreads: ($, { output }) => $.evolve({ linkedThreads: answeredWith(output) }),
     FailedReadPullRequestLinkedThreads: ($, { failure }) => $.evolve({ linkedThreads: answer => failedWith(answer, failure) }),
     SelectedView: selectedView,
-    SucceededReadPullRequestFiles: ($, { output }) => $.evolve({ files: answeredWith(output) }),
+    SucceededReadPullRequestFiles: filesRead,
+    CompletedHighlightPullRequestFiles: ($, { tones }) => $.evolve({ fileTones: tones }),
     FailedReadPullRequestFiles: ($, { failure }) => $.evolve({ files: answer => failedWith(answer, failure) }),
     ToggledFile: ($, { path, open }) => $.evolve({ fileFolds: folds => ({ ...folds, [path]: open }) }),
     ToggledAllFiles: toggledAllFiles,
@@ -583,6 +607,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           checks: displayPullRequestChecks(model.checks),
           files: displayPullRequestFiles(model.files),
           fileFolds: model.fileFolds,
+          fileTones: model.fileTones,
           linkedThreads: linkedThreadsOf(model.linkedThreads),
           refreshing: model.refreshing,
           refreshFailure: model.refreshFailure,
@@ -602,6 +627,7 @@ export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
       ReadPullRequestDetail.layer,
       ReadPullRequestChecks.layer,
       ReadPullRequestFiles.layer,
+      HighlightPullRequestFiles.layer,
       ReadPullRequestLinkedThreads.layer,
       CheckPullRequestDetailAge.layer,
       CopyPullRequestLink.layer,

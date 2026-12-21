@@ -18,7 +18,7 @@
 export type Lends = 'module' | Readonly<Record<string, 'all' | ReadonlyArray<string>>>
 
 /** The NOTREcode commit this table was copied from and checked against. */
-export const LENT_MODULES_STAMP = '5996f265b'
+export const LENT_MODULES_STAMP = '620c06c42'
 
 /** What the page lends a prebuilt island, by specifier. */
 export const LENT: Readonly<Record<string, Lends>> = {
@@ -52,6 +52,7 @@ export const LENT: Readonly<Record<string, Lends>> = {
   '@notrecode/web-plugin/design': { classes: 'all', phoneTargets: 'all', truncate: 'all' },
   '@notrecode/web-plugin/dialog-chrome': { closeButton: 'all', dialogClasses: 'all' },
   '@notrecode/web-plugin/errors': 'module',
+  '@notrecode/web-plugin/highlight': 'module',
   '@notrecode/web-plugin/icons': 'module',
   '@notrecode/web-plugin/page-sources': { pageTurns: 'all' },
   '@notrecode/web-plugin/panel': 'module',

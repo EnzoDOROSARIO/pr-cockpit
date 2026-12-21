@@ -10,6 +10,7 @@ import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
 import {
   CheckPullRequestDetailAge,
   CopyPullRequestLink,
+  HighlightPullRequestFiles,
   PullRequestDetailPanel,
   ReadPullRequestChecks,
   ReadPullRequestDetail,
@@ -19,6 +20,7 @@ import {
   RefreshPullRequest,
 } from './pull-request-detail-panel.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
+import { highlightToneSources, toneSourcesOf } from './pull-request-file-tones.ts'
 import { readPullRequestPanelParams, writePullRequestPanelParams } from './pull-request-panel-params.ts'
 
 const target = makePullRequestTarget(7)
@@ -264,16 +266,21 @@ describe('PullRequestDetailPanel story', () => {
         output: { _tag: 'Found', files: { files: [makePullRequestFile()], truncated: false }, fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT) },
       })
       const readFiles = ReadPullRequestFiles.make({ pullRequest: target })
+      const sources = toneSourcesOf([makePullRequestFile()])
+      const highlight = HighlightPullRequestFiles.make({ sources })
+      const toned = PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: yield* highlightToneSources(sources) })
       readDetailAt('aaaa').expectNone()
 
       s.send(PullRequestDetailPanelMessage.SelectedView({ view: 'files' })).expectExact(readFiles)
-      s.resolve(ReadPullRequestFiles, files)
+      s.resolve(ReadPullRequestFiles, files).expectExact(highlight)
+      s.resolve(HighlightPullRequestFiles, toned)
       readDetailAt('aaaa').expectNone()
       readDetailAt('bbbb').expectExact(readFiles)
-      s.resolve(ReadPullRequestFiles, files)
+      s.resolve(ReadPullRequestFiles, files).expectExact(highlight)
+      s.resolve(HighlightPullRequestFiles, toned)
 
       s.send(PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target })).expectExact(...reads, readFiles)
-      s.resolve(ReadPullRequestFiles, files)
+      s.resolve(ReadPullRequestFiles, files).resolve(HighlightPullRequestFiles, toned)
       settleDetailReads(s, { detail: makeFoundDetailPage({ ...detail, headSha: 'bbbb' }) })
     }),
   )

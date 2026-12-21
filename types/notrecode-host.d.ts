@@ -655,6 +655,52 @@ declare module '@notrecode/web-plugin/dialog-chrome' {
   export const closeButton: <M>(h: Html.H<M>, input: { readonly onPress: M; readonly label?: string }) => ReturnType<Html.H<M>['button']['children']>
 }
 
+declare module '@notrecode/web-plugin/highlight' {
+  import type { Effect } from 'effect'
+
+  /** Code larger than this stays plain (`highlightLimits` in `packages/web-plugin/src/highlight.ts`). */
+  export const highlightLimits: { readonly bytes: 200_000; readonly lines: 5000 }
+
+  /** The roles shiki's CSS-variables theme names, as the page colours them. */
+  export type Tone = 'keyword' | 'string' | 'comment' | 'constant' | 'function' | 'parameter' | 'punctuation' | 'link'
+
+  /** One run of text in one colour; `tone: null` is the code's own text colour. */
+  export interface Token {
+    readonly text: string
+    readonly tone: Tone | null
+  }
+
+  /** A run of one line's text: its tone and, when a range covers it, that range's index. */
+  export interface Piece<T> {
+    readonly text: string
+    readonly tone: T | null
+    readonly match: number | null
+  }
+
+  /**
+   * The page's one syntax highlighter (shiki's core, the JavaScript regex engine and a curated grammar list, each loaded
+   * the first time it is needed), coloured with the page's own theme tokens. The tone classes are in the page's
+   * stylesheet, so an island ships no CSS for them.
+   */
+  export class Highlight {
+    static readonly tones: readonly ['keyword', 'string', 'comment', 'constant', 'function', 'parameter', 'punctuation', 'link']
+    /** The grammar for a fence's language (`ts`) or a file path (`src/a.ts`, `Dockerfile`); undefined for anything else. */
+    static readonly languageOf: (hint: string) => string | undefined
+    /**
+     * `code` as lines of tokens in `language` (a fence's name or a file path), or null when it stays plain: a language
+     * with no grammar, code over `highlightLimits`, or a grammar that failed to load. Never fails.
+     */
+    static readonly lines: (input: { readonly code: string; readonly language: string }) => Effect.Effect<ReadonlyArray<ReadonlyArray<Token>> | null>
+    /** The class that colours each tone. */
+    static readonly toneClasses: Readonly<Record<Tone, string>>
+    /** One line's tokens cut at the edges of `ranges`, so a mark draws over the colours without losing them. */
+    static readonly splitPieces: <T>(input: {
+      readonly tokens: ReadonlyArray<{ readonly text: string; readonly tone: T | null }>
+      readonly ranges: ReadonlyArray<{ readonly start: number; readonly end: number; readonly index: number }>
+    }) => ReadonlyArray<Piece<T>>
+  }
+}
+
 declare module '@notrecode/web-plugin/errors' {
   /** A failed call in the page's words: the line to draw, and the wire tag kept apart. */
   export interface DescribedError {

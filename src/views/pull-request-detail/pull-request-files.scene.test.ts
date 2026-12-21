@@ -9,8 +9,9 @@ import { makePullRequestDetail, makePullRequestFile, makePullRequestTarget } fro
 import { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts'
 import { makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
 import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
-import { PullRequestDetailPanel, ReadPullRequestFiles, ReadPullRequestPanelParams } from './pull-request-detail-panel.ts'
+import { HighlightPullRequestFiles, PullRequestDetailPanel, ReadPullRequestFiles, ReadPullRequestPanelParams } from './pull-request-detail-panel.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
+import { highlightToneSources, toneSourcesOf } from './pull-request-file-tones.ts'
 import { writePullRequestPanelParams } from './pull-request-panel-params.ts'
 
 const target = makePullRequestTarget(7)
@@ -30,12 +31,17 @@ const summaryScene = Effect.gen(function* () {
 
 const filesButton = HtmlLocator.role('button', { name: 'Files changed (5)' })
 
+/** What the page's highlighter (its test stand-in) answers for `files`. */
+const tonedFiles = (files: ReadonlyArray<PullRequestFile>) =>
+  Effect.map(highlightToneSources(toneSourcesOf(files)), tones => PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones }))
+
 const filesScene = (files: ReadonlyArray<PullRequestFile>, truncated = false) =>
   Effect.gen(function* () {
     const s = yield* summaryScene
-    return s
+    const read = s
       .click(filesButton)
       .resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output: foundFiles(files, truncated) }))
+    return toneSourcesOf(files).length === 0 ? read : read.resolve(HighlightPullRequestFiles, yield* tonedFiles(files))
   })
 
 const inFile = (path: string, locator: Locator.Locator) => Locator.inside(Locator.attr('data-diff-file', path), locator)
@@ -53,6 +59,7 @@ describe('Pull request panel: files changed', () => {
         .expect(HtmlLocator.role('heading', { name: 'Description' }))
         .toBeAbsent()
         .resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output: foundFiles([makePullRequestFile()]) }))
+        .resolve(HighlightPullRequestFiles, yield* tonedFiles([makePullRequestFile()]))
 
       expect(s.all(inFile('src/queue.ts', Locator.attr('data-diff-line'))).map(node => [node.attrs?.['data-diff-line'], Locator.textOf(node)])).toEqual([
         ['context', '11const size = 1'],
@@ -81,6 +88,50 @@ describe('Pull request panel: files changed', () => {
       expect(patches()).toBe(0)
       s.click(HtmlLocator.role('button', { name: 'Expand all' }))
       expect(patches()).toBe(2)
+    }),
+  )
+
+  it.effect('colours each diff line with the page’s highlighter, a removed line in its old side’s grammar', () =>
+    Effect.gen(function* () {
+      const notes = makePullRequestFile({ path: 'NOTES', patch: '@@ -1 +1 @@\n-const a = 1\n+const a = 2' })
+      const s = yield* filesScene([makePullRequestFile(), notes])
+      const tones = (path: string) => s.all(inFile(path, Locator.attr('data-tone'))).map(node => [node.attrs?.['data-tone'], Locator.textOf(node)])
+
+      expect(tones('src/queue.ts')).toEqual([
+        ['keyword', 'const'],
+        ['constant', '1'],
+        ['keyword', 'const'],
+        ['constant', 'false'],
+        ['keyword', 'const'],
+        ['constant', 'true'],
+      ])
+      expect(s.all(inFile('src/queue.ts', Locator.attr('data-tone', 'keyword'))).map(node => node.attrs?.['class'])).toEqual(
+        Array.from({ length: 3 }, () => 'tone-keyword'),
+      )
+      expect(s.all(inFile('src/queue.ts', Locator.attr('data-diff-line'))).map(Locator.textOf)).toEqual([
+        '11const size = 1',
+        '2−const open = false',
+        '2+const open = true',
+      ])
+      // A file the highlighter has no grammar for stays plain.
+      expect(tones('NOTES')).toEqual([])
+    }),
+  )
+
+  it.effect('draws a line plain once its colours no longer spell it, until the new diff is coloured', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene([makePullRequestFile()])
+      const pushed = makePullRequestFile({ patch: '@@ -1,2 +1,2 @@ export const queue\n const size = 1\n-const open = false\n+let open = null' })
+      const added = inFile('src/queue.ts', Locator.attr('data-diff-line', 'added'))
+
+      s.click(HtmlLocator.role('button', { name: 'Summary' }))
+        .click(filesButton)
+        .resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output: foundFiles([pushed]) }))
+      expect(s.all(Locator.inside(added, Locator.attr('data-tone')))).toEqual([])
+      s.expect(added).toHaveText('2+let open = null')
+
+      s.resolve(HighlightPullRequestFiles, yield* tonedFiles([pushed]))
+      expect(s.all(Locator.inside(added, Locator.attr('data-tone'))).map(Locator.textOf)).toEqual(['let', 'null'])
     }),
   )
 

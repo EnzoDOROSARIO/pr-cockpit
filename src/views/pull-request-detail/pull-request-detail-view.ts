@@ -46,6 +46,7 @@ import type { RemoteAnswer } from '../queries/remote-answer.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import type { PullRequestPanelView } from './pull-request-detail-panel-message.ts'
 import { FilesChanged } from './pull-request-files-view.ts'
+import type { PullRequestFileTones } from './pull-request-file-tones.ts'
 import type { FileFolds, FilesDisplay } from './pull-request-files-view.ts'
 
 type H = Html.H<PullRequestDetailPanelMessage>
@@ -470,6 +471,7 @@ export interface FoundPullRequestOptions {
   readonly checks: ChecksDisplay
   readonly files: FilesDisplay
   readonly fileFolds: FileFolds
+  readonly fileTones: PullRequestFileTones
   readonly linkedThreads: ReadonlyArray<LinkedThread>
   readonly refreshing: boolean
   readonly refreshFailure: string | null
@@ -538,7 +540,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
         PanelParts.error(h, { id: 'pull-request-start-thread-problem', message: `Start thread: ${options.threadStart.problem}` }),
       ViewSwitch(h, detail, options.view),
       options.view === 'files'
-        ? FilesChanged(h, options.files, options.fileFolds)
+        ? FilesChanged(h, options.files, options.fileFolds, options.fileTones)
         : [
             DescriptionSection(h, detail),
             ReviewersSection(h, detail.reviewers),
