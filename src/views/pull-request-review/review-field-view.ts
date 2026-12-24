@@ -39,7 +39,7 @@ const styles = {
   problem: css.class({ margin: 0, color: 'danger-ink', fontSize: 'sm', overflowWrap: 'anywhere' }),
 }
 
-export const TaskProblem = (h: ReviewH, task: ReviewTask | null) => {
+export const TaskProblem = (h: ReviewH, task: ReviewTask | null, refusalNamesLoaded: boolean = false) => {
   const failure = task?.failure ?? null
   if (failure === null) {
     return null
@@ -48,7 +48,13 @@ export const TaskProblem = (h: ReviewH, task: ReviewTask | null) => {
     .class(styles.problem)
     .attr('role', 'alert')
     .attr('data-pr-review-problem', task?.key)
-    .children(failure._tag === 'HeadMoved' ? 'New commits were pushed since you read this diff.' : failure.message)
+    .children(
+      failure._tag === 'HeadMoved'
+        ? task?.key === 'summary' && refusalNamesLoaded
+          ? 'This review was not sent: new commits arrived while it was being sent. The diff now shows them: read it, then submit again.'
+          : 'New commits were pushed since you read this diff.'
+        : failure.message,
+    )
 }
 
 export const ReviewTextArea = (

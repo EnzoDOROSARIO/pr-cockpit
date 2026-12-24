@@ -1,9 +1,10 @@
 import { HtmlCommand } from '@effect/ui/html'
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Locator } from '@effect/ui/testing'
-import { describe, expect, it } from '@effect/vitest'
+import { afterEach, describe, expect, it } from '@effect/vitest'
 import { IslandEvents } from '@notrecode/web-plugin'
 import { DateTime, Effect } from 'effect'
+import { vi } from 'vitest'
 import { parseUnifiedPatch } from '../../domain/unified-patch.ts'
 import { quotedLinesAt } from '../../domain/diff-placement.ts'
 import type { PullRequestFilesOutput } from '../../contracts/pull-request-files-contract.ts'
@@ -30,31 +31,42 @@ import {
   HighlightPullRequestFiles,
   PullRequestDetailPanel,
   ReadPullRequestActivity,
+  ReadPullRequestChecks,
   ReadPullRequestDetail,
   ReadPullRequestFiles,
+  ReadPullRequestLinkedThreads,
   ReadPullRequestPanelParams,
   ReadReviewThreadComments,
   RefreshPullRequest,
-  RestoreReviewDrafts,
+  RunPullRequestAction,
   WritePullRequestReview,
 } from '../pull-request-detail/pull-request-detail-panel.ts'
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
 import { PullRequestActivityUnreadable } from '../queries/get-pull-request-activity.ts'
 import { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts'
+import { PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import type { PullRequestDetailPage } from '../queries/get-pull-request-detail.ts'
 import {
   makeDetailOutcomePage,
+  makeFoundActivityPage,
+  makeFoundChecksPage,
   makeFoundDetailPage,
   settleActivityRead,
   settleDetailReads,
   settleDraftsRestored,
 } from '../testing/pull-request-detail-pages.ts'
 import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
+import { useBrowserPage } from '../testing/browser-page.ts'
 import { noReviewDrafts } from './review-drafts-change.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
 import type { ReviewDrafts } from './pull-request-review-message.ts'
 import { reviewing } from './review-context.ts'
+import { keepReviewDrafts, readReviewDrafts } from './review-drafts-storage.ts'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 const target = makePullRequestTarget(7)
 const seenHead = FIXTURE_HEAD_SHA
@@ -79,16 +91,38 @@ const searchFor = (query: string) => FindPullRequestReviewers.make({ pullRequest
 const accepted = (write: PullRequestReviewWrite) => reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } }))
 const focused = [HtmlCommand.Focus, { found: true }] as const
 
-const panelSceneOf = (shown: PullRequestDetail, threads: ReadonlyArray<LinkedThread> = []) =>
+interface PanelSceneReads {
+  readonly activity?: PullRequestActivity | undefined
+  readonly drafts?: ReviewDrafts | undefined
+  readonly setAsideAs?: string | null | undefined
+}
+
+const panelSceneOf = (shown: PullRequestDetail, threads: ReadonlyArray<LinkedThread> = [], reads: PanelSceneReads = {}) =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(PullRequestDetailPanel, {})
     s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
-    return settleDetailReads(s, { detail: makeFoundDetailPage(shown), linkedThreads: threads })
+    return settleDetailReads(s, { detail: makeFoundDetailPage(shown), linkedThreads: threads, ...reads })
   })
 
-const panelScene = (threads: ReadonlyArray<LinkedThread> = []) => panelSceneOf(detail, threads)
+const panelScene = (threads: ReadonlyArray<LinkedThread> = [], reads: PanelSceneReads = {}) => panelSceneOf(detail, threads, reads)
 
 type PanelScene = Effect.Success<ReturnType<typeof panelScene>>
+
+const sceneBeforeActivityRead = Effect.gen(function* () {
+  const s = yield* HtmlScene.make(PullRequestDetailPanel, {})
+  s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
+  return s
+    .resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }))
+    .resolve(ReadPullRequestChecks, PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page: makeFoundChecksPage([], seenHead) }))
+    .resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detail) }))
+    .emitted(IslandEvents.TitleChanged({ title: '#7 Add the merge queue' }))
+})
+
+const failedActivityWrite = (message = 'NOTREcode is not reachable') =>
+  PullRequestDetailPanelMessage.FailedReadPullRequestActivity({ failure: new PullRequestActivityUnreadable({ message }) })
+
+const panelSceneWithFailedActivity = (message = 'NOTREcode is not reachable') =>
+  Effect.map(sceneBeforeActivityRead, s => settleDraftsRestored(s.resolve(ReadPullRequestActivity, failedActivityWrite(message))))
 
 const verdictsOf = (s: PanelScene) => {
   const verdict = Locator.attr('data-pr-verdict')
@@ -97,7 +131,7 @@ const verdictsOf = (s: PanelScene) => {
 }
 
 const conversationScene = (activity: PullRequestActivity, threads: ReadonlyArray<LinkedThread> = []) =>
-  Effect.map(panelScene(threads), s => settleDraftsRestored(settleActivityRead(s.click(button('Conversation')), activity)))
+  Effect.map(panelScene(threads, { activity }), s => settleActivityRead(s.click(button('Conversation')), activity))
 
 const filesReadAt = (headSha: string, files: ReadonlyArray<PullRequestFile>) => {
   const output: PullRequestFilesOutput = { _tag: 'Found', files: { headSha, files, truncated: false }, fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT) }
@@ -112,18 +146,24 @@ const settleFilesRead = (s: PanelScene, files: ReadonlyArray<PullRequestFile> = 
 const filesScene = (
   options: { readonly activity?: PullRequestActivity; readonly drafts?: ReviewDrafts; readonly files?: ReadonlyArray<PullRequestFile> } = {},
 ) =>
-  Effect.map(panelScene(), s =>
-    settleFilesRead(settleDraftsRestored(settleActivityRead(s.click(button(/^Files changed/u)), options.activity), options.drafts), options.files),
+  Effect.map(panelScene([], { activity: options.activity, drafts: options.drafts }), s =>
+    settleFilesRead(settleActivityRead(s.click(button(/^Files changed/u)), options.activity), options.files),
   )
 
-const settleConversationAgain = (s: PanelScene, activity: PullRequestActivity) =>
-  settleActivityRead(settleDetailReads(s, { detail: makeFoundDetailPage(detail) }), activity)
+const settleConversationAgain = (s: PanelScene, activity: PullRequestActivity) => settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity })
 
 const pushedDetail = { ...detail, headSha: pushedHead }
 const pushedActivity = makePullRequestActivity({ headSha: pushedHead })
 const pushedFile = makePullRequestFile({ patch: '@@ -1,2 +1,2 @@\n const size = 1\n-const open = false\n+const open = null' })
 const approval = { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: seenHead } as const
 const newCommitsNotice = Locator.attr('data-pr-new-commits')
+const otherCommitText = (diffHeadSha: string, pageHeadSha: string) =>
+  `This pull request changed while you were reading it: the review would be on commit ${diffHeadSha.slice(0, 7)}, not on ${pageHeadSha.slice(0, 7)}. Look at the changes first, or review commit ${diffHeadSha.slice(0, 7)}.`
+const olderCommitText = (diffHeadSha: string, pageHeadSha: string) =>
+  `The diff loaded here is on commit ${diffHeadSha.slice(0, 7)}, older than ${pageHeadSha.slice(0, 7)}, the newest commit. Load the new commits first.`
+const otherNewerCommitText = (diffHeadSha: string, pageHeadSha: string) =>
+  `The diff loaded here is on commit ${diffHeadSha.slice(0, 7)}, and newer commits were pushed. Load them first.`
+const thirdHead = `c0ffee${'0'.repeat(34)}`
 
 const keepDrafts = (s: PanelScene) => s.current.subscriptions().find(key => key.startsWith('keep-review-drafts:')) ?? ''
 
@@ -137,7 +177,7 @@ const settleDetailTimer = (s: PanelScene, page: PullRequestDetailPage) =>
     .resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page }))
 
 const settlePushRead = (s: PanelScene) =>
-  settleActivityRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail) }), pushedActivity).resolve(
+  settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }).resolve(
     ReadPullRequestFiles,
     filesReadAt(pushedHead, [pushedFile]),
   )
@@ -146,12 +186,76 @@ const loadNewCommits = (s: PanelScene, pressed: Locator.Locator, file: PullReque
   s.click(pressed)
     .expectExact(RefreshPullRequest.make({ pullRequest: target }))
     .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
-  return settleFilesRead(settleActivityRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail) }), pushedActivity), [file], pushedHead)
+  return settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }), [file], pushedHead)
+}
+
+const refusalProblemText = 'New commits were pushed since you read this diff.'
+const refusalLoadedProblemText = 'This review was not sent: new commits arrived while it was being sent. The diff now shows them: read it, then submit again.'
+
+const refusedReviewWindow = (backgroundRead: boolean) =>
+  Effect.gen(function* () {
+    const s = yield* filesScene()
+    s.click(button('Submit review'))
+      .change(Locator.attr('value', 'approve'), { checked: true })
+      .submit(submitForm)
+      .expectExact(WritePullRequestReview.make({ pullRequest: target, write: approval }))
+      .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: approval, output: { _tag: 'HeadMoved', headSha: thirdHead } })))
+    if (backgroundRead) {
+      settleDetailReads(signalled(s), { detail: makeFoundDetailPage(detail), activity: makePullRequestActivity({ headSha: seenHead }) })
+    }
+    return s
+  })
+
+const completeRefusedLoad = (s: PanelScene) => {
+  const third = { ...detail, headSha: thirdHead }
+  return settleFilesRead(
+    settleDetailReads(s.resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest()), {
+      detail: makeFoundDetailPage(third),
+      activity: makePullRequestActivity({ headSha: thirdHead }),
+    }),
+    [makePullRequestFile()],
+    thirdHead,
+  )
 }
 
 const addedLine = { path: 'src/queue.ts', start: null, end: { side: 'new', line: 2 } } as const
 const addedLineQuote = quotedLinesAt(parseUnifiedPatch(makePullRequestFile().patch ?? ''), addedLine) ?? ''
 const keptOnAddedLine: ReviewDrafts = { ...noReviewDrafts, comments: [{ anchor: addedLine, quote: addedLineQuote, body: 'Why open?' }] }
+const keptWithSummary: ReviewDrafts = { ...keptOnAddedLine, texts: [{ field: { _tag: 'Summary' }, text: 'Ship it.' }] }
+
+const reviewBeforeRefusalNamingLoadedCommit = () =>
+  Effect.gen(function* () {
+    const s = yield* filesScene({ drafts: keptWithSummary })
+    const write = {
+      _tag: 'SubmitReview',
+      verdict: 'comment',
+      body: 'Ship it.',
+      comments: [{ anchor: addedLine, body: 'Why open?' }],
+      expectedHeadSha: seenHead,
+    } as const
+    s.click(button('Submit review (1)'))
+      .submit(submitForm)
+      .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+    s.click(inSubmitDialog('button', 'Cancel'))
+    settleDetailTimer(s, makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000))
+    settleActivityRead(s, pushedActivity)
+    s.expect(newCommitsNotice).toExist()
+    s.click(button('Load new commits'))
+    s.resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+    settleFilesRead(
+      settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000), activity: pushedActivity }),
+      [pushedFile],
+      pushedHead,
+    )
+    return { s, write }
+  })
+
+const reviewSentBeforeLoadingNamedCommit = () =>
+  Effect.gen(function* () {
+    const { s, write } = yield* reviewBeforeRefusalNamingLoadedCommit()
+    s.resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
+    return { s, write }
+  })
 
 const threadPageRead = (cursor: string, ids: ReadonlyArray<string>, nextCommentsCursor: string | null) =>
   reviewing(
@@ -171,18 +275,18 @@ describe('Pull request panel: conversation', () => {
     Effect.gen(function* () {
       const s = yield* panelScene()
       s.click(button('Conversation'))
-        .expectExact(ReadPullRequestActivity.make({ pullRequest: target }), RestoreReviewDrafts.make({ pullRequest: target }))
-        .expect(HtmlLocator.role('status', { name: 'Loading the conversation' }))
+        .expectExact(ReadPullRequestActivity.make({ pullRequest: target }))
+        .expect(HtmlLocator.role('region', { name: 'Conversation' }))
         .toExist()
-      settleDraftsRestored(
-        settleActivityRead(
-          s,
-          makePullRequestActivity({
-            comments: [makePullRequestComment({ createdAt: '2026-12-13T12:00:00Z' })],
-            reviews: [makeSubmittedReview({ state: 'changes-requested', body: 'One question.' })],
-            threads: [makeReviewThread()],
-          }),
-        ),
+        .expect(Locator.attr('data-pr-conversation-loading'))
+        .toBeAbsent()
+      settleActivityRead(
+        s,
+        makePullRequestActivity({
+          comments: [makePullRequestComment({ createdAt: '2026-12-13T12:00:00Z' })],
+          reviews: [makeSubmittedReview({ state: 'changes-requested', body: 'One question.' })],
+          threads: [makeReviewThread()],
+        }),
       )
 
       expect(s.all(Locator.attr('data-pr-remark')).map(node => node.attrs?.['data-pr-remark'])).toEqual(['thread-comment-1', 'review-1', 'comment-1'])
@@ -246,9 +350,7 @@ describe('Pull request panel: conversation', () => {
   it.effect('claims nothing of a verdict while the head commit is unknown', () =>
     Effect.gen(function* () {
       const s = yield* panelSceneOf({ ...detail, headSha: '' })
-      settleDraftsRestored(
-        settleActivityRead(s.click(button('Conversation')), makePullRequestActivity({ headSha: '', reviews: [makeSubmittedReview({ commitSha: seenHead })] })),
-      )
+      settleActivityRead(s.click(button('Conversation')), makePullRequestActivity({ headSha: '', reviews: [makeSubmittedReview({ commitSha: seenHead })] }))
       expect(verdictsOf(s)).toEqual([['grace approved these changes', 'unknown-head']])
     }),
   )
@@ -256,16 +358,37 @@ describe('Pull request panel: conversation', () => {
   it.effect('says why the conversation could not be read', () =>
     Effect.gen(function* () {
       const s = yield* panelScene()
-      settleDraftsRestored(
-        s.click(button('Conversation')).resolve(
+      s.click(button('Conversation'))
+        .resolve(
           ReadPullRequestActivity,
           PullRequestDetailPanelMessage.FailedReadPullRequestActivity({
             failure: new PullRequestActivityUnreadable({ message: 'NOTREcode is not reachable' }),
           }),
-        ),
-      )
+        )
+        .expect(HtmlLocator.role('alert'))
+        .toHaveText('The conversation could not be read again: NOTREcode is not reachable')
+    }),
+  )
+
+  it.effect('shows the conversation loading on its first read', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneBeforeActivityRead
+      s.click(button('Conversation'))
+        .expect(HtmlLocator.role('status', { name: 'Loading the conversation' }))
+        .toExist()
+      settleActivityRead(s)
+      settleDraftsRestored(s)
+    }),
+  )
+
+  it.effect('says why the conversation could not be read on its first read', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneBeforeActivityRead
+      s.click(button('Conversation'))
+        .resolve(ReadPullRequestActivity, failedActivityWrite())
         .expect(HtmlLocator.role('alert'))
         .toHaveText('The conversation could not be read: NOTREcode is not reachable')
+      settleDraftsRestored(s)
     }),
   )
 
@@ -316,9 +439,9 @@ describe('Pull request panel: conversation', () => {
       const unanswered: ReviewDrafts = { comments: [], texts: [{ field: { _tag: 'Comment' }, text: 'Nice queue.' }], unanswered: [write] }
       const box = textbox('Comment on the pull request')
       const notice = Locator.attr('data-pr-maybe-sent', 'comment')
-      const s = settleDraftsRestored(settleActivityRead((yield* panelScene()).click(button('Conversation'))), unanswered)
+      const s = settleActivityRead((yield* panelSceneOf(detail, [], { drafts: unanswered })).click(button('Conversation')))
       s.expect(notice)
-        .toHaveText(/it may already be on the forge/u)
+        .toHaveText(/no answer has come back here: it may already be on the forge, or another window may still be sending it/u)
         .expect(HtmlLocator.role('link', { name: 'Open on the forge' }))
         .toHaveAttribute('href', detail.url)
         .expect(box)
@@ -359,9 +482,8 @@ describe('Pull request panel: conversation', () => {
 
   it.effect('says when the browser refuses to store the drafts, and when unreadable ones were set aside', () =>
     Effect.gen(function* () {
-      const s = settleActivityRead((yield* panelScene()).click(button('Conversation')))
-      s.resolve(RestoreReviewDrafts, reviewing(ReviewMessage.RestoredDrafts({ drafts: noReviewDrafts, setAsideAs: 'drafts:unreadable:1' })))
-        .expect(Locator.attr('data-pr-drafts-set-aside'))
+      const s = settleActivityRead((yield* panelSceneOf(detail, [], { setAsideAs: 'drafts:unreadable:1' })).click(button('Conversation')))
+      s.expect(Locator.attr('data-pr-drafts-set-aside'))
         .toHaveText(/drafts:unreadable:1/u)
         .expect(Locator.attr('data-pr-drafts-not-kept'))
         .toBeAbsent()
@@ -450,10 +572,12 @@ describe('Pull request panel: conversation', () => {
 
   it.effect('shows the reply written to a thread that is gone, for as long as it is not discarded', () =>
     Effect.gen(function* () {
-      const s = yield* panelScene()
       const drafts: ReviewDrafts = { comments: [], texts: [{ field: { _tag: 'Reply', threadId: 'gone' }, text: 'So that it drains.' }], unanswered: [] }
       const lost = Locator.attr('data-pr-lost-reply', 'gone')
-      settleDraftsRestored(settleActivityRead(s.click(button('Conversation')), makePullRequestActivity({ threads: [makeReviewThread()] })), drafts)
+      settleActivityRead(
+        (yield* panelSceneOf(detail, [], { drafts })).click(button('Conversation')),
+        makePullRequestActivity({ threads: [makeReviewThread()] }),
+      )
         .expect(lost)
         .toHaveText(/So that it drains\./u)
         .click(Locator.inside(lost, button('Discard')))
@@ -673,7 +797,7 @@ describe('Pull request panel: review of the diff', () => {
         comments: [{ anchor: { path: 'src/queue.ts', start: { side: 'old', line: 2 }, end: { side: 'new', line: 2 } }, body: 'Why open?' }],
         expectedHeadSha: seenHead,
       } as const
-      s.click(Locator.inside(Locator.attr('data-pr-review-bar'), button('Submit review')))
+      s.click(Locator.inside(Locator.attr('data-pr-review-actions'), button('Submit review (1)')))
         .change(Locator.attr('value', 'request-changes'), { checked: true })
         .type(inSubmitDialog('textbox', 'Review summary'), 'One question.')
         .submit(submitForm)
@@ -697,7 +821,7 @@ describe('Pull request panel: review of the diff', () => {
         comments: [{ anchor: addedLine, body: 'Why open?' }],
         expectedHeadSha: seenHead,
       } as const
-      s.click(button('Submit review'))
+      s.click(button('Submit review (1)'))
         .submit(submitForm)
         .expectExact(written(write))
         .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
@@ -716,7 +840,7 @@ describe('Pull request panel: review of the diff', () => {
   it.effect('keeps the review on the diff on screen when everything is read again after a push, until Load new commits is pressed', () =>
     Effect.gen(function* () {
       const s = yield* filesScene({ drafts: keptOnAddedLine })
-      s.click(button('Submit review')).expect(newCommitsNotice).toBeAbsent()
+      s.click(button('Submit review (1)')).expect(newCommitsNotice).toBeAbsent()
       settlePushRead(signalled(s))
         .expect(Locator.attr('data-diff-line', 'added'))
         .toHaveText(/open = true$/u)
@@ -724,9 +848,9 @@ describe('Pull request panel: review of the diff', () => {
         .toHaveText(/New commits were pushed/u)
         .change(Locator.attr('value', 'approve'), { checked: true })
       const write = { ...approval, comments: [{ anchor: addedLine, body: 'Why open?' }] }
-      s.submit(submitForm)
-        .expectExact(written(write))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
+      s.expect(Locator.attr('data-pr-submit-blocked')).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(Locator.attr('data-pr-submit-blocked')).toHaveText(olderCommitText(seenHead, pushedHead))
+      s.submit(submitForm).expectNone()
       settlePushRead(signalled(s))
         .expect(Locator.attr('data-diff-line', 'added'))
         .toHaveText(/open = true$/u)
@@ -740,12 +864,12 @@ describe('Pull request panel: review of the diff', () => {
         .toHaveAttribute('data-pr-kept-comment', 'changed')
         .submit(submitForm)
         .expectExact(written({ ...write, expectedHeadSha: pushedHead }))
-        .resolve(WritePullRequestReview, accepted(write))
-      settleFilesRead(settleActivityRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail) }), pushedActivity), [pushedFile], pushedHead)
+        .resolve(WritePullRequestReview, accepted({ ...write, expectedHeadSha: pushedHead }))
+      settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }), [pushedFile], pushedHead)
     }),
   )
 
-  it.effect('never aims the review at a commit newer than the diff on screen, whatever the reads in between answered', () =>
+  it.effect('blocks the review at the commit on screen while newer commits are waiting, whatever the reads in between answered', () =>
     Effect.gen(function* () {
       const s = yield* filesScene()
       settleDetailTimer(s, makeDetailOutcomePage({ _tag: 'ForgeRequestFailed', host: target.host, forgeName: 'GitHub', message: 'answered 502' }))
@@ -754,16 +878,16 @@ describe('Pull request panel: review of the diff', () => {
         .toExist()
         .click(button('Submit review'))
         .change(Locator.attr('value', 'approve'), { checked: true })
-        .submit(submitForm)
-        .expectExact(written(approval))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: approval, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
+      s.expect(Locator.attr('data-pr-submit-blocked')).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(Locator.attr('data-pr-submit-blocked')).toHaveText(olderCommitText(seenHead, pushedHead))
+      s.submit(submitForm).expectNone()
     }),
   )
 
   it.effect('keeps the diff and its commit when the diff cannot be read again', () =>
     Effect.gen(function* () {
       const s = yield* filesScene()
-      settleActivityRead(settleDetailReads(signalled(s), { detail: makeFoundDetailPage(detail) }))
+      settleDetailReads(signalled(s), { detail: makeFoundDetailPage(detail) })
         .resolve(
           ReadPullRequestFiles,
           PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({
@@ -805,8 +929,8 @@ describe('Pull request panel: review of the diff', () => {
       const submit = inSubmitDialog('button', 'Submit review')
       const box = textbox('Comment on line 2')
       s.click(button('Edit')).resolve(...focused)
-      s.click(button('Submit review')).expect(submit).toBeDisabled(false)
-      s.click(inSubmitDialog('button', 'Cancel')).type(box, 'Why open by default?').click(button('Collapse all')).click(button('Submit review'))
+      s.click(button('Submit review (1)')).expect(submit).toBeDisabled(false)
+      s.click(inSubmitDialog('button', 'Cancel')).type(box, 'Why open by default?').click(button('Collapse all')).click(button('Submit review (1)'))
       s.expect(submit)
         .toBeDisabled()
         .expect(Locator.attr('data-pr-submit-blocked'))
@@ -820,7 +944,7 @@ describe('Pull request panel: review of the diff', () => {
         .expect(box)
         .toHaveValue('Why open by default?')
         .click(button('Update comment'))
-        .click(button('Submit review'))
+        .click(button('Submit review (1)'))
         .expect(submit)
         .toBeDisabled(false)
     }),
@@ -841,7 +965,7 @@ describe('Pull request panel: review of the diff', () => {
         .toBeAbsent()
 
       const unread = yield* panelScene()
-      settleDraftsRestored(settleActivityRead(unread.click(button(/^Files changed/u))))
+      settleActivityRead(unread.click(button(/^Files changed/u)))
         .click(button('Submit review'))
         .change(Locator.attr('value', 'approve'), { checked: true })
         .expect(blocked)
@@ -855,13 +979,36 @@ describe('Pull request panel: review of the diff', () => {
     }),
   )
 
+  it.effect('announces what blocks sending in a live region that stays through changing reasons', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene()
+      const live = Locator.attr('id', 'pull-request-submit-blocked')
+      const blocked = Locator.attr('data-pr-submit-blocked')
+      s.click(button('Submit review'))
+        .expect(live)
+        .toHaveAttribute('role', 'status')
+        .expect(blocked)
+        .toHaveText(/^Write a summary, or comment on a line/u)
+      s.change(Locator.attr('value', 'request-changes'), { checked: true })
+        .expect(live)
+        .toHaveAttribute('role', 'status')
+        .expect(blocked)
+        .toHaveText(/^Write a summary that says what must change/u)
+      s.change(Locator.attr('value', 'approve'), { checked: true })
+      s.expect(blocked).toBeAbsent()
+      s.expect(live).toHaveAttribute('role', 'status')
+      s.expect(live).toHaveAttribute('data-pr-submit-commit')
+      s.expect(live).toHaveText(/^This review goes to commit /u)
+    }),
+  )
+
   it.effect('blocks a review holding a comment on lines the diff no longer shows, until it is removed', () =>
     Effect.gen(function* () {
       const s = yield* filesScene({ drafts: keptOnAddedLine, files: [makePullRequestFile({ path: 'src/other.ts' })] })
       const submit = inSubmitDialog('button', 'Submit review')
       s.expect(HtmlLocator.role('region', { name: 'Your comments on files no longer in this diff' }))
         .toExist()
-        .click(Locator.inside(Locator.attr('data-pr-review-bar'), button('Submit review')))
+        .click(Locator.inside(Locator.attr('data-pr-review-actions'), button('Submit review (1)')))
         .change(Locator.attr('value', 'approve'), { checked: true })
         .expect(submit)
         .toBeDisabled()
@@ -884,6 +1031,1901 @@ describe('Pull request panel: review of the diff', () => {
         .change(Locator.attr('value', 'approve'), { checked: true })
         .expect(Locator.attr('data-pr-approval-advisory'))
         .toExist()
+    }),
+  )
+})
+
+describe('Pull request panel: review actions', () => {
+  const actions = Locator.attr('data-pr-review-actions')
+  const threeKept: ReviewDrafts = {
+    comments: [
+      { anchor: addedLine, quote: addedLineQuote, body: 'Why open?' },
+      { anchor: { path: 'src/other.ts', start: null, end: { side: 'new', line: 1 } }, quote: '', body: 'What is this?' },
+      { anchor: { path: 'src/third.ts', start: null, end: { side: 'new', line: 1 } }, quote: '', body: 'And this?' },
+    ],
+    texts: [],
+    unanswered: [],
+  }
+  const noVerdicts = makePullRequestActivity({
+    permissions: { comment: true, verdicts: [], requestReviewers: true, approvalCounts: true },
+  })
+  const blocked = Locator.attr('data-pr-submit-blocked')
+  const failureMarker = Locator.attr('data-pr-review-actions-failed')
+
+  it.effect('shows the review rights failure in Summary, and brings Submit review back after Refresh', () =>
+    Effect.gen(function* () {
+      const s = yield* panelSceneWithFailedActivity()
+      s.expect(failureMarker).toHaveText('Your review rights could not be read: NOTREcode is not reachable').expect(blocked).toBeAbsent()
+      s.expect(button('Submit review')).toBeAbsent()
+      s.click(button('Refresh'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail) })
+      s.expect(failureMarker).toBeAbsent()
+      s.expect(actions).toHaveAttribute('data-pr-review-actions', '0')
+      s.expect(button('Submit review')).toExist()
+    }),
+  )
+
+  it.effect('shows the review rights failure only in Summary, and reads activity again after leaving and choosing Summary', () =>
+    Effect.gen(function* () {
+      const message = 'NOTREcode is not reachable'
+      const s = yield* panelSceneWithFailedActivity(message)
+      const failure = failedActivityWrite(message)
+      s.expect(failureMarker).toHaveText(`Your review rights could not be read: ${message}`)
+      s.click(button('Conversation'))
+      s.expect(failureMarker).toBeAbsent()
+      s.resolve(ReadPullRequestActivity, failure)
+      s.expect(failureMarker).toBeAbsent()
+      s.click(button(/^Files changed/u))
+      s.expect(failureMarker).toBeAbsent()
+      s.resolve(ReadPullRequestActivity, failure)
+      s.resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.FailedReadPullRequestFiles({ failure: new PullRequestFilesUnreadable({ message }) }))
+      s.click(button('Summary')).expectExact(ReadPullRequestActivity.make({ pullRequest: target }))
+      settleActivityRead(s)
+      s.expect(failureMarker).toBeAbsent()
+      s.expect(actions).toHaveAttribute('data-pr-review-actions', '0')
+      s.expect(button('Submit review')).toExist()
+    }),
+  )
+
+  it.effect('blocks a review when the diff read for the window is on a commit the page did not show, until Review ..., and never sends meanwhile', () =>
+    Effect.gen(function* () {
+      const s = yield* panelScene()
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s, [makePullRequestFile()], pushedHead)
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(otherCommitText(pushedHead, seenHead))
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000),
+        }),
+      )
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      settleActivityRead(s, pushedActivity)
+      settleFilesRead(s, [makePullRequestFile()], pushedHead)
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(otherCommitText(pushedHead, seenHead))
+      s.change(Locator.attr('value', 'approve'), { checked: true })
+      s.submit(submitForm).expectNone()
+      s.click(inSubmitDialog('button', `Review ${pushedHead.slice(0, 7)}`))
+      s.expect(blocked).toBeAbsent()
+      const write = { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: pushedHead } as const
+      s.submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .resolve(WritePullRequestReview, accepted(write))
+      settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity })
+    }),
+  )
+
+  it.effect('keeps the summary and verdict when See the changes opens Files changed from an OtherCommit block', () =>
+    Effect.gen(function* () {
+      const s = yield* panelScene()
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s, [makePullRequestFile()], pushedHead)
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000),
+        }),
+      )
+      settleActivityRead(s, pushedActivity)
+      settleFilesRead(s, [makePullRequestFile()], pushedHead)
+      s.change(Locator.attr('value', 'approve'), { checked: true }).type(inSubmitDialog('textbox', 'Review summary'), 'Ship it.')
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.click(inSubmitDialog('button', 'See the changes')).expect(Locator.attr('data-pr-submit-review')).toBeAbsent()
+      s.expect(Locator.attr('data-diff-file', 'src/queue.ts')).toExist()
+      s.click(button('Submit review'))
+      s.expect(inSubmitDialog('textbox', 'Review summary')).toHaveValue('Ship it.')
+      s.expect(Locator.attr('value', 'approve')).toBeChecked()
+      s.expect(blocked).toBeAbsent()
+    }),
+  )
+
+  it.effect('does not block from Files changed on a loaded diff, nor when the diff is at the remembered commit', () =>
+    Effect.gen(function* () {
+      const files = yield* filesScene()
+      files.click(button('Submit review')).change(Locator.attr('value', 'approve'), { checked: true })
+      files.expect(blocked).toBeAbsent()
+
+      const s = yield* panelScene()
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s)
+      s.change(Locator.attr('value', 'approve'), { checked: true })
+      s.expect(blocked).toBeAbsent()
+
+      const fromFiles = yield* filesScene()
+      fromFiles.click(button('Summary')).expectNone()
+      fromFiles.click(button('Submit review')).change(Locator.attr('value', 'approve'), { checked: true })
+      fromFiles.expect(blocked).toBeAbsent()
+    }),
+  )
+
+  it.effect('keeps OtherCommit after Cancel and reopening Summary when the detail read fails', () =>
+    Effect.gen(function* () {
+      const s = yield* panelScene()
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s, [makePullRequestFile()], pushedHead)
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.FailedReadPullRequestDetail({
+          failure: new PullRequestDetailUnreadable({ message: 'the connection dropped' }),
+        }),
+      )
+      s.expect(blocked).toHaveText(otherCommitText(pushedHead, seenHead))
+      s.click(inSubmitDialog('button', 'Cancel'))
+      s.click(button('Submit review'))
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(otherCommitText(pushedHead, seenHead))
+      s.change(Locator.attr('value', 'approve'), { checked: true })
+      s.submit(submitForm).expectNone()
+    }),
+  )
+
+  it.effect('keeps OtherCommit when the window closes before the diff at another commit arrives', () =>
+    Effect.gen(function* () {
+      const s = yield* panelScene()
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      s.click(inSubmitDialog('button', 'Cancel'))
+      settleFilesRead(s, [makePullRequestFile()], pushedHead)
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.FailedReadPullRequestDetail({
+          failure: new PullRequestDetailUnreadable({ message: 'the connection dropped' }),
+        }),
+      )
+      s.click(button('Submit review'))
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(otherCommitText(pushedHead, seenHead))
+      s.change(Locator.attr('value', 'approve'), { checked: true })
+      s.submit(submitForm).expectNone()
+    }),
+  )
+
+  it.effect('settles on the commit a load brings when another commit arrives after an announced one', () =>
+    Effect.gen(function* () {
+      const s = yield* panelScene([], { drafts: keptWithSummary })
+      s.click(button('Submit review (1)')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s)
+      settleDetailTimer(s, makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000))
+      settleActivityRead(s, pushedActivity)
+      settleFilesRead(s, [makePullRequestFile()], seenHead)
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000),
+        }),
+      )
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), newCommitsNotice)).toExist()
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      const third = { ...detail, headSha: thirdHead }
+      settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(third, PAGE_RECEIVED_AT + 2000), activity: pushedActivity }), [pushedFile], thirdHead)
+      s.expect(blocked).toBeAbsent()
+      s.expect(Locator.attr('data-pr-submit-commit')).toHaveText(`This review goes to commit ${thirdHead.slice(0, 7)}.`)
+      s.expect(inSubmitDialog('button', 'Submit review')).toBeDisabled(false)
+    }),
+  )
+
+  it.effect('keeps the button, count, verdicts and summary when re-reading activity fails over a Found page', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene({ drafts: keptWithSummary })
+      s.click(button('Submit review (1)'))
+      s.expect(inSubmitDialog('textbox', 'Review summary')).toHaveValue('Ship it.')
+      settleDetailTimer(s, makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000))
+      const failedPage = {
+        answer: { _tag: 'ForgeRequestFailed' as const, host: target.host, forgeName: 'GitHub', message: 'answered 502' },
+        receivedAtMillis: PAGE_RECEIVED_AT,
+      }
+      s.resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: failedPage }))
+      s.expect(actions).toHaveAttribute('data-pr-review-actions', '1')
+      s.expect(button('Submit review (1)')).toExist()
+      expect(
+        s.all(Locator.inside(Locator.attr('data-pr-submit-review'), Locator.attr('name', 'pull-request-review-verdict'))).map(node => node.attrs?.['value']),
+      ).toEqual(['comment', 'approve', 'request-changes'])
+      s.expect(inSubmitDialog('textbox', 'Review summary')).toHaveValue('Ship it.')
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), Locator.attr('data-pr-kept-comment'))).toExist()
+      s.resolve(ReadPullRequestFiles, filesReadAt(pushedHead, [makePullRequestFile()]))
+      s.click(inSubmitDialog('button', 'Cancel'))
+      s.click(button('Conversation'))
+      s.expect(Locator.inside(Locator.attr('aria-label', 'Conversation'), HtmlLocator.role('alert'))).toHaveText(
+        'The conversation could not be read again: GitHub could not be read: answered 502',
+      )
+      settleActivityRead(s)
+    }),
+  )
+
+  it.effect('says on the page when a closed window submission was pushed or refused, and clears it when accepted', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene({ drafts: keptWithSummary })
+      const write = {
+        _tag: 'SubmitReview',
+        verdict: 'comment',
+        body: 'Ship it.',
+        comments: [{ anchor: addedLine, body: 'Why open?' }],
+        expectedHeadSha: seenHead,
+      } as const
+      const problem = Locator.attr('data-pr-review-problem', 'summary')
+      s.click(button('Submit review (1)'))
+        .submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+      s.click(inSubmitDialog('button', 'Cancel'))
+      s.expect(button('Submitting…')).toHaveAttribute('aria-busy', 'true')
+      s.click(button('Submitting…'))
+      s.expect(Locator.attr('data-pr-submit-review')).toExist()
+      s.click(inSubmitDialog('button', 'Cancel'))
+      s.resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
+      s.expect(problem).toHaveText('New commits were pushed since you read this diff.')
+      s.click(button('Summary')).expectNone()
+      s.expect(problem).toHaveText('New commits were pushed since you read this diff.')
+      s.click(button('Conversation'))
+      settleActivityRead(s)
+      s.expect(problem).toHaveText('New commits were pushed since you read this diff.')
+      s.click(button(/^Files changed/u))
+      settleFilesRead(settleActivityRead(s))
+      s.expect(problem).toHaveText('New commits were pushed since you read this diff.')
+      s.click(button('Submit review (1)'))
+      s.expect(inSubmitDialog('textbox', 'Review summary')).toHaveValue('Ship it.')
+      expect(s.all(problem)).toHaveLength(1)
+      const blocked = Locator.attr('data-pr-submit-blocked')
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(olderCommitText(seenHead, pushedHead))
+      s.expect(inSubmitDialog('button', 'Submit review')).toBeDisabled()
+      s.submit(submitForm).expectNone()
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }), [pushedFile], pushedHead)
+      s.expect(blocked).toBeAbsent()
+      s.expect(problem).toBeAbsent()
+      const writeAtPushed = { ...write, expectedHeadSha: pushedHead }
+      s.click(inSubmitDialog('button', 'Submit review')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: writeAtPushed }))
+      s.click(inSubmitDialog('button', 'Cancel'))
+      s.expect(button('Submitting…')).toHaveAttribute('aria-busy', 'true')
+      s.expect(problem).toBeAbsent()
+      s.resolve(
+        WritePullRequestReview,
+        reviewing(ReviewMessage.SucceededWriteReview({ write: writeAtPushed, output: { _tag: 'Blocked', message: 'The review is locked.' } })),
+      )
+      s.expect(problem).toHaveText('The review is locked.')
+      s.click(button('Summary')).expectNone()
+      s.expect(problem).toHaveText('The review is locked.')
+      s.click(button('Conversation'))
+      settleActivityRead(s, pushedActivity)
+      s.expect(problem).toHaveText('The review is locked.')
+      s.click(button('Submit review (1)'))
+      s.expect(inSubmitDialog('textbox', 'Review summary')).toHaveValue('Ship it.')
+      s.click(inSubmitDialog('button', 'Submit review'))
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write: writeAtPushed }))
+        .resolve(WritePullRequestReview, accepted(writeAtPushed))
+      s.expect(Locator.attr('data-pr-submit-review')).toBeAbsent()
+      s.expect(problem).toBeAbsent()
+      s.expect(actions).toHaveAttribute('data-pr-review-actions', '0')
+      s.expect(button('Submit review')).toExist()
+      settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail) })
+    }),
+  )
+
+  it.effect('shows both draft storage warnings once per tab and inside the submit window', () =>
+    Effect.gen(function* () {
+      const notStored = Locator.attr('data-pr-drafts-not-kept')
+      const setAside = Locator.attr('data-pr-drafts-set-aside')
+      const s = yield* panelScene([], { setAsideAs: 'drafts:unreadable:1' })
+      s.expect(setAside).toHaveText(/drafts:unreadable:1/u)
+      s.subscription(keepDrafts(s), reviewing(ReviewMessage.FailedKeepDrafts()))
+      expect(s.all(setAside)).toHaveLength(1)
+      expect(s.all(notStored)).toHaveLength(1)
+      s.click(button('Conversation'))
+      settleActivityRead(s)
+      expect(s.all(setAside)).toHaveLength(1)
+      expect(s.all(notStored)).toHaveLength(1)
+      s.click(button(/^Files changed/u))
+      settleFilesRead(settleActivityRead(s))
+      expect(s.all(setAside)).toHaveLength(1)
+      expect(s.all(notStored)).toHaveLength(1)
+      s.click(button('Submit review'))
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), setAside)).toExist()
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), notStored)).toExist()
+    }),
+  )
+
+  it.effect('draws Submit review with the count of kept comments once in every tab, and only with a verdict to give', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene({ drafts: threeKept })
+      const expectThree = () => {
+        s.expect(actions).toHaveAttribute('data-pr-review-actions', '3')
+        expect(s.all(actions)).toHaveLength(1)
+        expect(s.all(Locator.inside(actions, button('Submit review (3)')))).toHaveLength(1)
+        expect(s.all(button(/^Submit review/u))).toHaveLength(1)
+      }
+      expectThree()
+      s.click(button('Conversation'))
+      settleActivityRead(s)
+      expectThree()
+      s.click(button('Summary')).expectNone()
+      expectThree()
+
+      const empty = yield* panelScene()
+      empty.expect(actions).toHaveAttribute('data-pr-review-actions', '0')
+      empty.expect(Locator.inside(actions, button('Submit review'))).toExist()
+
+      const none = yield* filesScene({ activity: noVerdicts })
+      none.expect(actions).toBeAbsent()
+      none.expect(button(/^Submit review/u)).toBeAbsent()
+      none.click(button('Conversation'))
+      settleActivityRead(none, noVerdicts)
+      none.expect(actions).toBeAbsent()
+      none.click(button('Summary')).expectNone()
+      none.expect(actions).toBeAbsent()
+    }),
+  )
+
+  it.effect('reads the diff when Submit review opens from Summary with none loaded, blocks with DiffReading, then sends to the commit of that diff', () =>
+    Effect.gen(function* () {
+      const s = yield* panelScene()
+      s.click(button('Submit review'))
+        .expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+        .expect(Locator.attr('data-pr-submit-blocked'))
+        .toHaveAttribute('data-pr-submit-blocked', 'DiffReading')
+      settleFilesRead(s)
+      s.expect(Locator.attr('data-pr-submit-blocked')).toHaveAttribute('data-pr-submit-blocked', 'SummaryMissing')
+      s.change(Locator.attr('value', 'approve'), { checked: true })
+      s.expect(Locator.attr('data-pr-submit-blocked')).toBeAbsent()
+      const write = { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: seenHead } as const
+      s.submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .resolve(WritePullRequestReview, accepted(write))
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail) })
+      s.expect(Locator.attr('data-pr-submit-review')).toBeAbsent()
+    }),
+  )
+
+  it.effect('blocks an older diff opened in Conversation with only Load new commits, then sends to the new commit after loading', () =>
+    Effect.gen(function* () {
+      const newer = { ...detail, headSha: pushedHead }
+      const newerActivity = makePullRequestActivity({ headSha: pushedHead })
+      const s = yield* panelSceneOf(newer, [], { activity: newerActivity })
+      settleActivityRead(s.click(button('Conversation')), newerActivity)
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s, [makePullRequestFile()], seenHead)
+      s.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(newer) }))
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(olderCommitText(seenHead, pushedHead))
+      s.expect(inSubmitDialog('button', `Review ${seenHead.slice(0, 7)}`)).toBeAbsent()
+      s.expect(inSubmitDialog('button', 'See the changes')).toBeAbsent()
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), newCommitsNotice)).toExist()
+      s.change(Locator.attr('value', 'approve'), { checked: true })
+      s.submit(submitForm).expectNone()
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(newer), activity: newerActivity }), [pushedFile], pushedHead)
+      s.expect(blocked).toBeAbsent()
+      const write = { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: pushedHead } as const
+      s.submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .resolve(WritePullRequestReview, accepted(write))
+      settleDetailReads(s, { detail: makeFoundDetailPage(newer), activity: newerActivity })
+    }),
+  )
+
+  it.effect('keeps the shown commit when It is there answers an old review after the page moves', () =>
+    Effect.gen(function* () {
+      const oldReview = { _tag: 'SubmitReview', verdict: 'approve', body: 'Old ship it.', comments: [], expectedHeadSha: seenHead } as const
+      const drafts: ReviewDrafts = {
+        ...noReviewDrafts,
+        texts: [{ field: { _tag: 'Summary' }, text: 'Old ship it.' }],
+        unanswered: [oldReview],
+      }
+      const s = yield* panelScene([], { drafts })
+      const notice = Locator.attr('data-pr-maybe-sent', 'summary')
+      s.expect(notice).toExist()
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s, [pushedFile], pushedHead)
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(otherCommitText(pushedHead, seenHead))
+      settleFilesRead(
+        settleActivityRead(
+          s.resolve(
+            ReadPullRequestDetail,
+            PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+              page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000),
+            }),
+          ),
+          pushedActivity,
+        ),
+        [pushedFile],
+        pushedHead,
+      )
+      s.expect(blocked).toHaveText(otherCommitText(pushedHead, seenHead))
+      s.click(inSubmitDialog('button', 'Cancel'))
+      s.click(button('It is there'))
+      settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000), activity: pushedActivity })
+      s.expect(notice).toBeAbsent()
+      s.click(button('Submit review'))
+      s.change(Locator.attr('value', 'approve'), { checked: true })
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(otherCommitText(pushedHead, seenHead))
+      s.submit(submitForm).expectNone()
+      s.click(inSubmitDialog('button', `Review ${pushedHead.slice(0, 7)}`))
+      s.expect(blocked).toBeAbsent()
+      s.expect(Locator.attr('data-pr-submit-commit')).toHaveText(`This review goes to commit ${pushedHead.slice(0, 7)}.`)
+    }),
+  )
+
+  it.effect('blocks with DiffUnreadable when the diff cannot be read, and reads it again when the window is opened again', () =>
+    Effect.gen(function* () {
+      const s = yield* panelScene()
+      const failure = new PullRequestFilesUnreadable({ message: 'NOTREcode is not reachable' })
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      s.resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.FailedReadPullRequestFiles({ failure }))
+        .expect(Locator.attr('data-pr-submit-blocked'))
+        .toHaveAttribute('data-pr-submit-blocked', 'DiffUnreadable')
+      s.expect(Locator.attr('data-pr-submit-blocked')).toHaveText(
+        'The diff could not be read (NOTREcode is not reachable), so there is nothing to review yet: refresh the pull request.',
+      )
+      s.click(inSubmitDialog('button', 'Cancel'))
+      s.click(button('Submit review'))
+        .expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+        .resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.FailedReadPullRequestFiles({ failure }))
+        .expect(Locator.attr('data-pr-submit-blocked'))
+        .toHaveAttribute('data-pr-submit-blocked', 'DiffUnreadable')
+      s.expect(Locator.attr('data-pr-submit-blocked')).toHaveText(
+        'The diff could not be read (NOTREcode is not reachable), so there is nothing to review yet: refresh the pull request.',
+      )
+    }),
+  )
+
+  it.effect('says when Load new commits could not read the diff, keeps the block and drafts, then loads on the next press', () =>
+    Effect.gen(function* () {
+      const s = yield* panelSceneOf(pushedDetail, [], { drafts: keptWithSummary })
+      const loadFailure = Locator.attr('data-pr-load-failure')
+      const failureMessage = 'NOTREcode is not reachable'
+      s.click(button('Submit review (1)')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s, [makePullRequestFile()], seenHead)
+      s.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(pushedDetail) }))
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(olderCommitText(seenHead, pushedHead))
+      s.change(Locator.attr('value', 'approve'), { checked: true })
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }).resolve(
+        ReadPullRequestFiles,
+        PullRequestDetailPanelMessage.FailedReadPullRequestFiles({ failure: new PullRequestFilesUnreadable({ message: failureMessage }) }),
+      )
+      s.expect(loadFailure).toHaveText(`The new commits could not be loaded: ${failureMessage}`)
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(olderCommitText(seenHead, pushedHead))
+      s.expect(inSubmitDialog('textbox', 'Review summary')).toHaveValue('Ship it.')
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), Locator.attr('data-pr-kept-comment'))).toExist()
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }), [pushedFile], pushedHead)
+      s.expect(loadFailure).toBeAbsent()
+      s.expect(blocked).toBeAbsent()
+      s.expect(Locator.attr('data-pr-submit-commit')).toHaveText(`This review goes to commit ${pushedHead.slice(0, 7)}.`)
+      s.expect(inSubmitDialog('textbox', 'Review summary')).toHaveValue('Ship it.')
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), Locator.attr('data-pr-kept-comment'))).toExist()
+      const write = {
+        _tag: 'SubmitReview',
+        verdict: 'approve',
+        body: 'Ship it.',
+        comments: [{ anchor: addedLine, body: 'Why open?' }],
+        expectedHeadSha: pushedHead,
+      } as const
+      s.submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .resolve(WritePullRequestReview, accepted(write))
+      settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity })
+    }),
+  )
+
+  it.effect('does not say new commits could not be loaded after a header Refresh failure', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene()
+      s.click(button('Refresh'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.FailedRefreshPullRequest({ message: 'the connection dropped' }))
+      settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: makePullRequestActivity() }), [makePullRequestFile()], seenHead)
+      s.click(button('Submit review'))
+      settleDetailTimer(s, makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000))
+      settleActivityRead(s, pushedActivity)
+      settleFilesRead(s, [makePullRequestFile()], seenHead)
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000),
+        }),
+      )
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), newCommitsNotice)).toExist()
+      s.expect(Locator.attr('data-pr-load-failure')).toBeAbsent()
+    }),
+  )
+
+  it.effect('does not say new commits could not be loaded after a background files re-read fails', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene()
+      const failure = new PullRequestFilesUnreadable({ message: 'the connection dropped' })
+      s.click(button('Submit review'))
+      settleDetailReads(signalled(s), { detail: makeFoundDetailPage(detail), activity: makePullRequestActivity() }).resolve(
+        ReadPullRequestFiles,
+        PullRequestDetailPanelMessage.FailedReadPullRequestFiles({ failure }),
+      )
+      settleDetailTimer(s, makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000))
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), newCommitsNotice)).toExist()
+      s.expect(Locator.attr('data-pr-load-failure')).toBeAbsent()
+      settleFilesRead(settleActivityRead(s, pushedActivity), [makePullRequestFile()], seenHead)
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000),
+        }),
+      )
+      s.expect(Locator.attr('data-pr-load-failure')).toBeAbsent()
+    }),
+  )
+
+  it.effect('removes the load failure on the next press even when the old diff stays', () =>
+    Effect.gen(function* () {
+      const s = yield* panelSceneOf(pushedDetail, [], { drafts: keptWithSummary })
+      const loadFailure = Locator.attr('data-pr-load-failure')
+      const failureMessage = 'NOTREcode is not reachable'
+      s.click(button('Submit review (1)')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s, [makePullRequestFile()], seenHead)
+      s.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(pushedDetail) }))
+      s.expect(blocked).toHaveText(olderCommitText(seenHead, pushedHead))
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }).resolve(
+        ReadPullRequestFiles,
+        PullRequestDetailPanelMessage.FailedReadPullRequestFiles({ failure: new PullRequestFilesUnreadable({ message: failureMessage }) }),
+      )
+      s.expect(loadFailure).toHaveText(`The new commits could not be loaded: ${failureMessage}`)
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleFilesRead(
+        settleDetailReads(s, {
+          detail: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000),
+          activity: pushedActivity,
+        }),
+        [makePullRequestFile()],
+        seenHead,
+      )
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000),
+        }),
+      )
+      s.expect(loadFailure).toBeAbsent()
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+    }),
+  )
+
+  it.effect(
+    'keeps the load failure when Refresh fails but the files answer is still the old commit, and ignores a files failure after the refresh failed',
+    () =>
+      Effect.gen(function* () {
+        const s = yield* panelSceneOf(pushedDetail, [], { drafts: keptWithSummary })
+        const loadFailure = Locator.attr('data-pr-load-failure')
+        s.click(button('Submit review (1)')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+        settleFilesRead(s, [makePullRequestFile()], seenHead)
+        s.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(pushedDetail) }))
+        s.expect(blocked).toHaveText(olderCommitText(seenHead, pushedHead))
+        s.click(inSubmitDialog('button', 'Load new commits'))
+          .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+          .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.FailedRefreshPullRequest({ message: 'the connection dropped' }))
+        settleFilesRead(
+          settleDetailReads(s, {
+            detail: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000),
+            activity: pushedActivity,
+          }),
+          [makePullRequestFile()],
+          seenHead,
+        )
+        s.resolve(
+          ReadPullRequestDetail,
+          PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+            page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000),
+          }),
+        )
+        s.expect(loadFailure).toHaveText('The new commits could not be loaded: the connection dropped')
+        s.expect(blocked).toHaveText(olderCommitText(seenHead, pushedHead))
+
+        s.click(inSubmitDialog('button', 'Load new commits'))
+          .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+          .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.FailedRefreshPullRequest({ message: 'the connection dropped' }))
+        settleDetailReads(s, {
+          detail: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 2000),
+          activity: pushedActivity,
+        }).resolve(
+          ReadPullRequestFiles,
+          PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({
+            output: { _tag: 'ForgeRequestFailed', host: target.host, forgeName: 'GitHub', message: 'answered 502' },
+          }),
+        )
+        s.expect(loadFailure).toHaveText('The new commits could not be loaded: the connection dropped')
+        s.expect(blocked).toHaveText(olderCommitText(seenHead, pushedHead))
+      }),
+  )
+
+  it.effect('loads the new commits from the window opened in Summary, then sends to the new commit', () =>
+    Effect.gen(function* () {
+      const s = yield* panelScene()
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s)
+      settleDetailTimer(s, makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000))
+      settleActivityRead(s, pushedActivity)
+      settleFilesRead(s, [makePullRequestFile()], seenHead)
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000),
+        }),
+      )
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), newCommitsNotice)).toExist()
+
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail) }), [pushedFile], pushedHead)
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), newCommitsNotice)).toBeAbsent()
+      s.change(Locator.attr('value', 'approve'), { checked: true })
+      s.expect(blocked).toBeAbsent()
+      const write = { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: pushedHead } as const
+      s.submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .resolve(WritePullRequestReview, accepted(write))
+      settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail) })
+    }),
+  )
+
+  it.effect('switches to Files changed when Go to the comment is pressed in the window opened from Conversation', () =>
+    Effect.gen(function* () {
+      const drafts: ReviewDrafts = {
+        comments: [{ anchor: addedLine, quote: addedLineQuote, body: 'Why open?' }],
+        texts: [{ field: { _tag: 'Line', anchor: addedLine, quote: addedLineQuote }, text: 'Why open by default?' }],
+        unanswered: [],
+      }
+      const s = yield* panelSceneOf(detail, [], { drafts })
+      settleActivityRead(s.click(button('Conversation')))
+      s.click(button('Submit review (1)')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s)
+      s.expect(Locator.attr('data-pr-submit-blocked')).toHaveAttribute('data-pr-submit-blocked', 'UnsavedEdit')
+      s.click(inSubmitDialog('button', 'Go to the comment'))
+        .resolve(...focused)
+        .expect(Locator.attr('data-pr-submit-review'))
+        .toBeAbsent()
+      s.expect(Locator.attr('data-diff-file', 'src/queue.ts')).toExist()
+      s.expect(textbox('Comment on line 2')).toHaveValue('Why open by default?')
+    }),
+  )
+
+  it.effect('keeps the summary, verdict and kept comments across tabs and closing and opening the window', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene({ drafts: keptOnAddedLine })
+      s.click(button('Submit review (1)'))
+        .change(Locator.attr('value', 'approve'), { checked: true })
+        .type(inSubmitDialog('textbox', 'Review summary'), 'Ship it.')
+        .click(inSubmitDialog('button', 'Cancel'))
+        .expect(Locator.attr('data-pr-submit-review'))
+        .toBeAbsent()
+      s.expect(actions).toHaveAttribute('data-pr-review-actions', '1')
+      s.click(button('Summary')).expectNone()
+      s.expect(actions).toHaveAttribute('data-pr-review-actions', '1')
+      s.click(button('Conversation'))
+      settleActivityRead(s)
+      s.click(button(/^Files changed/u))
+      settleFilesRead(settleActivityRead(s))
+      s.click(button('Submit review (1)'))
+      s.expect(inSubmitDialog('textbox', 'Review summary')).toHaveValue('Ship it.')
+      s.expect(Locator.attr('value', 'approve')).toBeChecked()
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), Locator.attr('data-pr-kept-comment'))).toExist()
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), Locator.text('Why open?'))).toExist()
+    }),
+  )
+
+  it.effect('shows the maybe-sent notice in every tab and sends nothing again before the person answers it', () =>
+    Effect.gen(function* () {
+      const write = { _tag: 'SubmitReview', verdict: 'approve', body: 'Ship it.', comments: [], expectedHeadSha: seenHead } as const
+      const drafts: ReviewDrafts = {
+        ...noReviewDrafts,
+        texts: [{ field: { _tag: 'Summary' }, text: 'Ship it.' }],
+        unanswered: [write],
+      }
+      const notice = Locator.attr('data-pr-maybe-sent', 'summary')
+      const s = yield* panelScene([], { drafts })
+      s.expect(notice).toExist()
+      expect(s.all(notice)).toHaveLength(1)
+      s.click(button('Conversation'))
+      settleActivityRead(s)
+      s.expect(notice).toExist()
+      expect(s.all(notice)).toHaveLength(1)
+      s.click(button(/^Files changed/u))
+      settleFilesRead(settleActivityRead(s))
+      s.expect(notice).toExist()
+      expect(s.all(notice)).toHaveLength(1)
+      s.click(button('Submit review'))
+        .expect(Locator.attr('data-pr-submit-blocked'))
+        .toHaveAttribute('data-pr-submit-blocked', 'MaybeSent')
+        .submit(submitForm)
+        .expectNone()
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), notice)).toExist()
+      s.expect(inSubmitDialog('button', 'Submit review')).toBeDisabled()
+      s.click(inSubmitDialog('button', 'It is not there'))
+      s.expect(notice).toBeAbsent()
+      s.expect(inSubmitDialog('button', 'Submit review')).toBeDisabled(false)
+    }),
+  )
+
+  it.effect('reads no activity again when coming back to Summary', () =>
+    Effect.gen(function* () {
+      const s = yield* panelScene()
+      s.click(button('Conversation'))
+      settleActivityRead(s)
+      s.click(button('Summary')).expectNone()
+      s.expect(HtmlLocator.role('heading', { name: 'Description' })).toExist()
+    }),
+  )
+
+  it.effect('keeps OtherCommit after Cancel and reopening Summary when the detail read succeeds at the diff commit', () =>
+    Effect.gen(function* () {
+      const s = yield* panelScene()
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s, [makePullRequestFile()], pushedHead)
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000),
+        }),
+      )
+      settleActivityRead(s, pushedActivity)
+      settleFilesRead(s, [makePullRequestFile()], pushedHead)
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(otherCommitText(pushedHead, seenHead))
+      s.click(inSubmitDialog('button', 'Cancel'))
+      s.click(button('Submit review'))
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(otherCommitText(pushedHead, seenHead))
+      s.change(Locator.attr('value', 'approve'), { checked: true })
+      s.submit(submitForm).expectNone()
+      s.click(inSubmitDialog('button', `Review ${pushedHead.slice(0, 7)}`))
+      s.expect(blocked).toBeAbsent()
+      const write = { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: pushedHead } as const
+      s.submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .resolve(WritePullRequestReview, accepted(write))
+      settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity })
+    }),
+  )
+
+  it.effect('keeps OtherCommit when the window closes before the diff arrives and the detail read succeeds at that commit', () =>
+    Effect.gen(function* () {
+      const s = yield* panelScene()
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      s.click(inSubmitDialog('button', 'Cancel'))
+      settleFilesRead(s, [makePullRequestFile()], pushedHead)
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000),
+        }),
+      )
+      settleActivityRead(s, pushedActivity)
+      s.click(button('Submit review'))
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(otherCommitText(pushedHead, seenHead))
+      s.change(Locator.attr('value', 'approve'), { checked: true })
+      s.submit(submitForm).expectNone()
+    }),
+  )
+
+  it.effect('clears OtherCommit when reopening from Files changed with the diff on screen', () =>
+    Effect.gen(function* () {
+      const s = yield* panelScene()
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s, [makePullRequestFile()], pushedHead)
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000),
+        }),
+      )
+      settleActivityRead(s, pushedActivity)
+      settleFilesRead(s, [makePullRequestFile()], pushedHead)
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.click(inSubmitDialog('button', 'Cancel'))
+      s.click(button(/^Files changed/u))
+      settleActivityRead(s, pushedActivity)
+      settleFilesRead(s, [makePullRequestFile()], pushedHead)
+      s.click(button('Submit review')).change(Locator.attr('value', 'approve'), { checked: true })
+      s.expect(blocked).toBeAbsent()
+    }),
+  )
+
+  it.effect('clears an older-diff block after Cancel and Load new commits from Files changed', () =>
+    Effect.gen(function* () {
+      const s = yield* panelSceneOf(pushedDetail, [], { activity: pushedActivity })
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s, [makePullRequestFile()], seenHead)
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000),
+        }),
+      )
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(olderCommitText(seenHead, pushedHead))
+      s.click(inSubmitDialog('button', 'Cancel'))
+      s.click(button(/^Files changed/u))
+      settleActivityRead(s, pushedActivity)
+      settleFilesRead(s, [makePullRequestFile()], seenHead)
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000),
+        }),
+      )
+      s.expect(newCommitsNotice).toExist()
+      s.click(button('Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }), [pushedFile], pushedHead)
+      s.click(button('Summary')).expectNone()
+      s.click(button('Submit review')).change(Locator.attr('value', 'approve'), { checked: true })
+      s.expect(blocked).toBeAbsent()
+    }),
+  )
+
+  it.effect('names the commit the review goes to from Summary, Conversation and Files changed', () =>
+    Effect.gen(function* () {
+      const line = Locator.attr('data-pr-submit-commit')
+      const write = { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: seenHead } as const
+      const summary = yield* panelScene()
+      summary.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(summary)
+      summary.change(Locator.attr('value', 'approve'), { checked: true })
+      summary.expect(line).toHaveText(`This review goes to commit ${seenHead.slice(0, 7)}.`)
+      summary
+        .submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .resolve(WritePullRequestReview, accepted(write))
+      settleDetailReads(summary, { detail: makeFoundDetailPage(detail) })
+
+      const conversation = yield* conversationScene(makePullRequestActivity())
+      conversation.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(conversation)
+      conversation.change(Locator.attr('value', 'approve'), { checked: true })
+      conversation.expect(line).toHaveText(`This review goes to commit ${seenHead.slice(0, 7)}.`)
+      conversation
+        .submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .resolve(WritePullRequestReview, accepted(write))
+      settleDetailReads(conversation, { detail: makeFoundDetailPage(detail), activity: makePullRequestActivity() })
+
+      const files = yield* filesScene()
+      files.click(button('Submit review')).change(Locator.attr('value', 'approve'), { checked: true })
+      files.expect(line).toHaveText(`This review goes to commit ${seenHead.slice(0, 7)}.`)
+      files
+        .submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .resolve(WritePullRequestReview, accepted(write))
+      settleFilesRead(settleDetailReads(files, { detail: makeFoundDetailPage(detail) }), [makePullRequestFile()], seenHead)
+    }),
+  )
+
+  it.effect('clears a failed submission when another panel says it arrived', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene({ drafts: keptWithSummary })
+      const write = {
+        _tag: 'SubmitReview',
+        verdict: 'comment',
+        body: 'Ship it.',
+        comments: [{ anchor: addedLine, body: 'Why open?' }],
+        expectedHeadSha: seenHead,
+      } as const
+      const problem = Locator.attr('data-pr-review-problem', 'summary')
+      const notice = Locator.attr('data-pr-maybe-sent', 'summary')
+      s.click(button('Submit review (1)'))
+        .submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .click(inSubmitDialog('button', 'Cancel'))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })))
+      s.expect(problem).toHaveText('GitHub timed out')
+      s.expect(notice).toExist()
+      const before: ReviewDrafts = { ...keptWithSummary, unanswered: [write] }
+      s.subscription(
+        `review-drafts-changes:${JSON.stringify(pullRequestTargetKey(target))}`,
+        reviewing(ReviewMessage.ChangedKeptDrafts({ change: { before, after: keptWithSummary } })),
+      )
+      s.expect(problem).toBeAbsent()
+      s.expect(notice).toBeAbsent()
+    }),
+  )
+
+  it.effect('asks for a verdict in the window when another panel settles a picked review, keeping the summary', () =>
+    Effect.gen(function* () {
+      const write = { _tag: 'SubmitReview', verdict: 'approve', body: 'Ship it.', comments: [], expectedHeadSha: seenHead } as const
+      const drafts: ReviewDrafts = { ...noReviewDrafts, texts: [{ field: { _tag: 'Summary' }, text: 'Ship it.' }], unanswered: [write] }
+      const s = yield* filesScene({ drafts })
+      s.click(button('Submit review')).change(Locator.attr('value', 'approve'), { checked: true })
+      s.expect(Locator.attr('value', 'approve')).toBeChecked()
+      s.subscription(
+        `review-drafts-changes:${JSON.stringify(pullRequestTargetKey(target))}`,
+        reviewing(ReviewMessage.ChangedKeptDrafts({ change: { before: drafts, after: { ...drafts, unanswered: [] } } })),
+      )
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'VerdictToPick')
+      s.expect(blocked).toHaveText('Your last review was settled in another panel: pick a verdict for this one.')
+      expect(
+        s
+          .all(Locator.inside(Locator.attr('data-pr-submit-review'), Locator.attr('name', 'pull-request-review-verdict')))
+          .filter(node => node.props?.['checked'] === true),
+      ).toHaveLength(0)
+      s.expect(inSubmitDialog('textbox', 'Review summary')).toHaveValue('Ship it.')
+      s.expect(inSubmitDialog('button', 'Submit review')).toBeDisabled()
+      s.change(Locator.attr('value', 'approve'), { checked: true })
+      s.expect(blocked).toBeAbsent()
+      s.expect(Locator.attr('value', 'approve')).toBeChecked()
+      const sent = { _tag: 'SubmitReview', verdict: 'approve', body: 'Ship it.', comments: [], expectedHeadSha: seenHead } as const
+      s.submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write: sent }))
+        .resolve(WritePullRequestReview, accepted(sent))
+      settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: makePullRequestActivity() }), [makePullRequestFile()], seenHead)
+    }),
+  )
+
+  it.effect('stores the kept write again when the other panel settles it, then restores its question', () =>
+    Effect.gen(function* () {
+      useBrowserPage()
+      const drafts: ReviewDrafts = keptWithSummary
+      const write = {
+        _tag: 'SubmitReview',
+        verdict: 'comment',
+        body: 'Ship it.',
+        comments: [{ anchor: addedLine, body: 'Why open?' }],
+        expectedHeadSha: seenHead,
+      } as const
+      const draftsWithWrite: ReviewDrafts = { ...drafts, unanswered: [write] }
+      yield* keepReviewDrafts(target, { before: noReviewDrafts, after: drafts })
+      const s = yield* filesScene({ drafts })
+      s.click(button('Submit review (1)'))
+        .submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+      const firstKey = keepDrafts(s)
+      expect(firstKey.endsWith(',"summary"')).toBe(true)
+      const firstKept = yield* keepReviewDrafts(target, { before: drafts, after: draftsWithWrite })
+      s.subscription(keepDrafts(s), reviewing(ReviewMessage.SucceededKeepDrafts(firstKept)))
+      const storedKey = keepDrafts(s)
+      expect(storedKey).not.toBe(firstKey)
+      expect(storedKey.endsWith(',"summary"')).toBe(false)
+
+      const otherKept = yield* keepReviewDrafts(target, { before: draftsWithWrite, after: drafts })
+      s.subscription(
+        `review-drafts-changes:${JSON.stringify(pullRequestTargetKey(target))}`,
+        reviewing(ReviewMessage.ChangedKeptDrafts({ change: otherKept.change })),
+      )
+      const restoreKey = keepDrafts(s)
+      expect(restoreKey).not.toBe(storedKey)
+      expect(restoreKey.endsWith(',"summary"')).toBe(true)
+      const restoredKept = yield* keepReviewDrafts(target, { before: drafts, after: draftsWithWrite })
+      expect((yield* readReviewDrafts(target)).drafts).toEqual(draftsWithWrite)
+      s.subscription(restoreKey, reviewing(ReviewMessage.SucceededKeepDrafts(restoredKept)))
+      s.resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })))
+      expect((yield* readReviewDrafts(target)).drafts).toEqual(draftsWithWrite)
+
+      const saved = yield* readReviewDrafts(target)
+      const restored = yield* filesScene({ drafts: saved.drafts })
+      const notice = Locator.attr('data-pr-maybe-sent', 'summary')
+      restored.expect(notice).toExist()
+      restored.expect(notice).toHaveText(/no answer has come back here: it may already be on the forge/u)
+      restored.click(button('Submit review (1)'))
+      restored.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'MaybeSent')
+      restored.expect(inSubmitDialog('button', 'Submit review')).toBeDisabled()
+      restored.submit(submitForm).expectNone()
+    }),
+  )
+
+  it.effect('does not restart keeping drafts without end when the browser refuses to store', () =>
+    Effect.gen(function* () {
+      useBrowserPage(() => true)
+      const drafts: ReviewDrafts = keptWithSummary
+      const write = {
+        _tag: 'SubmitReview',
+        verdict: 'comment',
+        body: 'Ship it.',
+        comments: [{ anchor: addedLine, body: 'Why open?' }],
+        expectedHeadSha: seenHead,
+      } as const
+      const s = yield* filesScene({ drafts })
+      s.click(button('Submit review (1)'))
+        .submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+      const key = keepDrafts(s)
+      expect(key.endsWith(',"summary"')).toBe(true)
+      const refused = yield* Effect.flip(keepReviewDrafts(target, { before: drafts, after: { ...drafts, unanswered: [write] } }))
+      expect(refused._tag).toBe('ReviewDraftsStorageRefused')
+      s.subscription(key, reviewing(ReviewMessage.FailedKeepDrafts()))
+      expect(keepDrafts(s)).toBe(key)
+      s.expect(Locator.attr('data-pr-drafts-not-kept')).toExist()
+      s.resolve(WritePullRequestReview, reviewing(ReviewMessage.FailedWriteReview({ write, message: 'The connection closed' })))
+    }),
+  )
+
+  it.effect('loads the commit a HeadMoved refusal named and is ready on it even after an older read named the shown commit', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene()
+      const thirdDetail = { ...detail, headSha: thirdHead }
+      const thirdActivity = makePullRequestActivity({ headSha: thirdHead })
+      s.click(button('Submit review')).change(Locator.attr('value', 'approve'), { checked: true })
+      s.submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write: approval }))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: approval, output: { _tag: 'HeadMoved', headSha: thirdHead } })))
+      settleFilesRead(
+        settleDetailReads(signalled(s), { detail: makeFoundDetailPage(detail), activity: makePullRequestActivity({ headSha: seenHead }) }),
+        [makePullRequestFile()],
+        seenHead,
+      )
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(thirdDetail), activity: thirdActivity }), [makePullRequestFile()], thirdHead)
+      s.expect(blocked).toBeAbsent()
+      s.expect(Locator.attr('data-pr-submit-commit')).toHaveText(`This review goes to commit ${thirdHead.slice(0, 7)}.`)
+      s.expect(Locator.attr('data-pr-load-failure')).toBeAbsent()
+    }),
+  )
+
+  it.effect('blocks and says why when loading the commit a HeadMoved refusal named fails, then loads it on the next press', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene()
+      const problem = Locator.attr('data-pr-review-problem', 'summary')
+      const loadFailure = Locator.attr('data-pr-load-failure')
+      s.click(button('Submit review')).change(Locator.attr('value', 'approve'), { checked: true })
+      s.submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write: approval }))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: approval, output: { _tag: 'HeadMoved', headSha: thirdHead } })))
+      settleFilesRead(
+        settleDetailReads(signalled(s), { detail: makeFoundDetailPage(detail), activity: makePullRequestActivity({ headSha: seenHead }) }),
+        [makePullRequestFile()],
+        seenHead,
+      )
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.FailedRefreshPullRequest({ message: 'the connection dropped' }))
+      settleFilesRead(
+        settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: makePullRequestActivity({ headSha: seenHead }) }),
+        [makePullRequestFile()],
+        seenHead,
+      )
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(olderCommitText(seenHead, thirdHead))
+      s.expect(loadFailure).toHaveText('The new commits could not be loaded: the connection dropped')
+      s.expect(inSubmitDialog('button', 'Load new commits')).toExist()
+      s.expect(inSubmitDialog('button', `Review ${seenHead.slice(0, 7)}`)).toBeAbsent()
+      s.expect(inSubmitDialog('button', 'See the changes')).toBeAbsent()
+      s.expect(inSubmitDialog('button', 'Submit review')).toBeDisabled()
+      s.submit(submitForm).expectNone()
+
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      const third = { ...detail, headSha: thirdHead }
+      settleFilesRead(
+        settleDetailReads(s, { detail: makeFoundDetailPage(third), activity: makePullRequestActivity({ headSha: thirdHead }) }),
+        [makePullRequestFile()],
+        thirdHead,
+      )
+      s.expect(blocked).toBeAbsent()
+      s.expect(problem).toBeAbsent()
+      s.expect(loadFailure).toBeAbsent()
+      s.expect(inSubmitDialog('button', 'Load new commits')).toBeAbsent()
+      s.expect(Locator.attr('data-pr-submit-commit')).toHaveText(`This review goes to commit ${thirdHead.slice(0, 7)}.`)
+      s.expect(inSubmitDialog('button', 'Submit review')).toBeDisabled(false)
+    }),
+  )
+
+  it.effect('keeps the refusal on the page when a load from Files changed with the window closed fails, and clears it when one succeeds', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene({ drafts: keptWithSummary })
+      const problem = Locator.attr('data-pr-review-problem', 'summary')
+      const write = {
+        _tag: 'SubmitReview',
+        verdict: 'comment',
+        body: 'Ship it.',
+        comments: [{ anchor: addedLine, body: 'Why open?' }],
+        expectedHeadSha: seenHead,
+      } as const
+      s.click(button('Submit review (1)'))
+        .submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .click(inSubmitDialog('button', 'Cancel'))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: thirdHead } })))
+      s.expect(problem).toHaveText('New commits were pushed since you read this diff.')
+      s.expect(Locator.attr('data-pr-submit-review')).toBeAbsent()
+      s.expect(newCommitsNotice).toExist()
+
+      s.click(button('Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }).resolve(
+        ReadPullRequestFiles,
+        PullRequestDetailPanelMessage.FailedReadPullRequestFiles({
+          failure: new PullRequestFilesUnreadable({ message: 'NOTREcode is not reachable' }),
+        }),
+      )
+      s.expect(problem).toHaveText('New commits were pushed since you read this diff.')
+      s.expect(button('Load new commits')).toExist()
+
+      s.click(button('Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }), [pushedFile], pushedHead)
+      s.expect(problem).toBeAbsent()
+      s.expect(newCommitsNotice).toBeAbsent()
+    }),
+  )
+
+  it.effect('ignores a files read found at a middle commit that answers while a load is refreshing', () =>
+    Effect.gen(function* () {
+      const s = yield* refusedReviewWindow(true)
+      const problem = Locator.attr('data-pr-review-problem', 'summary')
+      s.click(inSubmitDialog('button', 'Load new commits'))
+      s.expect(inSubmitDialog('button', 'Loading new commits…')).toBeDisabled()
+      s.resolve(ReadPullRequestFiles, filesReadAt(pushedHead, [pushedFile]))
+      s.expect(inSubmitDialog('button', 'Loading new commits…')).toBeDisabled()
+      s.expect(problem).toHaveText(refusalProblemText)
+      s.expect(Locator.attr('data-diff-file', 'src/queue.ts')).toExist()
+      s.expect(Locator.attr('data-diff-line', 'added')).toHaveText(/open = true$/u)
+      completeRefusedLoad(s)
+      s.expect(problem).toBeAbsent()
+      s.expect(Locator.attr('data-pr-load-failure')).toBeAbsent()
+      s.expect(Locator.attr('data-pr-submit-blocked')).toBeAbsent()
+      s.expect(Locator.attr('data-pr-submit-commit')).toHaveText(`This review goes to commit ${thirdHead.slice(0, 7)}.`)
+    }),
+  )
+
+  it.effect('ignores a files read found at the old commit that answers while a load is refreshing', () =>
+    Effect.gen(function* () {
+      const s = yield* refusedReviewWindow(true)
+      const problem = Locator.attr('data-pr-review-problem', 'summary')
+      s.click(inSubmitDialog('button', 'Load new commits'))
+      s.expect(inSubmitDialog('button', 'Loading new commits…')).toBeDisabled()
+      s.resolve(ReadPullRequestFiles, filesReadAt(seenHead, [makePullRequestFile()]))
+      s.expect(inSubmitDialog('button', 'Loading new commits…')).toBeDisabled()
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), newCommitsNotice)).toExist()
+      s.expect(problem).toHaveText(refusalProblemText)
+      completeRefusedLoad(s)
+      s.expect(problem).toBeAbsent()
+      s.expect(Locator.attr('data-pr-load-failure')).toBeAbsent()
+      s.expect(Locator.attr('data-pr-submit-commit')).toHaveText(`This review goes to commit ${thirdHead.slice(0, 7)}.`)
+    }),
+  )
+
+  it.effect('ignores a failed files read that answers while a load is refreshing', () =>
+    Effect.gen(function* () {
+      const s = yield* refusedReviewWindow(true)
+      const problem = Locator.attr('data-pr-review-problem', 'summary')
+      s.click(inSubmitDialog('button', 'Load new commits'))
+      s.expect(inSubmitDialog('button', 'Loading new commits…')).toBeDisabled()
+      s.resolve(
+        ReadPullRequestFiles,
+        PullRequestDetailPanelMessage.FailedReadPullRequestFiles({ failure: new PullRequestFilesUnreadable({ message: 'NOTREcode is not reachable' }) }),
+      )
+      s.expect(inSubmitDialog('button', 'Loading new commits…')).toBeDisabled()
+      s.expect(problem).toHaveText(refusalProblemText)
+      s.expect(Locator.attr('data-pr-load-failure')).toBeAbsent()
+      s.resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleFilesRead(
+        settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: makePullRequestActivity({ headSha: seenHead }) }),
+        [makePullRequestFile()],
+        seenHead,
+      )
+      s.expect(Locator.attr('data-pr-load-failure')).toBeAbsent()
+      s.expect(problem).toBeAbsent()
+      s.expect(inSubmitDialog('button', 'Load new commits')).toBeAbsent()
+      s.expect(Locator.attr('data-pr-submit-commit')).toHaveText(`This review goes to commit ${seenHead.slice(0, 7)}.`)
+    }),
+  )
+
+  it.effect('ends a load when its refresh fails, ignores the files read after it, then lets the next press work', () =>
+    Effect.gen(function* () {
+      const s = yield* refusedReviewWindow(false)
+      const problem = Locator.attr('data-pr-review-problem', 'summary')
+      const loadFailure = Locator.attr('data-pr-load-failure')
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.FailedRefreshPullRequest({ message: 'the connection dropped' }))
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: makePullRequestActivity({ headSha: seenHead }) }).resolve(
+        ReadPullRequestFiles,
+        filesReadAt(pushedHead, [pushedFile]),
+      )
+      s.expect(loadFailure).toHaveText('The new commits could not be loaded: the connection dropped')
+      s.expect(problem).toHaveText(refusalProblemText)
+      s.expect(inSubmitDialog('button', 'Load new commits')).toExist()
+      s.expect(Locator.attr('data-diff-line', 'added')).toHaveText(/open = true$/u)
+      s.expect(inSubmitDialog('button', 'Loading new commits…')).toBeAbsent()
+
+      s.click(inSubmitDialog('button', 'Load new commits'))
+      completeRefusedLoad(s)
+      s.expect(problem).toBeAbsent()
+      s.expect(loadFailure).toBeAbsent()
+      s.expect(Locator.attr('data-pr-submit-blocked')).toBeAbsent()
+      s.expect(Locator.attr('data-pr-submit-commit')).toHaveText(`This review goes to commit ${thirdHead.slice(0, 7)}.`)
+    }),
+  )
+
+  it.effect('holds the commit a refusal named against later detail, checks and activity answers naming a middle commit', () =>
+    Effect.gen(function* () {
+      const s = yield* refusedReviewWindow(false)
+      const problem = Locator.attr('data-pr-review-problem', 'summary')
+      s.subscription('refetch-signals', PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target }))
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000) }),
+      )
+      s.resolve(
+        ReadPullRequestChecks,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page: makeFoundChecksPage([], pushedHead, PAGE_RECEIVED_AT + 2000) }),
+      )
+      s.resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }))
+      s.resolve(
+        ReadPullRequestActivity,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({
+          page: makeFoundActivityPage(makePullRequestActivity({ headSha: pushedHead }), PAGE_RECEIVED_AT + 3000),
+        }),
+      )
+      s.resolve(ReadPullRequestFiles, filesReadAt(pushedHead, [pushedFile]))
+      s.expect(problem).toHaveText(refusalProblemText)
+      s.expect(inSubmitDialog('button', 'Load new commits')).toExist()
+      s.expect(Locator.attr('data-diff-file', 'src/queue.ts')).toExist()
+
+      s.click(inSubmitDialog('button', 'Load new commits')).expectExact(RefreshPullRequest.make({ pullRequest: target }))
+      completeRefusedLoad(s)
+      s.expect(problem).toBeAbsent()
+      s.expect(Locator.attr('data-pr-load-failure')).toBeAbsent()
+      s.expect(newCommitsNotice).toBeAbsent()
+      s.expect(Locator.attr('data-pr-submit-commit')).toHaveText(`This review goes to commit ${thirdHead.slice(0, 7)}.`)
+    }),
+  )
+
+  it.effect('accepts the commit a successful refresh brings after a refusal, ready on it', () =>
+    Effect.gen(function* () {
+      const s = yield* refusedReviewWindow(false)
+      const problem = Locator.attr('data-pr-review-problem', 'summary')
+      const blocked = Locator.attr('data-pr-submit-blocked')
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleFilesRead(
+        settleDetailReads(s, {
+          detail: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 4000),
+          checks: makeFoundChecksPage([], pushedHead, PAGE_RECEIVED_AT + 4000),
+          activity: makePullRequestActivity({ headSha: pushedHead }),
+        }),
+        [pushedFile],
+        pushedHead,
+      )
+      s.expect(problem).toBeAbsent()
+      s.expect(blocked).toBeAbsent()
+      s.expect(Locator.attr('data-pr-submit-commit')).toHaveText(`This review goes to commit ${pushedHead.slice(0, 7)}.`)
+    }),
+  )
+
+  it.effect('keeps the refused commit when a refresh fails and a later read names a middle commit', () =>
+    Effect.gen(function* () {
+      const s = yield* refusedReviewWindow(false)
+      const problem = Locator.attr('data-pr-review-problem', 'summary')
+      const loadFailure = Locator.attr('data-pr-load-failure')
+      const blocked = Locator.attr('data-pr-submit-blocked')
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.FailedRefreshPullRequest({ message: 'the connection dropped' }))
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000) }),
+      )
+      s.resolve(
+        ReadPullRequestChecks,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page: makeFoundChecksPage([], pushedHead, PAGE_RECEIVED_AT + 2000) }),
+      )
+      s.resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }))
+      s.resolve(
+        ReadPullRequestActivity,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({
+          page: makeFoundActivityPage(makePullRequestActivity({ headSha: pushedHead }), PAGE_RECEIVED_AT + 3000),
+        }),
+      )
+      s.resolve(ReadPullRequestFiles, filesReadAt(pushedHead, [pushedFile]))
+      s.expect(problem).toHaveText(refusalProblemText)
+      s.expect(loadFailure).toHaveText('The new commits could not be loaded: the connection dropped')
+      s.expect(blocked).toHaveText(olderCommitText(seenHead, thirdHead))
+      s.expect(inSubmitDialog('button', 'Load new commits')).toExist()
+      s.expect(inSubmitDialog('button', `Review ${seenHead.slice(0, 7)}`)).toBeAbsent()
+    }),
+  )
+
+  it.effect('blocks a refused review while new commits wait, in Files changed and in Summary, and sends nothing by button or shortcut', () =>
+    Effect.gen(function* () {
+      const blocked = Locator.attr('data-pr-submit-blocked')
+      const files = yield* refusedReviewWindow(false)
+      const problem = Locator.attr('data-pr-review-problem', 'summary')
+      files.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      files.expect(blocked).toHaveText(olderCommitText(seenHead, thirdHead))
+      files.expect(Locator.attr('data-pr-submit-commit')).toBeAbsent()
+      files.expect(inSubmitDialog('button', 'Load new commits')).toExist()
+      files.expect(inSubmitDialog('button', 'See the changes')).toBeAbsent()
+      files.expect(inSubmitDialog('button', `Review ${seenHead.slice(0, 7)}`)).toBeAbsent()
+      files.expect(inSubmitDialog('button', 'Submit review')).toBeDisabled()
+      files.submit(submitForm).expectNone()
+      files.keydown(inSubmitDialog('textbox', 'Review summary'), 'Enter', { meta: true }).expectNone()
+      files.expect(problem).toHaveText(refusalProblemText)
+
+      const s = yield* panelScene()
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s)
+      s.change(Locator.attr('value', 'approve'), { checked: true })
+        .submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write: approval }))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: approval, output: { _tag: 'HeadMoved', headSha: thirdHead } })))
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(olderCommitText(seenHead, thirdHead))
+      s.expect(Locator.attr('data-pr-submit-commit')).toBeAbsent()
+      s.expect(inSubmitDialog('button', 'Load new commits')).toExist()
+      s.expect(inSubmitDialog('button', 'Submit review')).toBeDisabled()
+      s.submit(submitForm).expectNone()
+    }),
+  )
+
+  it.effect('blocks a refusal that names no commit without naming a newest commit', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene()
+      s.click(button('Submit review'))
+        .change(Locator.attr('value', 'approve'), { checked: true })
+        .submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write: approval }))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: approval, output: { _tag: 'HeadMoved', headSha: '' } })))
+      const blocked = Locator.attr('data-pr-submit-blocked')
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(otherNewerCommitText(seenHead, seenHead))
+      s.expect(Locator.attr('data-pr-submit-commit')).toBeAbsent()
+      s.expect(inSubmitDialog('button', 'Load new commits')).toExist()
+      s.expect(inSubmitDialog('button', 'See the changes')).toBeAbsent()
+      s.expect(inSubmitDialog('button', `Review ${seenHead.slice(0, 7)}`)).toBeAbsent()
+      s.expect(inSubmitDialog('button', 'Submit review')).toBeDisabled()
+      s.submit(submitForm).expectNone()
+    }),
+  )
+
+  it.effect('blocks the window when a background read finds a newer commit, keeping the texts and verdict', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene({ drafts: keptWithSummary })
+      s.click(button('Submit review (1)')).change(Locator.attr('value', 'approve'), { checked: true })
+      settlePushRead(signalled(s))
+      const blocked = Locator.attr('data-pr-submit-blocked')
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(olderCommitText(seenHead, pushedHead))
+      s.expect(Locator.attr('data-pr-submit-commit')).toBeAbsent()
+      s.expect(inSubmitDialog('button', 'Load new commits')).toExist()
+      s.expect(inSubmitDialog('button', 'See the changes')).toBeAbsent()
+      s.expect(inSubmitDialog('button', `Review ${seenHead.slice(0, 7)}`)).toBeAbsent()
+      s.expect(inSubmitDialog('button', 'Submit review')).toBeDisabled()
+      s.expect(inSubmitDialog('textbox', 'Review summary')).toHaveValue('Ship it.')
+      s.expect(Locator.attr('value', 'approve')).toBeChecked()
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), Locator.attr('data-pr-kept-comment'))).toExist()
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), Locator.text('Why open?'))).toExist()
+      s.submit(submitForm).expectNone()
+    }),
+  )
+
+  it.effect('clears the blocked review and names the new commit after Load new commits brings new files', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene({ drafts: keptWithSummary })
+      s.click(button('Submit review (1)')).change(Locator.attr('value', 'approve'), { checked: true })
+      settlePushRead(signalled(s))
+      const blocked = Locator.attr('data-pr-submit-blocked')
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }), [pushedFile], pushedHead)
+      s.expect(blocked).toBeAbsent()
+      s.expect(Locator.attr('data-pr-submit-commit')).toHaveText(`This review goes to commit ${pushedHead.slice(0, 7)}.`)
+      s.expect(inSubmitDialog('button', 'Submit review')).toBeDisabled(false)
+      s.expect(inSubmitDialog('textbox', 'Review summary')).toHaveValue('Ship it.')
+      s.expect(Locator.attr('value', 'approve')).toBeChecked()
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), Locator.text('Why open?'))).toExist()
+      const write = {
+        _tag: 'SubmitReview',
+        verdict: 'approve',
+        body: 'Ship it.',
+        comments: [{ anchor: addedLine, body: 'Why open?' }],
+        expectedHeadSha: pushedHead,
+      } as const
+      s.submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .resolve(WritePullRequestReview, accepted(write))
+      settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }), [pushedFile], pushedHead)
+    }),
+  )
+
+  it.effect('keeps the review blocked with Load new commits and its texts after a load fails', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene({ drafts: keptWithSummary })
+      const write = {
+        _tag: 'SubmitReview',
+        verdict: 'comment',
+        body: 'Ship it.',
+        comments: [{ anchor: addedLine, body: 'Why open?' }],
+        expectedHeadSha: seenHead,
+      } as const
+      s.click(button('Submit review (1)'))
+        .submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: thirdHead } })))
+      const blocked = Locator.attr('data-pr-submit-blocked')
+      const loadFailure = Locator.attr('data-pr-load-failure')
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(olderCommitText(seenHead, thirdHead))
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.FailedRefreshPullRequest({ message: 'the connection dropped' }))
+      settleFilesRead(
+        settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: makePullRequestActivity({ headSha: seenHead }) }),
+        [makePullRequestFile()],
+        seenHead,
+      )
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(olderCommitText(seenHead, thirdHead))
+      s.expect(loadFailure).toHaveText('The new commits could not be loaded: the connection dropped')
+      s.expect(inSubmitDialog('button', 'Load new commits')).toExist()
+      s.expect(inSubmitDialog('button', 'Submit review')).toBeDisabled()
+      s.expect(inSubmitDialog('textbox', 'Review summary')).toHaveValue('Ship it.')
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), Locator.attr('data-pr-kept-comment'))).toExist()
+    }),
+  )
+
+  it.effect('becomes ready on the loaded commit after a refusal naming it arrives while the window is closed, from Summary and Files changed', () =>
+    Effect.gen(function* () {
+      for (const from of ['summary', 'files'] as const) {
+        const { s, write } = yield* reviewSentBeforeLoadingNamedCommit()
+        const problem = Locator.attr('data-pr-review-problem', 'summary')
+        s.expect(problem).toHaveText(refusalLoadedProblemText)
+        if (from === 'summary') {
+          s.click(button('Summary')).expectNone()
+        }
+        s.expect(problem).toHaveText(refusalLoadedProblemText)
+        s.click(button('Submit review (1)'))
+        s.expect(problem).toHaveText(refusalLoadedProblemText)
+        const blocked = Locator.attr('data-pr-submit-blocked')
+        s.expect(blocked).toBeAbsent()
+        s.expect(Locator.attr('data-pr-submit-commit')).toHaveText(`This review goes to commit ${pushedHead.slice(0, 7)}.`)
+        const writeAtA = { ...write, expectedHeadSha: pushedHead }
+        s.submit(submitForm)
+          .expectExact(WritePullRequestReview.make({ pullRequest: target, write: writeAtA }))
+          .resolve(WritePullRequestReview, accepted(writeAtA))
+        if (from === 'summary') {
+          settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000), activity: pushedActivity })
+        } else {
+          settleFilesRead(
+            settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000), activity: pushedActivity }),
+            [pushedFile],
+            pushedHead,
+          )
+        }
+      }
+    }),
+  )
+
+  it.effect('blocks on a newer commit read after a refusal naming the loaded commit', () =>
+    Effect.gen(function* () {
+      const { s } = yield* reviewSentBeforeLoadingNamedCommit()
+      settleDetailTimer(s, makeFoundDetailPage({ ...detail, headSha: thirdHead }, PAGE_RECEIVED_AT + 2000))
+      settleActivityRead(s, makePullRequestActivity({ headSha: thirdHead }))
+      const blocked = Locator.attr('data-pr-submit-blocked')
+      s.click(button('Submit review (1)'))
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(olderCommitText(pushedHead, thirdHead))
+      s.expect(inSubmitDialog('button', 'Load new commits')).toExist()
+      s.expect(Locator.attr('data-pr-submit-commit')).toBeAbsent()
+      s.expect(inSubmitDialog('button', 'Submit review')).toBeDisabled()
+    }),
+  )
+
+  it.effect('keeps a newer commit read before a late refusal naming the loaded commit', () =>
+    Effect.gen(function* () {
+      const { s, write } = yield* reviewBeforeRefusalNamingLoadedCommit()
+      settleDetailTimer(s, makeFoundDetailPage({ ...detail, headSha: thirdHead }, PAGE_RECEIVED_AT + 2000))
+      settleActivityRead(s, makePullRequestActivity({ headSha: thirdHead }))
+      s.resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
+      const blocked = Locator.attr('data-pr-submit-blocked')
+      s.click(button('Submit review (1)'))
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(olderCommitText(pushedHead, thirdHead))
+      s.expect(inSubmitDialog('button', 'Load new commits')).toExist()
+      s.expect(Locator.attr('data-pr-submit-commit')).toBeAbsent()
+      s.expect(inSubmitDialog('button', 'Submit review')).toBeDisabled()
+    }),
+  )
+
+  it.effect('becomes ready on the shown commit after a load answers it again, whether the refusal named a commit or none', () =>
+    Effect.gen(function* () {
+      for (const refusalSha of [pushedHead, ''] as const) {
+        const s = yield* filesScene({ drafts: keptWithSummary })
+        const write = {
+          _tag: 'SubmitReview',
+          verdict: 'comment',
+          body: 'Ship it.',
+          comments: [{ anchor: addedLine, body: 'Why open?' }],
+          expectedHeadSha: seenHead,
+        } as const
+        s.click(button('Submit review (1)'))
+          .submit(submitForm)
+          .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+          .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: refusalSha } })))
+        const blocked = Locator.attr('data-pr-submit-blocked')
+        s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+        s.click(inSubmitDialog('button', 'Load new commits'))
+          .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+          .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+        settleFilesRead(
+          settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: makePullRequestActivity({ headSha: seenHead }) }),
+          [makePullRequestFile()],
+          seenHead,
+        )
+        s.expect(blocked).toBeAbsent()
+        s.expect(Locator.attr('data-pr-submit-commit')).toHaveText(`This review goes to commit ${seenHead.slice(0, 7)}.`)
+        s.submit(submitForm)
+          .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+          .resolve(WritePullRequestReview, accepted(write))
+        settleFilesRead(
+          settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: makePullRequestActivity({ headSha: seenHead }) }),
+          [makePullRequestFile()],
+          seenHead,
+        )
+      }
+    }),
+  )
+
+  it.effect('becomes ready on the newer commit when a refusal naming an older one is followed by a load bringing it', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene({ drafts: keptWithSummary })
+      const write = {
+        _tag: 'SubmitReview',
+        verdict: 'comment',
+        body: 'Ship it.',
+        comments: [{ anchor: addedLine, body: 'Why open?' }],
+        expectedHeadSha: seenHead,
+      } as const
+      s.click(button('Submit review (1)'))
+        .submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleFilesRead(
+        settleDetailReads(s, {
+          detail: makeFoundDetailPage({ ...detail, headSha: thirdHead }, PAGE_RECEIVED_AT + 2000),
+          activity: makePullRequestActivity({ headSha: thirdHead }),
+        }),
+        [makePullRequestFile()],
+        thirdHead,
+      )
+      const blocked = Locator.attr('data-pr-submit-blocked')
+      s.expect(blocked).toBeAbsent()
+      s.expect(Locator.attr('data-pr-submit-commit')).toHaveText(`This review goes to commit ${thirdHead.slice(0, 7)}.`)
+      const writeAtThird = { ...write, expectedHeadSha: thirdHead }
+      s.submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write: writeAtThird }))
+        .resolve(WritePullRequestReview, accepted(writeAtThird))
+      settleFilesRead(
+        settleDetailReads(s, {
+          detail: makeFoundDetailPage({ ...detail, headSha: thirdHead }, PAGE_RECEIVED_AT + 2000),
+          activity: makePullRequestActivity({ headSha: thirdHead }),
+        }),
+        [makePullRequestFile()],
+        thirdHead,
+      )
+    }),
+  )
+
+  it.effect('becomes ready on the newer shown commit when a refusal naming an older one is followed by a load answering it again', () =>
+    Effect.gen(function* () {
+      const s = yield* panelSceneOf(pushedDetail, [], { drafts: keptWithSummary })
+      settleFilesRead(settleActivityRead(s.click(button(/^Files changed/u)), pushedActivity), [pushedFile], pushedHead)
+      const write = {
+        _tag: 'SubmitReview',
+        verdict: 'comment',
+        body: 'Ship it.',
+        comments: [{ anchor: addedLine, body: 'Why open?' }],
+        expectedHeadSha: pushedHead,
+      } as const
+      s.click(button('Submit review (1)'))
+        .submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: seenHead } })))
+      const blocked = Locator.attr('data-pr-submit-blocked')
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }), [pushedFile], pushedHead)
+      s.expect(blocked).toBeAbsent()
+      s.expect(Locator.attr('data-pr-submit-commit')).toHaveText(`This review goes to commit ${pushedHead.slice(0, 7)}.`)
+      s.submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .resolve(WritePullRequestReview, accepted(write))
+      settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }), [pushedFile], pushedHead)
+    }),
+  )
+
+  it.effect('says newer commits were pushed when another commit C is heard, offering only Load new commits', () =>
+    Effect.gen(function* () {
+      const s = yield* panelScene()
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s, [makePullRequestFile()], pushedHead)
+      const third = { ...detail, headSha: thirdHead }
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(third, PAGE_RECEIVED_AT + 2000),
+        }),
+      )
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(otherNewerCommitText(pushedHead, seenHead))
+      s.expect(inSubmitDialog('button', 'See the changes')).toBeAbsent()
+      s.expect(inSubmitDialog('button', `Review ${pushedHead.slice(0, 7)}`)).toBeAbsent()
+      s.expect(inSubmitDialog('button', 'Load new commits')).toExist()
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), newCommitsNotice)).toExist()
+      settleActivityRead(s, makePullRequestActivity({ headSha: thirdHead }))
+      s.resolve(ReadPullRequestFiles, filesReadAt(pushedHead, [makePullRequestFile()]))
+      s.resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: {} }))
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(third, PAGE_RECEIVED_AT + 2000),
+        }),
+      )
+    }),
+  )
+
+  it.effect('keeps the refusal on the page when review rights disappear, with only the button gone', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene({ drafts: keptWithSummary })
+      const write = {
+        _tag: 'SubmitReview',
+        verdict: 'comment',
+        body: 'Ship it.',
+        comments: [{ anchor: addedLine, body: 'Why open?' }],
+        expectedHeadSha: seenHead,
+      } as const
+      const problem = Locator.attr('data-pr-review-problem', 'summary')
+      s.click(button('Submit review (1)'))
+        .submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .click(inSubmitDialog('button', 'Cancel'))
+        .resolve(
+          WritePullRequestReview,
+          reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Blocked', message: 'The review is locked.' } })),
+        )
+      s.expect(problem).toHaveText('The review is locked.')
+      s.click(button('Conversation'))
+      settleActivityRead(s, noVerdicts)
+      s.expect(actions).toBeAbsent()
+      s.expect(button(/^Submit review/u)).toBeAbsent()
+      s.expect(problem).toHaveText('The review is locked.')
+      s.click(button('Summary')).expectNone()
+      s.expect(actions).toBeAbsent()
+      s.expect(button(/^Submit review/u)).toBeAbsent()
+      s.expect(problem).toHaveText('The review is locked.')
+      s.click(button(/^Files changed/u))
+      settleFilesRead(settleActivityRead(s, noVerdicts))
+      s.expect(actions).toBeAbsent()
+      s.expect(button(/^Submit review/u)).toBeAbsent()
+      s.expect(problem).toHaveText('The review is locked.')
+    }),
+  )
+
+  it.effect('does not keep a load open for Review new commits when no diff is loaded', () =>
+    Effect.gen(function* () {
+      const s = yield* panelScene()
+      const blocked = Locator.attr('data-pr-submit-blocked')
+      s.click(button('Merge'))
+        .submit(Locator.tag('form'))
+        .resolve(RunPullRequestAction, PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ output: { _tag: 'HeadMoved', headSha: pushedHead } }))
+      s.click(button('Review new commits'))
+      settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity })
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s, [makePullRequestFile()], thirdHead)
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT - 1000) }),
+      )
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(otherCommitText(thirdHead, pushedHead))
+      s.expect(Locator.attr('data-pr-submit-commit')).toBeAbsent()
+      s.expect(inSubmitDialog('button', 'Submit review')).toBeDisabled()
+    }),
+  )
+
+  it.effect('clears the HeadMoved failure and new commits notice when Review new commits loads the diff', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene({ drafts: keptWithSummary })
+      const write = {
+        _tag: 'SubmitReview',
+        verdict: 'comment',
+        body: 'Ship it.',
+        comments: [{ anchor: addedLine, body: 'Why open?' }],
+        expectedHeadSha: seenHead,
+      } as const
+      const problem = Locator.attr('data-pr-review-problem', 'summary')
+      s.click(button('Submit review (1)'))
+        .submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .click(inSubmitDialog('button', 'Cancel'))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
+      s.expect(problem).toHaveText('New commits were pushed since you read this diff.')
+      s.click(button('Merge'))
+        .submit(Locator.tag('form'))
+        .resolve(RunPullRequestAction, PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ output: { _tag: 'HeadMoved', headSha: pushedHead } }))
+      settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(detail) }), [makePullRequestFile()], seenHead)
+      s.click(button('Review new commits'))
+      settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }), [pushedFile], pushedHead)
+      s.expect(HtmlLocator.role('alert')).toBeAbsent()
+      s.click(button('Summary')).expectNone()
+      s.expect(HtmlLocator.role('alert')).toBeAbsent()
+      s.click(button('Conversation'))
+      settleActivityRead(s, pushedActivity)
+      s.expect(HtmlLocator.role('alert')).toBeAbsent()
+      s.click(button('Submit review (1)'))
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), newCommitsNotice)).toBeAbsent()
+      s.expect(Locator.attr('data-pr-review-problem', 'summary')).toBeAbsent()
+    }),
+  )
+
+  it.effect('keeps OtherCommit when the window closes before the diff arrives on A and the page moves to B, then loads and sends to B', () =>
+    Effect.gen(function* () {
+      const s = yield* panelScene()
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      s.click(inSubmitDialog('button', 'Cancel'))
+      settleFilesRead(s)
+      settleDetailTimer(s, makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000))
+      settleActivityRead(s, pushedActivity)
+      s.click(button('Submit review'))
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(olderCommitText(seenHead, pushedHead))
+      s.expect(inSubmitDialog('button', 'Load new commits')).toExist()
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }), [pushedFile], pushedHead)
+      s.change(Locator.attr('value', 'approve'), { checked: true })
+      s.expect(blocked).toBeAbsent()
+      const write = { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: pushedHead } as const
+      s.submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
+        .resolve(WritePullRequestReview, accepted(write))
+      settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity })
+    }),
+  )
+
+  it.effect('calls a diff on A neither older nor a change when the page moved to B and then C is heard', () =>
+    Effect.gen(function* () {
+      const s = yield* panelSceneOf(pushedDetail, [], { activity: pushedActivity })
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s, [makePullRequestFile()], seenHead)
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000),
+        }),
+      )
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(olderCommitText(seenHead, pushedHead))
+      const third = { ...detail, headSha: thirdHead }
+      settleDetailTimer(s, makeFoundDetailPage(third, PAGE_RECEIVED_AT + 2000))
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(otherNewerCommitText(seenHead, pushedHead))
+      s.expect(inSubmitDialog('button', 'See the changes')).toBeAbsent()
+      s.expect(inSubmitDialog('button', `Review ${seenHead.slice(0, 7)}`)).toBeAbsent()
+      s.expect(inSubmitDialog('button', 'Load new commits')).toExist()
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), newCommitsNotice)).toExist()
+      settleActivityRead(s, pushedActivity)
+      s.resolve(ReadPullRequestFiles, filesReadAt(seenHead, [makePullRequestFile()]))
+      s.resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: {} }))
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(third, PAGE_RECEIVED_AT + 2000),
+        }),
+      )
+    }),
+  )
+
+  it.effect('clears the block after Cancel, showing the loaded diff in Files changed, then reopening Summary', () =>
+    Effect.gen(function* () {
+      const s = yield* panelScene()
+      s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      settleFilesRead(s, [makePullRequestFile()], pushedHead)
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000),
+        }),
+      )
+      settleActivityRead(s, pushedActivity)
+      settleFilesRead(s, [makePullRequestFile()], pushedHead)
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.click(inSubmitDialog('button', 'Cancel'))
+      s.click(button(/^Files changed/u))
+      settleActivityRead(s, pushedActivity)
+      settleFilesRead(s, [makePullRequestFile()], pushedHead)
+      s.click(button('Summary')).expectNone()
+      s.click(button('Submit review')).change(Locator.attr('value', 'approve'), { checked: true })
+      s.expect(blocked).toBeAbsent()
+    }),
+  )
+
+  it.effect('keeps the newer commit heard after a load when the files answer the commit already shown', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene()
+      const problem = Locator.attr('data-pr-review-problem', 'summary')
+      const loadFailure = Locator.attr('data-pr-load-failure')
+      s.click(button('Submit review'))
+        .change(Locator.attr('value', 'approve'), { checked: true })
+        .submit(submitForm)
+        .expectExact(WritePullRequestReview.make({ pullRequest: target, write: approval }))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: approval, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(olderCommitText(seenHead, pushedHead))
+      s.click(inSubmitDialog('button', 'Load new commits'))
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleFilesRead(
+        settleDetailReads(s, {
+          detail: makeFoundDetailPage({ ...detail, headSha: thirdHead }, PAGE_RECEIVED_AT + 2000),
+          activity: makePullRequestActivity({ headSha: thirdHead }),
+        }),
+        [makePullRequestFile()],
+        seenHead,
+      )
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage({ ...detail, headSha: thirdHead }, PAGE_RECEIVED_AT + 2000),
+        }),
+      )
+      s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
+      s.expect(blocked).toHaveText(olderCommitText(seenHead, thirdHead))
+      s.expect(problem).toBeAbsent()
+      s.expect(loadFailure).toBeAbsent()
     }),
   )
 })

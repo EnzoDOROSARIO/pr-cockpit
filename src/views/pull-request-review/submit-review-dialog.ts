@@ -8,12 +8,20 @@ import { reviewAnchorKey } from '../../domain/pull-request-review.ts'
 import { css } from '../design/css.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
 import type { KeptComment, ReviewField } from './pull-request-review-message.ts'
-import { fieldTextOf, isTaskRunning, submissionStandingOf, taskOf, verdictInForce } from './pull-request-review-state.ts'
-import type { ReviewFacts, SubmissionBlock } from './pull-request-review-state.ts'
+import {
+  fieldTextOf,
+  isTaskRunning,
+  newCommitsOfReview,
+  refusalNamesLoadedCommit,
+  submissionStandingOf,
+  taskOf,
+  verdictInForce,
+} from './pull-request-review-state.ts'
+import type { ReviewFacts, SubmissionBlock, SubmissionStanding } from './pull-request-review-state.ts'
 import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
 import { ReviewTextArea, SUBMIT_REVIEW_DIALOG_ID, TaskProblem } from './review-field-view.ts'
-import { MaybeSentNotice, NewCommitsNotice } from './review-notices.ts'
+import { DraftStorageNotices, MaybeSentNotice, NewCommitsNotice } from './review-notices.ts'
 
 const styles = {
   form: css.class({ display: 'flex', flexDirection: 'column', gap: 1.5, margin: 0, minWidth: 0 }),
@@ -37,6 +45,7 @@ const styles = {
   place: css.class({ display: 'block', color: 'fg-muted', fontFamily: 'mono', fontSize: 'xs' }),
   warning: css.class({ display: 'block', color: 'warning-ink', fontSize: 'xs' }),
   blocked: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75 }),
+  empty: css.class({ display: 'none' }),
   note: css.class({ margin: 0, color: 'fg-muted', fontSize: 'sm' }),
 }
 
@@ -57,16 +66,24 @@ const missingSummaryTexts: Readonly<Record<ReviewVerdict, string>> = {
   'request-changes': 'Write a summary that says what must change.',
 }
 
-const blockText = (block: SubmissionBlock): string => {
+const blockText = (block: SubmissionBlock, diffFailure: string | null): string => {
   switch (block._tag) {
     case 'NoVerdict':
       return 'You cannot review this pull request: it is locked, its repository is archived, or your permissions could not be read.'
+    case 'VerdictToPick':
+      return 'Your last review was settled in another panel: pick a verdict for this one.'
     case 'DiffReading':
       return 'The diff is still being read: the review can be sent once it is on screen.'
     case 'DiffUnreadable':
-      return 'The diff could not be read, so there is nothing to review yet: refresh the pull request.'
+      return `The diff could not be read (${diffFailure ?? 'it is not loaded'}), so there is nothing to review yet: refresh the pull request.`
     case 'CommitUnknown':
       return 'The commit this diff belongs to is not known: refresh the pull request.'
+    case 'OtherCommit':
+      return block.newer === 'page'
+        ? `The diff loaded here is on commit ${block.diffHeadSha.slice(0, 7)}, older than ${block.pageHeadSha.slice(0, 7)}, the newest commit. Load the new commits first.`
+        : block.newer === 'other'
+          ? `The diff loaded here is on commit ${block.diffHeadSha.slice(0, 7)}, and newer commits were pushed. Load them first.`
+          : `This pull request changed while you were reading it: the review would be on commit ${block.diffHeadSha.slice(0, 7)}, not on ${block.pageHeadSha.slice(0, 7)}. Look at the changes first, or review commit ${block.diffHeadSha.slice(0, 7)}.`
     case 'MaybeSent':
       return 'Say first whether the review sent earlier is on the forge.'
     case 'UnsavedEdit':
@@ -82,16 +99,40 @@ const blockText = (block: SubmissionBlock): string => {
 
 const BLOCK_ID = 'pull-request-submit-blocked'
 
-const SubmissionBlocked = (h: ReviewH, block: SubmissionBlock) =>
-  h.div.class(styles.blocked).children(
-    h.p.class(styles.note).attr('id', BLOCK_ID).attr('data-pr-submit-blocked', block._tag).children(blockText(block)),
-    block._tag === 'UnsavedEdit' &&
+const SubmissionStatus = (h: ReviewH, options: { readonly running: boolean; readonly standing: SubmissionStanding; readonly diffFailure: string | null }) => {
+  const { running, standing, diffFailure } = options
+  const block = !running && standing._tag === 'Blocked' ? standing.block : null
+  const commit = !running && standing._tag === 'Ready' ? standing.submission.expectedHeadSha : null
+  const text = block !== null ? blockText(block, diffFailure) : commit !== null ? `This review goes to commit ${commit.slice(0, 7)}.` : ''
+  return h.div.class(text === '' ? styles.empty : styles.blocked).children(
+    h.p
+      .class(styles.note)
+      .attr('id', BLOCK_ID)
+      .attr('role', 'status')
+      .attr('data-pr-submit-blocked', block === null ? undefined : block._tag)
+      .attr('data-pr-submit-commit', commit === null ? undefined : '')
+      .children(text),
+    block !== null &&
+      block._tag === 'UnsavedEdit' &&
       h.button
         .attr('type', 'button')
         .class(buttonClasses.secondarySm)
         .on('click', reviewing(ReviewMessage.ClickedGoToComment({ anchor: block.anchor })))
         .children('Go to the comment'),
+    block !== null &&
+      block._tag === 'OtherCommit' &&
+      block.newer === 'none' &&
+      h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', reviewing(ReviewMessage.ClickedSeeChanges())).children('See the changes'),
+    block !== null &&
+      block._tag === 'OtherCommit' &&
+      block.newer === 'none' &&
+      h.button
+        .attr('type', 'button')
+        .class(buttonClasses.secondarySm)
+        .on('click', reviewing(ReviewMessage.ClickedReviewOtherCommit()))
+        .children(`Review ${block.diffHeadSha.slice(0, 7)}`),
   )
+}
 
 const summary: ReviewField = { _tag: 'Summary' }
 
@@ -131,7 +172,14 @@ export const SubmitReviewDialog = (h: ReviewH, options: { readonly context: Revi
   ).length
   const standing = submissionStandingOf(review, facts)
   const { diff } = facts
-  const newCommits = facts.newCommits === 'none' && task?.failure?._tag === 'HeadMoved' ? 'waiting' : facts.newCommits
+  const { newCommits } = newCommitsOfReview(review, facts)
+  const loadFailure =
+    !running &&
+    newCommits !== 'loading' &&
+    (newCommits === 'waiting' || (standing._tag === 'Blocked' && standing.block._tag === 'OtherCommit')) &&
+    options.context.loadFailure !== null
+      ? options.context.loadFailure
+      : null
   const close = reviewing(ReviewMessage.ClosedDialog())
   return Dialog(h, {
     key: 'pull-request-submit-review',
@@ -196,10 +244,17 @@ export const SubmitReviewDialog = (h: ReviewH, options: { readonly context: Revi
                           ? 'One comment is still being written in the diff: it stays there.'
                           : `${unfinished} comments are still being written in the diff: they stay there.`,
                       ),
-                  TaskProblem(h, task),
+                  TaskProblem(h, task, refusalNamesLoadedCommit(task?.failure ?? null, facts.headSha)),
                   newCommits !== 'none' && NewCommitsNotice(h, newCommits),
+                  loadFailure !== null &&
+                    h.p
+                      .class(styles.warning)
+                      .attr('role', 'status')
+                      .attr('data-pr-load-failure', '')
+                      .children(`The new commits could not be loaded: ${loadFailure}`),
                   MaybeSentNotice(h, options.context, 'summary'),
-                  !running && standing._tag === 'Blocked' && SubmissionBlocked(h, standing.block),
+                  DraftStorageNotices(h, review),
+                  SubmissionStatus(h, { running, standing, diffFailure: options.context.diffFailure }),
                   h.div.class(dialogClasses.actions).children(
                     h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', close).children('Cancel'),
                     h.button

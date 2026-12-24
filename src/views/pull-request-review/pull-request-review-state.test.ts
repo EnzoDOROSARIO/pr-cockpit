@@ -1,15 +1,26 @@
 import { describe, expect, it } from '@effect/vitest'
-import { COMMENT_MAX_LENGTH } from '../../domain/pull-request-review.ts'
+import { Effect } from 'effect'
+import { COMMENT_MAX_LENGTH, reviewAnchorKey } from '../../domain/pull-request-review.ts'
 import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
-import { makePullRequestActivity, makePullRequestComment, makePullRequestFile, makeReviewThread } from '../../testing/pull-request-fixtures.ts'
-import { noReviewDrafts } from './review-drafts-change.ts'
+import {
+  makePullRequestActivity,
+  makePullRequestComment,
+  makePullRequestFile,
+  makePullRequestTarget,
+  makeReviewThread,
+} from '../../testing/pull-request-fixtures.ts'
+import { useBrowserPage } from '../testing/browser-page.ts'
+import { matchesWrite, missingDraftsFromKept, noReviewDrafts, unansweredMissingFromKept } from './review-drafts-change.ts'
+import { keepReviewDrafts, readReviewDrafts } from './review-drafts-storage.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
-import type { KeptComment, ReviewField } from './pull-request-review-message.ts'
+import type { KeptComment, ReviewDrafts, ReviewField } from './pull-request-review-message.ts'
 import {
   afterActivityRead,
   fieldTextOf,
   initialReviewState,
+  isTaskRunning,
   reviewAfter,
+  shownShasWithDiffOnScreen,
   submissionStandingOf,
   taskOf,
   threadCommentsOf,
@@ -20,6 +31,9 @@ import type { PullRequestReviewState, ReviewAsk, ReviewFacts } from './pull-requ
 
 const facts: ReviewFacts = {
   headSha: 'aaaa',
+  shownHeadSha: 'aaaa',
+  newestHeadSha: null,
+  diffOnScreen: false,
   verdicts: ['comment', 'approve', 'request-changes'],
   diff: { _tag: 'Read', files: [makePullRequestFile()] },
   newCommits: 'none',
@@ -42,6 +56,18 @@ const after = (review: PullRequestReviewState, ...messages: ReadonlyArray<Review
     step = reviewAfter(step.review, message, facts)
   }
   return step
+}
+
+const subscriptionKeyOf = (review: PullRequestReviewState) =>
+  JSON.stringify([
+    JSON.stringify(review.drafts),
+    ...unansweredMissingFromKept(review.drafts, review.kept),
+    ...missingDraftsFromKept(review.drafts, review.kept),
+  ])
+
+const submittedOf = (review: PullRequestReviewState) => {
+  const write = review.drafts.unanswered.find(write => write._tag === 'SubmitReview')
+  return write === undefined ? { body: '', comments: [] } : { body: write.body, comments: write.comments }
 }
 
 describe('reviewAfter: comments on lines', () => {
@@ -135,7 +161,7 @@ describe('reviewAfter: what is sent', () => {
 
     const loaded = after(refused.review, ReviewMessage.ClickedLoadNewCommits())
     expect(loaded.asks).toEqual([{ _tag: 'LoadNewCommits' }])
-    expect(taskOf(loaded.review, 'summary')).toBeNull()
+    expect(taskOf(loaded.review, 'summary')?.failure).toEqual({ _tag: 'HeadMoved', headSha: 'bbbb' })
   })
 
   it('clears only what the submitted review held', () => {
@@ -201,6 +227,495 @@ describe('a write without an answer', () => {
     const refused = after(away, ReviewMessage.SucceededWriteReview({ write: reply1, output: { _tag: 'Blocked', message: 'No' } })).review
     expect(refused.drafts).toEqual({ ...noReviewDrafts, texts: [{ field: reply, text: 'Because' }] })
   })
+
+  it('drops the failure of a write another panel settled, but keeps running tasks and writes still unanswered', () => {
+    const reviewWrite = { _tag: 'SubmitReview', verdict: 'approve', body: 'Ship it.', comments: [], expectedHeadSha: 'aaaa' } as const
+    const commentWrite = { _tag: 'Comment', body: 'Hello' } as const
+    const resolveWrite = { _tag: 'SetThreadResolved', threadId: 'thread-1', resolved: true } as const
+    const failed = { _tag: 'Failed', message: 'No answer' } as const
+    const review = {
+      ...initialReviewState,
+      drafts: { comments: [], texts: [], unanswered: [reviewWrite, commentWrite, resolveWrite] },
+      tasks: [
+        { key: 'summary', failure: failed },
+        { key: 'comment', failure: null },
+        { key: 'resolve:thread-1', failure: failed },
+      ],
+    }
+    const change = { before: review.drafts, after: { ...review.drafts, unanswered: [reviewWrite] } }
+    const settled = after(review, ReviewMessage.ChangedKeptDrafts({ change })).review
+    expect(settled.drafts.unanswered).toEqual([reviewWrite, commentWrite])
+    expect(settled.tasks).toEqual([
+      { key: 'summary', failure: failed },
+      { key: 'comment', failure: null },
+    ])
+
+    const alreadyGone = {
+      ...review,
+      drafts: { ...review.drafts, unanswered: [] },
+      tasks: [{ key: 'resolve:thread-1', failure: failed }],
+    }
+    expect(after(alreadyGone, ReviewMessage.ChangedKeptDrafts({ change })).review.tasks).toEqual([{ key: 'resolve:thread-1', failure: failed }])
+  })
+
+  it('asks for a verdict when another panel settles a picked review, keeps an unpicked default, and leaves replies alone', () => {
+    const reviewWrite = { _tag: 'SubmitReview', verdict: 'approve', body: 'Ship it.', comments: [], expectedHeadSha: 'aaaa' } as const
+    const drafts: ReviewDrafts = {
+      ...noReviewDrafts,
+      texts: [{ field: summary, text: 'Ship it.' }],
+      unanswered: [reviewWrite],
+    }
+    const change = { before: drafts, after: { ...drafts, unanswered: [] } }
+    const review = { ...initialReviewState, drafts, kept: drafts, verdict: 'approve' as const, dialog: 'submit' as const }
+    const settled = after(review, ReviewMessage.ChangedKeptDrafts({ change })).review
+    expect(settled).toMatchObject({
+      verdict: null,
+      verdictToPick: true,
+      dialog: 'submit',
+      drafts: { comments: [], texts: [{ field: summary, text: 'Ship it.' }], unanswered: [] },
+    })
+    expect(verdictInForce(settled, facts.verdicts)).toBeNull()
+    expect(submissionStandingOf(settled, facts)).toMatchObject({ _tag: 'Blocked', block: { _tag: 'VerdictToPick' } })
+    expect(after(settled, ReviewMessage.SubmittedField({ field: summary })).asks).toEqual([])
+    const picked = after(settled, ReviewMessage.PickedVerdict({ verdict: 'approve' })).review
+    expect(picked).toMatchObject({ verdict: 'approve', verdictToPick: false })
+    expect(submissionStandingOf(picked, facts)).toMatchObject({
+      _tag: 'Ready',
+      submission: { _tag: 'SubmitReview', verdict: 'approve', body: 'Ship it.', expectedHeadSha: 'aaaa' },
+    })
+    expect(after(settled, ReviewMessage.ClosedDialog(), ReviewMessage.OpenedDialog({ dialog: 'submit' })).review.verdictToPick).toBe(true)
+
+    const unpicked = { ...review, verdict: null, verdictToPick: false }
+    const unpickedSettled = after(unpicked, ReviewMessage.ChangedKeptDrafts({ change })).review
+    expect(unpickedSettled).toMatchObject({ verdict: null, verdictToPick: false })
+    expect(verdictInForce(unpickedSettled, facts.verdicts)).toBe('comment')
+    expect(submissionStandingOf(unpickedSettled, facts)).toMatchObject({
+      _tag: 'Ready',
+      submission: { verdict: 'comment', body: 'Ship it.' },
+    })
+
+    const replyWrite = { _tag: 'Reply', threadId: 'thread-1', body: 'Because' } as const
+    const replyDrafts: ReviewDrafts = { ...noReviewDrafts, unanswered: [replyWrite] }
+    const replyReview = { ...initialReviewState, drafts: replyDrafts, kept: replyDrafts, verdict: 'approve' as const, dialog: 'submit' as const }
+    const replySettled = after(replyReview, ReviewMessage.ChangedKeptDrafts({ change: { before: replyDrafts, after: noReviewDrafts } })).review
+    expect(replySettled.verdict).toBe('approve')
+    expect(replySettled.verdictToPick).toBe(false)
+    expect(replySettled.drafts.unanswered).toEqual([])
+  })
+
+  it('keeps a running write unanswered through another panel change, then settles it only by its own answer', () => {
+    const writes = [
+      { write: { _tag: 'SubmitReview', verdict: 'approve', body: 'Ship it.', comments: [], expectedHeadSha: 'aaaa' } as const, key: 'summary' },
+      { write: { _tag: 'Comment', body: 'Hello' } as const, key: 'comment' },
+      { write: { _tag: 'Reply', threadId: 'thread-1', body: 'Because' } as const, key: 'reply:thread-1' },
+    ]
+    for (const { write, key } of writes) {
+      const drafts: ReviewDrafts = { ...noReviewDrafts, unanswered: [write] }
+      const running: PullRequestReviewState = {
+        ...initialReviewState,
+        drafts,
+        kept: drafts,
+        tasks: [{ key, failure: null }],
+      }
+      const change = { before: drafts, after: noReviewDrafts }
+      const unchanged = after(running, ReviewMessage.ChangedKeptDrafts({ change })).review
+      expect(unchanged.drafts.unanswered).toEqual([write])
+      expect(unchanged.tasks).toEqual([{ key, failure: null }])
+
+      const unconfirmed = after(unchanged, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })).review
+      expect(unconfirmed.drafts.unanswered).toEqual([write])
+      expect(unconfirmed.tasks).toEqual([{ key, failure: { _tag: 'Failed', message: 'GitHub timed out' } }])
+      expect(unansweredWriteOf(unconfirmed, key)).toEqual(write)
+
+      const lost = after(unchanged, ReviewMessage.FailedWriteReview({ write, message: 'The connection closed' })).review
+      expect(lost.drafts.unanswered).toEqual([write])
+      expect(lost.tasks).toEqual([{ key, failure: { _tag: 'Failed', message: 'The connection closed' } }])
+      expect(unansweredWriteOf(lost, key)).toEqual(write)
+
+      const done = after(unchanged, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } })).review
+      expect(done.drafts.unanswered).toEqual([])
+      expect(done.tasks).toEqual([])
+    }
+  })
+
+  it('still shows failures of writes never recorded as unanswered and clear refusals', () => {
+    const reviewWrite = { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: 'aaaa' } as const
+    const settled: PullRequestReviewState = { ...initialReviewState, tasks: [{ key: 'summary', failure: null }] }
+    expect(
+      after(settled, ReviewMessage.SucceededWriteReview({ write: reviewWrite, output: { _tag: 'Blocked', message: 'The review is locked.' } })).review.tasks,
+    ).toEqual([{ key: 'summary', failure: { _tag: 'Refused', message: 'The review is locked.' } }])
+
+    const reaction = { _tag: 'SetReaction', subjectId: null, content: 'thumbs-up', reacted: true } as const
+    const reactionReview: PullRequestReviewState = { ...initialReviewState, tasks: [{ key: 'reaction:description', failure: null }] }
+    expect(after(reactionReview, ReviewMessage.FailedWriteReview({ write: reaction, message: 'The connection closed' })).review.tasks).toEqual([
+      { key: 'reaction:description', failure: { _tag: 'Failed', message: 'The connection closed' } },
+    ])
+
+    const edit = { _tag: 'EditComment', commentId: 'comment-1', place: 'conversation', body: 'Edited' } as const
+    const editReview: PullRequestReviewState = { ...initialReviewState, tasks: [{ key: 'edit:comment-1', failure: null }] }
+    expect(
+      after(editReview, ReviewMessage.SucceededWriteReview({ write: edit, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })).review.tasks,
+    ).toEqual([{ key: 'edit:comment-1', failure: { _tag: 'Failed', message: 'GitHub timed out' } }])
+  })
+
+  it('settles drafts between two panels while one is sending, then cleans them when accepted', () => {
+    const write = { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: 'aaaa' } as const
+    const drafts: ReviewDrafts = { ...noReviewDrafts, unanswered: [write] }
+    const sending: PullRequestReviewState = {
+      ...initialReviewState,
+      drafts,
+      kept: drafts,
+      verdict: 'approve',
+      tasks: [{ key: 'summary', failure: null }],
+    }
+    const other = after({ ...initialReviewState, drafts, kept: drafts }, ReviewMessage.ToldWhetherSent({ taskKey: 'summary', sent: true })).review
+    expect(other.drafts).toEqual(noReviewDrafts)
+    const otherChange = { before: other.kept, after: other.drafts }
+    const otherStored = after(other, ReviewMessage.SucceededKeepDrafts({ change: otherChange, setAsideAs: null })).review
+    expect(otherStored.kept).toEqual(noReviewDrafts)
+
+    const afterOther = after(sending, ReviewMessage.ChangedKeptDrafts({ change: otherChange })).review
+    expect(afterOther.drafts.unanswered).toEqual([write])
+    expect(afterOther.kept).toEqual(noReviewDrafts)
+    const restoreChange = { before: afterOther.kept, after: afterOther.drafts }
+    const otherBack = after(otherStored, ReviewMessage.ChangedKeptDrafts({ change: restoreChange })).review
+    expect(otherBack.drafts).toEqual(drafts)
+    expect(otherBack.kept).toEqual(drafts)
+    const sendingStored = after(afterOther, ReviewMessage.SucceededKeepDrafts({ change: restoreChange, setAsideAs: null })).review
+    expect(sendingStored.drafts).toEqual(drafts)
+    expect(sendingStored.kept).toEqual(drafts)
+    expect(sendingStored.drafts).toEqual(otherBack.drafts)
+
+    const accepted = after(sendingStored, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } })).review
+    expect(accepted.drafts).toEqual(noReviewDrafts)
+    expect(accepted.tasks).toEqual([])
+    const acceptedChange = { before: sendingStored.kept, after: accepted.drafts }
+    const otherClean = after(otherBack, ReviewMessage.ChangedKeptDrafts({ change: acceptedChange })).review
+    const sendingClean = after(accepted, ReviewMessage.SucceededKeepDrafts({ change: acceptedChange, setAsideAs: null })).review
+    expect(otherClean.drafts).toEqual(noReviewDrafts)
+    expect(otherClean.kept).toEqual(noReviewDrafts)
+    expect(sendingClean.drafts).toEqual(noReviewDrafts)
+    expect(sendingClean.kept).toEqual(noReviewDrafts)
+  })
+
+  it.effect('settles two panels each sending a different review in a bounded number of steps', () =>
+    Effect.gen(function* () {
+      const target7 = makePullRequestTarget(7)
+      useBrowserPage()
+      const writeA = { _tag: 'SubmitReview', verdict: 'approve', body: 'A', comments: [], expectedHeadSha: 'aaaa' } as const
+      const writeB = { _tag: 'SubmitReview', verdict: 'approve', body: 'B', comments: [], expectedHeadSha: 'aaaa' } as const
+      const running = (write: typeof writeA | typeof writeB): PullRequestReviewState => ({
+        ...initialReviewState,
+        drafts: { ...noReviewDrafts, unanswered: [write] },
+        tasks: [{ key: 'summary', failure: null }],
+      })
+      let panels: ReadonlyArray<PullRequestReviewState> = [running(writeA), running(writeB)]
+      const last: Array<string | null> = [null, null]
+      let steps = 0
+      while (steps < 20) {
+        const index = panels.findIndex((panel, at) => subscriptionKeyOf(panel) !== last[at])
+        if (index === -1) {
+          break
+        }
+        const panel = panels[index]!
+        last[index] = subscriptionKeyOf(panel)
+        steps++
+        const result = yield* keepReviewDrafts(target7, { before: panel.kept, after: panel.drafts })
+        const sender = after(panel, ReviewMessage.SucceededKeepDrafts(result)).review
+        panels = panels.map((each, at) => after(at === index ? sender : each, ReviewMessage.ChangedKeptDrafts({ change: result.change })).review)
+      }
+      expect(steps).toBeLessThan(20)
+      expect(steps).toBe(3)
+      expect(panels.map(panel => panel.drafts.unanswered)).toEqual([[writeA], [writeB]])
+      expect(panels.map(panel => unansweredMissingFromKept(panel.drafts, panel.kept))).toEqual([[], []])
+      expect(panels.map(panel => subscriptionKeyOf(panel))).toEqual(last)
+    }),
+  )
+
+  it.effect('keeps the summary and comments of a review another panel settles while it is sending, until its answer', () =>
+    Effect.gen(function* () {
+      const target7 = makePullRequestTarget(7)
+      const comments: ReadonlyArray<KeptComment> = [
+        kept,
+        { ...kept, anchor: { path: 'src/other.ts', start: null, end: { side: 'new', line: 1 } }, body: 'What is this?' },
+        { ...kept, anchor: { path: 'src/other.ts', start: null, end: { side: 'new', line: 2 } }, body: 'And this?' },
+      ]
+      const write = {
+        _tag: 'SubmitReview',
+        verdict: 'comment',
+        body: 'Ship it.',
+        comments: comments.map(({ anchor: at, body }) => ({ anchor: at, body })),
+        expectedHeadSha: 'aaaa',
+      } as const
+      const full: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], unanswered: [write] }
+      const withoutWrite: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], unanswered: [] }
+      const cases: ReadonlyArray<{
+        readonly name: string
+        readonly answer: (review: PullRequestReviewState) => PullRequestReviewState
+        readonly expected: ReviewDrafts
+      }> = [
+        {
+          name: 'HeadMoved',
+          answer: review => after(review, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: 'bbbb' } })).review,
+          expected: withoutWrite,
+        },
+        {
+          name: 'Refused',
+          answer: review => after(review, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Blocked', message: 'The review is locked.' } })).review,
+          expected: withoutWrite,
+        },
+        {
+          name: 'Unconfirmed then It is not there',
+          answer: review =>
+            after(
+              review,
+              ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } }),
+              ReviewMessage.ToldWhetherSent({ taskKey: 'summary', sent: false }),
+            ).review,
+          expected: withoutWrite,
+        },
+        {
+          name: 'Done',
+          answer: review => after(review, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } })).review,
+          expected: noReviewDrafts,
+        },
+      ]
+      for (const { name, answer, expected } of cases) {
+        useBrowserPage()
+        yield* keepReviewDrafts(target7, { before: noReviewDrafts, after: full })
+        const sending: PullRequestReviewState = {
+          ...initialReviewState,
+          restored: true,
+          drafts: full,
+          kept: full,
+          verdict: 'comment',
+          tasks: [{ key: 'summary', failure: null }],
+        }
+        const other: PullRequestReviewState = { ...initialReviewState, restored: true, drafts: full, kept: full }
+        const told = after(other, ReviewMessage.ToldWhetherSent({ taskKey: 'summary', sent: true }))
+        expect(told.review.drafts, name).toEqual(noReviewDrafts)
+        const stored = yield* keepReviewDrafts(target7, { before: told.review.kept, after: told.review.drafts })
+        const heard = after(sending, ReviewMessage.ChangedKeptDrafts({ change: stored.change })).review
+        expect(heard.kept, name).toEqual(noReviewDrafts)
+        expect(heard.drafts, name).toEqual(full)
+        expect(subscriptionKeyOf(heard), name).not.toBe(subscriptionKeyOf(sending))
+        const restored = yield* keepReviewDrafts(target7, { before: heard.kept, after: heard.drafts })
+        expect((yield* readReviewDrafts(target7)).drafts, name).toEqual(full)
+        const keptAgain = after(heard, ReviewMessage.SucceededKeepDrafts({ change: restored.change, setAsideAs: restored.setAsideAs })).review
+        expect(keptAgain.kept, name).toEqual(full)
+        const answered = answer(keptAgain)
+        expect(answered.drafts, name).toEqual(expected)
+        const settled = yield* keepReviewDrafts(target7, { before: answered.kept, after: answered.drafts })
+        after(answered, ReviewMessage.SucceededKeepDrafts({ change: settled.change, setAsideAs: settled.setAsideAs }))
+        expect((yield* readReviewDrafts(target7)).drafts, name).toEqual(expected)
+      }
+    }),
+  )
+
+  it.effect('applies what another panel removes from a comment while this one is sending', () =>
+    Effect.gen(function* () {
+      const target7 = makePullRequestTarget(7)
+      const comments: ReadonlyArray<KeptComment> = [
+        kept,
+        { ...kept, anchor: { path: 'src/other.ts', start: null, end: { side: 'new', line: 1 } }, body: 'What is this?' },
+        { ...kept, anchor: { path: 'src/other.ts', start: null, end: { side: 'new', line: 2 } }, body: 'And this?' },
+      ]
+      const write = {
+        _tag: 'SubmitReview',
+        verdict: 'comment',
+        body: 'Ship it.',
+        comments: comments.map(({ anchor: at, body }) => ({ anchor: at, body })),
+        expectedHeadSha: 'aaaa',
+      } as const
+      const full: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], unanswered: [write] }
+      useBrowserPage()
+      yield* keepReviewDrafts(target7, { before: noReviewDrafts, after: full })
+      const sending: PullRequestReviewState = {
+        ...initialReviewState,
+        restored: true,
+        drafts: full,
+        kept: full,
+        tasks: [{ key: 'summary', failure: null }],
+      }
+      const other: PullRequestReviewState = { ...initialReviewState, restored: true, drafts: full, kept: full }
+      const removed = after(other, ReviewMessage.RemovedKeptComment({ anchor: comments[1]!.anchor })).review
+      const stored = yield* keepReviewDrafts(target7, { before: other.kept, after: removed.drafts })
+      const heard = after(sending, ReviewMessage.ChangedKeptDrafts({ change: stored.change })).review
+      expect(heard.drafts).toEqual(removed.drafts)
+      expect(heard.kept).toEqual(removed.drafts)
+      expect((yield* readReviewDrafts(target7)).drafts).toEqual(removed.drafts)
+    }),
+  )
+
+  it.effect('keeps the texts of a review refused here when another panel says it is there and a third says it is not', () =>
+    Effect.gen(function* () {
+      const target7 = makePullRequestTarget(7)
+      const comments: ReadonlyArray<KeptComment> = [
+        kept,
+        { ...kept, anchor: { path: 'src/other.ts', start: null, end: { side: 'new', line: 1 } }, body: 'What is this?' },
+        { ...kept, anchor: { path: 'src/other.ts', start: null, end: { side: 'new', line: 2 } }, body: 'And this?' },
+      ]
+      const write = {
+        _tag: 'SubmitReview',
+        verdict: 'comment',
+        body: 'Ship it.',
+        comments: comments.map(({ anchor: at, body }) => ({ anchor: at, body })),
+        expectedHeadSha: 'aaaa',
+      } as const
+      const full: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], unanswered: [write] }
+      const withoutWrite: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], unanswered: [] }
+      const refusals = [
+        { name: 'Blocked', output: { _tag: 'Blocked', message: 'The review is locked.' } as const },
+        { name: 'HeadMoved', output: { _tag: 'HeadMoved', headSha: 'bbbb' } as const },
+      ] as const
+      const orders = [
+        ['there', 'notThere'],
+        ['notThere', 'there'],
+      ] as const
+      for (const { name: refusal, output } of refusals) {
+        for (const order of orders) {
+          useBrowserPage()
+          yield* keepReviewDrafts(target7, { before: noReviewDrafts, after: full })
+          const other: PullRequestReviewState = { ...initialReviewState, restored: true, drafts: full, kept: full }
+          const there = after(other, ReviewMessage.ToldWhetherSent({ taskKey: 'summary', sent: true })).review
+          const changeThere = (yield* keepReviewDrafts(target7, { before: other.kept, after: there.drafts })).change
+          const notThere = after(other, ReviewMessage.ToldWhetherSent({ taskKey: 'summary', sent: false })).review
+          const changeNotThere = (yield* keepReviewDrafts(target7, { before: other.kept, after: notThere.drafts })).change
+          const sending: PullRequestReviewState = {
+            ...initialReviewState,
+            restored: true,
+            drafts: full,
+            kept: full,
+            verdict: 'comment',
+            tasks: [{ key: 'summary', failure: null }],
+          }
+          let heard = after(sending, ReviewMessage.SucceededWriteReview({ write, output })).review
+          expect(heard.drafts, `${refusal} ${order.join(' then ')}`).toEqual(withoutWrite)
+          const beforeEvents = heard
+          for (const event of order) {
+            heard = after(heard, ReviewMessage.ChangedKeptDrafts({ change: event === 'there' ? changeThere : changeNotThere })).review
+          }
+          const label = `${refusal} ${order.join(' then ')}`
+          expect(heard.drafts, label).toEqual(withoutWrite)
+          expect(heard.kept, label).toEqual(noReviewDrafts)
+          expect(subscriptionKeyOf(heard), label).not.toBe(subscriptionKeyOf(beforeEvents))
+          yield* keepReviewDrafts(target7, { before: heard.kept, after: heard.drafts })
+          expect((yield* readReviewDrafts(target7)).drafts, label).toEqual(withoutWrite)
+        }
+      }
+    }),
+  )
+
+  it.effect('keeps what was written on a reply refused here when another panel says it is there and a third says it is not', () =>
+    Effect.gen(function* () {
+      const target7 = makePullRequestTarget(7)
+      const replyField: ReviewField = { _tag: 'Reply', threadId: 'thread-1' }
+      const write = { _tag: 'Reply', threadId: 'thread-1', body: 'Because' } as const
+      const full: ReviewDrafts = { comments: [], texts: [{ field: replyField, text: 'Because' }], unanswered: [write] }
+      const withoutWrite: ReviewDrafts = { comments: [], texts: [{ field: replyField, text: 'Because' }], unanswered: [] }
+      const refusals = [
+        { name: 'Blocked', output: { _tag: 'Blocked', message: 'The conversation is locked.' } as const },
+        { name: 'HeadMoved', output: { _tag: 'HeadMoved', headSha: 'bbbb' } as const },
+      ] as const
+      const orders = [
+        ['there', 'notThere'],
+        ['notThere', 'there'],
+      ] as const
+      for (const { name: refusal, output } of refusals) {
+        for (const order of orders) {
+          useBrowserPage()
+          yield* keepReviewDrafts(target7, { before: noReviewDrafts, after: full })
+          const other: PullRequestReviewState = { ...initialReviewState, restored: true, drafts: full, kept: full }
+          const there = after(other, ReviewMessage.ToldWhetherSent({ taskKey: 'reply:thread-1', sent: true })).review
+          const changeThere = (yield* keepReviewDrafts(target7, { before: other.kept, after: there.drafts })).change
+          const notThere = after(other, ReviewMessage.ToldWhetherSent({ taskKey: 'reply:thread-1', sent: false })).review
+          const changeNotThere = (yield* keepReviewDrafts(target7, { before: other.kept, after: notThere.drafts })).change
+          const sending: PullRequestReviewState = {
+            ...initialReviewState,
+            restored: true,
+            drafts: full,
+            kept: full,
+            tasks: [{ key: 'reply:thread-1', failure: null }],
+          }
+          let heard = after(sending, ReviewMessage.SucceededWriteReview({ write, output })).review
+          const label = `reply ${refusal} ${order.join(' then ')}`
+          expect(heard.drafts, label).toEqual(withoutWrite)
+          for (const event of order) {
+            heard = after(heard, ReviewMessage.ChangedKeptDrafts({ change: event === 'there' ? changeThere : changeNotThere })).review
+          }
+          expect(heard.drafts, label).toEqual(withoutWrite)
+          expect(heard.kept, label).toEqual(noReviewDrafts)
+          yield* keepReviewDrafts(target7, { before: heard.kept, after: heard.drafts })
+          expect((yield* readReviewDrafts(target7)).drafts, label).toEqual(withoutWrite)
+        }
+      }
+    }),
+  )
+
+  it.effect('lets the texts of a refused review go once another panel sends the same review again and it is accepted', () =>
+    Effect.gen(function* () {
+      const target7 = makePullRequestTarget(7)
+      const comments: ReadonlyArray<KeptComment> = [kept]
+      const write = {
+        _tag: 'SubmitReview',
+        verdict: 'comment',
+        body: 'Ship it.',
+        comments: [{ anchor: kept.anchor, body: kept.body }],
+        expectedHeadSha: 'aaaa',
+      } as const
+      const full: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], unanswered: [write] }
+      const withoutWrite: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], unanswered: [] }
+      useBrowserPage()
+      yield* keepReviewDrafts(target7, { before: noReviewDrafts, after: full })
+      const other: PullRequestReviewState = { ...initialReviewState, restored: true, drafts: full, kept: full }
+      const there = after(other, ReviewMessage.ToldWhetherSent({ taskKey: 'summary', sent: true })).review
+      const changeThere = (yield* keepReviewDrafts(target7, { before: other.kept, after: there.drafts })).change
+      const notThere = after(other, ReviewMessage.ToldWhetherSent({ taskKey: 'summary', sent: false })).review
+      const changeNotThere = (yield* keepReviewDrafts(target7, { before: other.kept, after: notThere.drafts })).change
+      const sending: PullRequestReviewState = {
+        ...initialReviewState,
+        restored: true,
+        drafts: full,
+        kept: full,
+        verdict: 'comment',
+        tasks: [{ key: 'summary', failure: null }],
+      }
+      let heard = after(sending, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Blocked', message: 'The review is locked.' } })).review
+      for (const change of [changeThere, changeNotThere]) {
+        heard = after(heard, ReviewMessage.ChangedKeptDrafts({ change })).review
+      }
+      const restored = yield* keepReviewDrafts(target7, { before: heard.kept, after: heard.drafts })
+      heard = after(heard, ReviewMessage.SucceededKeepDrafts({ change: restored.change, setAsideAs: restored.setAsideAs })).review
+      const again = { ...initialReviewState, restored: true, drafts: withoutWrite, kept: withoutWrite }
+      const resent = after(again, ReviewMessage.SubmittedField({ field: summary })).review
+      const added = yield* keepReviewDrafts(target7, { before: again.kept, after: resent.drafts })
+      heard = after(heard, ReviewMessage.ChangedKeptDrafts({ change: added.change })).review
+      expect(heard.drafts).toEqual(full)
+      const resentStored = after(resent, ReviewMessage.SucceededKeepDrafts({ change: added.change, setAsideAs: added.setAsideAs })).review
+      const accepted = after(resentStored, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } })).review
+      const removed = yield* keepReviewDrafts(target7, { before: accepted.kept, after: accepted.drafts })
+      heard = after(heard, ReviewMessage.ChangedKeptDrafts({ change: removed.change })).review
+      expect(heard.drafts).toEqual(noReviewDrafts)
+      expect(heard.kept).toEqual(noReviewDrafts)
+      expect((yield* readReviewDrafts(target7)).drafts).toEqual(noReviewDrafts)
+    }),
+  )
+
+  it('keeps the subscription key when another panel keeps another wording of the same field', () => {
+    const shown: PullRequestReviewState = {
+      ...initialReviewState,
+      drafts: { ...noReviewDrafts, texts: [{ field: summary, text: 'A' }] },
+      kept: { ...noReviewDrafts, texts: [{ field: summary, text: 'A' }] },
+    }
+    const other = { ...shown, kept: { ...noReviewDrafts, texts: [{ field: summary, text: 'B' }] } }
+    expect(subscriptionKeyOf(other)).toBe(subscriptionKeyOf(shown))
+  })
+
+  it('remembers only a refused write that is kept as unanswered', () => {
+    const write = { _tag: 'SetReaction', subjectId: null, content: 'thumbs-up', reacted: true } as const
+    const review = withDrafts({ unanswered: [write] })
+    expect(after(review, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Blocked', message: 'No' } })).review.refusedWrites).toEqual([])
+  })
 })
 
 const submissionOf = (state: PullRequestReviewState, now: ReviewFacts) => {
@@ -243,6 +758,76 @@ describe('submissionStandingOf', () => {
   it('falls back to a plain comment when the picked verdict is no longer offered', () => {
     expect(verdictInForce({ ...review, verdict: 'approve' }, ['comment'])).toBe('comment')
     expect(verdictInForce(review, [])).toBeNull()
+  })
+
+  it('remembers every shown commit when the window opens, and blocks another diff until reviewed or forgotten', () => {
+    const approving = { ...initialReviewState, verdict: 'approve' as const, dialog: 'submit' as const }
+    expect(submissionOf({ ...approving, shownShas: ['aaaa'] }, { ...facts, headSha: 'bbbb' })).toBe('OtherCommit')
+    expect(submissionOf({ ...approving, shownShas: [] }, { ...facts, headSha: 'bbbb' })).toMatchObject({ verdict: 'approve' })
+
+    const fromDetail = reviewAfter(initialReviewState, ReviewMessage.OpenedDialog({ dialog: 'submit' }), {
+      ...facts,
+      headSha: 'bbbb',
+      shownHeadSha: 'aaaa',
+      diffOnScreen: false,
+      diff: { _tag: 'Read', files: [makePullRequestFile()] },
+    })
+    expect(fromDetail.review.shownShas).toEqual(['aaaa'])
+    expect(fromDetail.asks).toEqual([])
+    const reading = reviewAfter(initialReviewState, ReviewMessage.OpenedDialog({ dialog: 'submit' }), {
+      ...facts,
+      headSha: null,
+      shownHeadSha: 'aaaa',
+      diff: { _tag: 'Reading' },
+    })
+    expect(reading.review.shownShas).toEqual(['aaaa'])
+    expect(reading.asks).toEqual([{ _tag: 'ReadDiff' }])
+    const fromDiff = reviewAfter(initialReviewState, ReviewMessage.OpenedDialog({ dialog: 'submit' }), {
+      ...facts,
+      headSha: 'bbbb',
+      shownHeadSha: 'bbbb',
+      diffOnScreen: true,
+    })
+    expect(fromDiff.review.shownShas).toEqual(['bbbb'])
+    expect(reviewAfter(fromDetail.review, ReviewMessage.ClickedReviewOtherCommit(), { ...facts, headSha: 'bbbb' }).review.shownShas).toEqual(['bbbb'])
+    expect(reviewAfter(fromDetail.review, ReviewMessage.ClosedDialog(), facts).review.shownShas).toEqual([])
+    expect(reviewAfter(fromDetail.review, ReviewMessage.ClosedDialog(), { ...facts, headSha: 'bbbb' }).review.shownShas).toEqual(['aaaa'])
+    expect(
+      reviewAfter(fromDetail.review, ReviewMessage.OpenedDialog({ dialog: 'submit' }), {
+        ...facts,
+        headSha: 'bbbb',
+        shownHeadSha: 'bbbb',
+        diffOnScreen: false,
+      }).review.shownShas,
+    ).toEqual(['aaaa', 'bbbb'])
+    expect(
+      reviewAfter(fromDetail.review, ReviewMessage.OpenedDialog({ dialog: 'submit' }), {
+        ...facts,
+        headSha: 'bbbb',
+        shownHeadSha: 'bbbb',
+        diffOnScreen: true,
+      }).review.shownShas,
+    ).toEqual(['bbbb'])
+    expect(reviewAfter(fromDetail.review, ReviewMessage.OpenedDialog({ dialog: 'reviewers' }), facts).review.shownShas).toEqual(['aaaa'])
+    expect(reviewAfter({ ...fromDetail.review, dialog: 'reviewers' }, ReviewMessage.ClosedDialog(), facts).review.shownShas).toEqual(['aaaa'])
+    expect(reviewAfter(fromDetail.review, ReviewMessage.ClosedDialog(), { ...facts, headSha: 'aaaa' }).review.shownShas).toEqual([])
+    expect(reviewAfter(fromDetail.review, ReviewMessage.ClosedDialog(), { ...facts, headSha: 'aaaa', diffOnScreen: true }).review.shownShas).toEqual([])
+    expect(shownShasWithDiffOnScreen({ ...fromDetail.review, dialog: null }, true)).toEqual([])
+    expect(shownShasWithDiffOnScreen(fromDetail.review, true)).toEqual(['aaaa'])
+    const loaded = reviewAfter({ ...fromDetail.review, dialog: 'submit' as const, shownShas: ['aaaa'] }, ReviewMessage.ClickedLoadNewCommits(), {
+      ...facts,
+      headSha: 'bbbb',
+      newestHeadSha: 'bbbb',
+    })
+    expect(loaded.review.shownShas).toEqual(['aaaa'])
+    const closedLoad = reviewAfter({ ...fromDetail.review, dialog: null, shownShas: ['aaaa'] }, ReviewMessage.ClickedLoadNewCommits(), {
+      ...facts,
+      headSha: 'bbbb',
+      newestHeadSha: 'bbbb',
+    })
+    expect(closedLoad.review.shownShas).toEqual(['aaaa'])
+    expect(reviewAfter(fromDetail.review, ReviewMessage.ClickedSeeChanges(), facts).review.shownShas).toEqual([])
+    expect(reviewAfter(fromDetail.review, ReviewMessage.ClickedGoToComment({ anchor }), facts).review.shownShas).toEqual([])
   })
 })
 
@@ -299,5 +884,405 @@ describe('the rest of a long thread', () => {
     expect(afterActivityRead(opened, makePullRequestActivity({ threads: [] }))).toEqual({ review: initialReviewState, asks: [] })
     const whole = makePullRequestActivity({ threads: [{ ...thread, nextCommentsCursor: null }] })
     expect(afterActivityRead(opened, whole)).toEqual({ review: initialReviewState, asks: [] })
+  })
+})
+
+describe('the rule for the commits shown when the window opens, walked over every sequence of up to 6 steps', () => {
+  const A = 'a'.repeat(40)
+  const B = 'b'.repeat(40)
+  const C = 'c'.repeat(40)
+  type Tab = 'summary' | 'files'
+
+  interface Opening {
+    readonly shown: string | null
+    readonly diffOnScreen: boolean
+    readonly fromSummary: boolean
+    readonly reviewed: string | null
+    readonly loaded: boolean
+  }
+
+  interface WalkState {
+    readonly detail: string
+    readonly diff: string | null
+    readonly newest: string
+    readonly tab: Tab
+    readonly loadingNewCommits: boolean
+    readonly pendingDiff: 'first' | 'load' | null
+    readonly pushes: number
+    readonly review: PullRequestReviewState
+    readonly submitted: { readonly body: string; readonly comments: ReadonlyArray<{ readonly anchor: ReviewAnchor; readonly body: string }> }
+    readonly opening: Opening | null
+    readonly closedOnce: boolean
+    readonly seenDiffInFilesSinceClose: boolean
+    readonly needsVerdictPick: boolean
+  }
+
+  const lineAnchor: ReviewAnchor = { path: 'src/queue.ts', start: null, end: { side: 'new', line: 2 } }
+  const lineField: ReviewField = { _tag: 'Line', anchor: lineAnchor, quote: '' }
+
+  const factsOf = (state: WalkState): ReviewFacts => {
+    const diffOnScreen = state.tab === 'files' && state.diff !== null
+    const newCommits = state.diff === null ? 'none' : state.loadingNewCommits ? 'loading' : state.newest !== state.diff ? 'waiting' : 'none'
+    return {
+      headSha: state.diff,
+      shownHeadSha: diffOnScreen ? state.diff : state.detail,
+      newestHeadSha: state.newest,
+      diffOnScreen,
+      verdicts: ['comment', 'approve', 'request-changes'],
+      diff: newCommits === 'loading' || state.diff === null ? { _tag: 'Reading' } : { _tag: 'Read', files: [makePullRequestFile()] },
+      newCommits,
+    }
+  }
+
+  const stepsOf = (state: WalkState): ReadonlyArray<{ readonly name: string; readonly next: WalkState }> => {
+    const facts = factsOf(state)
+    const { review, opening } = state
+    const open = review.dialog === 'submit'
+    const steps: Array<{ readonly name: string; readonly next: WalkState }> = []
+
+    if (!open) {
+      const nextReview = reviewAfter(review, ReviewMessage.OpenedDialog({ dialog: 'submit' }), facts).review
+      steps.push({
+        name: 'open',
+        next: {
+          ...state,
+          review: nextReview,
+          pendingDiff: state.diff === null && state.pendingDiff === null ? 'first' : state.pendingDiff,
+          opening: {
+            shown: facts.shownHeadSha,
+            diffOnScreen: facts.diffOnScreen,
+            fromSummary: state.tab === 'summary',
+            reviewed: null,
+            loaded: false,
+          },
+        },
+      })
+    }
+    if (open) {
+      const nextReview = reviewAfter(review, ReviewMessage.ClosedDialog(), facts).review
+      const diffShownAfterClose = state.tab === 'files' && state.diff !== null
+      steps.push({
+        name: 'close',
+        next: {
+          ...state,
+          review: nextReview,
+          opening: null,
+          closedOnce: true,
+          seenDiffInFilesSinceClose: diffShownAfterClose || state.seenDiffInFilesSinceClose,
+        },
+      })
+    }
+    if (state.pushes < 2) {
+      steps.push({ name: `push ${state.pushes === 0 ? 'B' : 'C'}`, next: { ...state, newest: state.pushes === 0 ? B : C, pushes: state.pushes + 1 } })
+    }
+    if (state.detail !== state.newest) {
+      steps.push({ name: 'read detail', next: { ...state, detail: state.newest } })
+    }
+    if (state.pendingDiff !== null) {
+      const diff = state.newest
+      const diffOnScreen = state.tab === 'files'
+      const nextReview = diffOnScreen && review.dialog !== 'submit' ? { ...review, shownShas: shownShasWithDiffOnScreen(review, true) } : review
+      steps.push({
+        name: 'diff arrives',
+        next: {
+          ...state,
+          diff,
+          loadingNewCommits: false,
+          pendingDiff: null,
+          review: nextReview,
+          seenDiffInFilesSinceClose: state.seenDiffInFilesSinceClose || (state.closedOnce && diffOnScreen && nextReview.dialog !== 'submit'),
+        },
+      })
+    }
+    if (state.tab !== 'summary' && !open) {
+      steps.push({ name: 'go summary', next: { ...state, tab: 'summary' } })
+    }
+    if (state.tab !== 'files' && !open) {
+      const nextReview = state.diff === null ? review : { ...review, shownShas: shownShasWithDiffOnScreen(review, true) }
+      steps.push({
+        name: 'go files',
+        next: {
+          ...state,
+          tab: 'files',
+          pendingDiff: state.diff === null && state.pendingDiff === null ? 'first' : state.pendingDiff,
+          review: nextReview,
+          seenDiffInFilesSinceClose: state.seenDiffInFilesSinceClose || (state.closedOnce && state.diff !== null),
+        },
+      })
+    }
+    const approving = { ...review, verdict: 'approve' as const }
+    const standing = submissionStandingOf(approving, facts)
+    if (open && standing._tag === 'Blocked' && standing.block._tag === 'OtherCommit' && standing.block.newer === 'none') {
+      steps.push({
+        name: 'review the diff commit',
+        next: {
+          ...state,
+          review: reviewAfter(review, ReviewMessage.ClickedReviewOtherCommit(), facts).review,
+          opening: opening === null ? null : { ...opening, reviewed: facts.headSha },
+        },
+      })
+    }
+    if (facts.newCommits === 'waiting' && (open || state.tab === 'files')) {
+      steps.push({
+        name: 'load new commits',
+        next: {
+          ...state,
+          loadingNewCommits: true,
+          pendingDiff: 'load',
+          review: reviewAfter(review, ReviewMessage.ClickedLoadNewCommits(), facts).review,
+          opening: opening === null ? null : { ...opening, loaded: true },
+        },
+      })
+    }
+    if (state.pendingDiff === 'load') {
+      steps.push({ name: 'load fails', next: { ...state, pendingDiff: null, loadingNewCommits: false } })
+    }
+    const unansweredReview = unansweredWriteOf(review, 'summary')
+    if (unansweredReview !== null && unansweredReview._tag === 'SubmitReview') {
+      const nextReview = reviewAfter(review, ReviewMessage.ToldWhetherSent({ taskKey: 'summary', sent: true }), facts).review
+      const closes = open && nextReview.dialog !== 'submit'
+      steps.push({
+        name: 'it is there',
+        next: {
+          ...state,
+          review: nextReview,
+          ...(closes
+            ? {
+                opening: null,
+                closedOnce: true,
+                seenDiffInFilesSinceClose: state.seenDiffInFilesSinceClose || (state.tab === 'files' && state.diff !== null),
+              }
+            : null),
+        },
+      })
+    }
+    const settledReviewWrite = review.drafts.unanswered.find(write => write._tag === 'SubmitReview')
+    if (settledReviewWrite !== undefined) {
+      const match = matchesWrite(settledReviewWrite)
+      const withoutWrite = review.drafts.unanswered.filter(write => write._tag !== 'SubmitReview')
+      const changes: ReadonlyArray<{ readonly name: string; readonly change: { before: ReviewDrafts; after: ReviewDrafts } }> = [
+        {
+          name: 'the other panel says it is there',
+          change: {
+            before: review.drafts,
+            after: {
+              comments: review.drafts.comments.filter(comment => !match.comment(comment)),
+              texts: review.drafts.texts.filter(text => !match.text(text)),
+              unanswered: withoutWrite,
+            },
+          },
+        },
+        {
+          name: 'the other panel says it is not there',
+          change: { before: review.drafts, after: { ...review.drafts, unanswered: withoutWrite } },
+        },
+      ]
+      for (const { name, change } of changes) {
+        const nextReview = reviewAfter(review, ReviewMessage.ChangedKeptDrafts({ change }), facts).review
+        const removed = !nextReview.drafts.unanswered.some(write => write._tag === 'SubmitReview')
+        const pickedAway = removed && review.verdict !== null
+        steps.push({
+          name,
+          next: {
+            ...state,
+            review: nextReview,
+            needsVerdictPick: state.needsVerdictPick || pickedAway,
+          },
+        })
+      }
+    }
+    const runningWrite = isTaskRunning(taskOf(review, 'summary')) ? review.drafts.unanswered.find(write => write._tag === 'SubmitReview') : undefined
+    if (runningWrite !== undefined) {
+      const acceptedReview = reviewAfter(review, ReviewMessage.SucceededWriteReview({ write: runningWrite, output: { _tag: 'Done' } }), facts).review
+      steps.push(
+        {
+          name: 'send accepted',
+          next: {
+            ...state,
+            review: acceptedReview,
+            needsVerdictPick: false,
+            ...(open
+              ? {
+                  opening: null,
+                  closedOnce: true,
+                  seenDiffInFilesSinceClose: state.seenDiffInFilesSinceClose || (state.tab === 'files' && state.diff !== null),
+                }
+              : null),
+          },
+        },
+        {
+          name: 'send gets no answer',
+          next: {
+            ...state,
+            review: reviewAfter(review, ReviewMessage.FailedWriteReview({ write: runningWrite, message: 'The connection closed' }), facts).review,
+          },
+        },
+      )
+    }
+    if (state.needsVerdictPick) {
+      if (open && review.verdict !== 'approve') {
+        steps.push({
+          name: 'pick approve',
+          next: {
+            ...state,
+            review: reviewAfter(review, ReviewMessage.PickedVerdict({ verdict: 'approve' }), facts).review,
+            needsVerdictPick: false,
+          },
+        })
+      }
+      if (
+        !open &&
+        state.tab === 'files' &&
+        !review.drafts.comments.some(
+          comment =>
+            comment.anchor.path === lineAnchor.path && comment.anchor.end.side === lineAnchor.end.side && comment.anchor.end.line === lineAnchor.end.line,
+        )
+      ) {
+        const typed = reviewAfter(review, ReviewMessage.TypedText({ field: lineField, text: 'Why open?' }), facts).review
+        steps.push({
+          name: 'write a comment',
+          next: {
+            ...state,
+            review: reviewAfter(typed, ReviewMessage.SubmittedField({ field: lineField }), facts).review,
+          },
+        })
+      }
+    }
+    return steps
+  }
+
+  const check = (state: WalkState, sequence: ReadonlyArray<string>) => {
+    const facts = factsOf(state)
+    const failed = taskOf(state.review, 'summary')?.failure ?? null
+    if (failed !== null) {
+      if (state.submitted.body !== '' && !state.review.drafts.texts.some(({ field, text }) => field._tag === 'Summary' && text === state.submitted.body)) {
+        throw new Error(`A refused review lost its summary after ${sequence.join(' > ')}`)
+      }
+      for (const comment of state.submitted.comments) {
+        if (!state.review.drafts.comments.some(({ anchor, body }) => reviewAnchorKey(anchor) === reviewAnchorKey(comment.anchor) && body === comment.body)) {
+          throw new Error(`A refused review lost a comment after ${sequence.join(' > ')}`)
+        }
+      }
+    }
+    const submitted = reviewAfter(state.review, ReviewMessage.SubmittedField({ field: summary }), facts)
+    const sendsReview = submitted.asks.some(ask => ask._tag === 'Write' && ask.write._tag === 'SubmitReview')
+    if (state.needsVerdictPick) {
+      const standing = submissionStandingOf(state.review, facts)
+      if (standing._tag === 'Ready' || sendsReview) {
+        throw new Error(`Review sent without picking a verdict again after ${sequence.join(' > ')}`)
+      }
+    }
+    if (state.review.drafts.unanswered.some(write => write._tag === 'SubmitReview') && sendsReview) {
+      throw new Error(`Review sent again while unanswered after ${sequence.join(' > ')}`)
+    }
+    if (isTaskRunning(taskOf(state.review, 'summary')) && !state.review.drafts.unanswered.some(write => write._tag === 'SubmitReview')) {
+      throw new Error(`Running send forgotten after ${sequence.join(' > ')}`)
+    }
+    if (state.review.dialog !== 'submit') {
+      return
+    }
+    const opening = state.opening
+    if (opening === null) {
+      throw new Error(`open window without an opening: ${sequence.join(' > ')}`)
+    }
+    const approving = { ...state.review, verdict: 'approve' as const }
+    const standing = submissionStandingOf(approving, facts)
+    const answerPending = (review: PullRequestReviewState): PullRequestReviewState =>
+      unansweredWriteOf(review, 'summary') === null
+        ? review
+        : reviewAfter(review, ReviewMessage.ToldWhetherSent({ taskKey: 'summary', sent: true }), facts).review
+    if (standing._tag === 'Ready') {
+      const allowed =
+        standing.submission.expectedHeadSha === facts.headSha &&
+        (facts.headSha === opening.shown || opening.reviewed === facts.headSha || opening.loaded || opening.diffOnScreen)
+      if (!allowed) {
+        throw new Error(`Ready did not follow the rule for ${sequence.join(' > ')}; diff=${String(facts.headSha)} shown=${opening.shown}`)
+      }
+    }
+    if (standing._tag === 'Blocked' && standing.block._tag === 'OtherCommit') {
+      const { block } = standing
+      if (block.newer === 'none') {
+        const reviewed = submissionStandingOf(
+          { ...answerPending(reviewAfter(approving, ReviewMessage.ClickedReviewOtherCommit(), facts).review), verdict: 'approve' as const },
+          facts,
+        )
+        if (reviewed._tag !== 'Ready' || reviewed.submission.expectedHeadSha !== facts.headSha) {
+          throw new Error(`Review did not lead to Ready for ${sequence.join(' > ')}`)
+        }
+        const see = reviewAfter(approving, ReviewMessage.ClickedSeeChanges(), facts)
+        const filesFacts = { ...facts, diffOnScreen: true, shownHeadSha: facts.headSha }
+        const shown = { ...see.review, shownShas: shownShasWithDiffOnScreen(see.review, true) }
+        const reopened = reviewAfter(shown, ReviewMessage.OpenedDialog({ dialog: 'submit' }), filesFacts).review
+        const afterSee = submissionStandingOf({ ...answerPending(reopened), verdict: 'approve' as const }, filesFacts)
+        if (afterSee._tag !== 'Ready') {
+          throw new Error(`See the changes did not lead to the diff for ${sequence.join(' > ')}`)
+        }
+      } else if (facts.newCommits !== 'waiting') {
+        throw new Error(`${block.newer} without waiting new commits for ${sequence.join(' > ')}`)
+      }
+    }
+    if (
+      opening.fromSummary &&
+      facts.headSha !== null &&
+      facts.shownHeadSha === facts.headSha &&
+      state.seenDiffInFilesSinceClose &&
+      standing._tag === 'Blocked' &&
+      standing.block._tag === 'OtherCommit' &&
+      standing.block.newer === 'none'
+    ) {
+      throw new Error(`OtherCommit after the diff was shown in Files: ${sequence.join(' > ')}`)
+    }
+  }
+
+  it('keeps every promise of Ready, OtherCommit, the two buttons and Files changed after closing', () => {
+    let walked = 0
+    const walk = (state: WalkState, depth: number, sequence: ReadonlyArray<string>) => {
+      if (depth === 6) {
+        return
+      }
+      for (const { name, next } of stepsOf(state)) {
+        walked++
+        const nextSequence = [...sequence, name]
+        check(next, nextSequence)
+        walk(next, depth + 1, nextSequence)
+      }
+    }
+    const unansweredReview = { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: A } as const
+    const unansweredDrafts: ReviewDrafts = { ...noReviewDrafts, unanswered: [unansweredReview] }
+    const pickedWrite = { _tag: 'SubmitReview', verdict: 'approve', body: 'Ship it.', comments: [], expectedHeadSha: A } as const
+    const pickedDrafts: ReviewDrafts = {
+      ...noReviewDrafts,
+      texts: [{ field: summary, text: 'Ship it.' }],
+      unanswered: [pickedWrite],
+    }
+    const pickedReview = { ...initialReviewState, drafts: pickedDrafts, kept: pickedDrafts, verdict: 'approve' as const }
+    const initialStates: ReadonlyArray<{ readonly diff: string | null; readonly review: PullRequestReviewState }> = [
+      { diff: null, review: initialReviewState },
+      { diff: null, review: { ...initialReviewState, drafts: unansweredDrafts } },
+      { diff: A, review: pickedReview },
+      { diff: A, review: { ...pickedReview, tasks: [{ key: 'summary', failure: null }] } },
+    ]
+    for (const { diff, review } of initialStates) {
+      walk(
+        {
+          detail: A,
+          diff,
+          newest: A,
+          tab: 'summary',
+          loadingNewCommits: false,
+          pendingDiff: null,
+          pushes: 0,
+          review,
+          submitted: submittedOf(review),
+          opening: null,
+          closedOnce: false,
+          seenDiffInFilesSinceClose: false,
+          needsVerdictPick: false,
+        },
+        0,
+        [],
+      )
+    }
+    expect(walked).toBe(99_326)
   })
 })

@@ -11,6 +11,7 @@ import {
   makeDetailOutcomePage,
   makeFoundChecksPage,
   makeFoundDetailPage,
+  settleActivityRead,
   settleDetailReads,
 } from '../testing/pull-request-detail-pages.ts'
 import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
@@ -492,6 +493,7 @@ describe('PullRequestDetailPanel scene', () => {
         .resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }))
         .expect(HtmlLocator.role('heading', { level: 1 }))
         .toHaveText('Add the merge queue')
+      settleActivityRead(s)
     }),
   )
 

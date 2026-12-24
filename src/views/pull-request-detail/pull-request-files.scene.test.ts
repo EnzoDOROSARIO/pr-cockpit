@@ -7,7 +7,7 @@ import { ForgeHost } from '../../domain/forge-repository.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import { makePullRequestDetail, makePullRequestFile, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
 import { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts'
-import { makeFoundDetailPage, settleActivityRead, settleDetailReads, settleDraftsRestored } from '../testing/pull-request-detail-pages.ts'
+import { makeFoundDetailPage, settleActivityRead, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
 import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
 import {
   HighlightPullRequestFiles,
@@ -15,7 +15,6 @@ import {
   ReadPullRequestActivity,
   ReadPullRequestFiles,
   ReadPullRequestPanelParams,
-  RestoreReviewDrafts,
 } from './pull-request-detail-panel.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { highlightToneSources, toneSourcesOf } from './pull-request-file-tones.ts'
@@ -42,7 +41,7 @@ const filesButton = HtmlLocator.role('button', { name: 'Files changed (5)' })
 const tonedFiles = (files: ReadonlyArray<PullRequestFile>) =>
   Effect.map(highlightToneSources(toneSourcesOf(files)), tones => PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones }))
 
-const openedFilesScene = Effect.map(summaryScene, s => settleDraftsRestored(settleActivityRead(s.click(filesButton))))
+const openedFilesScene = Effect.map(summaryScene, s => settleActivityRead(s.click(filesButton)))
 
 const filesScene = (files: ReadonlyArray<PullRequestFile>, truncated = false) =>
   Effect.gen(function* () {
@@ -59,12 +58,8 @@ describe('Pull request panel: files changed', () => {
       const s = yield* summaryScene
       s.expect(HtmlLocator.role('heading', { name: 'Description' })).toExist()
 
-      s.click(filesButton).expectExact(
-        ReadPullRequestActivity.make({ pullRequest: target }),
-        RestoreReviewDrafts.make({ pullRequest: target }),
-        ReadPullRequestFiles.make({ pullRequest: target }),
-      )
-      settleDraftsRestored(settleActivityRead(s))
+      s.click(filesButton).expectExact(ReadPullRequestActivity.make({ pullRequest: target }), ReadPullRequestFiles.make({ pullRequest: target }))
+      settleActivityRead(s)
         .expect(HtmlLocator.role('status', { name: 'Loading the changed files' }))
         .toExist()
         .expect(HtmlLocator.role('heading', { name: 'Description' }))

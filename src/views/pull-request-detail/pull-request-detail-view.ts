@@ -50,9 +50,12 @@ import type { RemoteAnswer } from '../queries/remote-answer.ts'
 import { Conversation } from '../pull-request-review/conversation-view.ts'
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
 import type { PullRequestReviewState, ReviewFacts } from '../pull-request-review/pull-request-review-state.ts'
+import { refusalNamesLoadedCommit, taskOf } from '../pull-request-review/pull-request-review-state.ts'
 import { noReviewPermissions, reviewing } from '../pull-request-review/review-context.ts'
 import type { ActivityDisplay, ReviewContext } from '../pull-request-review/review-context.ts'
 import { ReviewerPickerDialog } from '../pull-request-review/reviewer-picker-dialog.ts'
+import { ReviewActions } from '../pull-request-review/review-actions.ts'
+import { MaybeSentNotice, DraftStorageNotices } from '../pull-request-review/review-notices.ts'
 import { SubmitReviewDialog } from '../pull-request-review/submit-review-dialog.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import type { PullRequestPanelView } from './pull-request-detail-panel-message.ts'
@@ -488,6 +491,7 @@ export interface FoundPullRequestOptions {
   readonly linkedThreads: ReadonlyArray<LinkedThread>
   readonly refreshing: boolean
   readonly refreshFailure: string | null
+  readonly loadFailure: string | null
   readonly refetchFailure: string | null
   readonly linkCopy: 'idle' | 'copied' | 'failed'
   readonly action: PullRequestActionState
@@ -554,6 +558,10 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
     permissions: activity._tag === 'Found' ? activity.activity.permissions : noReviewPermissions,
     nowMillis: activity._tag === 'Found' ? activity.receivedAtMillis : options.found.receivedAtMillis,
     handoff: detail.state === 'open' ? facts.handoff : null,
+    reviewRightsFailure: activity._tag === 'Failed' ? activity.message : null,
+    loadFailure: options.loadFailure,
+    diffFailure: options.files._tag === 'Failed' ? options.files.message : null,
+    refusalNamesLoadedCommit: refusalNamesLoadedCommit(taskOf(review, 'summary')?.failure ?? null, options.reviewFacts.headSha),
   }
   return [
     PanelParts.header(h, {
@@ -581,6 +589,9 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
       PullRequestLinks(h, options.found, options.linkCopy, options.threadStart),
       options.threadStart.problem !== null &&
         PanelParts.error(h, { id: 'pull-request-start-thread-problem', message: `Start thread: ${options.threadStart.problem}` }),
+      ReviewActions(h, context, options.view === 'summary'),
+      MaybeSentNotice(h, context, 'summary'),
+      DraftStorageNotices(h, review),
       ViewSwitch(h, detail, options.view),
       ShownView(h, options, context),
     ),

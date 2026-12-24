@@ -60,7 +60,11 @@ export const MaybeSentNotice = (h: ReviewH, context: ReviewContext, taskKey: str
     .attr('role', 'status')
     .attr('data-pr-maybe-sent', taskKey)
     .children(
-      h.p.class(styles.warning).children('This was sent, but no answer came back: it may already be on the forge. Check there before you send it again.'),
+      h.p
+        .class(styles.warning)
+        .children(
+          'This was sent, but no answer has come back here: it may already be on the forge, or another window may still be sending it. Check there before you send it again.',
+        ),
       h.div.class(styles.actions).children(
         ForgeLink(h, context),
         h.button

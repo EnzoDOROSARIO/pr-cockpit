@@ -10,10 +10,8 @@ import { css } from '../design/css.ts'
 import { DraftsOffTheDiff, FileReviewLeftovers, fileReviewOf, hasFileReview, UnderLine } from '../pull-request-review/file-review-view.ts'
 import type { FileReview } from '../pull-request-review/file-review-view.ts'
 import { LineCommentButton } from '../pull-request-review/line-comment-button.ts'
-import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
-import { reviewing } from '../pull-request-review/review-context.ts'
+import { NewCommitsNotice } from '../pull-request-review/review-notices.ts'
 import type { ActivityDisplay, ReviewContext, ReviewH } from '../pull-request-review/review-context.ts'
-import { DraftStorageNotices, MaybeSentNotice, NewCommitsNotice } from '../pull-request-review/review-notices.ts'
 import { commentCountLabel } from '../pull-request-review/review-thread-view.ts'
 import type { ReviewThread } from '../../domain/pull-request-activity.ts'
 import { DiffRow } from './diff-row.ts'
@@ -171,12 +169,6 @@ const ReviewBar = (h: ReviewH, context: ReviewContext) => {
             ? 'Comment on a line from its number, then submit your review.'
             : `${kept} ${kept === 1 ? 'comment' : 'comments'} in your review, not sent yet.`,
         ),
-        h.button
-          .attr('type', 'button')
-          .class(buttonClasses.primarySm)
-          .attr('aria-haspopup', 'dialog')
-          .on('click', reviewing(ReviewMessage.OpenedDialog({ dialog: 'submit' })))
-          .children('Submit review'),
       )
   )
 }
@@ -234,9 +226,7 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
       activity._tag === 'Found' &&
         activity.activity.truncated &&
         h.p.class(styles.note).children('This conversation is longer than PR Cockpit reads: some threads may be missing from this diff.'),
-      DraftStorageNotices(h, context.review),
       context.newCommits !== 'none' && NewCommitsNotice(h, context.newCommits),
-      MaybeSentNotice(h, context, 'summary'),
       ReviewBar(h, context),
       display._tag === 'Loading' && PanelParts.loading(h, { label: 'Loading the changed files', rows: 6, marker: 'data-pr-files-loading' }),
       display._tag === 'Failed' && PanelParts.error(h, { message: `The changed files could not be read: ${display.message}` }),

@@ -1,21 +1,32 @@
 import { Story } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { DateTime, Effect } from 'effect'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import type { PullRequestCheck } from '../../domain/pull-request-checks.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
-import { makePullRequestCheck, makePullRequestDetail, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
-import { makeFoundChecksPage, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
+import {
+  makePullRequestActivity,
+  makePullRequestCheck,
+  makePullRequestDetail,
+  makePullRequestFile,
+  makePullRequestTarget,
+} from '../../testing/pull-request-fixtures.ts'
+import { makeFoundActivityPage, makeFoundChecksPage, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
+import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
 import {
   PullRequestDetailPanel,
+  ReadPullRequestActivity,
   ReadPullRequestChecks,
   ReadPullRequestDetail,
+  ReadPullRequestFiles,
   ReadPullRequestLinkedThreads,
   ReadPullRequestPanelParams,
+  RefreshPullRequest,
   RunPullRequestAction,
 } from './pull-request-detail-panel.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { writePullRequestPanelParams } from './pull-request-panel-params.ts'
+import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
 
 const target = makePullRequestTarget(7)
 const head = 'f3c2a1b0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4'
@@ -26,6 +37,7 @@ const reads = [
   ReadPullRequestDetail.make({ pullRequest: target }),
   ReadPullRequestChecks.make({ pullRequest: target }),
   ReadPullRequestLinkedThreads.make({ pullRequest: target }),
+  ReadPullRequestActivity.make({ pullRequest: target }),
 ] as const
 
 const storyWith = (detail: PullRequestDetail = green, checks: ReadonlyArray<PullRequestCheck> = [makePullRequestCheck()]) =>
@@ -33,6 +45,15 @@ const storyWith = (detail: PullRequestDetail = green, checks: ReadonlyArray<Pull
     const s = yield* Story.make(PullRequestDetailPanel, {})
     s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
     return settleDetailReads(s, { detail: makeFoundDetailPage(detail), checks: makeFoundChecksPage(checks, detail.headSha) })
+  })
+
+const filesPage = (headSha: string, receivedAt = PAGE_RECEIVED_AT) =>
+  PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({
+    output: {
+      _tag: 'Found',
+      files: { headSha, files: [makePullRequestFile({ patch: null })], truncated: false },
+      fetchedAt: DateTime.makeUnsafe(receivedAt),
+    },
   })
 
 describe('PullRequestDetailPanel actions story', () => {
@@ -92,11 +113,75 @@ describe('PullRequestDetailPanel actions story', () => {
     }),
   )
 
+  it.effect('lets a merge refusal replace the commit a review refusal held', () =>
+    Effect.gen(function* () {
+      const s = yield* storyWith()
+      const reviewWrite = { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: head } as const
+      s.send(
+        PullRequestDetailPanelMessage.GotReviewMessage({
+          message: ReviewMessage.SucceededWriteReview({ write: reviewWrite, output: { _tag: 'HeadMoved', headSha: 'abc123' } }),
+        }),
+      )
+      expect(s.model.heldHead).toBe('abc123')
+      expect(s.model.newestHead?.sha).toBe('abc123')
+      s.send(PullRequestDetailPanelMessage.ClickedMerge()).send(PullRequestDetailPanelMessage.SubmittedMergeForm())
+      s.resolve(RunPullRequestAction, PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ output: { _tag: 'HeadMoved', headSha: 'def456' } }))
+      expect(s.model.newestHead?.sha).toBe('def456')
+      expect(s.model.heldHead).toBeNull()
+      settleDetailReads(s, { detail: makeFoundDetailPage(green), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
+    }),
+  )
+
   it.effect('hands nothing over when no thread links the pull request', () =>
     Effect.gen(function* () {
       const s = yield* storyWith(green, [makePullRequestCheck({ status: 'failure' })])
       s.send(PullRequestDetailPanelMessage.ClickedFixChecks()).expectNone()
       expect(s.model.action.outcome).toBeNull()
+    }),
+  )
+
+  it.effect('drops a closed-window load’s commit before a Refresh brings another commit and the window opens', () =>
+    Effect.gen(function* () {
+      const s = yield* storyWith()
+      const pushed = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567'
+      const third = `c0ffee${'0'.repeat(34)}`
+      s.send(PullRequestDetailPanelMessage.SelectedView({ view: 'files' }))
+      s.resolve(
+        ReadPullRequestActivity,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(makePullRequestActivity({ headSha: head })) }),
+      )
+      s.resolve(ReadPullRequestFiles, filesPage(head))
+      s.send(
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage({ ...green, headSha: pushed }, PAGE_RECEIVED_AT + 1000),
+        }),
+      )
+      s.resolve(
+        ReadPullRequestActivity,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({
+          page: makeFoundActivityPage(makePullRequestActivity({ headSha: pushed }), PAGE_RECEIVED_AT + 1000),
+        }),
+      )
+      s.send(PullRequestDetailPanelMessage.GotReviewMessage({ message: ReviewMessage.ClickedLoadNewCommits() })).expectExact(
+        RefreshPullRequest.make({ pullRequest: target }),
+      )
+      s.send(PullRequestDetailPanelMessage.SelectedView({ view: 'summary' }))
+      s.resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleDetailReads(s, {
+        detail: makeFoundDetailPage({ ...green, headSha: pushed }, PAGE_RECEIVED_AT + 1000),
+        activity: makePullRequestActivity({ headSha: pushed }),
+      })
+      s.resolve(ReadPullRequestFiles, filesPage(pushed))
+      expect(s.model.review.shownShas).toEqual([])
+      s.send(PullRequestDetailPanelMessage.ClickedRefresh()).expectExact(RefreshPullRequest.make({ pullRequest: target }))
+      s.resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleDetailReads(s, {
+        detail: makeFoundDetailPage({ ...green, headSha: third }, PAGE_RECEIVED_AT + 2000),
+        activity: makePullRequestActivity({ headSha: third }),
+      })
+      s.send(PullRequestDetailPanelMessage.GotReviewMessage({ message: ReviewMessage.OpenedDialog({ dialog: 'submit' }) }))
+      expect(s.model.review.dialog).toBe('submit')
+      expect(s.model.review.shownShas).toEqual([third])
     }),
   )
 })

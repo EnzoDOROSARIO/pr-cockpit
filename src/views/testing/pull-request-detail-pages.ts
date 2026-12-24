@@ -64,6 +64,15 @@ export interface DetailPanelReads {
   readonly detail: PullRequestDetailPage | PullRequestDetailUnreadable
   readonly checks?: PullRequestChecksPage | PullRequestChecksUnreadable
   readonly linkedThreads?: ReadonlyArray<LinkedThread> | PullRequestLinkedThreadsUnreadable
+  readonly activity?: PullRequestActivity | undefined
+  readonly drafts?: ReviewDrafts | undefined
+  readonly setAsideAs?: string | null | undefined
+}
+
+const settleOpenedReview = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(s: S, reads: DetailPanelReads): S => {
+  const pending = (name: string) => s.pending.some(entry => entry.command.name === name)
+  const withActivity = pending('pr-cockpit/ReadPullRequestActivity') ? settleActivityRead(s, reads.activity) : s
+  return pending('pr-cockpit/RestoreReviewDrafts') ? settleDraftsRestored(withActivity, reads.drafts, reads.setAsideAs ?? null) : withActivity
 }
 
 export const settleDetailReads = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(s: S, reads: DetailPanelReads): S => {
@@ -79,12 +88,18 @@ export const settleDetailReads = <S extends Steps.Steps<typeof PullRequestDetail
     '_tag' in checks
       ? withThreads.resolve(ReadPullRequestChecks, PullRequestDetailPanelMessage.FailedReadPullRequestChecks({ failure: checks }))
       : withThreads.resolve(ReadPullRequestChecks, PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page: checks }))
+  const settledReads: DetailPanelReads =
+    reads.activity !== undefined || headSha === undefined ? reads : { ...reads, activity: makePullRequestActivity({ headSha }) }
   if ('_tag' in detail) {
-    return withChecks.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.FailedReadPullRequestDetail({ failure: detail }))
+    return settleOpenedReview(
+      withChecks.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.FailedReadPullRequestDetail({ failure: detail })),
+      settledReads,
+    )
   }
   const title = tabTitleOf(detail)
   const read = withChecks.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: detail }))
-  return title === null || read.current.emitted.length === 0 ? read : read.emitted(IslandEvents.TitleChanged({ title }))
+  const titled = title === null || read.current.emitted.length === 0 ? read : read.emitted(IslandEvents.TitleChanged({ title }))
+  return settleOpenedReview(titled, settledReads)
 }
 
 export const makeFoundActivityPage = (activity: PullRequestActivity, fetchedAtMillis: number = PAGE_RECEIVED_AT): PullRequestActivityPage => ({
@@ -95,5 +110,8 @@ export const makeFoundActivityPage = (activity: PullRequestActivity, fetchedAtMi
 export const settleActivityRead = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(s: S, activity: PullRequestActivity = makePullRequestActivity()): S =>
   s.resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(activity) }))
 
-export const settleDraftsRestored = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(s: S, drafts: ReviewDrafts = noReviewDrafts): S =>
-  s.resolve(RestoreReviewDrafts, reviewing(ReviewMessage.RestoredDrafts({ drafts, setAsideAs: null })))
+export const settleDraftsRestored = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(
+  s: S,
+  drafts: ReviewDrafts = noReviewDrafts,
+  setAsideAs: string | null = null,
+): S => s.resolve(RestoreReviewDrafts, reviewing(ReviewMessage.RestoredDrafts({ drafts, setAsideAs })))

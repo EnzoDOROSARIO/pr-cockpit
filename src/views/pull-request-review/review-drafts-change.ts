@@ -1,5 +1,6 @@
 import { Schema } from 'effect'
 import { PullRequestReviewWrite, reviewAnchorKey } from '../../domain/pull-request-review.ts'
+import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
 import { FieldText, KeptComment, reviewFieldKey } from './pull-request-review-message.ts'
 import type { ReviewDrafts, ReviewDraftsChange } from './pull-request-review-message.ts'
 import { writeTaskKey } from './review-task-keys.ts'
@@ -59,15 +60,72 @@ export const storedDraftsAfter = (stored: ReviewDrafts, change: ReviewDraftsChan
   return draftsOf(entries)
 }
 
-export const shownDraftsAfter = (shown: ReviewDrafts, change: ReviewDraftsChange): ReviewDrafts => {
+export const matchesWrite = (write: PullRequestReviewWrite) => {
+  if (!('body' in write)) {
+    return { text: (_entry: FieldText) => false, comment: (_entry: KeptComment) => false }
+  }
+  const key = writeTaskKey(write)
+  const { body } = write
+  const gone = write._tag === 'SubmitReview' ? write.comments : []
+  const wasSent = (anchor: ReviewAnchor, text: string) =>
+    gone.some(comment => reviewAnchorKey(comment.anchor) === reviewAnchorKey(anchor) && comment.body === text)
+  return {
+    text: ({ field, text }: FieldText) => (field._tag === 'Line' ? wasSent(field.anchor, text) : reviewFieldKey(field) === key && text === body),
+    comment: ({ anchor, body: said }: KeptComment) => wasSent(anchor, said),
+  }
+}
+
+export const unansweredMissingFromKept = (drafts: ReviewDrafts, kept: ReviewDrafts): ReadonlyArray<string> => {
+  const keptKeys = new Set(kept.unanswered.map(writeTaskKey))
+  return [...new Set(drafts.unanswered.map(writeTaskKey).filter(key => !keptKeys.has(key)))].sort()
+}
+
+export const missingDraftsFromKept = (drafts: ReviewDrafts, kept: ReviewDrafts): ReadonlyArray<string> => {
+  const held = entriesOf(kept)
+  return [...entriesOf(draftsWorthKeeping(drafts)).entries()].flatMap(([key, entry]) => (entry._tag !== 'Unanswered' && !held.has(key) ? [key] : [])).sort()
+}
+
+export const addedUnansweredKeys = (change: ReviewDraftsChange): ReadonlyArray<string> => {
+  const { before, after, keys } = changedKeys(change)
+  return keys.flatMap(key => {
+    const now = after.get(key)
+    return now?._tag === 'Unanswered' && !isSame(before.get(key), now) ? [writeTaskKey(now.write)] : []
+  })
+}
+
+export const shownDraftsAfterKeeping = (
+  shown: ReviewDrafts,
+  change: ReviewDraftsChange,
+  running: ReadonlyArray<PullRequestReviewWrite>,
+  refused: ReadonlyArray<PullRequestReviewWrite>,
+): ReviewDrafts => {
   const { before, after, keys } = changedKeys(change)
   const entries = new Map(entriesOf(shown))
   const comparable = entriesOf(draftsWorthKeeping(shown))
+  const keptMatchers = [
+    ...running.flatMap(write => {
+      const key = `unanswered:${writeTaskKey(write)}`
+      return isSame(entries.get(key), { _tag: 'Unanswered', write }) && isSame(entries.get(key), before.get(key)) && after.get(key) === undefined
+        ? [matchesWrite(write)]
+        : []
+    }),
+    ...refused.flatMap(write => {
+      const key = `unanswered:${writeTaskKey(write)}`
+      return isSame(before.get(key), { _tag: 'Unanswered', write }) && after.get(key) === undefined ? [matchesWrite(write)] : []
+    }),
+  ]
+  const heldByKeptWrite = (entry: DraftEntry): boolean =>
+    entry._tag === 'Text'
+      ? keptMatchers.some(matcher => matcher.text(entry.text))
+      : entry._tag === 'Comment' && keptMatchers.some(matcher => matcher.comment(entry.comment))
   for (const key of keys) {
     const now = after.get(key)
     if (isSame(comparable.get(key), before.get(key))) {
       if (now === undefined) {
-        entries.delete(key)
+        const held = entries.get(key)
+        if (held === undefined || !heldByKeptWrite(held)) {
+          entries.delete(key)
+        }
       } else {
         entries.set(key, now)
       }
@@ -75,3 +133,5 @@ export const shownDraftsAfter = (shown: ReviewDrafts, change: ReviewDraftsChange
   }
   return draftsOf(entries)
 }
+
+export const shownDraftsAfter = (shown: ReviewDrafts, change: ReviewDraftsChange): ReviewDrafts => shownDraftsAfterKeeping(shown, change, [], [])

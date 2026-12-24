@@ -40,7 +40,10 @@ const reads = [
   ReadPullRequestDetail.make({ pullRequest: target }),
   ReadPullRequestChecks.make({ pullRequest: target }),
   ReadPullRequestLinkedThreads.make({ pullRequest: target }),
+  ReadPullRequestActivity.make({ pullRequest: target }),
 ] as const
+
+const openedReads = [...reads, RestoreReviewDrafts.make({ pullRequest: target })] as const
 
 const subscriptionsOn = (checksEveryMillis: number) => [
   'refetch-signals',
@@ -49,12 +52,18 @@ const subscriptionsOn = (checksEveryMillis: number) => [
   `pull-request-checks-timer:"github.com/octo-org/octo-repo#7",${checksEveryMillis}`,
 ]
 
+const restoredSubscriptionsOn = (checksEveryMillis: number) => [
+  ...subscriptionsOn(checksEveryMillis),
+  'review-drafts-changes:"github.com/octo-org/octo-repo#7"',
+  String.raw`keep-review-drafts:"github.com/octo-org/octo-repo#7","{\"comments\":[],\"texts\":[],\"unanswered\":[]}"`,
+]
+
 const restoredStory = (params: Readonly<Record<string, string>> = writePullRequestPanelParams(target)) =>
   Effect.gen(function* () {
     const s = yield* Story.make(PullRequestDetailPanel, {})
     s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params }))
     if (Option.isSome(readPullRequestPanelParams(params))) {
-      s.expectExact(...reads)
+      s.expectExact(...openedReads)
     }
     return s
   })
@@ -74,14 +83,14 @@ describe('PullRequestDetailPanel story', () => {
 
       s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
       expect(s.model.target).toEqual(target)
-      s.expectExact(...reads)
+      s.expectExact(...openedReads)
       expect(s.model.detail).toEqual({ _tag: 'Initial', waiting: true })
       expect(s.model.checks).toEqual({ _tag: 'Initial', waiting: true })
       expect(s.model.linkedThreads).toEqual({ _tag: 'Initial', waiting: true })
       expect(s.subscriptions).toEqual(subscriptionsOn(60_000))
 
       settleDetailReads(s, { detail: makeFoundDetailPage(detail) })
-      expect(s.subscriptions).toEqual(subscriptionsOn(45_000))
+      expect(s.subscriptions).toEqual(restoredSubscriptionsOn(45_000))
       expect(s.model.detail).toEqual({ _tag: 'Success', value: makeFoundDetailPage(detail), waiting: false })
       expect(s.model.linkedThreads).toEqual({ _tag: 'Success', value: { threads: [] }, waiting: false })
       s.expectNone()
@@ -109,6 +118,7 @@ describe('PullRequestDetailPanel story', () => {
       s.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detail) })).emitted(
         IslandEvents.TitleChanged({ title: '#7 Add the merge queue' }),
       )
+      settleDraftsRestored(settleActivityRead(s))
 
       s.send(PullRequestDetailPanelMessage.TickedDetailTimer()).expectExact(ReadPullRequestDetail.make({ pullRequest: target }))
       s.resolve(
@@ -177,11 +187,11 @@ describe('PullRequestDetailPanel story', () => {
     Effect.gen(function* () {
       const s = yield* restoredStory()
       settleDetailReads(s, { detail: makeFoundDetailPage(detail), checks: makeFoundChecksPage([makePullRequestCheck({ status: 'pending' })]) })
-      expect(s.subscriptions).toEqual(subscriptionsOn(45_000))
+      expect(s.subscriptions).toEqual(restoredSubscriptionsOn(45_000))
 
       s.send(PullRequestDetailPanelMessage.TickedChecksTimer())
       s.resolve(ReadPullRequestChecks, PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page: makeFoundChecksPage([makePullRequestCheck()]) }))
-      expect(s.subscriptions).toEqual(subscriptionsOn(60_000))
+      expect(s.subscriptions).toEqual(restoredSubscriptionsOn(60_000))
     }),
   )
 
@@ -283,20 +293,16 @@ describe('PullRequestDetailPanel story', () => {
       const sources = toneSourcesOf([makePullRequestFile()])
       const highlight = HighlightPullRequestFiles.make({ sources })
       const toned = PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: yield* highlightToneSources(sources) })
-      readDetailAt('aaaa').expectNone()
+      settleActivityRead(readDetailAt('aaaa')).expectNone()
 
-      s.send(PullRequestDetailPanelMessage.SelectedView({ view: 'files' })).expectExact(
-        readActivity,
-        RestoreReviewDrafts.make({ pullRequest: target }),
-        readFiles,
-      )
-      settleDraftsRestored(settleActivityRead(s))
+      s.send(PullRequestDetailPanelMessage.SelectedView({ view: 'files' })).expectExact(readActivity, readFiles)
+      settleActivityRead(s)
       s.resolve(ReadPullRequestFiles, files).expectExact(highlight)
       s.resolve(HighlightPullRequestFiles, toned)
       readDetailAt('aaaa').expectNone()
       settleActivityRead(readDetailAt('bbbb').expectExact(readActivity))
 
-      s.send(PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target })).expectExact(...reads, readActivity, readFiles)
+      s.send(PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target })).expectExact(...reads, readFiles)
       settleActivityRead(s)
       s.resolve(ReadPullRequestFiles, files).resolve(HighlightPullRequestFiles, toned)
       settleDetailReads(s, { detail: makeFoundDetailPage({ ...detail, headSha: 'bbbb' }) })

@@ -6,12 +6,12 @@ import type { PullRequestActivity, ReviewThread } from '../../domain/pull-reques
 import { draftStandingIn } from '../../domain/diff-placement.ts'
 import type { QuotedLines } from '../../domain/diff-placement.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
-import { isCommentBody, isReviewWorthSending, reviewAnchorKey, ReviewerCandidates } from '../../domain/pull-request-review.ts'
-import type { PullRequestReviewWrite, ReviewAnchor, ReviewSubmission } from '../../domain/pull-request-review.ts'
+import { isCommentBody, isReviewWorthSending, PullRequestReviewWrite, reviewAnchorKey, ReviewerCandidates } from '../../domain/pull-request-review.ts'
+import type { ReviewAnchor, ReviewSubmission } from '../../domain/pull-request-review.ts'
 import { PullRequestWriteFailure, writeFailureOf } from '../pull-request-actions/pull-request-action-state.ts'
 import { readFailureMessage } from '../queries/read-failure-message.ts'
 import { ReviewDialog, ReviewDrafts, reviewFieldKey } from './pull-request-review-message.ts'
-import { noReviewDrafts, shownDraftsAfter, storedDraftsAfter } from './review-drafts-change.ts'
+import { addedUnansweredKeys, matchesWrite, noReviewDrafts, shownDraftsAfterKeeping, storedDraftsAfter } from './review-drafts-change.ts'
 import { reactionTaskKey, threadCommentsTaskKey, writeTaskKey } from './review-task-keys.ts'
 import type { KeptComment, ReviewField, ReviewMessage } from './pull-request-review-message.ts'
 
@@ -32,13 +32,16 @@ export const PullRequestReviewState = Schema.Struct({
   restored: Schema.Boolean,
   drafts: ReviewDrafts,
   kept: ReviewDrafts,
+  refusedWrites: Schema.Array(PullRequestReviewWrite),
   keepingRefused: Schema.Boolean,
   setAsideAs: Schema.NullOr(Schema.String),
   heldReplies: Schema.Array(Schema.String),
   fieldToFocusOnClose: Schema.NullOr(Schema.String),
   tasks: Schema.Array(ReviewTask),
   verdict: Schema.NullOr(ReviewVerdict),
+  verdictToPick: Schema.Boolean,
   dialog: Schema.NullOr(ReviewDialog),
+  shownShas: Schema.Array(Schema.String),
   threadFolds: Schema.Record(Schema.String, Schema.Boolean),
   reactionPicker: Schema.NullOr(Schema.String),
   laterComments: Schema.Record(Schema.String, ReviewThreadCommentsPage),
@@ -54,13 +57,16 @@ export const initialReviewState: PullRequestReviewState = {
   restored: false,
   drafts: noReviewDrafts,
   kept: noReviewDrafts,
+  refusedWrites: [],
   keepingRefused: false,
   setAsideAs: null,
   heldReplies: [],
   fieldToFocusOnClose: null,
   tasks: [],
   verdict: null,
+  verdictToPick: false,
   dialog: null,
+  shownShas: [],
   threadFolds: {},
   reactionPicker: null,
   laterComments: {},
@@ -71,6 +77,9 @@ export const initialReviewState: PullRequestReviewState = {
 
 export interface ReviewFacts {
   readonly headSha: string | null
+  readonly shownHeadSha: string | null
+  readonly newestHeadSha: string | null
+  readonly diffOnScreen: boolean
   readonly verdicts: ReadonlyArray<ReviewVerdict>
   readonly diff: { readonly _tag: 'Reading' } | { readonly _tag: 'Unreadable' } | { readonly _tag: 'Read'; readonly files: ReadonlyArray<PullRequestFile> }
   readonly newCommits: 'none' | 'waiting' | 'loading'
@@ -84,6 +93,8 @@ export type ReviewAsk =
   | { readonly _tag: 'ShowFile'; readonly path: string }
   | { readonly _tag: 'ReadAgain' }
   | { readonly _tag: 'LoadNewCommits' }
+  | { readonly _tag: 'ReadDiff' }
+  | { readonly _tag: 'ShowFiles' }
   | { readonly _tag: 'HandOffFinding'; readonly subjectId: string }
 
 export interface ReviewStep {
@@ -119,9 +130,27 @@ export const taskOf = (review: PullRequestReviewState, key: string): ReviewTask 
 
 export const isTaskRunning = (task: ReviewTask | null): boolean => task !== null && task.failure === null
 
+const hasCommit = (sha: string | null): sha is string => sha !== null && sha !== ''
+
+export const refusalNamesLoadedCommit = (refusal: { readonly _tag: string; readonly headSha?: string } | null, loadedHeadSha: string | null): boolean =>
+  refusal?._tag === 'HeadMoved' && refusal.headSha !== undefined && hasCommit(refusal.headSha) && refusal.headSha === loadedHeadSha
+
+export const newCommitsOfReview = (
+  review: PullRequestReviewState,
+  facts: ReviewFacts,
+): { readonly newCommits: ReviewFacts['newCommits']; readonly newestHeadSha: string | null } => {
+  const failure = taskOf(review, 'summary')?.failure ?? null
+  return facts.newCommits === 'none' && failure?._tag === 'HeadMoved' && !refusalNamesLoadedCommit(failure, facts.headSha)
+    ? { newCommits: 'waiting', newestHeadSha: failure.headSha === '' ? facts.newestHeadSha : failure.headSha }
+    : { newCommits: facts.newCommits, newestHeadSha: facts.newestHeadSha }
+}
+
 const withoutTask = (review: PullRequestReviewState, key: string) => review.tasks.filter(task => task.key !== key)
 
 export const verdictInForce = (review: PullRequestReviewState, offered: ReadonlyArray<ReviewVerdict>): ReviewVerdict | null => {
+  if (review.verdictToPick) {
+    return null
+  }
   if (review.verdict !== null && offered.includes(review.verdict)) {
     return review.verdict
   }
@@ -139,9 +168,11 @@ export const unansweredWriteOf = (review: PullRequestReviewState, taskKey: strin
 
 export type SubmissionBlock =
   | { readonly _tag: 'NoVerdict' }
+  | { readonly _tag: 'VerdictToPick' }
   | { readonly _tag: 'DiffReading' }
   | { readonly _tag: 'DiffUnreadable' }
   | { readonly _tag: 'CommitUnknown' }
+  | { readonly _tag: 'OtherCommit'; readonly diffHeadSha: string; readonly pageHeadSha: string; readonly newer: 'none' | 'page' | 'other' }
   | { readonly _tag: 'MaybeSent' }
   | { readonly _tag: 'UnsavedEdit'; readonly anchor: ReviewAnchor }
   | { readonly _tag: 'LinesMissing' }
@@ -161,13 +192,25 @@ export const submissionStandingOf = (review: PullRequestReviewState, facts: Revi
   const body = fieldTextOf(review, { _tag: 'Summary' }) ?? ''
   const [unsaved] = unsavedEditsOf(review)
   if (verdict === null) {
-    return blocked({ _tag: 'NoVerdict' })
+    return blocked({ _tag: facts.verdicts.length === 0 ? 'NoVerdict' : 'VerdictToPick' })
   }
   if (diff._tag !== 'Read') {
     return blocked({ _tag: diff._tag === 'Reading' ? 'DiffReading' : 'DiffUnreadable' })
   }
   if (headSha === null || headSha === '') {
     return blocked({ _tag: 'CommitUnknown' })
+  }
+  const differing = review.shownShas.filter(shown => shown !== headSha)
+  const waiting = newCommitsOfReview(review, facts)
+  if (differing.length > 0 || waiting.newCommits === 'waiting') {
+    const newest = waiting.newCommits === 'waiting' && hasCommit(waiting.newestHeadSha) && waiting.newestHeadSha !== headSha ? waiting.newestHeadSha : null
+    const pageHeadSha = differing.at(-1) ?? newest ?? headSha
+    return blocked({
+      _tag: 'OtherCommit',
+      diffHeadSha: headSha,
+      pageHeadSha,
+      newer: waiting.newCommits === 'waiting' ? (newest !== null && newest === pageHeadSha ? 'page' : 'other') : 'none',
+    })
   }
   if (unansweredWriteOf(review, reviewFieldKey({ _tag: 'Summary' })) !== null) {
     return blocked({ _tag: 'MaybeSent' })
@@ -306,7 +349,8 @@ const sent = (review: PullRequestReviewState, write: PullRequestReviewWrite): Re
     return step(review)
   }
   const drafts = showsTwiceWhenRepeated(write) ? withUnanswered(review.drafts, write) : review.drafts
-  return step(startedTask({ ...review, drafts, handedOff: null }, key), { _tag: 'Write', write })
+  const refusedWrites = review.refusedWrites.filter(each => writeTaskKey(each) !== key)
+  return step(startedTask({ ...review, drafts, refusedWrites, handedOff: null }, key), { _tag: 'Write', write })
 }
 
 const writeOfField = (field: Extract<ReviewField, { readonly _tag: 'Comment' | 'Reply' | 'Edit' }>, body: string): PullRequestReviewWrite => {
@@ -362,23 +406,22 @@ const draftsAfter = (drafts: ReviewDrafts, write: PullRequestReviewWrite): Revie
   if (!('body' in write)) {
     return drafts
   }
-  const key = writeTaskKey(write)
-  const gone = write._tag === 'SubmitReview' ? write.comments : []
-  const wasSent = (anchor: ReviewAnchor, text: string) => gone.some(comment => isAt(anchor)(comment) && comment.body === text)
+  const match = matchesWrite(write)
   return {
-    ...withoutUnanswered(drafts, key),
-    texts: drafts.texts.filter(({ field, text }) =>
-      field._tag === 'Line' ? !wasSent(field.anchor, text) : reviewFieldKey(field) !== key || text !== write.body,
-    ),
-    comments: drafts.comments.filter(({ anchor, body }) => !wasSent(anchor, body)),
+    ...withoutUnanswered(drafts, writeTaskKey(write)),
+    texts: drafts.texts.filter(entry => !match.text(entry)),
+    comments: drafts.comments.filter(entry => !match.comment(entry)),
   }
 }
 
-const writeTaken = (review: PullRequestReviewState, write: PullRequestReviewWrite): ReviewStep => {
+const writeTaken = (review: PullRequestReviewState, write: PullRequestReviewWrite, shownShas: ReadonlyArray<string> = []): ReviewStep => {
   const taken = { ...review, tasks: withoutTask(review, writeTaskKey(write)), drafts: draftsAfter(review.drafts, write) }
   switch (write._tag) {
     case 'SubmitReview':
-      return step({ ...taken, verdict: null, dialog: review.dialog === 'submit' ? null : review.dialog }, { _tag: 'ReadAgain' })
+      return step(
+        { ...taken, verdict: null, verdictToPick: false, dialog: review.dialog === 'submit' ? null : review.dialog, shownShas },
+        { _tag: 'ReadAgain' },
+      )
     case 'SetReviewerRequested':
       return review.dialog === 'reviewers'
         ? step(taken, { _tag: 'ReadAgain' }, { _tag: 'FindReviewers', query: review.reviewerSearch.query })
@@ -407,17 +450,23 @@ const writeAnswered = (review: PullRequestReviewState, write: PullRequestReviewW
     }
     case 'Unconfirmed':
       return step(failedTask(review, key, { _tag: 'Failed', message: output.message }))
-    default:
-      return step(failedTask({ ...review, drafts: withTextBack(review, write) }, key, writeFailureOf(output)))
+    default: {
+      const refusedWrites = showsTwiceWhenRepeated(write) ? [...review.refusedWrites.filter(each => writeTaskKey(each) !== key), write] : review.refusedWrites
+      return step(failedTask({ ...review, drafts: withTextBack(review, write), refusedWrites }, key, writeFailureOf(output)))
+    }
   }
 }
 
-const toldWhetherSent = (review: PullRequestReviewState, taskKey: string, arrived: boolean): ReviewStep => {
+const toldWhetherSent = (review: PullRequestReviewState, taskKey: string, arrived: boolean, facts: ReviewFacts): ReviewStep => {
   const write = unansweredWriteOf(review, taskKey)
   if (write === null) {
     return step(review)
   }
-  return arrived ? writeTaken(review, write) : step({ ...review, drafts: withTextBack(review, write), tasks: withoutTask(review, taskKey) })
+  if (!arrived) {
+    return step({ ...review, drafts: withTextBack(review, write), tasks: withoutTask(review, taskKey) })
+  }
+  const shownShas = write._tag === 'SubmitReview' && review.dialog === 'submit' ? shownShasWhenClosed(review, facts) : review.shownShas
+  return writeTaken(review, write, shownShas)
 }
 
 const restoredDrafts = (review: PullRequestReviewState, kept: ReviewDrafts): ReviewDrafts => ({
@@ -431,6 +480,19 @@ const restoredDrafts = (review: PullRequestReviewState, kept: ReviewDrafts): Rev
 
 const searchedReviewers = (review: PullRequestReviewState, query: string): ReviewStep =>
   step({ ...review, reviewerSearch: { ...review.reviewerSearch, query, searching: true, problem: null } }, { _tag: 'FindReviewers', query })
+
+const addingShownShas = (shownShas: ReadonlyArray<string>, sha: string | null): ReadonlyArray<string> =>
+  hasCommit(sha) ? [...shownShas.filter(each => each !== sha), sha] : shownShas
+
+export const shownShasWithDiffOnScreen = (review: PullRequestReviewState, diffOnScreen: boolean): ReadonlyArray<string> =>
+  diffOnScreen && review.dialog !== 'submit' ? [] : review.shownShas
+
+const shownShasWhenClosed = (review: PullRequestReviewState, facts: ReviewFacts): ReadonlyArray<string> =>
+  facts.diffOnScreen
+    ? []
+    : facts.diff._tag === 'Read' && hasCommit(facts.headSha) && review.shownShas.every(sha => sha === facts.headSha)
+      ? []
+      : review.shownShas
 
 export const reviewAfter = (review: PullRequestReviewState, message: ReviewMessage, facts: ReviewFacts): ReviewStep => {
   switch (message._tag) {
@@ -474,30 +536,48 @@ export const reviewAfter = (review: PullRequestReviewState, message: ReviewMessa
             { _tag: 'ReadThreadComments', threadId, cursor },
           )
     }
-    case 'OpenedDialog':
-      return message.dialog === 'reviewers'
-        ? searchedReviewers({ ...review, dialog: 'reviewers', reviewerSearch: idleReviewerSearch }, '')
-        : step({ ...review, dialog: message.dialog })
-    case 'ClosedDialog':
-      return step({ ...review, dialog: null })
+    case 'OpenedDialog': {
+      if (message.dialog === 'reviewers') {
+        return searchedReviewers({ ...review, dialog: 'reviewers', reviewerSearch: idleReviewerSearch }, '')
+      }
+      const shownShas = facts.diffOnScreen ? (hasCommit(facts.headSha) ? [facts.headSha] : []) : addingShownShas(review.shownShas, facts.shownHeadSha)
+      return facts.diff._tag === 'Read'
+        ? step({ ...review, dialog: 'submit', shownShas })
+        : step({ ...review, dialog: 'submit', shownShas }, { _tag: 'ReadDiff' })
+    }
+    case 'ClosedDialog': {
+      if (review.dialog === 'reviewers') {
+        return step({ ...review, dialog: null })
+      }
+      return step({ ...review, dialog: null, shownShas: shownShasWhenClosed(review, facts) })
+    }
+    case 'ClickedSeeChanges':
+      return step({ ...review, dialog: null, shownShas: [] }, { _tag: 'ShowFiles' })
+    case 'ClickedReviewOtherCommit': {
+      const diffHeadSha = facts.headSha
+      return step({
+        ...review,
+        shownShas: hasCommit(diffHeadSha) ? [diffHeadSha] : review.shownShas,
+      })
+    }
     case 'PickedVerdict':
-      return step({ ...review, verdict: message.verdict })
+      return step({ ...review, verdict: message.verdict, verdictToPick: false })
     case 'TypedReviewerSearch':
       return searchedReviewers(review, message.query)
     case 'ClickedSetReviewerRequested':
       return sent(review, { _tag: 'SetReviewerRequested', reviewer: message.reviewer, requested: message.requested })
     case 'ClickedLoadNewCommits':
-      return step({ ...review, tasks: review.tasks.filter(task => task.failure?._tag !== 'HeadMoved') }, { _tag: 'LoadNewCommits' })
+      return step(review, { _tag: 'LoadNewCommits' })
     case 'ClickedGoToComment': {
       const { anchor } = message
       return step(
-        { ...review, dialog: null, fieldToFocusOnClose: reviewFieldKey({ _tag: 'Line', anchor, quote: '' }) },
+        { ...review, dialog: null, shownShas: [], fieldToFocusOnClose: reviewFieldKey({ _tag: 'Line', anchor, quote: '' }) },
         { _tag: 'ShowFile', path: anchor.path },
         { _tag: 'FocusField', field: { _tag: 'Line', anchor, quote: '' } },
       )
     }
     case 'ToldWhetherSent':
-      return toldWhetherSent(review, message.taskKey, message.sent)
+      return toldWhetherSent(review, message.taskKey, message.sent, facts)
     case 'ClickedFixFinding':
       return step(review, { _tag: 'HandOffFinding', subjectId: message.subjectId })
     case 'RestoredDrafts':
@@ -513,7 +593,29 @@ export const reviewAfter = (review: PullRequestReviewState, message: ReviewMessa
       return step({ ...review, keepingRefused: true })
     case 'ChangedKeptDrafts': {
       const { change } = message
-      return step({ ...review, kept: storedDraftsAfter(review.kept, change), drafts: shownDraftsAfter(review.drafts, change) })
+      const runningUnanswered = review.drafts.unanswered.filter(write => isTaskRunning(taskOf(review, writeTaskKey(write))))
+      const runningKeys = new Set(runningUnanswered.map(writeTaskKey))
+      const added = new Set(addedUnansweredKeys(change))
+      const refusedWrites = review.refusedWrites.filter(write => !added.has(writeTaskKey(write)))
+      const changed = shownDraftsAfterKeeping(review.drafts, change, runningUnanswered, refusedWrites)
+      const drafts = {
+        ...changed,
+        unanswered: [...changed.unanswered.filter(write => !runningKeys.has(writeTaskKey(write))), ...runningUnanswered],
+      }
+      const stillUnanswered = new Set(drafts.unanswered.map(writeTaskKey))
+      const goneWrites = review.drafts.unanswered.filter(write => !stillUnanswered.has(writeTaskKey(write)))
+      const gone = new Set(goneWrites.map(writeTaskKey))
+      const tasks = review.tasks.filter(task => task.failure === null || !gone.has(task.key))
+      const pickedAway = goneWrites.some(write => write._tag === 'SubmitReview') && review.verdict !== null
+      return step({
+        ...review,
+        kept: storedDraftsAfter(review.kept, change),
+        drafts,
+        refusedWrites,
+        tasks,
+        verdict: pickedAway ? null : review.verdict,
+        verdictToPick: pickedAway ? true : review.verdictToPick,
+      })
     }
     case 'SucceededWriteReview':
       return writeAnswered(review, message.write, message.output)

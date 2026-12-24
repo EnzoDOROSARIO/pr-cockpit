@@ -16,6 +16,7 @@ import { fixChecksPrompt, resolveConflictsPrompt } from '../pull-request-actions
 import { GITHUB_CAPABILITIES, makeFoundChecksPage, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
 import {
   PullRequestDetailPanel,
+  ReadPullRequestActivity,
   ReadPullRequestChecks,
   ReadPullRequestDetail,
   ReadPullRequestLinkedThreads,
@@ -55,6 +56,7 @@ const reads = [
   ReadPullRequestDetail.make({ pullRequest: target }),
   ReadPullRequestChecks.make({ pullRequest: target }),
   ReadPullRequestLinkedThreads.make({ pullRequest: target }),
+  ReadPullRequestActivity.make({ pullRequest: target }),
 ] as const
 
 const readAgain = (overrides: PullRequestDetailOverrides = {}) => ({
@@ -149,7 +151,7 @@ describe('PullRequestDetailPanel actions', () => {
           ReadPullRequestDetail,
           PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detailOf({ headSha: pushedHead })) }),
         )
-        .expectExact(RunPullRequestAction.make({ pullRequest: target, action: squashAtSeenHead }))
+        .expectExact(RunPullRequestAction.make({ pullRequest: target, action: squashAtSeenHead }), ReadPullRequestActivity.make({ pullRequest: target }))
         .resolve(RunPullRequestAction, PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ output: { _tag: 'Done' } }))
         .expect(mergeDialog)
         .toBeAbsent()

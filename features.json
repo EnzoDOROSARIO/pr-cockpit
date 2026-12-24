@@ -446,7 +446,7 @@
     {
       "id": "pull-request-panel",
       "title": "One pull request in full, beside the list",
-      "summary": "Pressing a row opens the Pull request panel beside the list, one tab per pull request, named `#number title`. It shows the header (state, repository, author, branches, size), where the pull request stands with its next action, a conflict notice, the description's Markdown (with the HTML it holds, sanitized), the reviewers and where each review stands (a verdict stays through a later comment, and says when it was given before the latest commits), the labels, the checks rolled up in one line then listed failing first with their details links, and the comment and commit counts, with Open on GitHub, Copy link and Refresh. The detail and checks are read again on a timer while the page shows, on window focus, on Refresh and after an action; a fresh read that finds the pull request changed has open lists read it again.",
+      "summary": "Pressing a row opens the Pull request panel beside the list, one tab per pull request, named `#number title`. It shows the header (state, repository, author, branches, size), where the pull request stands with its next action, a conflict notice, the description's Markdown (with the HTML it holds, sanitized), the reviewers and where each review stands (a verdict stays through a later comment, and says when it was given before the latest commits), the labels, the checks rolled up in one line then listed failing first with their details links, and the comment and commit counts, with Open on GitHub, Copy link and Refresh. The detail and checks are read again on a timer while the page shows, on window focus, on Refresh and after an action; a fresh detail that finds the pull request changed reads the conversation again whatever the tab and has open lists read it again. Opening the panel also reads the conversation and restores the kept review drafts.",
       "surfaces": ["web"],
       "operations": [
         "prCockpit.pullRequests.detail",
@@ -877,13 +877,23 @@
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
           "test": "says which verdicts were given before the latest commits, and draws them apart"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows the conversation loading on its first read"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says why the conversation could not be read on its first read"
         }
       ]
     },
     {
       "id": "pull-request-review",
-      "title": "Review a pull request's diff",
-      "summary": "In Files changed, review threads show under their lines, each file counts its comments (with a + while some are not loaded), and pressing a line's numbers writes a comment on it; Shift-press on another line of the hunk makes it cover the range. Comments are kept in this browser, shared by every panel and window on the pull request, until Submit review sends them together with a summary and a verdict: comment, approve or request changes. The review is pinned to the commits of the diff on screen, which only Load new commits replaces: it keeps your comments and marks those whose lines, or the ones next to them, changed or left the diff. When new commits were pushed nothing is sent. A sentence beside Submit review says what keeps it from being sent, such as a comment on lines the diff no longer shows or a change to a comment you have not saved. The panel says when the browser refuses to store the drafts, and sets those it cannot read aside.",
+      "title": "Review a pull request from every tab",
+      "summary": "Submit review sits above the tabs in Summary, Conversation and Files changed, with the number of kept comments, whenever the person may give a verdict; the Files changed sentence about comments not sent yet stays, the maybe-sent notice shows in every tab, and the window keeps its own; draft-storage warnings show once above the tabs and inside the window. In Files changed, review threads show under their lines, each file counts its comments (with a + while some are not loaded), and pressing a line's numbers writes a comment on it; Shift-press on another line of the hunk makes it cover the range. Comments are kept in this browser, shared by every panel and window on the pull request, and survive tab changes and closing and opening the window, until Submit review sends them together with a summary and a verdict: comment, approve or request changes. When the conversation could not be read in Summary, the place of Submit review says the review rights could not be read, and Refresh reads them again. Opening the window from any tab reads the diff when none is loaded, blocks with the reason until it is ready, and sends only to the commit of the loaded diff, which only Load new commits replaces: it keeps your comments and marks those whose lines, or the ones next to them, changed or left the diff. The remembered commits are the distinct commits the page showed at each opening of the window since the question was settled (empty commits are ignored): opening remembers the loaded diff when it is on screen and otherwise adds the commit shown now; closing clears the list when the diff is on screen or read at a commit all of them share, otherwise keeps it; showing a loaded diff in Files changed with the window closed clears it. Answering It is there keeps the list, applying that closing rule when it closes the window; an accepted write clears it. When another panel settles an unanswered review that had a picked verdict, the window asks for a new verdict instead of falling back to comment; while this panel is sending, its unanswered write stays until its own answer settles it, along with the summary and comments it sends when the other panel removes them, so a failure keeps the question and drafts, while other failures and clear refusals stay; a change that leaves the running write alone applies in full. A refused comment, reply or review is remembered here until this panel sends one with the same task key again or another panel adds it again, so a late change removing that refused write keeps its summary, comments and line texts. A kept write the other panel removed is stored again when its task key is missing from the kept drafts, and when a comment or a text worth keeping is not in the kept drafts at all, so a reload restores its question. Review <diff> makes the list that diff's commit; Load new commits replaces the list with the commit its found answer brings while the window is open and empties it when the window is closed, and Review new commits from a refused merge does the same and clears the same HeadMoved failure when a diff is loaded; with no diff loaded it only reads the page again, and the diff the window then reads does not replace the commit remembered when it opened. If the loaded diff is not among the remembered commits nothing is sent: the window says which commit the review goes to when nothing blocks, calls the diff older than the newest commit when the page's remembered commit is the newest heard, says newer commits were pushed when another commit was heard, and offers See the changes and Review <commit> only otherwise; the first two offer only Load new commits. When a load of new commits that the person started fails the window says why next to the notice and keeps the block and drafts until a load starts again, a new commit arrives, or a later read names the loaded commit again; while a load of new commits is under way and its refresh has answered, the files it reads belong to the load, and any other files answer, found or failed, is background: it leaves the files shown at another commit, the refusal, the load failure and the loading state alone, or fills a panel that had no files yet, and a same-commit answer may return the same files. When the load's refresh fails the load is over with its failure sentence, refusal and Load new commits kept; the reads that follow are background, a header refresh failure does not show that sentence, and the failure sentence goes only when files first fill a panel that had none, when the load's own answer puts new files on screen, or when a new load starts. Load new commits after a HeadMoved refusal remembers the commit the refusal named even if an older read named the shown commit, and while that commit is held answers naming another commit do not replace it whatever their date, while an answer naming it confirms it and the usual rule by date applies; a successful refresh or a merge refused because of a commit ends the hold, a failed refresh does not. A refusal that names the commit of the loaded diff is not held and leaves the newest heard as it is, so a commit heard before or after it still blocks the window with Load new commits. A found answer from a load drops the refusal, even when it brings the commit already shown; after a load's found answer, the commit it answers is the newest when it brings new files, while an answer at the commit already shown keeps a commit heard later as the newest, so the window is ready on the answered commit unless a later read named another, even if it differs from the refused one, and if GitHub was late the server refuses the next sending and the window blocks again. Load new commits keeps the refusal until a load's found answer arrives, so a failed load leaves the Load new commits button and blocks with only that commit as older, and a successful load clears the refusal, block and sentence in and outside the window; the failure sentence also shows while the diff block is OtherCommit. When the HeadMoved refusal of the summary names the commit of the loaded diff, the alert under Submit review and in the window says « This review was not sent: new commits arrived while it was being sent. The diff now shows them: read it, then submit again. » instead of « New commits were pushed since you read this diff. »; it leaves when the review is sent again, while other HeadMoved refusals keep the other sentence. A diff that cannot be read says its cause. A failed re-read of the conversation keeps the Found page, its button, count, verdicts and text, and says in the conversation that it could not be read again. When the window is closed while the review is submitting, Submit review reads Submitting…; a failure shows under it in every tab—even when the verdicts are gone, leaving no button—and goes when sent again, accepted, or another panel settles its unanswered write, while a running task stays; it is not shown twice inside the window. New commits arriving never change the loaded diff, and while the window is open or new commits are loading over a loaded diff, the diff is read again even outside Files changed. Go to the comment switches to Files changed. While new commits are waiting, on every tab, nothing is sent: the window blocks the review with the loaded commit older than the newest heard, or says newer commits were pushed when the newest is not known, and offers only Load new commits; the summary, comments and chosen verdict stay, a refusal naming the loaded commit does not count as waiting, a load that answers clears the block and names the commit it answers—new or already shown—and a failed load leaves the block and its button. One polite live region beside the Submit review button says what keeps the review from being sent, such as a comment on lines the diff no longer shows or a change to a comment you have not saved, or, when the review is ready, which commit it goes to; it stays in the open window, empty while the review is being sent, so a change is announced once. The panel says when the browser refuses to store the drafts, and sets those it cannot read aside.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.activity", "prCockpit.pullRequests.files", "prCockpit.pullRequests.writeReview"],
       "proof": [
@@ -970,7 +980,62 @@
         {
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
-          "test": "never aims the review at a commit newer than the diff on screen, whatever the reads in between answered"
+          "test": "blocks the review at the commit on screen while newer commits are waiting, whatever the reads in between answered"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "blocks a refused review while new commits wait, in Files changed and in Summary, and sends nothing by button or shortcut"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "blocks a refusal that names no commit without naming a newest commit"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "blocks the window when a background read finds a newer commit, keeping the texts and verdict"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "clears the blocked review and names the new commit after Load new commits brings new files"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps the review blocked with Load new commits and its texts after a load fails"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "becomes ready on the loaded commit after a refusal naming it arrives while the window is closed, from Summary and Files changed"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "blocks on a newer commit read after a refusal naming the loaded commit"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps a newer commit read before a late refusal naming the loaded commit"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "becomes ready on the shown commit after a load answers it again, whether the refusal named a commit or none"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "becomes ready on the newer commit when a refusal naming an older one is followed by a load bringing it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "becomes ready on the newer shown commit when a refusal naming an older one is followed by a load answering it again"
         },
         {
           "kind": "scene",
@@ -996,6 +1061,356 @@
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
           "test": "gives the author of the pull request no verdict but a comment, and says when an approval does not count"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "draws Submit review with the count of kept comments once in every tab, and only with a verdict to give"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "reads the diff when Submit review opens from Summary with none loaded, blocks with DiffReading, then sends to the commit of that diff"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "blocks an older diff opened in Conversation with only Load new commits, then sends to the new commit after loading"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "blocks with DiffUnreadable when the diff cannot be read, and reads it again when the window is opened again"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "loads the new commits from the window opened in Summary, then sends to the new commit"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "switches to Files changed when Go to the comment is pressed in the window opened from Conversation"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps the summary, verdict and kept comments across tabs and closing and opening the window"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows the maybe-sent notice in every tab and sends nothing again before the person answers it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "reads no activity again when coming back to Summary"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows the review rights failure in Summary, and brings Submit review back after Refresh"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows the review rights failure only in Summary, and reads activity again after leaving and choosing Summary"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "blocks a review when the diff read for the window is on a commit the page did not show, until Review ..., and never sends meanwhile"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps the summary and verdict when See the changes opens Files changed from an OtherCommit block"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "does not block from Files changed on a loaded diff, nor when the diff is at the remembered commit"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows both draft storage warnings once per tab and inside the submit window"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps OtherCommit after Cancel and reopening Summary when the detail read fails"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps OtherCommit when the window closes before the diff at another commit arrives"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "settles on the commit a load brings when another commit arrives after an announced one"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps the button, count, verdicts and summary when re-reading activity fails over a Found page"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says on the page when a closed window submission was pushed or refused, and clears it when accepted"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps OtherCommit after Cancel and reopening Summary when the detail read succeeds at the diff commit"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps OtherCommit when the window closes before the diff arrives and the detail read succeeds at that commit"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "clears OtherCommit when reopening from Files changed with the diff on screen"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "clears an older-diff block after Cancel and Load new commits from Files changed"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "names the commit the review goes to from Summary, Conversation and Files changed"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says newer commits were pushed when another commit C is heard, offering only Load new commits"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps the refusal on the page when review rights disappear, with only the button gone"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "clears the HeadMoved failure and new commits notice when Review new commits loads the diff"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "does not keep a load open for Review new commits when no diff is loaded"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps OtherCommit when the window closes before the diff arrives on A and the page moves to B, then loads and sends to B"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "calls a diff on A neither older nor a change when the page moved to B and then C is heard"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "clears the block after Cancel, showing the loaded diff in Files changed, then reopening Summary"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps the shown commit when It is there answers an old review after the page moves"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says when Load new commits could not read the diff, keeps the block and drafts, then loads on the next press"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "clears a failed submission when another panel says it arrived"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/pull-request-review-state.test.ts",
+          "test": "drops the failure of a write another panel settled, but keeps running tasks and writes still unanswered"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/pull-request-review-state.test.ts",
+          "test": "asks for a verdict when another panel settles a picked review, keeps an unpicked default, and leaves replies alone"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/pull-request-review-state.test.ts",
+          "test": "keeps a running write unanswered through another panel change, then settles it only by its own answer"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/pull-request-review-state.test.ts",
+          "test": "still shows failures of writes never recorded as unanswered and clear refusals"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/pull-request-review-state.test.ts",
+          "test": "settles drafts between two panels while one is sending, then cleans them when accepted"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/pull-request-review-state.test.ts",
+          "test": "settles two panels each sending a different review in a bounded number of steps"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/pull-request-review-state.test.ts",
+          "test": "keeps the summary and comments of a review another panel settles while it is sending, until its answer"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/pull-request-review-state.test.ts",
+          "test": "applies what another panel removes from a comment while this one is sending"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/pull-request-review-state.test.ts",
+          "test": "keeps the texts of a review refused here when another panel says it is there and a third says it is not"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/pull-request-review-state.test.ts",
+          "test": "keeps what was written on a reply refused here when another panel says it is there and a third says it is not"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/pull-request-review-state.test.ts",
+          "test": "lets the texts of a refused review go once another panel sends the same review again and it is accepted"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/pull-request-review-state.test.ts",
+          "test": "keeps the subscription key when another panel keeps another wording of the same field"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/pull-request-review-state.test.ts",
+          "test": "remembers only a refused write that is kept as unanswered"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps the newer commit heard after a load when the files answer the commit already shown"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "asks for a verdict in the window when another panel settles a picked review, keeping the summary"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "stores the kept write again when the other panel settles it, then restores its question"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "does not restart keeping drafts without end when the browser refuses to store"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "loads the commit a HeadMoved refusal named and is ready on it even after an older read named the shown commit"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "blocks and says why when loading the commit a HeadMoved refusal named fails, then loads it on the next press"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps the refusal on the page when a load from Files changed with the window closed fails, and clears it when one succeeds"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "ignores a files read found at a middle commit that answers while a load is refreshing"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "ignores a files read found at the old commit that answers while a load is refreshing"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "ignores a failed files read that answers while a load is refreshing"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "ends a load when its refresh fails, ignores the files read after it, then lets the next press work"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "holds the commit a refusal named against later detail, checks and activity answers naming a middle commit"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "accepts the commit a successful refresh brings after a refusal, ready on it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps the refused commit when a refresh fails and a later read names a middle commit"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "announces what blocks sending in a live region that stays through changing reasons"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel-actions.story.test.ts",
+          "test": "lets a merge refusal replace the commit a review refusal held"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel-actions.story.test.ts",
+          "test": "drops a closed-window load’s commit before a Refresh brings another commit and the window opens"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "does not say new commits could not be loaded after a header Refresh failure"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "does not say new commits could not be loaded after a background files re-read fails"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "removes the load failure on the next press even when the old diff stays"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps the load failure when Refresh fails but the files answer is still the old commit, and ignores a files failure after the refresh failed"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/pull-request-review-state.test.ts",
+          "test": "keeps every promise of Ready, OtherCommit, the two buttons and Files changed after closing"
         }
       ]
     },

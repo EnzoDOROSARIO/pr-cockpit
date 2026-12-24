@@ -13,7 +13,7 @@ import { ReactionBar, Remark } from './remark-view.ts'
 import { reviewing } from './review-context.ts'
 import type { ActivityDisplay, ReviewContext, ReviewH } from './review-context.ts'
 import { ReviewFieldForm } from './review-field-view.ts'
-import { DraftStorageNotices, MaybeSentNotice } from './review-notices.ts'
+import { MaybeSentNotice } from './review-notices.ts'
 import { ThreadCard } from './review-thread-view.ts'
 
 const styles = {
@@ -155,7 +155,6 @@ export const Conversation = (h: ReviewH, display: ActivityDisplay, context: Revi
   const entries = conversationEntriesOf(activity)
   return section.children(
     display.refetchFailure !== null && PanelParts.error(h, { message: `The conversation could not be read again: ${display.refetchFailure}` }),
-    DraftStorageNotices(h, context.review),
     ReactionBar(h, { subjectId: null, reactions: activity.reactions, context }),
     activity.truncated &&
       h.p.class(panelClasses.note).children('This conversation is longer than PR Cockpit reads. Open the pull request on its forge to see the rest.'),

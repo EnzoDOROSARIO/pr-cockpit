@@ -22,6 +22,10 @@ export interface ReviewContext {
   readonly permissions: ReviewPermissions
   readonly nowMillis: number
   readonly handoff: HandoffThread | null
+  readonly reviewRightsFailure: string | null
+  readonly loadFailure: string | null
+  readonly diffFailure: string | null
+  readonly refusalNamesLoadedCommit: boolean
 }
 
 export type ActivityDisplay =
