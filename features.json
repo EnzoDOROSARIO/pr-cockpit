@@ -883,7 +883,7 @@
     {
       "id": "pull-request-review",
       "title": "Review a pull request's diff",
-      "summary": "In Files changed, review threads show under their lines, and pressing a line's numbers writes a comment on it; Shift-press on another line of the hunk makes it cover the range. Comments are kept in this browser, shared by every panel and window on the pull request, until Submit review sends them together with a summary and a verdict: comment, approve or request changes. The review is pinned to the commits of the diff on screen, which only Load new commits replaces: it keeps your comments and marks those whose lines, or the ones next to them, changed or left the diff. When new commits were pushed nothing is sent. A sentence beside Submit review says what keeps it from being sent, such as a comment on lines the diff no longer shows or a change to a comment you have not saved. The panel says when the browser refuses to store the drafts, and sets those it cannot read aside.",
+      "summary": "In Files changed, review threads show under their lines, each file counts its comments (with a + while some are not loaded), and pressing a line's numbers writes a comment on it; Shift-press on another line of the hunk makes it cover the range. Comments are kept in this browser, shared by every panel and window on the pull request, until Submit review sends them together with a summary and a verdict: comment, approve or request changes. The review is pinned to the commits of the diff on screen, which only Load new commits replaces: it keeps your comments and marks those whose lines, or the ones next to them, changed or left the diff. When new commits were pushed nothing is sent. A sentence beside Submit review says what keeps it from being sent, such as a comment on lines the diff no longer shows or a change to a comment you have not saved. The panel says when the browser refuses to store the drafts, and sets those it cannot read aside.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.activity", "prCockpit.pullRequests.files", "prCockpit.pullRequests.writeReview"],
       "proof": [
@@ -941,6 +941,16 @@
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
           "test": "shows each thread under its line, and an outdated one apart"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "counts every comment of a file beside its name, the ones not sent yet included"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says a file has more comments than counted until the rest of its threads is read"
         },
         {
           "kind": "scene",

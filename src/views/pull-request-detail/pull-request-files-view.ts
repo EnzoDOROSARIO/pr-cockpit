@@ -14,6 +14,7 @@ import { ReviewMessage } from '../pull-request-review/pull-request-review-messag
 import { reviewing } from '../pull-request-review/review-context.ts'
 import type { ActivityDisplay, ReviewContext, ReviewH } from '../pull-request-review/review-context.ts'
 import { DraftStorageNotices, MaybeSentNotice, NewCommitsNotice } from '../pull-request-review/review-notices.ts'
+import { commentCountLabel } from '../pull-request-review/review-thread-view.ts'
 import type { ReviewThread } from '../../domain/pull-request-activity.ts'
 import { DiffRow } from './diff-row.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
@@ -112,16 +113,14 @@ const DrawnPatch = (
         )
 }
 
-const CommentCount = (h: ReviewH, count: number) =>
-  count > 0 &&
-  h.span
-    .class(panelClasses.chip)
-    .attr('data-diff-comments', String(count))
-    .children(`${count} ${count === 1 ? 'comment' : 'comments'}`)
+const CommentCount = (h: ReviewH, { commentCount, hasMoreComments }: FileReview) =>
+  commentCount > 0 &&
+  h.span.class(panelClasses.chip).attr('data-diff-comments', String(commentCount)).children(commentCountLabel(commentCount, hasMoreComments))
 
 interface FilesReview {
   readonly context: ReviewContext
   readonly threads: ReadonlyArray<ReviewThread>
+  readonly allThreadsRead: boolean
 }
 
 const ChangedFile = (
@@ -129,9 +128,9 @@ const ChangedFile = (
   options: { readonly file: PullRequestFile; readonly open: boolean; readonly tones: FileTones | undefined; readonly review: FilesReview },
 ) => {
   const { file, open, tones } = options
-  const { context, threads } = options.review
+  const { context } = options.review
   const commentable = context.permissions.verdicts.length > 0
-  const review = fileReviewOf({ path: file.path, hunks: file.patch === null ? [] : hunksOf(file, file.patch), threads, context })
+  const review = fileReviewOf({ path: file.path, hunks: file.patch === null ? [] : hunksOf(file, file.patch), ...options.review })
   return h.section
     .key(file.path)
     .class(styles.file)
@@ -150,7 +149,7 @@ const ChangedFile = (
               .class(styles.filePath)
               .children(file.previousPath !== null && h.span.class(styles.previousPath).children(`${file.previousPath} → `), file.path),
             file.status !== 'modified' && h.span.class(panelClasses.chip).attr('data-diff-status', file.status).children(file.status),
-            CommentCount(h, review.count),
+            CommentCount(h, review),
             LineCounts(h, file),
           ),
       ),
@@ -220,7 +219,10 @@ export interface FilesChangedOptions {
 
 export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
   const { display, activity, context } = options
-  const review = { context, threads: activity._tag === 'Found' ? activity.activity.threads : [] }
+  const review: FilesReview =
+    activity._tag === 'Found'
+      ? { context, threads: activity.activity.threads, allThreadsRead: !activity.activity.threadsTruncated }
+      : { context, threads: [], allThreadsRead: false }
   return h.section
     .class(styles.files)
     .attr('aria-label', 'Files changed')

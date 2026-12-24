@@ -307,7 +307,7 @@ const reviewThreadsOf = (thread: typeof GitHubReviewThread.Type): ReadonlyArray<
 }
 
 export interface GitHubActivityPage {
-  readonly activity: Omit<PullRequestActivity, 'truncated'>
+  readonly activity: Omit<PullRequestActivity, 'truncated' | 'threadsTruncated'>
   readonly commentsAfter: string | null
   readonly reviewsAfter: string | null
   readonly threadsAfter: string | null

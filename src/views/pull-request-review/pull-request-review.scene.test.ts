@@ -162,6 +162,8 @@ const threadPageRead = (cursor: string, ids: ReadonlyArray<string>, nextComments
     }),
   )
 
+const fileCommentCount = Locator.attr('data-diff-comments')
+
 const threadPageAt = (cursor: string) => ReadReviewThreadComments.make({ pullRequest: target, threadId: 'thread-1', cursor })
 
 describe('Pull request panel: conversation', () => {
@@ -606,7 +608,42 @@ describe('Pull request panel: review of the diff', () => {
         .expect(Locator.inside(Locator.attr('data-diff-leftovers'), Locator.attr('data-pr-thread', 'gone')))
         .toExist()
         .expect(Locator.attr('data-diff-comments'))
-        .toHaveAttribute('data-diff-comments', '2')
+        .toHaveText('2 comments')
+    }),
+  )
+
+  it.effect('counts every comment of a file beside its name, the ones not sent yet included', () =>
+    Effect.gen(function* () {
+      const threads = [
+        makeReviewThread({ comments: ['one', 'two'].map(id => makePullRequestComment({ id })) }),
+        makeReviewThread({ id: 'thread-2', line: 1 }),
+        makeReviewThread({ id: 'elsewhere', path: 'src/other.ts' }),
+      ]
+      const s = yield* filesScene({ activity: makePullRequestActivity({ threads }), drafts: keptOnAddedLine })
+      s.expect(fileCommentCount).toHaveText('4 comments')
+
+      const single = yield* filesScene({ drafts: keptOnAddedLine })
+      single.expect(fileCommentCount).toHaveText('1 comment')
+    }),
+  )
+
+  it.effect('says a file has more comments than counted until the rest of its threads is read', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({ threads: [makeReviewThread({ nextCommentsCursor: 'c1' })] })
+      const s = yield* filesScene({ activity })
+      s.expect(fileCommentCount).toHaveText('1+ comments')
+      s.click(button('Load more comments')).resolve(ReadReviewThreadComments, threadPageRead('c1', ['second', 'third'], 'c2'))
+      s.expect(fileCommentCount).toHaveText('3+ comments')
+      s.click(button('Load more comments')).resolve(ReadReviewThreadComments, threadPageRead('c2', ['fourth'], null))
+      s.expect(fileCommentCount).toHaveText('4 comments')
+
+      const cut = yield* filesScene({ activity: makePullRequestActivity({ threads: [makeReviewThread()], threadsTruncated: true }) })
+      cut.expect(fileCommentCount).toHaveText('1+ comments')
+
+      const commentsCut = yield* filesScene({
+        activity: makePullRequestActivity({ threads: [makeReviewThread()], truncated: true, threadsTruncated: false }),
+      })
+      commentsCut.expect(fileCommentCount).toHaveText('1 comment')
     }),
   )
 

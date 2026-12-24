@@ -9,6 +9,7 @@ import type { PatchHunk, PatchLine } from '../../domain/unified-patch.ts'
 import { css } from '../design/css.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
 import type { KeptComment, LineField } from './pull-request-review-message.ts'
+import { threadCommentsOf } from './pull-request-review-state.ts'
 import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
 import { ReviewFieldForm } from './review-field-view.ts'
@@ -66,7 +67,8 @@ export interface FileReview {
   readonly leftovers: ReviewSpot
   readonly commented: ReadonlySet<PatchLine>
   readonly writing: ReadonlyArray<LineField>
-  readonly count: number
+  readonly commentCount: number
+  readonly hasMoreComments: boolean
 }
 
 const lineFieldsOf = ({ review }: ReviewContext) => review.drafts.texts.flatMap(({ field, text }) => (field._tag === 'Line' ? [{ field, text }] : []))
@@ -80,6 +82,7 @@ export const fileReviewOf = (options: {
   readonly path: string
   readonly hunks: ReadonlyArray<PatchHunk>
   readonly threads: ReadonlyArray<ReviewThread>
+  readonly allThreadsRead: boolean
   readonly context: ReviewContext
 }): FileReview => {
   const { path, hunks, context } = options
@@ -112,6 +115,7 @@ export const fileReviewOf = (options: {
     lines.forEach(line => commented.add(line))
     put(lines.at(-1), { ...nothing, writing: [entry] })
   }
+  const read = threads.map(thread => threadCommentsOf(thread, context.review))
   const keptKeys = new Set(kept.map(({ anchor }) => reviewAnchorKey(anchor)))
   return {
     context,
@@ -119,7 +123,8 @@ export const fileReviewOf = (options: {
     leftovers,
     commented,
     writing: writing.flatMap(({ field }) => (keptKeys.has(reviewAnchorKey(field.anchor)) ? [] : [field])),
-    count: threads.length + kept.length,
+    commentCount: kept.length + read.reduce((count, { comments }) => count + comments.length, 0),
+    hasMoreComments: !options.allThreadsRead || read.some(({ nextCommentsCursor }) => nextCommentsCursor !== null),
   }
 }
 

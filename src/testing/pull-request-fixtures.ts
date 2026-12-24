@@ -169,5 +169,6 @@ export const makePullRequestActivity = (overrides: Partial<PullRequestActivity> 
     reactions: [],
     permissions: { comment: true, verdicts: ['comment', 'approve', 'request-changes'], requestReviewers: true, approvalCounts: true },
     truncated: false,
+    threadsTruncated: false,
     ...overrides,
   })

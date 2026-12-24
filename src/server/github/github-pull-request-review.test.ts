@@ -125,6 +125,7 @@ describe('GitHubStrategy.pullRequestActivity', () => {
 
       expect(activity.headSha).toBe(head)
       expect(activity.truncated).toBe(false)
+      expect(activity.threadsTruncated).toBe(false)
       expect(activity.reactions).toEqual([{ content: 'rocket', count: 2, viewerHasReacted: true }])
       expect(activity.comments.map(({ id, isHidden, viewerCanEdit, author }) => [id, isHidden, viewerCanEdit, author?.login ?? null])).toEqual([
         ['own', false, true, 'grace'],
@@ -167,6 +168,20 @@ describe('GitHubStrategy.pullRequestActivity', () => {
       const activity = yield* strategy.pullRequestActivity(target)
 
       expect(activity.truncated).toBe(true)
+      expect(activity.threadsTruncated).toBe(false)
+      expect(port.graphqlCalls()).toHaveLength(5)
+    }),
+  )
+
+  it.effect('says the threads are cut only when a thread is left at its page limit', () =>
+    Effect.gen(function* () {
+      const page = activityAnswer({ reviewThreads: { pageInfo: { hasNextPage: true, endCursor: 'more-threads' }, nodes: [thread('t')] } })
+      const { strategy, port } = yield* replaying([page, page, page, page, page])
+
+      const activity = yield* strategy.pullRequestActivity(target)
+
+      expect(activity.truncated).toBe(true)
+      expect(activity.threadsTruncated).toBe(true)
       expect(port.graphqlCalls()).toHaveLength(5)
     }),
   )

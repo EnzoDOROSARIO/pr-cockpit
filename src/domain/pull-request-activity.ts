@@ -82,6 +82,7 @@ export const PullRequestActivity = Schema.Struct({
   reactions: Schema.Array(Reaction),
   permissions: ReviewPermissions,
   truncated: Schema.Boolean,
+  threadsTruncated: Schema.Boolean,
 })
 export type PullRequestActivity = typeof PullRequestActivity.Type
 

@@ -75,6 +75,8 @@ export const threadPlaceOf = (thread: ReviewThread): string => {
   return `${thread.path}, ${anchorLabel({ start, end: ref(thread.line) })}`
 }
 
+export const commentCountLabel = (count: number, hasMore: boolean) => `${count}${hasMore ? '+' : ''} ${count === 1 && !hasMore ? 'comment' : 'comments'}`
+
 export const ThreadCard = (h: ReviewH, options: { readonly thread: ReviewThread; readonly context: ReviewContext; readonly onItsLine: boolean }) => {
   const { thread, context, onItsLine } = options
   const { review } = context
@@ -85,7 +87,6 @@ export const ThreadCard = (h: ReviewH, options: { readonly thread: ReviewThread;
   const resolving = taskOf(review, resolveTaskKey(thread.id))
   const loading = taskOf(review, threadCommentsTaskKey(thread.id))
   const place = threadPlaceOf(thread)
-  const count = `${comments.length}${nextCommentsCursor === null ? '' : '+'} ${comments.length === 1 && nextCommentsCursor === null ? 'comment' : 'comments'}`
   return h.section
     .key(`thread:${thread.id}`)
     .class(styles.thread)
@@ -100,7 +101,7 @@ export const ThreadCard = (h: ReviewH, options: { readonly thread: ReviewThread;
         .children(
           h.span.class(open ? iconMasks.chevronDown : iconMasks.chevron).attr('aria-hidden', 'true'),
           !onItsLine && h.span.class(styles.place).children(place),
-          h.span.children(count),
+          h.span.children(commentCountLabel(comments.length, nextCommentsCursor !== null)),
           thread.isResolved && h.span.class(`${panelClasses.chip} ${panelClasses.chipSuccess}`).attr('data-pr-thread-resolved', '').children('Resolved'),
           thread.isOutdated && h.span.class(panelClasses.chip).attr('data-pr-thread-outdated', '').children('Outdated'),
         ),
