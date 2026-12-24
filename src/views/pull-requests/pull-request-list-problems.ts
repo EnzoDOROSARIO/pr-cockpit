@@ -1,5 +1,36 @@
 import type { PullRequestListProblem } from '../../contracts/pull-request-list-contract.ts'
+import type { ForgeHost } from '../../domain/forge-repository.ts'
 import { repositorySlug } from '../../domain/forge-repository.ts'
+
+export interface UnreadForge {
+  readonly host: ForgeHost
+  readonly forgeName: string
+}
+
+export const unreadForgeOf = (problem: PullRequestListProblem): ReadonlyArray<UnreadForge> => {
+  switch (problem._tag) {
+    case 'SignInRequired':
+    case 'ForgeRequestFailed':
+    case 'RateLimited':
+      return [{ host: problem.host, forgeName: problem.forgeName }]
+    case 'UnsupportedHost':
+    case 'RepositoryUnreadable':
+    case 'RepositoryNotFound':
+      return []
+  }
+}
+
+export const unreadForgesOf = (problems: ReadonlyArray<PullRequestListProblem>): ReadonlyArray<UnreadForge> => {
+  const byHost = new Map<string, UnreadForge>()
+  for (const problem of problems) {
+    for (const forge of unreadForgeOf(problem)) {
+      if (!byHost.has(forge.host)) {
+        byHost.set(forge.host, forge)
+      }
+    }
+  }
+  return [...byHost.values()]
+}
 
 export interface PullRequestListProblemLine {
   readonly subject: string

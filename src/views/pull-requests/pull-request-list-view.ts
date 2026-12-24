@@ -5,7 +5,7 @@ import { iconMasks } from '@notrecode/web-plugin/icons'
 import { SelectField, selectFieldClasses } from '@notrecode/web-plugin/select-field'
 import { Option, Schema } from 'effect'
 import { PullRequestListProblem } from '../../contracts/pull-request-list-contract.ts'
-import type { RepositoryInScope } from '../../contracts/pull-request-list-contract.ts'
+import type { PullRequestListReadEnd, RepositoryInScope } from '../../contracts/pull-request-list-contract.ts'
 import { repositoryKey } from '../../domain/forge-repository.ts'
 import type { ProjectRef } from '../../domain/forge-repository.ts'
 import { projectNamesOf, projectsInFilter } from '../../domain/project-filter.ts'
@@ -36,7 +36,7 @@ import { RestoreFocusAfterRemount } from './focus-after-remount.ts'
 import { PullRequestListPanelMessage } from './pull-request-list-panel-message.ts'
 import { hasNonDefaultFilters, labelsOfParams, projectsOfParams, pullRequestFiltersOf, pullRequestListArgsKey } from './pull-request-list-params.ts'
 import type { ListPullRequestsArgs, PullRequestListParams } from './pull-request-list-params.ts'
-import { describePullRequestListProblem } from './pull-request-list-problems.ts'
+import { describePullRequestListProblem, unreadForgesOf } from './pull-request-list-problems.ts'
 import { selectedViewOf } from './saved-views.ts'
 import { SavedViewsMenu } from './saved-views-menu.ts'
 import type { SavedViewsState } from './saved-views-state.ts'
@@ -83,6 +83,7 @@ const styles = {
     overflowWrap: 'anywhere',
   }),
   bannerTitle: css.class({ margin: 0, fontSize: 'sm', fontWeight: 'medium' }),
+  bannerSentence: css.class({ margin: 0 }),
   bannerList: css.class({ display: 'flex', flexDirection: 'column', gap: 0.5, margin: 0, paddingInlineStart: 2 }),
   bannerSubject: css.class({ fontWeight: 'medium' }),
 }
@@ -296,6 +297,7 @@ interface ListedPullRequests {
   readonly repositories: ReadonlyArray<RepositoryInScope>
   readonly problems: ReadonlyArray<PullRequestListProblem>
   readonly receivedAtMillis: number
+  readonly readEnds: ReadonlyArray<PullRequestListReadEnd>
 }
 
 export type PullRequestListDisplay =
@@ -321,6 +323,7 @@ const listedOf = (pages: ReadonlyArray<PullRequestListPage>): ListedPullRequests
     repositories: answers[0]?.repositories ?? [],
     problems: [...problems.values()],
     receivedAtMillis: pages[0]?.receivedAtMillis ?? 0,
+    readEnds: answers[0]?.readEnds ?? [],
   }
 }
 
@@ -501,23 +504,10 @@ const EmptyList = (h: H, listed: ListedPullRequests, params: PullRequestListPara
   })
 }
 
-const unreadForgeOf = (problem: PullRequestListProblem): ReadonlyArray<string> => {
-  switch (problem._tag) {
-    case 'SignInRequired':
-    case 'ForgeRequestFailed':
-    case 'RateLimited':
-      return [problem.forgeName]
-    case 'UnsupportedHost':
-    case 'RepositoryUnreadable':
-    case 'RepositoryNotFound':
-      return []
-  }
-}
-
-const unreadForgesOf = (problems: ReadonlyArray<PullRequestListProblem>): ReadonlyArray<string> => [...new Set(problems.flatMap(unreadForgeOf))]
+const unreadNamesOf = (problems: ReadonlyArray<PullRequestListProblem>): ReadonlyArray<string> => unreadForgesOf(problems).map(({ forgeName }) => forgeName)
 
 const NoRows = (h: H, display: Extract<PullRequestListDisplay, { readonly _tag: 'Listed' }>, params: PullRequestListParams) => {
-  const unread = unreadForgesOf(display.listed.problems)
+  const unread = unreadNamesOf(display.listed.problems)
   if (unread.length === 0) {
     return EmptyList(h, display.listed, params)
   }
@@ -551,27 +541,44 @@ const LoadMore = (h: H, more: PullRequestListMore) => {
           h.button.attr('type', 'button').class(buttonClasses.secondarySm).attr('aria-busy', 'true').attr('aria-disabled', 'true').children('Loading more…'),
         )
     case 'Failed':
-      return h.div
-        .class(styles.more)
-        .children(
-          PanelParts.error(h, { message: `More pull requests could not be read: ${more.error.message}` }),
-          h.button
-            .attr('type', 'button')
-            .class(buttonClasses.secondarySm)
-            .on('click', PullRequestListPanelMessage.ClickedLoadMore())
-            .children('Retry loading more'),
-        )
+      return h.div.class(styles.more).children(
+        PanelParts.error(h, {
+          message: `More pull requests could not be read: ${more.error.message}`,
+          ...(more.error.hint === null ? null : { recovery: more.error.hint }),
+        }),
+        h.button
+          .attr('type', 'button')
+          .class(buttonClasses.secondarySm)
+          .on('click', PullRequestListPanelMessage.ClickedLoadMore())
+          .children('Retry loading more'),
+      )
   }
 }
 
-const ProblemsBanner = (h: H, problems: ReadonlyArray<PullRequestListProblem>, nowMillis: number) =>
-  problems.length > 0 &&
-  h.aside
+const ProblemsBanner = (
+  h: H,
+  options: {
+    readonly problems: ReadonlyArray<PullRequestListProblem>
+    readonly nowMillis: number
+    readonly update?: 'total' | 'partial'
+    readonly retry?: boolean
+  },
+) => {
+  const { problems, nowMillis, update, retry = false } = options
+  if (problems.length === 0) {
+    return false
+  }
+  const title =
+    update === 'total' ? 'The list could not be updated' : update === 'partial' ? 'Part of the list could not be updated' : 'Not everything could be listed'
+  const sentence =
+    update === 'total' ? 'These are the pull requests read before.' : update === 'partial' ? 'Some pull requests may be missing or out of date.' : null
+  return h.aside
     .class(styles.banner)
-    .attr('aria-label', 'Not everything could be listed')
+    .attr('aria-label', title)
     .attr('data-pr-problems', String(problems.length))
     .children(
-      h.p.class(styles.bannerTitle).children('Not everything could be listed'),
+      h.p.class(styles.bannerTitle).children(title),
+      sentence !== null && h.p.class(styles.bannerSentence).children(sentence),
       h.ul.class(styles.bannerList).children(
         problems.map((problem, index) => {
           const line = describePullRequestListProblem(problem, nowMillis)
@@ -586,7 +593,9 @@ const ProblemsBanner = (h: H, problems: ReadonlyArray<PullRequestListProblem>, n
             )
         }),
       ),
+      retry && h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', PullRequestListPanelMessage.ClickedRetry()).children('Retry'),
     )
+}
 
 export const PullRequestListContent = (h: H, options: { readonly display: PullRequestListDisplay; readonly params: PullRequestListParams }) => {
   const { display, params } = options
@@ -617,6 +626,9 @@ export const PullRequestListContent = (h: H, options: { readonly display: PullRe
     }
     case 'Listed': {
       const visible = visiblePullRequests(display.listed, params)
+      const hasForgeProblems = unreadForgesOf(display.listed.problems).length > 0
+      const problemsAboveRows = visible.length > 0 && hasForgeProblems
+      const problemsBelowList = visible.length === 0 || !hasForgeProblems
       return h.div.class(styles.groups).children(
         h.div
           .key('list')
@@ -625,9 +637,16 @@ export const PullRequestListContent = (h: H, options: { readonly display: PullRe
           .attr('data-pr-list', '')
           .children(
             display.refetchFailure !== null && PanelParts.error(h, { message: `The list could not be read again: ${display.refetchFailure.message}` }),
+            problemsAboveRows &&
+              ProblemsBanner(h, {
+                problems: display.listed.problems,
+                nowMillis: display.listed.receivedAtMillis,
+                update: display.listed.readEnds.length === 0 ? 'total' : 'partial',
+                retry: true,
+              }),
             visible.length === 0 ? NoRows(h, display, params) : RowGroups(h, rowGroupsOf(visible, params), display.listed.receivedAtMillis, true),
             LoadMore(h, display.more),
-            ProblemsBanner(h, display.listed.problems, display.listed.receivedAtMillis),
+            problemsBelowList && ProblemsBanner(h, { problems: display.listed.problems, nowMillis: display.listed.receivedAtMillis }),
           ),
       )
     }
@@ -646,8 +665,18 @@ export const headerSummaryOf = (display: PullRequestListDisplay, params: PullReq
     case 'Listed': {
       const repositories = display.listed.repositories.length
       const count = visiblePullRequests(display.listed, params).length
+      const unread = unreadNamesOf(display.listed.problems)
+      if (unread.length > 0) {
+        return {
+          ...(count === 0 ? null : { count }),
+          subtitle:
+            display.listed.readEnds.length === 0
+              ? `Not updated: ${unread.join(' and ')} could not be read`
+              : `Partly updated: ${unread.join(' and ')} could not be read in full`,
+        }
+      }
       return {
-        ...(count === 0 && unreadForgesOf(display.listed.problems).length > 0 ? null : { count }),
+        count,
         subtitle: `Across ${repositories} ${repositories === 1 ? 'repository' : 'repositories'} of your projects`,
       }
     }

@@ -7,7 +7,7 @@ import { panelClasses } from '@notrecode/web-plugin/panel'
 import { SelectField, SelectFieldEvents } from '@notrecode/web-plugin/select-field'
 import { DateTime, Effect } from 'effect'
 import type { PullRequestFilterOptionsOutput } from '../../contracts/pull-request-filter-options-contract.ts'
-import type { PullRequestListProblem } from '../../contracts/pull-request-list-contract.ts'
+import type { PullRequestListProblem, PullRequestListReadEnd } from '../../contracts/pull-request-list-contract.ts'
 import { ForgeHost } from '../../domain/forge-repository.ts'
 import { makePullRequestListEntry, makeRepositoryRef } from '../../testing/pull-request-fixtures.ts'
 import type { FilterOptionsArgs } from '../queries/list-filter-options.ts'
@@ -71,6 +71,13 @@ const listCount = Locator.attr('data-panel-count')
 const groupCount = Locator.attr('data-pr-group-count')
 const emptyList = Locator.attr('data-pr-empty')
 const problemsBanner = HtmlLocator.role('complementary', { name: 'Not everything could be listed' })
+const partialBanner = HtmlLocator.role('complementary', { name: 'Part of the list could not be updated' })
+const totalBanner = HtmlLocator.role('complementary', { name: 'The list could not be updated' })
+const listReadEnd = (end: PullRequestListReadEnd['end'] = { _tag: 'Everything' }): PullRequestListReadEnd => ({
+  read: 'list',
+  repositories: [makeRepositoryRef()],
+  end,
+})
 const stateButton = (name: string) => Locator.inside(HtmlLocator.role('group', { name: 'State' }), HtmlLocator.role('button', { name }))
 
 const paramsKept = (params: Readonly<Record<string, string>>) =>
@@ -107,6 +114,17 @@ const unsupportedHost: PullRequestListProblem = {
   repository: makeRepositoryRef({ host: 'gitlab.example', owner: 'team', name: 'app' }),
   projects,
   message: 'No forge serves gitlab.example',
+}
+const gheRequestFailed: PullRequestListProblem = {
+  _tag: 'ForgeRequestFailed',
+  host: ForgeHost.make('ghe.example'),
+  forgeName: 'GitHub Enterprise',
+  message: 'GitHub Enterprise answered 502',
+}
+const gheRepoInScope = {
+  repository: makeRepositoryRef({ host: 'ghe.example', owner: 'ghe-org', name: 'ghe-repo' }),
+  projects: [{ path: '/work/ghe-repo', name: 'ghe-repo' }],
+  forkParent: null,
 }
 
 const row = (number: number) => Locator.attr('data-pull-request', `github.com/octo-org/octo-repo#${number}`)
@@ -393,6 +411,173 @@ describe('PullRequestListPanel scene', () => {
         listed(makeListedPage([authoredReady])),
       )
       expectWholeList()
+    }),
+  )
+
+  it.effect('keeps the rows and count and shows the forge problem banner above them, with Retry, when the list could not be updated', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady, reviewRequested])))
+        .click(HtmlLocator.role('button', { name: 'Refresh' }))
+        .resolve(RefreshPullRequestList, PullRequestListPanelMessage.SucceededRefreshPullRequestList())
+        .expectExact(ReadPullRequestList)
+        .resolve(ReadPullRequestList, listed(makeListedPage([], { problems: [requestFailed] })))
+      const banner = totalBanner
+      s.expect(banner)
+        .toExist()
+        .expect(Locator.inside(banner, Locator.text('These are the pull requests read before.')))
+        .toExist()
+        .expect(Locator.inside(banner, Locator.text('GitHub: GitHub answered 502')))
+        .toExist()
+        .expect(HtmlLocator.role('link', { name: '#12 Ship the login fix' }))
+        .toExist()
+        .expect(HtmlLocator.role('link', { name: '#20 Speed up search' }))
+        .toExist()
+        .expect(listCount)
+        .toHaveText('2')
+        .expect(subtitle)
+        .toHaveText('Not updated: GitHub could not be read')
+      const elements = Locator.elements(s.root)
+      const bannerNode = banner.all(s.root)[0]
+      const rowNode = row(12).all(s.root)[0]
+      if (bannerNode === undefined || rowNode === undefined) {
+        throw new Error('expected the banner and the row')
+      }
+      expect(elements.indexOf(bannerNode)).toBeLessThan(elements.indexOf(rowNode))
+      s.click(Locator.inside(banner, HtmlLocator.role('button', { name: 'Retry' })))
+        .expectExact(RefreshPullRequestList)
+        .resolve(RefreshPullRequestList, PullRequestListPanelMessage.SucceededRefreshPullRequestList())
+        .expectExact(ReadPullRequestList)
+        .resolve(ReadPullRequestList, listed(makeListedPage([authoredReady])))
+        .expect(banner)
+        .toBeAbsent()
+    }),
+  )
+
+  it.effect('shows the partial update texts on the first read when the list read and one group failed', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady], { problems: [requestFailed], readEnds: [listReadEnd()] })))
+      s.expect(partialBanner)
+        .toExist()
+        .expect(Locator.inside(partialBanner, Locator.text('Some pull requests may be missing or out of date.')))
+        .toExist()
+        .expect(Locator.inside(partialBanner, Locator.text('GitHub: GitHub answered 502')))
+        .toExist()
+        .expect(Locator.inside(partialBanner, HtmlLocator.role('button', { name: 'Retry' })))
+        .toExist()
+        .expect(HtmlLocator.role('link', { name: '#12 Ship the login fix' }))
+        .toExist()
+        .expect(listCount)
+        .toHaveText('1')
+        .expect(subtitle)
+        .toHaveText('Partly updated: GitHub could not be read in full')
+    }),
+  )
+
+  it.effect('shows the partial update texts when one older row is kept beside fresh rows', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredFailing])))
+        .click(HtmlLocator.role('button', { name: 'Refresh' }))
+        .resolve(RefreshPullRequestList, PullRequestListPanelMessage.SucceededRefreshPullRequestList())
+        .expectExact(ReadPullRequestList)
+        .resolve(
+          ReadPullRequestList,
+          listed(
+            makeListedPage([authoredReady], {
+              problems: [requestFailed],
+              readEnds: [listReadEnd({ _tag: 'UpdatedAt', updatedAt: DateTime.makeUnsafe('2026-12-13T12:00:00Z') })],
+            }),
+          ),
+        )
+      s.expect(partialBanner)
+        .toExist()
+        .expect(Locator.inside(partialBanner, Locator.text('Some pull requests may be missing or out of date.')))
+        .toExist()
+        .expect(Locator.inside(partialBanner, HtmlLocator.role('button', { name: 'Retry' })))
+        .toExist()
+        .expect(HtmlLocator.role('link', { name: '#12 Ship the login fix' }))
+        .toExist()
+        .expect(HtmlLocator.role('link', { name: '#11 Retry flaky uploads' }))
+        .toExist()
+        .expect(listCount)
+        .toHaveText('2')
+        .expect(subtitle)
+        .toHaveText('Partly updated: GitHub could not be read in full')
+    }),
+  )
+
+  it.effect('shows partial texts naming only the unread forge when one of two forges was read', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      s.resolve(
+        ReadPullRequestList,
+        listed(
+          makeListedPage([authoredReady], {
+            problems: [gheRequestFailed],
+            repositories: [octoRepoInScope, gheRepoInScope],
+            readEnds: [listReadEnd()],
+          }),
+        ),
+      )
+      s.expect(partialBanner)
+        .toExist()
+        .expect(Locator.inside(partialBanner, Locator.text('GitHub Enterprise: GitHub Enterprise answered 502')))
+        .toExist()
+        .expect(Locator.inside(partialBanner, HtmlLocator.role('button', { name: 'Retry' })))
+        .toExist()
+        .expect(HtmlLocator.role('link', { name: '#12 Ship the login fix' }))
+        .toExist()
+        .expect(listCount)
+        .toHaveText('1')
+        .expect(subtitle)
+        .toHaveText('Partly updated: GitHub Enterprise could not be read in full')
+    }),
+  )
+
+  it.effect('removes the partial banner and restores the normal header when Retry succeeds', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady], { problems: [requestFailed], readEnds: [listReadEnd()] })))
+        .expect(partialBanner)
+        .toExist()
+        .click(Locator.inside(partialBanner, HtmlLocator.role('button', { name: 'Retry' })))
+        .expectExact(RefreshPullRequestList)
+        .resolve(RefreshPullRequestList, PullRequestListPanelMessage.SucceededRefreshPullRequestList())
+        .expectExact(ReadPullRequestList)
+        .resolve(ReadPullRequestList, listed(makeListedPage([authoredReady])))
+        .expect(partialBanner)
+        .toBeAbsent()
+        .expect(Locator.attr('data-pr-problems'))
+        .toBeAbsent()
+        .expect(subtitle)
+        .toHaveText('Across 1 repository of your projects')
+        .expect(listCount)
+        .toHaveText('1')
+    }),
+  )
+
+  it.effect('shows the sign-in command in the banner, keeping the rows, the count and the update failure subtitle', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady])))
+        .click(HtmlLocator.role('button', { name: 'Refresh' }))
+        .resolve(RefreshPullRequestList, PullRequestListPanelMessage.SucceededRefreshPullRequestList())
+        .resolve(ReadPullRequestList, listed(makeSignInRequiredPage()))
+      const banner = HtmlLocator.role('complementary', { name: 'The list could not be updated' })
+      s.expect(banner)
+        .toExist()
+        .expect(Locator.inside(banner, Locator.tag('code')))
+        .toHaveText('gh auth login --hostname github.com')
+        .expect(HtmlLocator.role('link', { name: '#12 Ship the login fix' }))
+        .toExist()
+        .expect(HtmlLocator.role('heading', { name: 'Sign in to GitHub' }))
+        .toBeAbsent()
+        .expect(listCount)
+        .toHaveText('1')
+        .expect(subtitle)
+        .toHaveText('Not updated: GitHub could not be read')
     }),
   )
 
@@ -701,14 +886,6 @@ describe('PullRequestListPanel scene', () => {
                 reason: 'no-origin',
                 message: 'The project has no origin remote',
               },
-              {
-                _tag: 'SignInRequired',
-                host: ForgeHost.make('ghe.example'),
-                forgeName: 'GitHub Enterprise',
-                reason: 'signed-out',
-                message: 'Nobody is signed in.',
-                hint: 'Run `gh auth login --hostname ghe.example`.',
-              },
             ],
           }),
         ),
@@ -718,7 +895,6 @@ describe('PullRequestListPanel scene', () => {
       expect(s.all(Locator.inside(banner, Locator.tag('li'))).map(node => Locator.textOf(node))).toEqual([
         'team/app: No forge serves gitlab.example',
         'notes: The project has no origin remote',
-        'GitHub Enterprise: Nobody is signed in. Run gh auth login --hostname ghe.example.',
       ])
       s.expect(HtmlLocator.role('link', { name: '#12 Ship the login fix' })).toExist()
     }),
@@ -765,6 +941,99 @@ describe('PullRequestListPanel scene', () => {
         .expect(HtmlLocator.role('alert'))
         .toBeAbsent()
       expect(namesOf(s, rowLinks('Authored'))).toEqual(['#12 Ship the login fix', '#11 Retry flaky uploads'])
+    }),
+  )
+
+  it.effect('shows a failed Load more under the rows with its Retry, keeps the rows and count, then clears it on success', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      const args = pullRequestListArgsOf(readPullRequestListParams({}))
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady, reviewRequested], { hasMore: true })))
+        .click(HtmlLocator.role('button', { name: 'Load more pull requests' }))
+        .expectExact(ReadMorePullRequests)
+        .resolve(
+          ReadMorePullRequests,
+          PullRequestListPanelMessage.SucceededReadMorePullRequests({ args, page: makeListedPage([], { problems: [requestFailed] }) }),
+        )
+      const alert = HtmlLocator.role('alert')
+      s.expect(alert)
+        .toHaveText('More pull requests could not be read: GitHub: GitHub answered 502')
+        .expect(Locator.attr('data-pr-problems'))
+        .toBeAbsent()
+        .expect(HtmlLocator.role('link', { name: '#12 Ship the login fix' }))
+        .toExist()
+        .expect(HtmlLocator.role('link', { name: '#20 Speed up search' }))
+        .toExist()
+        .expect(listCount)
+        .toHaveText('2')
+        .expect(HtmlLocator.role('button', { name: 'Retry loading more' }))
+        .toExist()
+      const elements = Locator.elements(s.root)
+      const alertNode = alert.all(s.root)[0]
+      const rowNode = row(12).all(s.root)[0]
+      if (alertNode === undefined || rowNode === undefined) {
+        throw new Error('expected the alert and the row')
+      }
+      expect(elements.indexOf(rowNode)).toBeLessThan(elements.indexOf(alertNode))
+      s.click(HtmlLocator.role('button', { name: 'Retry loading more' }))
+        .expectExact(ReadMorePullRequests)
+        .resolve(ReadMorePullRequests, PullRequestListPanelMessage.SucceededReadMorePullRequests({ args, page: makeListedPage([someoneElses]) }))
+        .expect(HtmlLocator.role('alert'))
+        .toBeAbsent()
+        .expect(Locator.attr('data-pr-problems'))
+        .toBeAbsent()
+        .expect(HtmlLocator.role('link', { name: '#30 Draft the new docs' }))
+        .toExist()
+        .expect(listCount)
+        .toHaveText('3')
+    }),
+  )
+
+  it.effect('shows the sign-in command under the rows when Load more needs a sign-in', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      const args = pullRequestListArgsOf(readPullRequestListParams({}))
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady], { hasMore: true })))
+        .click(HtmlLocator.role('button', { name: 'Load more pull requests' }))
+        .expectExact(ReadMorePullRequests)
+        .resolve(ReadMorePullRequests, PullRequestListPanelMessage.SucceededReadMorePullRequests({ args, page: makeSignInRequiredPage() }))
+      const alert = HtmlLocator.role('alert')
+      s.expect(Locator.inside(alert, Locator.attr('data-panel-error-message'))).toHaveText(
+        'More pull requests could not be read: GitHub: Nobody is signed in to GitHub with the GitHub CLI.',
+      )
+      s.expect(Locator.inside(alert, Locator.attr('data-panel-error-recovery'))).toHaveText('Run `gh auth login --hostname github.com`.')
+      s.expect(Locator.attr('data-pr-problems'))
+        .toBeAbsent()
+        .expect(HtmlLocator.role('link', { name: '#12 Ship the login fix' }))
+        .toExist()
+        .expect(listCount)
+        .toHaveText('1')
+        .expect(HtmlLocator.role('button', { name: 'Retry loading more' }))
+        .toExist()
+      const elements = Locator.elements(s.root)
+      const alertNode = alert.all(s.root)[0]
+      const rowNode = row(12).all(s.root)[0]
+      if (alertNode === undefined || rowNode === undefined) {
+        throw new Error('expected the alert and the row')
+      }
+      expect(elements.indexOf(rowNode)).toBeLessThan(elements.indexOf(alertNode))
+    }),
+  )
+
+  it.effect('shows Sign in to GitHub when an update needs a sign-in and the held page has no rows', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      s.resolve(ReadPullRequestList, listed(makeListedPage([])))
+        .click(HtmlLocator.role('button', { name: 'Refresh' }))
+        .resolve(RefreshPullRequestList, PullRequestListPanelMessage.SucceededRefreshPullRequestList())
+        .expectExact(ReadPullRequestList)
+        .resolve(ReadPullRequestList, listed(makeSignInRequiredPage()))
+        .expect(HtmlLocator.role('heading', { name: 'Sign in to GitHub' }))
+        .toExist()
+        .expect(Locator.tag('code'))
+        .toHaveText('gh auth login --hostname github.com')
+        .expect(HtmlLocator.role('button', { name: 'Retry' }))
+        .toExist()
     }),
   )
 

@@ -1,3 +1,4 @@
+import { pullRequestListPagesAfter } from '../queries/list-pull-requests.ts'
 import type { PullRequestListPage } from '../queries/list-pull-requests.ts'
 import { pullRequestListArgsKey } from './pull-request-list-params.ts'
 import type { ListPullRequestsArgs } from './pull-request-list-params.ts'
@@ -11,15 +12,17 @@ let latest: { readonly args: ListPullRequestsArgs; readonly page: PullRequestLis
 
 export const keepPullRequestListPage = (args: ListPullRequestsArgs, page: PullRequestListPage): void => {
   const key = pullRequestListArgsKey(args)
+  const kept = firstPages.get(key) ?? (latest !== null && pullRequestListArgsKey(latest.args) === key ? latest.page : null)
+  const stored = kept === null ? page : (pullRequestListPagesAfter([kept], page).at(0) ?? page)
   firstPages.delete(key)
-  firstPages.set(key, page)
+  firstPages.set(key, stored)
   if (firstPages.size > KEPT_ARGS) {
     const oldest = firstPages.keys().next()
     if (oldest.done !== true) {
       firstPages.delete(oldest.value)
     }
   }
-  latest = { args, page }
+  latest = { args, page: stored }
 }
 
 export const recallPullRequestListPage = (args: ListPullRequestsArgs): { readonly args: ListPullRequestsArgs; readonly page: PullRequestListPage } | null => {

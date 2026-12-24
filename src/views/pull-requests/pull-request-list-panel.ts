@@ -18,6 +18,9 @@ import { ProjectListUnreadable, readProjects } from '../queries/list-projects.ts
 import {
   nextPullRequestListCursorOf,
   pullRequestListItemsOf,
+  pullRequestListMoreFailureOf,
+  pullRequestListPagesAfter,
+  pullRequestListPagesAfterMore,
   PullRequestListPages,
   PullRequestListUnreadable,
   readPullRequestListPage,
@@ -361,9 +364,14 @@ const recallCompleted = PullRequestListPanelDef.update('CompletedRecallPullReque
 const forCurrentArgs = ($: PullRequestListPanelUpdate, args: ListPullRequestsArgs) =>
   pullRequestListArgsKey(args) === pullRequestListArgsKey(pullRequestListArgsOf($.model.params))
 
-const readListSucceeded = PullRequestListPanelDef.update('SucceededReadPullRequestList', ($, { args, page }) =>
-  forCurrentArgs($, args) ? $.evolve({ list: answeredWith({ args, pages: [page] }), more: { _tag: 'Idle' } }) : $.model,
-)
+const readListSucceeded = PullRequestListPanelDef.update('SucceededReadPullRequestList', ($, { args, page }) => {
+  if (!forCurrentArgs($, args)) {
+    return $.model
+  }
+  const held = latestValueOf($.model.list)
+  const heldPages = held !== null && pullRequestListArgsKey(held.args) === pullRequestListArgsKey(args) ? held.pages : []
+  return $.evolve({ list: answeredWith({ args, pages: pullRequestListPagesAfter(heldPages, page) }), more: { _tag: 'Idle' } })
+})
 
 const readListFailed = PullRequestListPanelDef.update('FailedReadPullRequestList', ($, { args, failure }) =>
   forCurrentArgs($, args) ? $.evolve({ list: answer => failedWith(answer, failure) }) : $.model,
@@ -380,9 +388,12 @@ const clickedLoadMore = PullRequestListPanelDef.update('ClickedLoadMore', $ => {
 
 const readMoreSucceeded = PullRequestListPanelDef.update('SucceededReadMorePullRequests', ($, { args, page }) => {
   const held = latestValueOf($.model.list)
-  return held === null || !forCurrentArgs($, args) || pullRequestListArgsKey(held.args) !== pullRequestListArgsKey(args)
-    ? $.model
-    : $.evolve({ list: answeredWith({ args, pages: [...held.pages, page] }), more: { _tag: 'Idle' } })
+  if (held === null || !forCurrentArgs($, args) || pullRequestListArgsKey(held.args) !== pullRequestListArgsKey(args)) {
+    return $.model
+  }
+  const failure = pullRequestListMoreFailureOf(page)
+  const more: PullRequestListMoreState = failure === null ? { _tag: 'Idle' } : { _tag: 'Failed', failure }
+  return $.evolve({ list: answeredWith({ args, pages: pullRequestListPagesAfterMore(held.pages, page) }), more })
 })
 
 const readMoreFailed = PullRequestListPanelDef.update('FailedReadMorePullRequests', ($, { args, failure }) =>

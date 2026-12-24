@@ -3,9 +3,11 @@ import { Story } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
 import { IslandEvents } from '@notrecode/web-plugin'
 import { Effect } from 'effect'
+import type { PullRequestListProblem } from '../../contracts/pull-request-list-contract.ts'
+import { ForgeHost } from '../../domain/forge-repository.ts'
 import { makePullRequestListEntry, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
 import { ProjectListUnreadable } from '../queries/list-projects.ts'
-import { PullRequestListUnreadable } from '../queries/list-pull-requests.ts'
+import { pullRequestListItemsOf, PullRequestListUnreadable } from '../queries/list-pull-requests.ts'
 import type { PullRequestListPage } from '../queries/list-pull-requests.ts'
 import { latestValueOf } from '../queries/remote-answer.ts'
 import { makeListedPage, PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
@@ -22,12 +24,32 @@ import {
   RefreshPullRequestList,
   RememberFocusForRemount,
 } from './pull-request-list-panel.ts'
+import type { PullRequestListPanelModel } from './pull-request-list-panel.ts'
 import { PullRequestListPanelMessage } from './pull-request-list-panel-message.ts'
 import { pullRequestListArgsOf, readPullRequestListParams, writePullRequestListParams } from './pull-request-list-params.ts'
 import type { ListPullRequestsArgs } from './pull-request-list-params.ts'
 import type { SavedView } from './saved-views.ts'
 
 const openArgs: ListPullRequestsArgs = { state: 'open', involvement: 'all', draft: 'any', review: 'any', checks: 'any', search: '' }
+
+const forgeFailed: PullRequestListProblem = {
+  _tag: 'ForgeRequestFailed',
+  host: ForgeHost.make('github.com'),
+  forgeName: 'GitHub',
+  message: 'GitHub answered 502',
+}
+const gheForgeFailed: PullRequestListProblem = {
+  _tag: 'ForgeRequestFailed',
+  host: ForgeHost.make('ghe.example'),
+  forgeName: 'GitHub Enterprise',
+  message: 'GitHub Enterprise answered 502',
+}
+
+const numbersHeld = (s: { readonly model: PullRequestListPanelModel }) =>
+  pullRequestListItemsOf(latestValueOf(s.model.list)?.pages ?? []).map(entry => entry.number)
+
+const problemsHeld = (s: { readonly model: PullRequestListPanelModel }) =>
+  (latestValueOf(s.model.list)?.pages ?? []).flatMap(page => (page.answer._tag === 'Listed' ? page.answer.problems : []))
 
 const argsOf = (params: Readonly<Record<string, string>>) => pullRequestListArgsOf(readPullRequestListParams(params))
 
@@ -623,6 +645,145 @@ describe('PullRequestListPanel story', () => {
       const second = makeListedPage([makePullRequestListEntry({ number: 2 })])
       s.resolve(ReadMorePullRequests, PullRequestListPanelMessage.SucceededReadMorePullRequests({ args: openArgs, page: second }))
       expect(s.model.list).toEqual({ _tag: 'Success', value: { args: openArgs, pages: [first, second] }, waiting: false })
+    }),
+  )
+
+  it.effect('keeps the held rows when a background update fails, then shows the fresh answer once one succeeds', () =>
+    Effect.gen(function* () {
+      const first = makeListedPage([makePullRequestListEntry({ number: 1 })], { hasMore: true })
+      const s = yield* listedStory({}, first)
+      s.send(PullRequestListPanelMessage.SignalledRefetch()).expectExact(ReadPullRequestList)
+      expect(s.model.list.waiting).toBe(true)
+      s.resolve(
+        ReadPullRequestList,
+        PullRequestListPanelMessage.SucceededReadPullRequestList({ args: openArgs, page: makeListedPage([], { problems: [forgeFailed] }) }),
+      )
+      expect(numbersHeld(s)).toEqual([1])
+      expect(problemsHeld(s)).toEqual([forgeFailed])
+      expect(s.model.list.waiting).toBe(false)
+
+      s.send(PullRequestListPanelMessage.SignalledRefetch()).expectExact(ReadPullRequestList)
+      s.resolve(
+        ReadPullRequestList,
+        PullRequestListPanelMessage.SucceededReadPullRequestList({ args: openArgs, page: makeListedPage([makePullRequestListEntry({ number: 2 })]) }),
+      )
+      expect(numbersHeld(s)).toEqual([2])
+      expect(problemsHeld(s)).toEqual([])
+    }),
+  )
+
+  it.effect('keeps the held rows when a manual Refresh ends in a forge failure', () =>
+    Effect.gen(function* () {
+      const s = yield* listedStory({}, makeListedPage([makePullRequestListEntry({ number: 1 })]))
+      s.send(PullRequestListPanelMessage.ClickedRefresh())
+        .expectExact(RefreshPullRequestList)
+        .resolve(RefreshPullRequestList, PullRequestListPanelMessage.SucceededRefreshPullRequestList())
+        .expectExact(ReadPullRequestList)
+      s.resolve(
+        ReadPullRequestList,
+        PullRequestListPanelMessage.SucceededReadPullRequestList({ args: openArgs, page: makeListedPage([], { problems: [forgeFailed] }) }),
+      )
+      expect(s.model.refreshing).toBe(false)
+      expect(numbersHeld(s)).toEqual([1])
+      expect(problemsHeld(s)).toEqual([forgeFailed])
+    }),
+  )
+
+  it.effect('never mixes the held rows of another filter when the new filter’s update fails', () =>
+    Effect.gen(function* () {
+      const s = yield* listedStory({}, makeListedPage([makePullRequestListEntry({ number: 1 })]))
+      s.send(PullRequestListPanelMessage.ClickedStateFilter({ state: 'merged' }))
+        .expectExact(ReadPullRequestList, KeepLastSettings, RememberFocusForRemount)
+        .resolve(KeepLastSettings, Component.noop)
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(IslandEvents.ParamsChanged({ params: writePullRequestListParams(readPullRequestListParams({ state: 'merged' })) }))
+      const mergedArgs = argsOf({ state: 'merged' })
+      s.resolve(
+        ReadPullRequestList,
+        PullRequestListPanelMessage.SucceededReadPullRequestList({ args: mergedArgs, page: makeListedPage([], { problems: [forgeFailed] }) }),
+      )
+      expect(numbersHeld(s)).toEqual([])
+      expect(problemsHeld(s)).toEqual([forgeFailed])
+    }),
+  )
+
+  it.effect('loads more after a failed update from the held cursor', () =>
+    Effect.gen(function* () {
+      const first = makeListedPage([makePullRequestListEntry({ number: 1 })], { hasMore: true })
+      const s = yield* listedStory({}, first)
+      s.send(PullRequestListPanelMessage.SignalledRefetch())
+        .resolve(
+          ReadPullRequestList,
+          PullRequestListPanelMessage.SucceededReadPullRequestList({ args: openArgs, page: makeListedPage([], { problems: [forgeFailed] }) }),
+        )
+        .send(PullRequestListPanelMessage.ClickedLoadMore())
+        .expectExact(ReadMorePullRequests)
+      expect(pendingArgs(s)).toEqual([{ args: openArgs, cursor: { 'github.com': '1' } }])
+      s.resolve(
+        ReadMorePullRequests,
+        PullRequestListPanelMessage.SucceededReadMorePullRequests({ args: openArgs, page: makeListedPage([makePullRequestListEntry({ number: 2 })]) }),
+      )
+      expect(numbersHeld(s)).toEqual([1, 2])
+    }),
+  )
+
+  it.effect('keeps the Load more cursor after a failed Load more and a failed update, and loads more again', () =>
+    Effect.gen(function* () {
+      const first = makeListedPage([makePullRequestListEntry({ number: 1 })], { hasMore: true })
+      const s = yield* listedStory({}, first)
+      s.send(PullRequestListPanelMessage.ClickedLoadMore())
+        .expectExact(ReadMorePullRequests)
+        .resolve(
+          ReadMorePullRequests,
+          PullRequestListPanelMessage.SucceededReadMorePullRequests({ args: openArgs, page: makeListedPage([], { problems: [forgeFailed] }) }),
+        )
+        .send(PullRequestListPanelMessage.SignalledRefetch())
+        .expectExact(ReadPullRequestList)
+        .resolve(
+          ReadPullRequestList,
+          PullRequestListPanelMessage.SucceededReadPullRequestList({ args: openArgs, page: makeListedPage([], { problems: [forgeFailed] }) }),
+        )
+        .send(PullRequestListPanelMessage.ClickedLoadMore())
+        .expectExact(ReadMorePullRequests)
+      expect(pendingArgs(s)).toEqual([{ args: openArgs, cursor: { 'github.com': '1' } }])
+      s.resolve(
+        ReadMorePullRequests,
+        PullRequestListPanelMessage.SucceededReadMorePullRequests({ args: openArgs, page: makeListedPage([makePullRequestListEntry({ number: 2 })]) }),
+      )
+      expect(numbersHeld(s)).toEqual([1, 2])
+    }),
+  )
+
+  it.effect('adds the healthy host rows, reports the failed Load more and keeps the failed host cursor', () =>
+    Effect.gen(function* () {
+      const base = makeListedPage([makePullRequestListEntry({ number: 1 })], { hasMore: true })
+      const first: PullRequestListPage =
+        base.answer._tag === 'Listed' ? { ...base, answer: { ...base.answer, cursor: { 'github.com': '1', 'ghe.example': '4' } } } : base
+      const s = yield* listedStory({}, first)
+      s.send(PullRequestListPanelMessage.ClickedLoadMore())
+        .expectExact(ReadMorePullRequests)
+        .resolve(
+          ReadMorePullRequests,
+          PullRequestListPanelMessage.SucceededReadMorePullRequests({
+            args: openArgs,
+            page: makeListedPage([makePullRequestListEntry({ number: 2 })], { problems: [gheForgeFailed] }),
+          }),
+        )
+      expect(numbersHeld(s)).toEqual([1, 2])
+      expect(problemsHeld(s)).toEqual([])
+      expect(s.model.more).toMatchObject({
+        _tag: 'Failed',
+        failure: { message: 'GitHub Enterprise: GitHub Enterprise answered 502', hint: null },
+      })
+      s.send(PullRequestListPanelMessage.ClickedLoadMore()).expectExact(ReadMorePullRequests)
+      expect(pendingArgs(s)).toEqual([{ args: openArgs, cursor: { 'ghe.example': '4' } }])
+      s.resolve(
+        ReadMorePullRequests,
+        PullRequestListPanelMessage.SucceededReadMorePullRequests({ args: openArgs, page: makeListedPage([makePullRequestListEntry({ number: 3 })]) }),
+      )
+      expect(s.model.more).toEqual({ _tag: 'Idle' })
+      expect(problemsHeld(s)).toEqual([])
+      expect(numbersHeld(s)).toEqual([1, 2, 3])
     }),
   )
 

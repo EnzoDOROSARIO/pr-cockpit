@@ -1,10 +1,11 @@
 import { DateTime } from 'effect'
-import type { PullRequestListProblem, RepositoryInScope } from '../../contracts/pull-request-list-contract.ts'
+import type { PullRequestListProblem, PullRequestListReadEnd, RepositoryInScope } from '../../contracts/pull-request-list-contract.ts'
 import { ForgeHost } from '../../domain/forge-repository.ts'
 import type { ForgeSignIn } from '../../domain/forge-sign-in.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
 import { makeRepositoryRef } from '../../testing/pull-request-fixtures.ts'
 import type { PullRequestListPage } from '../queries/list-pull-requests.ts'
+import { unreadForgesOf } from '../pull-requests/pull-request-list-problems.ts'
 
 export const PAGE_RECEIVED_AT = Date.UTC(2026, 11, 13, 12, 0, 0)
 
@@ -21,22 +22,30 @@ export const makeListedPage = (
     readonly problems: ReadonlyArray<PullRequestListProblem>
     readonly hasMore: boolean
     readonly receivedAtMillis: number
+    readonly readEnds: ReadonlyArray<PullRequestListReadEnd>
   }> = {},
-): PullRequestListPage => ({
-  answer: {
-    _tag: 'Listed',
-    entries,
-    repositories: overrides.repositories ?? [octoRepoInScope],
-    problems: overrides.problems ?? [],
-    totalCount: entries.length,
-    hasMore: overrides.hasMore ?? false,
-    cursor: overrides.hasMore === true ? { 'github.com': String(entries.length) } : null,
-    rateLimits: [],
-    fetchedAt: DateTime.makeUnsafe(overrides.receivedAtMillis ?? PAGE_RECEIVED_AT),
-    readEnds: [],
-  },
-  receivedAtMillis: overrides.receivedAtMillis ?? PAGE_RECEIVED_AT,
-})
+): PullRequestListPage => {
+  const repositories = overrides.repositories ?? [octoRepoInScope]
+  const problems = overrides.problems ?? []
+  const readEnds: ReadonlyArray<PullRequestListReadEnd> =
+    overrides.readEnds ??
+    (unreadForgesOf(problems).length === 0 ? [{ read: 'list', repositories: repositories.map(scope => scope.repository), end: { _tag: 'Everything' } }] : [])
+  return {
+    answer: {
+      _tag: 'Listed',
+      entries,
+      repositories,
+      problems,
+      totalCount: entries.length,
+      hasMore: overrides.hasMore ?? false,
+      cursor: overrides.hasMore === true ? { 'github.com': String(entries.length) } : null,
+      rateLimits: [],
+      fetchedAt: DateTime.makeUnsafe(overrides.receivedAtMillis ?? PAGE_RECEIVED_AT),
+      readEnds,
+    },
+    receivedAtMillis: overrides.receivedAtMillis ?? PAGE_RECEIVED_AT,
+  }
+}
 
 export const githubSignedOut: ForgeSignIn = {
   host: ForgeHost.make('github.com'),
