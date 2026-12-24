@@ -83,6 +83,61 @@
         {
           "kind": "scene",
           "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
+          "test": "draws the list the memo kept for other args, matched and quieter, until its own arrives"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
+          "test": "shows loading rows, never an empty state or a count, while no row it holds matches the new filters"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
+          "test": "keeps, of the rows held for other filters, only those of the project asked for"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
+          "test": "keeps one line under the title in every state, so the toolbar never moves, and announces loading once"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/pull-request-list-panel.story.test.ts",
+          "test": "loads the next page also after the list could not be read again"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
+          "test": "keeps its rows and counts while the same list is read again, and when that read fails"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
+          "test": "keeps the count on a sort change, and stays loading when a read for other filters runs"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
+          "test": "shows a failed read with Retry, then loading instead of the old error once it reads again"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
+          "test": "says pull requests could not be read, not that there are none, when a forge failed and nothing is listed"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
+          "test": "ends on the list of the last filters picked, whatever answers late"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/pull-request-list-panel.story.test.ts",
+          "test": "keeps the list of filters picked before the memo answered, whatever the memo then recalls"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
           "test": "moves itself to the main area when it mounts in a sidebar, as a left rail tab an older PR Cockpit placed shows it"
         },
         {

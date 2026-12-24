@@ -6,6 +6,7 @@ import { SelectField, selectFieldClasses } from '@notrecode/web-plugin/select-fi
 import { Option, Schema } from 'effect'
 import { PullRequestListProblem } from '../../contracts/pull-request-list-contract.ts'
 import type { RepositoryInScope } from '../../contracts/pull-request-list-contract.ts'
+import { repositoryKey } from '../../domain/forge-repository.ts'
 import type { ProjectRef } from '../../domain/forge-repository.ts'
 import type { ForgeSignIn } from '../../domain/forge-sign-in.ts'
 import { groupPullRequestsByInvolvement } from '../../domain/involvement-groups.ts'
@@ -27,6 +28,7 @@ import { PullRequestRow, pullRequestRowKey } from '../components/pull-request-ro
 import { css } from '../design/css.ts'
 import { nextPullRequestListCursorOf, PullRequestListUnreadable, pullRequestListItemsOf } from '../queries/list-pull-requests.ts'
 import type { PullRequestListPage, PullRequestListPages } from '../queries/list-pull-requests.ts'
+import { latestValueOf } from '../queries/remote-answer.ts'
 import type { RemoteAnswer } from '../queries/remote-answer.ts'
 import { RestoreFocusAfterRemount } from './focus-after-remount.ts'
 import { PullRequestListPanelMessage } from './pull-request-list-panel-message.ts'
@@ -57,6 +59,8 @@ const styles = {
   filters: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, minWidth: 0 }),
   picker: css.class({ display: 'inline-flex', minWidth: 0, maxWidth: '220px' }),
   stale: css.class({ opacity: 0.6, transitionProperty: 'opacity', transitionDuration: 'base', transitionTimingFunction: 'out' }),
+  /** For assistive technology only, since `PanelParts.header` gives its subtitle no role; out of the flow, so it adds no gap. */
+  announced: css.class({ position: 'absolute', width: '1px', height: '1px', margin: 0, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' }),
   groups: css.class({ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }),
   groupCount: css.class({ color: 'fg-subtle', fontSize: 'sm', fontVariantNumeric: 'tabular-nums' }),
   more: css.class({ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0.75 }),
@@ -300,35 +304,22 @@ export type PullRequestListDisplay =
       readonly _tag: 'Listed'
       readonly listed: ListedPullRequests
       readonly more: PullRequestListMore
-      readonly stale: boolean
+      readonly reading: boolean
       readonly refetchFailure: PullRequestListUnreadable | null
     }
+  /** Another question's answer, held while this one's is read: its rows may match, but it tells nothing else. */
+  | { readonly _tag: 'HeldFromOtherFilters'; readonly listed: ListedPullRequests }
 
 const problemKey = Schema.encodeSync(Schema.fromJsonString(Schema.toCodecJson(PullRequestListProblem)))
 
-const displayOfPages = (
-  data: { readonly pages: ReadonlyArray<PullRequestListPage>; readonly items: ReadonlyArray<PullRequestListEntry> },
-  more: PullRequestListMore,
-  stale: boolean,
-  refetchFailure: PullRequestListUnreadable | null,
-): PullRequestListDisplay => {
-  const first = data.pages[0]
-  if (first !== undefined && first.answer._tag === 'SignInRequired') {
-    return { _tag: 'SignInRequired', forges: first.answer.forges }
-  }
-  const answers = data.pages.flatMap(page => (page.answer._tag === 'Listed' ? [page.answer] : []))
+const listedOf = (pages: ReadonlyArray<PullRequestListPage>): ListedPullRequests => {
+  const answers = pages.flatMap(page => (page.answer._tag === 'Listed' ? [page.answer] : []))
   const problems = new Map(answers.flatMap(answer => answer.problems).map(problem => [problemKey(problem), problem]))
   return {
-    _tag: 'Listed',
-    listed: {
-      entries: data.items,
-      repositories: answers[0]?.repositories ?? [],
-      problems: [...problems.values()],
-      receivedAtMillis: first?.receivedAtMillis ?? 0,
-    },
-    more,
-    stale,
-    refetchFailure,
+    entries: pullRequestListItemsOf(pages),
+    repositories: answers[0]?.repositories ?? [],
+    problems: [...problems.values()],
+    receivedAtMillis: pages[0]?.receivedAtMillis ?? 0,
   }
 }
 
@@ -347,22 +338,29 @@ const moreOf = (pages: ReadonlyArray<PullRequestListPage>, more: PullRequestList
   }
 }
 
-const dataOf = (held: PullRequestListPages) => ({ pages: held.pages, items: pullRequestListItemsOf(held.pages) })
+const displayOfPages = (
+  pages: ReadonlyArray<PullRequestListPage>,
+  more: PullRequestListMoreState,
+  reading: boolean,
+  refetchFailure: PullRequestListUnreadable | null,
+): PullRequestListDisplay => {
+  const first = pages[0]
+  return first !== undefined && first.answer._tag === 'SignInRequired'
+    ? { _tag: 'SignInRequired', forges: first.answer.forges }
+    : { _tag: 'Listed', listed: listedOf(pages), more: moreOf(pages, more), reading, refetchFailure }
+}
 
+/** Only the answer to `args` is shown as the result, and a failure only until the next read starts. */
 export const displayPullRequestList = (answer: PullRequestListAnswer, more: PullRequestListMoreState, args: ListPullRequestsArgs): PullRequestListDisplay => {
-  const ours = (held: PullRequestListPages) => pullRequestListArgsKey(held.args) === pullRequestListArgsKey(args)
-  switch (answer._tag) {
-    case 'Initial':
-      return { _tag: 'Loading' }
-    case 'Success':
-      return ours(answer.value)
-        ? displayOfPages(dataOf(answer.value), moreOf(answer.value.pages, more), false, null)
-        : displayOfPages(dataOf(answer.value), { _tag: 'End' }, true, null)
-    case 'Failure':
-      return answer.previous !== null && ours(answer.previous)
-        ? displayOfPages(dataOf(answer.previous), moreOf(answer.previous.pages, more), false, answer.failure)
-        : { _tag: 'Failed', error: answer.failure }
+  const held = latestValueOf(answer)
+  const failure = answer._tag === 'Failure' && !answer.waiting ? answer.failure : null
+  if (held !== null && pullRequestListArgsKey(held.args) === pullRequestListArgsKey(args)) {
+    return displayOfPages(held.pages, more, answer.waiting, failure)
   }
+  if (failure !== null) {
+    return { _tag: 'Failed', error: failure }
+  }
+  return held === null ? { _tag: 'Loading' } : { _tag: 'HeldFromOtherFilters', listed: listedOf(held.pages) }
 }
 
 export const visiblePullRequests = (listed: ListedPullRequests, params: PullRequestListParams): ReadonlyArray<PullRequestListEntry> => {
@@ -373,6 +371,21 @@ export const visiblePullRequests = (listed: ListedPullRequests, params: PullRequ
   )
 }
 
+/** An entry does not name its projects, so the project filter is matched through the repositories the answer covered. */
+const visibleFromOtherFilters = (listed: ListedPullRequests, params: PullRequestListParams): ReadonlyArray<PullRequestListEntry> => {
+  const visible = visiblePullRequests(listed, params)
+  if (params.project === '') {
+    return visible
+  }
+  const inProject = new Set(
+    listed.repositories
+      .filter(({ projects }) => projects.some(project => project.path === params.project))
+      .flatMap(({ repository, forkParent }) => [repository, ...(forkParent === null ? [] : [forkParent])])
+      .map(repositoryKey),
+  )
+  return visible.filter(entry => inProject.has(repositoryKey(entry.repository)))
+}
+
 interface RowGroup {
   readonly involvement: ViewerInvolvement | null
   readonly title: string | null
@@ -381,6 +394,8 @@ interface RowGroup {
 
 const rowGroupsOf = (entries: ReadonlyArray<PullRequestListEntry>, params: PullRequestListParams): ReadonlyArray<RowGroup> =>
   params.involvement === 'all' ? groupPullRequestsByInvolvement(entries) : [{ involvement: null, title: null, entries }]
+
+export const LoadingRows = (h: H) => PanelParts.loading(h, { label: 'Loading pull requests', rows: 6, marker: 'data-pr-loading' })
 
 const RowList = (h: H, entries: ReadonlyArray<PullRequestListEntry>, nowMillis: number, label: string) =>
   h.ul
@@ -394,24 +409,30 @@ const RowList = (h: H, entries: ReadonlyArray<PullRequestListEntry>, nowMillis: 
       ),
     )
 
-const RowGroups = (h: H, groups: ReadonlyArray<RowGroup>, nowMillis: number) =>
-  h.div.class(styles.groups).children(
-    groups.map(group =>
-      group.title === null
-        ? RowList(h, group.entries, nowMillis, 'Pull requests').key('all')
-        : h.section
-            .key(group.involvement ?? 'all')
-            .class(panelClasses.section)
-            .attr('aria-label', group.title)
-            .attr('data-pr-group', group.involvement ?? 'all')
-            .children(
-              h.div
-                .class(panelClasses.sectionHead)
-                .children(h.h2.class(panelClasses.sectionTitle).children(group.title), h.span.class(styles.groupCount).children(String(group.entries.length))),
-              RowList(h, group.entries, nowMillis, group.title),
-            ),
-    ),
-  )
+const RowGroups = (h: H, groups: ReadonlyArray<RowGroup>, nowMillis: number, counted: boolean) =>
+  h.div
+    .key('rows')
+    .class(styles.groups)
+    .children(
+      groups.map(group =>
+        group.title === null
+          ? RowList(h, group.entries, nowMillis, 'Pull requests').key('all')
+          : h.section
+              .key(group.involvement ?? 'all')
+              .class(panelClasses.section)
+              .attr('aria-label', group.title)
+              .attr('data-pr-group', group.involvement ?? 'all')
+              .children(
+                h.div
+                  .class(panelClasses.sectionHead)
+                  .children(
+                    h.h2.class(panelClasses.sectionTitle).children(group.title),
+                    counted && h.span.class(styles.groupCount).attr('data-pr-group-count', '').children(String(group.entries.length)),
+                  ),
+                RowList(h, group.entries, nowMillis, group.title),
+              ),
+      ),
+    )
 
 const EmptyList = (h: H, listed: ListedPullRequests, params: PullRequestListParams) => {
   const search = params.search.trim()
@@ -446,6 +467,36 @@ const EmptyList = (h: H, listed: ListedPullRequests, params: PullRequestListPara
     text: 'Nothing is open in your projects’ repositories.',
     marker: 'data-pr-empty',
   })
+}
+
+/** The forge a problem left unread, whose pull requests are unknown; none when it is about one repository only. */
+const unreadForgeOf = (problem: PullRequestListProblem): ReadonlyArray<string> => {
+  switch (problem._tag) {
+    case 'SignInRequired':
+    case 'ForgeRequestFailed':
+    case 'RateLimited':
+      return [problem.forgeName]
+    case 'UnsupportedHost':
+    case 'RepositoryUnreadable':
+    case 'RepositoryNotFound':
+      return []
+  }
+}
+
+const unreadForgesOf = (problems: ReadonlyArray<PullRequestListProblem>): ReadonlyArray<string> => [...new Set(problems.flatMap(unreadForgeOf))]
+
+const NoRows = (h: H, display: Extract<PullRequestListDisplay, { readonly _tag: 'Listed' }>, params: PullRequestListParams) => {
+  const unread = unreadForgesOf(display.listed.problems)
+  if (unread.length === 0) {
+    return EmptyList(h, display.listed, params)
+  }
+  return display.reading
+    ? LoadingRows(h)
+    : PanelParts.error(h, {
+        message: `Pull requests could not be read from ${unread.join(' and ')}`,
+        recovery: 'Some may match: the reason is below. Retry to read them again.',
+        action: { label: 'Retry', onPress: PullRequestListPanelMessage.ClickedRetry() },
+      })
 }
 
 const LoadMore = (h: H, more: PullRequestListMore) => {
@@ -506,8 +557,6 @@ const ProblemsBanner = (h: H, problems: ReadonlyArray<PullRequestListProblem>, n
       ),
     )
 
-export const LoadingRows = (h: H) => PanelParts.loading(h, { label: 'Loading pull requests', rows: 6, marker: 'data-pr-loading' })
-
 export const PullRequestListContent = (h: H, options: { readonly display: PullRequestListDisplay; readonly params: PullRequestListParams }) => {
   const { display, params } = options
   switch (display._tag) {
@@ -521,29 +570,56 @@ export const PullRequestListContent = (h: H, options: { readonly display: PullRe
       })
     case 'SignInRequired':
       return ForgeSignInState(h, { forges: display.forges, onRetry: PullRequestListPanelMessage.ClickedRetry() })
+    case 'HeldFromOtherFilters': {
+      const visible = visibleFromOtherFilters(display.listed, params)
+      return visible.length === 0
+        ? LoadingRows(h)
+        : h.div.class(styles.groups).children(
+            h.p.class(styles.announced).attr('role', 'status').attr('data-pr-list-loading', '').children('Loading pull requests…'),
+            h.div
+              .key('list')
+              .class(`${styles.groups} ${styles.stale}`)
+              .attr('aria-busy', 'true')
+              .attr('data-pr-list', '')
+              .children(RowGroups(h, rowGroupsOf(visible, params), display.listed.receivedAtMillis, false)),
+          )
+    }
     case 'Listed': {
       const visible = visiblePullRequests(display.listed, params)
-      return h.div
-        .class(`${styles.groups} ${display.stale ? styles.stale : ''}`)
-        .attr('aria-busy', String(display.stale))
-        .attr('data-pr-list', '')
-        .children(
-          display.refetchFailure !== null && PanelParts.error(h, { message: `The list could not be read again: ${display.refetchFailure.message}` }),
-          visible.length === 0 ? EmptyList(h, display.listed, params) : RowGroups(h, rowGroupsOf(visible, params), display.listed.receivedAtMillis),
-          LoadMore(h, display.more),
-          ProblemsBanner(h, display.listed.problems, display.listed.receivedAtMillis),
-        )
+      return h.div.class(styles.groups).children(
+        h.div
+          .key('list')
+          .class(styles.groups)
+          .attr('aria-busy', 'false')
+          .attr('data-pr-list', '')
+          .children(
+            display.refetchFailure !== null && PanelParts.error(h, { message: `The list could not be read again: ${display.refetchFailure.message}` }),
+            visible.length === 0 ? NoRows(h, display, params) : RowGroups(h, rowGroupsOf(visible, params), display.listed.receivedAtMillis, true),
+            LoadMore(h, display.more),
+            ProblemsBanner(h, display.listed.problems, display.listed.receivedAtMillis),
+          ),
+      )
     }
   }
 }
 
-export const headerSummaryOf = (display: PullRequestListDisplay, params: PullRequestListParams): { readonly count?: number; readonly subtitle?: string } => {
-  if (display._tag !== 'Listed') {
-    return {}
-  }
-  const repositories = display.listed.repositories.length
-  return {
-    count: visiblePullRequests(display.listed, params).length,
-    subtitle: `Across ${repositories} ${repositories === 1 ? 'repository' : 'repositories'} of your projects`,
+/** The subtitle never goes away: the toolbar under it would move, and a second click would land on another control. */
+export const headerSummaryOf = (display: PullRequestListDisplay, params: PullRequestListParams): { readonly count?: number; readonly subtitle: string } => {
+  switch (display._tag) {
+    case 'Loading':
+    case 'HeldFromOtherFilters':
+      return { subtitle: 'Loading pull requests…' }
+    case 'Failed':
+      return { subtitle: 'The pull requests could not be read' }
+    case 'SignInRequired':
+      return { subtitle: 'A sign-in is needed to read the pull requests' }
+    case 'Listed': {
+      const repositories = display.listed.repositories.length
+      const count = visiblePullRequests(display.listed, params).length
+      return {
+        ...(count === 0 && unreadForgesOf(display.listed.problems).length > 0 ? null : { count }),
+        subtitle: `Across ${repositories} ${repositories === 1 ? 'repository' : 'repositories'} of your projects`,
+      }
+    }
   }
 }

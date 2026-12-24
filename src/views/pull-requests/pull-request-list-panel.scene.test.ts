@@ -2,15 +2,17 @@ import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Locator } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
 import { IslandEvents } from '@notrecode/web-plugin'
+import { panelClasses } from '@notrecode/web-plugin/panel'
 import { SelectField, SelectFieldEvents } from '@notrecode/web-plugin/select-field'
-import { Effect } from 'effect'
+import { DateTime, Effect } from 'effect'
 import type { PullRequestFilterOptionsOutput } from '../../contracts/pull-request-filter-options-contract.ts'
+import type { PullRequestListProblem } from '../../contracts/pull-request-list-contract.ts'
 import { ForgeHost } from '../../domain/forge-repository.ts'
 import { makePullRequestListEntry, makeRepositoryRef } from '../../testing/pull-request-fixtures.ts'
 import type { FilterOptionsArgs } from '../queries/list-filter-options.ts'
 import { PullRequestListUnreadable } from '../queries/list-pull-requests.ts'
 import type { PullRequestListPage } from '../queries/list-pull-requests.ts'
-import { makeListedPage, makeSignInRequiredPage } from '../testing/pull-request-list-pages.ts'
+import { makeListedPage, makeSignInRequiredPage, octoRepoInScope } from '../testing/pull-request-list-pages.ts'
 import { RestoreFocusAfterRemount } from './focus-after-remount.ts'
 import { LocatePanel } from './locate-panel.ts'
 import {
@@ -25,7 +27,7 @@ import {
   RememberFocusForRemount,
 } from './pull-request-list-panel.ts'
 import { PullRequestListPanelMessage } from './pull-request-list-panel-message.ts'
-import { pullRequestListArgsOf, writeLabelsParam, readPullRequestListParams } from './pull-request-list-params.ts'
+import { pullRequestListArgsOf, writeLabelsParam, writePullRequestListParams, readPullRequestListParams } from './pull-request-list-params.ts'
 
 const projects = [{ path: '/work/octo-repo', name: 'octo-repo' }]
 
@@ -47,6 +49,51 @@ const restoredScene = (params: Readonly<Record<string, string>> = {}) =>
 
 const namesOf = (s: { readonly root: Locator.Node; all(locator: Locator.Locator): ReadonlyArray<Locator.Node> }, locator: Locator.Locator) =>
   s.all(locator).map(node => HtmlLocator.nameOf(s.root, node))
+
+const loadingRows = HtmlLocator.role('status', { name: 'Loading pull requests' })
+const loadingNote = Locator.attr('data-pr-list-loading')
+const subtitle = Locator.attr('class', panelClasses.subtitle)
+const listCount = Locator.attr('data-panel-count')
+const groupCount = Locator.attr('data-pr-group-count')
+const emptyList = Locator.attr('data-pr-empty')
+const problemsBanner = HtmlLocator.role('complementary', { name: 'Not everything could be listed' })
+const stateButton = (name: string) => Locator.inside(HtmlLocator.role('group', { name: 'State' }), HtmlLocator.role('button', { name }))
+
+const paramsKept = (params: Readonly<Record<string, string>>) =>
+  IslandEvents.ParamsChanged({ params: writePullRequestListParams(readPullRequestListParams(params)) })
+
+const unreadable = (message: string, params: Readonly<Record<string, string>> = {}) =>
+  PullRequestListPanelMessage.FailedReadPullRequestList({
+    args: pullRequestListArgsOf(readPullRequestListParams(params)),
+    failure: new PullRequestListUnreadable({ message, hint: null }),
+  })
+
+const requestFailed: PullRequestListProblem = {
+  _tag: 'ForgeRequestFailed',
+  host: ForgeHost.make('github.com'),
+  forgeName: 'GitHub',
+  message: 'GitHub answered 502',
+}
+const rateLimited: PullRequestListProblem = {
+  _tag: 'RateLimited',
+  host: ForgeHost.make('github.com'),
+  forgeName: 'GitHub',
+  resetAt: DateTime.makeUnsafe('2026-12-13T12:10:00Z'),
+}
+const signedOut: PullRequestListProblem = {
+  _tag: 'SignInRequired',
+  host: ForgeHost.make('ghe.example'),
+  forgeName: 'GitHub Enterprise',
+  reason: 'signed-out',
+  message: 'Nobody is signed in.',
+  hint: 'Run `gh auth login --hostname ghe.example`.',
+}
+const unsupportedHost: PullRequestListProblem = {
+  _tag: 'UnsupportedHost',
+  repository: makeRepositoryRef({ host: 'gitlab.example', owner: 'team', name: 'app' }),
+  projects,
+  message: 'No forge serves gitlab.example',
+}
 
 const row = (number: number) => Locator.attr('data-pull-request', `github.com/octo-org/octo-repo#${number}`)
 
@@ -146,20 +193,305 @@ describe('PullRequestListPanel scene', () => {
   it.effect('draws the list the memo kept for other args, matched and quieter, until its own arrives', () =>
     Effect.gen(function* () {
       const s = yield* mainAreaScene
-      const kept = { args: pullRequestListArgsOf(readPullRequestListParams({})), page: makeListedPage([authoredReady]) }
+      const kept = {
+        args: pullRequestListArgsOf(readPullRequestListParams({})),
+        page: makeListedPage([authoredReady, someoneElses], { problems: [unsupportedHost], hasMore: true }),
+      }
       s.resolve(ReadPanelParams, PullRequestListPanelMessage.CompletedReadPanelParams({ params: { search: 'login' } }))
         .expectMount(RestoreFocusAfterRemount({}))
         .resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: kept, stale: true }))
         .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects }))
         .expect(HtmlLocator.role('link', { name: '#12 Ship the login fix' }))
         .toExist()
+        .expect(HtmlLocator.role('link', { name: '#30 Draft the new docs' }))
+        .toBeAbsent()
         .expect(Locator.attr('data-pr-list'))
         .toHaveAttribute('aria-busy', 'true')
-        .resolve(ReadPullRequestList, listed(makeListedPage([]), { search: 'login' }))
+        .expect(loadingNote)
+        .toHaveText('Loading pull requests…')
+        .expect(loadingNote)
+        .toHaveAttribute('role', 'status')
+      for (const claim of [listCount, groupCount, Locator.text('Across 1 repository'), problemsBanner, HtmlLocator.role('button', { name: /Load more/u })]) {
+        s.expect(claim).toBeAbsent()
+      }
+      s.resolve(ReadPullRequestList, listed(makeListedPage([]), { search: 'login' }))
+        .expect(loadingNote)
+        .toBeAbsent()
+        .expect(listCount)
+        .toHaveText('0')
+        .expect(Locator.text('Across 1 repository'))
+        .toExist()
         .expect(HtmlLocator.role('link', { name: '#12 Ship the login fix' }))
         .toBeAbsent()
         .expect(Locator.attr('data-pr-empty'))
         .toHaveText(/^Nothing matches “login”/u)
+    }),
+  )
+
+  it.effect('shows loading rows, never an empty state or a count, while no row it holds matches the new filters', () =>
+    Effect.gen(function* () {
+      const filtered = yield* restoredScene()
+      filtered
+        .resolve(ReadPullRequestList, listed(makeListedPage([authoredReady])))
+        .click(stateButton('Merged'))
+        .expect(emptyList)
+        .toBeAbsent()
+        .expect(loadingRows)
+        .toExist()
+        .expect(listCount)
+        .toBeAbsent()
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(paramsKept({ state: 'merged' }))
+        .resolve(ReadPullRequestList, listed(makeListedPage([]), { state: 'merged' }))
+        .expect(loadingRows)
+        .toBeAbsent()
+        .expect(emptyList)
+        .toHaveText(/^Nothing under these filters/u)
+        .expect(listCount)
+        .toHaveText('0')
+
+      const searched = yield* restoredScene()
+      searched
+        .resolve(ReadPullRequestList, listed(makeListedPage([authoredReady])))
+        .type(HtmlLocator.role('searchbox', { name: 'Search pull requests' }), 'zebra')
+        .expect(emptyList)
+        .toBeAbsent()
+        .expect(loadingRows)
+        .toExist()
+        .resolve(ReadPullRequestList, listed(makeListedPage([]), { search: 'zebra' }))
+        .expect(emptyList)
+        .toHaveText(/^Nothing matches “zebra”/u)
+
+      for (const repositories of [[], [octoRepoInScope]]) {
+        const reset = yield* restoredScene({ state: 'merged' })
+        reset
+          .resolve(ReadPullRequestList, listed(makeListedPage([], { repositories }), { state: 'merged' }))
+          .click(stateButton('Open'))
+          .expect(emptyList)
+          .toBeAbsent()
+          .expect(loadingRows)
+          .toExist()
+          .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+          .emitted(paramsKept({}))
+          .resolve(ReadPullRequestList, listed(makeListedPage([], { repositories })))
+          .expect(emptyList)
+          .toHaveText(repositories.length === 0 ? /^No projects/u : /^No pull requests/u)
+      }
+    }),
+  )
+
+  it.effect('keeps one line under the title in every state, so the toolbar never moves, and announces loading once', () =>
+    Effect.gen(function* () {
+      const status = HtmlLocator.role('status')
+      const s = yield* mainAreaScene
+      const expectLine = (text: string, statuses: number) => {
+        expect(s.all(subtitle).map(node => Locator.textOf(node))).toEqual([text])
+        expect(s.all(status)).toHaveLength(statuses)
+      }
+      expectLine('Loading pull requests…', 1)
+      s.resolve(ReadPanelParams, PullRequestListPanelMessage.CompletedReadPanelParams({ params: {} }))
+        .expectMount(RestoreFocusAfterRemount({}))
+        .resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: null, stale: true }))
+        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects }))
+      expectLine('Loading pull requests…', 1)
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady])))
+      expectLine('Across 1 repository of your projects', 0)
+      s.click(stateButton('All'))
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(paramsKept({ state: 'all' }))
+        .expect(loadingNote)
+        .toExist()
+      expectLine('Loading pull requests…', 1)
+      s.click(stateButton('Merged'))
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(paramsKept({ state: 'merged' }))
+        .expect(loadingRows)
+        .toExist()
+      expectLine('Loading pull requests…', 1)
+      s.resolve(ReadPullRequestList, unreadable('GitHub timed out', { state: 'merged' }))
+      expectLine('The pull requests could not be read', 0)
+      s.click(HtmlLocator.role('button', { name: 'Retry' })).resolve(RefreshPullRequestList, PullRequestListPanelMessage.SucceededRefreshPullRequestList())
+      expectLine('Loading pull requests…', 1)
+      s.resolve(ReadPullRequestList, listed(makeSignInRequiredPage(), { state: 'merged' }))
+      expectLine('A sign-in is needed to read the pull requests', 0)
+    }),
+  )
+
+  it.effect('keeps, of the rows held for other filters, only those of the project asked for', () =>
+    Effect.gen(function* () {
+      const s = yield* mainAreaScene
+      const parent = makeRepositoryRef({ owner: 'upstream', name: 'octo-repo' })
+      const other = makeRepositoryRef({ owner: 'octo-org', name: 'other' })
+      const page = makeListedPage(
+        [
+          authoredReady,
+          makePullRequestListEntry({ number: 40, title: 'Fix it upstream', repository: parent }),
+          makePullRequestListEntry({ number: 41, title: 'Change the other project', repository: other }),
+        ],
+        {
+          repositories: [
+            { ...octoRepoInScope, forkParent: parent },
+            { repository: other, projects: [{ path: '/work/other', name: 'other' }], forkParent: null },
+          ],
+        },
+      )
+      s.resolve(ReadPanelParams, PullRequestListPanelMessage.CompletedReadPanelParams({ params: { project: '/work/octo-repo' } }))
+        .expectMount(RestoreFocusAfterRemount({}))
+        .resolve(
+          RecallPullRequestList,
+          PullRequestListPanelMessage.CompletedRecallPullRequestList({
+            recalled: { args: pullRequestListArgsOf(readPullRequestListParams({})), page },
+            stale: true,
+          }),
+        )
+        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects }))
+      expect(namesOf(s, HtmlLocator.role('link'))).toEqual(['#12 Ship the login fix', '#40 Fix it upstream'])
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady]), { project: '/work/octo-repo' }))
+    }),
+  )
+
+  it.effect('keeps its rows and counts while the same list is read again, and when that read fails', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      const expectWholeList = () => {
+        expect(namesOf(s, rowLinks('Authored'))).toEqual(['#12 Ship the login fix'])
+        s.expect(listCount).toHaveText('1').expect(groupCount).toHaveText('1').expect(loadingRows).toBeAbsent().expect(loadingNote).toBeAbsent()
+      }
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady]))).click(HtmlLocator.role('button', { name: 'Refresh' }))
+      expectWholeList()
+      s.resolve(RefreshPullRequestList, PullRequestListPanelMessage.SucceededRefreshPullRequestList()).expectExact(ReadPullRequestList)
+      expectWholeList()
+      s.resolve(ReadPullRequestList, unreadable('the connection dropped'))
+        .expect(HtmlLocator.role('alert'))
+        .toHaveText('The list could not be read again: the connection dropped')
+      expectWholeList()
+      s.click(HtmlLocator.role('button', { name: 'Refresh' }))
+        .expect(HtmlLocator.role('alert'))
+        .toBeAbsent()
+      expectWholeList()
+      s.resolve(RefreshPullRequestList, PullRequestListPanelMessage.SucceededRefreshPullRequestList()).resolve(
+        ReadPullRequestList,
+        listed(makeListedPage([authoredReady])),
+      )
+      expectWholeList()
+    }),
+  )
+
+  it.effect('keeps the count on a sort change, and stays loading when a read for other filters runs', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredFailing, authoredReady])))
+      s.childEmit(SelectField, 'sort', SelectFieldEvents.Changed({ value: 'recently-updated' }))
+      s.resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(paramsKept({ sort: 'recently-updated' }))
+        .expect(listCount)
+        .toHaveText('2')
+        .expect(loadingNote)
+        .toBeAbsent()
+        .click(stateButton('All'))
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(paramsKept({ sort: 'recently-updated', state: 'all' }))
+      s.childEmit(SelectField, 'sort', SelectFieldEvents.Changed({ value: 'merge-readiness' }))
+      s.resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(paramsKept({ state: 'all' }))
+        .expectExact(ReadPullRequestList)
+        .expect(loadingNote)
+        .toExist()
+        .expect(listCount)
+        .toBeAbsent()
+      expect(namesOf(s, rowLinks('Authored'))).toEqual(['#12 Ship the login fix', '#11 Retry flaky uploads'])
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredFailing]), { state: 'all' }))
+        .expect(listCount)
+        .toHaveText('1')
+    }),
+  )
+
+  it.effect('shows a failed read with Retry, then loading instead of the old error once it reads again', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady])))
+        .click(stateButton('Merged'))
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(paramsKept({ state: 'merged' }))
+        .resolve(ReadPullRequestList, unreadable('GitHub timed out', { state: 'merged' }))
+        .expect(loadingRows)
+        .toBeAbsent()
+        .expect(Locator.attr('data-panel-error-message'))
+        .toHaveText('GitHub timed out')
+        .click(HtmlLocator.role('button', { name: 'Retry' }))
+        .expect(HtmlLocator.role('alert'))
+        .toBeAbsent()
+        .expect(loadingRows)
+        .toExist()
+        .resolve(RefreshPullRequestList, PullRequestListPanelMessage.SucceededRefreshPullRequestList())
+        .expect(loadingRows)
+        .toExist()
+        .resolve(ReadPullRequestList, unreadable('GitHub timed out again', { state: 'merged' }))
+        .expect(Locator.attr('data-panel-error-message'))
+        .toHaveText('GitHub timed out again')
+        .click(stateButton('Closed'))
+        .expect(HtmlLocator.role('alert'))
+        .toBeAbsent()
+        .expect(loadingRows)
+        .toExist()
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(paramsKept({ state: 'closed' }))
+        .resolve(ReadPullRequestList, listed(makeListedPage([]), { state: 'closed' }))
+        .expect(emptyList)
+        .toHaveText(/^Nothing under these filters/u)
+    }),
+  )
+
+  it.effect('says pull requests could not be read, not that there are none, when a forge failed and nothing is listed', () =>
+    Effect.gen(function* () {
+      for (const problem of [requestFailed, rateLimited, signedOut]) {
+        const s = yield* restoredScene({ review: 'approved' })
+        s.resolve(ReadPullRequestList, listed(makeListedPage([], { problems: [problem] }), { review: 'approved' }))
+          .expect(emptyList)
+          .toBeAbsent()
+          .expect(Locator.attr('data-panel-error-message'))
+          .toHaveText(`Pull requests could not be read from ${problem.forgeName}`)
+          .expect(listCount)
+          .toBeAbsent()
+          .expect(problemsBanner)
+          .toExist()
+          .click(HtmlLocator.role('button', { name: 'Retry' }))
+          .expect(loadingRows)
+          .toExist()
+          .resolve(RefreshPullRequestList, PullRequestListPanelMessage.SucceededRefreshPullRequestList())
+          .resolve(ReadPullRequestList, listed(makeListedPage([], { problems: [unsupportedHost] }), { review: 'approved' }))
+          .expect(emptyList)
+          .toHaveText(/^Nothing under these filters/u)
+          .expect(problemsBanner)
+          .toExist()
+      }
+    }),
+  )
+
+  it.effect('ends on the list of the last filters picked, whatever answers late', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady])))
+        .click(stateButton('Merged'))
+        .click(stateButton('Closed'))
+        .expectExact(ReadPullRequestList, RememberFocusForRemount)
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(paramsKept({ state: 'closed' }))
+        .resolve(ReadPullRequestList, listed(makeListedPage([makePullRequestListEntry({ number: 50, state: 'merged' })]), { state: 'merged' }))
+        .expect(loadingRows)
+        .toExist()
+        .expect(listCount)
+        .toBeAbsent()
+        .click(stateButton('Open'))
+        .expect(HtmlLocator.role('link', { name: '#12 Ship the login fix' }))
+        .toExist()
+        .expect(listCount)
+        .toHaveText('1')
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(paramsKept({}))
+        .resolve(ReadPullRequestList, listed(makeListedPage([authoredReady, someoneElses])))
+        .expect(listCount)
+        .toHaveText('2')
     }),
   )
 
@@ -558,15 +890,15 @@ describe('PullRequestListPanel scene', () => {
     }),
   )
 
-  it.effect('asks for another state from its segment, keeping the rows it holds in place until the answer arrives', () =>
+  it.effect('asks for another state from its segment, loading until the answer arrives', () =>
     Effect.gen(function* () {
       const s = yield* restoredScene()
       s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady])))
         .click(Locator.inside(HtmlLocator.role('group', { name: 'State' }), HtmlLocator.role('button', { name: 'Merged' })))
         .expect(Locator.inside(HtmlLocator.role('group', { name: 'State' }), HtmlLocator.role('button', { name: 'Merged' })))
         .toHaveAttribute('aria-pressed', 'true')
-        .expect(Locator.attr('data-pr-list'))
-        .toHaveAttribute('aria-busy', 'true')
+        .expect(loadingRows)
+        .toExist()
         .expectExact(ReadPullRequestList, RememberFocusForRemount)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(

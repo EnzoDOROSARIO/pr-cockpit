@@ -282,6 +282,25 @@ describe('PullRequestListPanel story', () => {
     }),
   )
 
+  it.effect('keeps the list of filters picked before the memo answered, whatever the memo then recalls', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredStory()
+      const mergedArgs = argsOf({ state: 'merged' })
+      const merged = makeListedPage([makePullRequestListEntry({ number: 4, state: 'merged' })])
+      s.resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects: [] }))
+        .send(PullRequestListPanelMessage.ClickedStateFilter({ state: 'merged' }))
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(IslandEvents.ParamsChanged({ params: writePullRequestListParams(readPullRequestListParams({ state: 'merged' })) }))
+        .resolve(ReadPullRequestList, PullRequestListPanelMessage.SucceededReadPullRequestList({ args: mergedArgs, page: merged }))
+        .resolve(
+          RecallPullRequestList,
+          PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: { args: openArgs, page: makeListedPage([]) }, stale: false }),
+        )
+        .expectNone()
+      expect(s.model.list).toEqual({ _tag: 'Success', value: { args: mergedArgs, pages: [merged] }, waiting: false })
+    }),
+  )
+
   it.effect('keeps the rows it showed when a read fails, with why', () =>
     Effect.gen(function* () {
       const page = makeListedPage([makePullRequestListEntry({ number: 5 })])
@@ -488,6 +507,22 @@ describe('PullRequestListPanel story', () => {
       expect(s.model.list).toEqual({ _tag: 'Success', value: { args: openArgs, pages: [first] }, waiting: false })
       s.send(PullRequestListPanelMessage.ClickedLoadMore()).expectExact(ReadMorePullRequests)
       s.resolve(ReadMorePullRequests, PullRequestListPanelMessage.SucceededReadMorePullRequests({ args: openArgs, page: makeListedPage([]) }))
+    }),
+  )
+
+  it.effect('loads the next page also after the list could not be read again', () =>
+    Effect.gen(function* () {
+      const first = makeListedPage([makePullRequestListEntry({ number: 1 })], { hasMore: true })
+      const s = yield* listedStory({}, first)
+      const failure = new PullRequestListUnreadable({ message: 'the connection dropped', hint: null })
+      s.send(PullRequestListPanelMessage.SignalledRefetch())
+        .resolve(ReadPullRequestList, PullRequestListPanelMessage.FailedReadPullRequestList({ args: openArgs, failure }))
+        .send(PullRequestListPanelMessage.ClickedLoadMore())
+        .expectExact(ReadMorePullRequests)
+      expect(pendingArgs(s)).toEqual([{ args: openArgs, cursor: { 'github.com': '1' } }])
+      const second = makeListedPage([makePullRequestListEntry({ number: 2 })])
+      s.resolve(ReadMorePullRequests, PullRequestListPanelMessage.SucceededReadMorePullRequests({ args: openArgs, page: second }))
+      expect(s.model.list).toEqual({ _tag: 'Success', value: { args: openArgs, pages: [first, second] }, waiting: false })
     }),
   )
 

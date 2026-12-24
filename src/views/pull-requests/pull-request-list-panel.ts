@@ -265,6 +265,10 @@ const readListFor = ($: PullRequestListPanelUpdate, params: PullRequestListParam
 const readList = ($: PullRequestListPanelUpdate) => readListFor($, $.model.params, 0)
 
 const recallCompleted = PullRequestListPanelDef.update('CompletedRecallPullRequestList', ($, { recalled, stale }) => {
+  // The filters changed before the memo answered, and their own list is already here.
+  if (!$.model.list.waiting) {
+    return $.model
+  }
   if (recalled === null) {
     return readList($)
   }
@@ -284,7 +288,7 @@ const readListFailed = PullRequestListPanelDef.update('FailedReadPullRequestList
 )
 
 const clickedLoadMore = PullRequestListPanelDef.update('ClickedLoadMore', $ => {
-  const held = $.model.list._tag === 'Success' ? $.model.list.value : null
+  const held = latestValueOf($.model.list)
   const last = held?.pages.at(-1)
   const cursor = last === undefined ? Option.none() : nextPullRequestListCursorOf(last)
   return held === null || $.model.more._tag === 'Loading' || !forCurrentArgs($, held.args) || Option.isNone(cursor)
@@ -475,7 +479,7 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
     CompletedRememberFocusForRemount: rememberFocusCompleted,
   },
   view: (h, model) => {
-    const display = displayPullRequestList(model.list, model.more, pullRequestListArgsOf(model.params))
+    const display = displayPullRequestList(model.refreshing ? readingAnswer(model.list) : model.list, model.more, pullRequestListArgsOf(model.params))
     return h.main
       .class(styles.page)
       .attr('data-pr-cockpit', 'pull-requests')
