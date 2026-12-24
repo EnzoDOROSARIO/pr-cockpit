@@ -12,7 +12,7 @@ import { withinPatchLimit } from '../../domain/pull-request-files.ts'
 import type { PullRequestFiles } from '../../domain/pull-request-files.ts'
 import { mergePullRequestFilterOptions } from '../../domain/pull-request-filter-options.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
-import type { PullRequestImage, PullRequestImageRef } from '../../domain/pull-request-image.ts'
+import type { PullRequestImageRef, PullRequestImageText } from '../../domain/pull-request-image.ts'
 import { pullRequestReviewWriteRefusal } from '../../domain/pull-request-review.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import { repositoryOfTarget } from '../../domain/pull-request-target.ts'
@@ -164,7 +164,7 @@ interface PendingSearch {
 
 interface RenderedTextKey {
   readonly pullRequest: PullRequestTarget
-  readonly subjectId: string | null
+  readonly text: PullRequestImageText
 }
 
 interface RenderedImages {
@@ -578,12 +578,12 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     )
   })
 
-  const readRenderedImages = Effect.fn('GitHubStrategy.readRenderedImages')(function* ({ pullRequest, subjectId }: RenderedTextKey) {
+  const readRenderedImages = Effect.fn('GitHubStrategy.readRenderedImages')(function* ({ pullRequest, text }: RenderedTextKey) {
     const { owner, name } = repositoryOfTarget(pullRequest)
     const variables = { owner, name, number: pullRequest.number }
-    const response = yield* subjectId === null
+    const response = yield* text._tag === 'Description'
       ? runReadQuery(GITHUB_DESCRIPTION_HTML_QUERY, variables)
-      : runReadQuery(GITHUB_REMARK_HTML_QUERY, { ...variables, subjectId })
+      : runReadQuery(GITHUB_REMARK_HTML_QUERY, { ...variables, subjectId: text.id })
     const data = yield* decodeRenderedTextData(response.data).pipe(
       Effect.mapError(_mayHoldSignedAddress => unreadableAnswer('rendered text', response, 'not in its shape')),
     )
@@ -591,7 +591,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     if (found === null) {
       return yield* missingPullRequest(pullRequest, response)
     }
-    const html = subjectId === null ? (found.bodyHTML ?? null) : remarkHtmlOf(data, found.id)
+    const html = text._tag === 'Description' ? (found.bodyHTML ?? null) : remarkHtmlOf(data, found.id)
     const read: RenderedImages = { images: html === null ? [] : gitHubRenderedImagesOf(html), readAtMillis: yield* Clock.currentTimeMillis }
     return read
   })
@@ -608,7 +608,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     )
 
   const pullRequestImage = Effect.fn('GitHubStrategy.pullRequestImage')(function* (pullRequest: PullRequestTarget, image: PullRequestImageRef) {
-    const key: RenderedTextKey = { pullRequest, subjectId: image.subjectId }
+    const key: RenderedTextKey = { pullRequest, text: image.text }
     let rendered = yield* Cache.get(renderedImages, key)
     let address = gitHubImageAddressOf(rendered.images, image.address)
     if (address === null && (yield* Clock.currentTimeMillis) - rendered.readAtMillis > REREAD_FOR_MISSING_IMAGE_AFTER_MILLIS) {
@@ -616,7 +616,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
       address = gitHubImageAddressOf(rendered.images, image.address)
     }
     if (address === null) {
-      return Option.none<PullRequestImage>()
+      return { _tag: 'Unavailable', reason: 'missing' } as const
     }
     const outdated = rendered
     const download = yield* downloadImage(
@@ -624,7 +624,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
       address,
       Effect.map(readRenderedImagesAfter(key, outdated), ({ images }) => gitHubImageAddressOf(images, image.address)),
     )
-    return download._tag === 'Downloaded' ? Option.some(download.image) : Option.none<PullRequestImage>()
+    return download._tag === 'Downloaded' ? ({ _tag: 'Found', image: download.image } as const) : ({ _tag: 'Unavailable', reason: download.reason } as const)
   })
 
   const reviewerCandidates = Effect.fn('GitHubStrategy.reviewerCandidates')(function* (pullRequest: PullRequestTarget, search: string) {

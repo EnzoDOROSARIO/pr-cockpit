@@ -100,7 +100,8 @@ export const drawPullRequestImage = (place: HTMLElement, { pullRequest, subjectI
   Effect.gen(function* () {
     yield* nearScreen(place)
     const client = yield* KernelClient
-    const answer = yield* client.invoke(prCockpitPullRequestsImage, { pullRequest, subjectId, address })
+    const text = subjectId === null ? ({ _tag: 'Description' } as const) : ({ _tag: 'Remark', id: subjectId } as const)
+    const answer = yield* client.invoke(prCockpitPullRequestsImage, { pullRequest, text, address })
     if (answer._tag !== 'Found') {
       return null
     }

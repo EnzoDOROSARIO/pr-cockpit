@@ -67,7 +67,9 @@ const makePage = () => {
 
 const clientWith = (image: PullRequestImage | null) =>
   makeFakeKernelClient([
-    answerOperation(prCockpitPullRequestsImage, () => Effect.succeed(image === null ? { _tag: 'Unavailable' } : { _tag: 'Found', ...image })),
+    answerOperation(prCockpitPullRequestsImage, () =>
+      Effect.succeed(image === null ? { _tag: 'Unavailable', reason: 'missing' } : { _tag: 'Found', ...image }),
+    ),
   ])
 
 const bytes = new Uint8Array([1, 2, 3])
@@ -106,9 +108,30 @@ describe('drawPullRequestImage', () => {
       page.scroll(true)
       yield* Fiber.join(running)
       expect(client.calls().map(({ operation, input }) => ({ operation, input }))).toEqual([
-        { operation: 'prCockpit.pullRequests.image', input: { pullRequest: written.pullRequest, subjectId: 'IC_1', address: 'https://example.com/a.png' } },
+        {
+          operation: 'prCockpit.pullRequests.image',
+          input: { pullRequest: written.pullRequest, text: { _tag: 'Remark', id: 'IC_1' }, address: 'https://example.com/a.png' },
+        },
       ])
       expect(page.watching()).toBe(0)
+    }),
+  )
+
+  it.effect('names the description in the request when there is no subject', () =>
+    Effect.gen(function* () {
+      const client = clientWith(null)
+      const running = yield* Effect.forkChild(
+        drawPullRequestImage(document.createElement('span'), { ...written, subjectId: null }).pipe(Effect.scoped, Effect.provide(client.layer)),
+        { startImmediately: true },
+      )
+      page.scroll(true)
+      expect(yield* Fiber.join(running)).toBeNull()
+      expect(client.calls().map(({ operation, input }) => ({ operation, input }))).toEqual([
+        {
+          operation: 'prCockpit.pullRequests.image',
+          input: { pullRequest: written.pullRequest, text: { _tag: 'Description' }, address: 'https://example.com/a.png' },
+        },
+      ])
     }),
   )
 

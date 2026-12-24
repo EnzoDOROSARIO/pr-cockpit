@@ -1,5 +1,5 @@
 import { Duration, Effect, PartitionedSemaphore } from 'effect'
-import type { PullRequestImage } from '../../domain/pull-request-image.ts'
+import type { PullRequestImage, PullRequestImageRefusal } from '../../domain/pull-request-image.ts'
 import { pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { imageMediaTypeOf } from './github-image-bytes.ts'
@@ -18,7 +18,7 @@ const MAX_DOWNLOADS_AT_ONCE = 6
 
 const BOTH_ATTEMPTS_TIME_LIMIT_FROM_TURN = Duration.seconds(15)
 
-export type ImageRefusal = 'address' | 'redirects' | 'status' | 'size' | 'type' | 'time' | 'network'
+export type ImageRefusal = PullRequestImageRefusal
 
 export type ImageDownload =
   | { readonly _tag: 'Downloaded'; readonly image: PullRequestImage }

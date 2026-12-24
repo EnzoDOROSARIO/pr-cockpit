@@ -13,7 +13,7 @@ import type { PullRequestFiles } from '../../domain/pull-request-files.ts'
 import type { PullRequestFilterOptionKind, PullRequestFilterOptions } from '../../domain/pull-request-filter-options.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidates } from '../../domain/pull-request-review.ts'
-import type { PullRequestImage, PullRequestImageRef } from '../../domain/pull-request-image.ts'
+import type { PullRequestImageRef, PullRequestImageResult } from '../../domain/pull-request-image.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
 
@@ -115,7 +115,7 @@ export interface ForgeStrategy {
   readonly pullRequestImage: (
     pullRequest: PullRequestTarget,
     image: PullRequestImageRef,
-  ) => Effect.Effect<Option.Option<PullRequestImage>, ForgeError | ForgePullRequestNotFound>
+  ) => Effect.Effect<PullRequestImageResult, ForgeError | ForgePullRequestNotFound>
   readonly reviewerCandidates: (pullRequest: PullRequestTarget, search: string) => Effect.Effect<ReviewerCandidates, ForgeError | ForgePullRequestNotFound>
   readonly runReviewWrite: (
     pullRequest: PullRequestTarget,

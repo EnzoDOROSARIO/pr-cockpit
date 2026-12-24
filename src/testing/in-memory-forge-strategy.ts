@@ -12,7 +12,7 @@ import type { PullRequestDetail } from '../domain/pull-request-detail.ts'
 import type { PullRequestFile } from '../domain/pull-request-files.ts'
 import { mergePullRequestFilterOptions } from '../domain/pull-request-filter-options.ts'
 import { matchesPullRequestFilters } from '../domain/pull-request-filters.ts'
-import type { PullRequestImage, PullRequestImageRef } from '../domain/pull-request-image.ts'
+import type { PullRequestImage, PullRequestImageRef, PullRequestImageText } from '../domain/pull-request-image.ts'
 import { pullRequestReviewWriteRefusal } from '../domain/pull-request-review.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidate } from '../domain/pull-request-review.ts'
 import { PullRequestTarget as PullRequestTargetSchema, pullRequestTargetKey, pullRequestTargetOf } from '../domain/pull-request-target.ts'
@@ -108,6 +108,9 @@ const asTeamReviewRequest = (entry: PullRequestListEntry, request: PullRequestSe
   ...entry,
   involvement: request.filters.involvement === 'reviewing' ? 'review-requested' : 'other',
 })
+
+const sameText = (left: PullRequestImageText, right: PullRequestImageText): boolean =>
+  left._tag === 'Description' ? right._tag === 'Description' : right._tag === 'Remark' && left.id === right.id
 
 export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemoryForgeStrategy => {
   const host = ForgeHost.make(options.host ?? 'github.com')
@@ -326,14 +329,13 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
         : Effect.succeed({ comments: later.comments, nextCommentsCursor: null })
     })
 
-  const pullRequestImage = (pullRequest: PullRequestTarget, { subjectId, address }: PullRequestImageRef) =>
-    Effect.map(findDetail(pullRequest), () =>
-      Option.fromUndefinedOr(
-        options.images?.find(
-          shown => pullRequestTargetKey(shown.pullRequest) === pullRequestTargetKey(pullRequest) && shown.subjectId === subjectId && shown.address === address,
-        )?.image,
-      ),
-    )
+  const pullRequestImage = (pullRequest: PullRequestTarget, { text, address }: PullRequestImageRef) =>
+    Effect.map(findDetail(pullRequest), () => {
+      const image = options.images?.find(
+        shown => pullRequestTargetKey(shown.pullRequest) === pullRequestTargetKey(pullRequest) && sameText(shown.text, text) && shown.address === address,
+      )?.image
+      return image === undefined ? ({ _tag: 'Unavailable', reason: 'missing' } as const) : ({ _tag: 'Found', image } as const)
+    })
 
   const reviewerCandidates = (pullRequest: PullRequestTarget, search: string) =>
     Effect.map(findDetail(pullRequest), detail => ({
