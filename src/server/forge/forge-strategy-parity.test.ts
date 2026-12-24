@@ -2,12 +2,20 @@ import { describe, expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import type { ForgeAction } from '../../domain/forge-capabilities.ts'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
+import { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import type { PullRequestState } from '../../domain/pull-request.ts'
 import { makeInMemoryForgeStrategy } from '../../testing/in-memory-forge-strategy.ts'
-import { makePullRequestDetail, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
+import {
+  makePullRequestActivity,
+  makePullRequestComment,
+  makePullRequestDetail,
+  makePullRequestTarget,
+  makeReviewThread,
+} from '../../testing/pull-request-fixtures.ts'
 import { makeReplayingGitHubPort } from '../../testing/replaying-github-port.ts'
-import type { GraphqlReplay } from '../../testing/replaying-github-port.ts'
+import type { GraphqlReplay, RestReplay } from '../../testing/replaying-github-port.ts'
 import { makeGitHubStrategy } from '../github/github-strategy.ts'
+import { GitHubRequestFailed } from '../github/github-port.ts'
 import type { ForgeStrategy } from './forge-strategy.ts'
 
 const target = makePullRequestTarget(7)
@@ -109,6 +117,111 @@ describe('the in-memory forge answers actions as the GitHub strategy does', () =
           const inMemory = yield* inMemoryAnswer(world, tag)
           if (gitHub !== inMemory) {
             mismatches.push(`${describeWorld(world)}: GitHub ${gitHub}, in-memory ${inMemory}`)
+          }
+        }
+        expect(mismatches).toEqual([])
+      }),
+    )
+  }
+})
+
+const { cases } = PullRequestReviewWrite
+
+/** Every review write. A new `PullRequestReviewWrite` case does not typecheck until it is listed here. */
+const reviewWrites: Readonly<Record<PullRequestReviewWrite['_tag'], PullRequestReviewWrite>> = {
+  Comment: cases.Comment.make({ body: 'Hello' }),
+  Reply: cases.Reply.make({ threadId: 'thread-1', body: 'Fixed' }),
+  EditComment: cases.EditComment.make({ commentId: 'comment-1', place: 'conversation', body: 'Better' }),
+  SetThreadResolved: cases.SetThreadResolved.make({ threadId: 'thread-1', resolved: true }),
+  SetReaction: cases.SetReaction.make({ subjectId: 'comment-1', content: 'heart', reacted: true }),
+  SetReviewerRequested: cases.SetReviewerRequested.make({ reviewer: { login: 'grace', kind: 'person' }, requested: true }),
+  SubmitReview: cases.SubmitReview.make({ verdict: 'approve', body: '', comments: [], expectedHeadSha: seenHead }),
+}
+
+interface ReviewWorld {
+  readonly headMoved: boolean
+  readonly viewerIsAuthor: boolean
+  readonly locked: boolean
+  readonly writer: boolean
+  readonly subjectDeleted: boolean
+}
+
+const BOTH = [false, true] as const
+const reviewWorlds: ReadonlyArray<ReviewWorld> = BOTH.flatMap(headMoved =>
+  BOTH.flatMap(viewerIsAuthor =>
+    BOTH.flatMap(locked => BOTH.flatMap(writer => BOTH.map(subjectDeleted => ({ headMoved, viewerIsAuthor, locked, writer, subjectDeleted })))),
+  ),
+)
+
+const subjectWrites: ReadonlySet<PullRequestReviewWrite['_tag']> = new Set(['Reply', 'EditComment', 'SetThreadResolved', 'SetReaction'])
+
+const settledReviewTag = (strategy: ForgeStrategy, write: PullRequestReviewWrite) =>
+  Effect.map(Effect.result(strategy.runReviewWrite(target, write)), settled => (settled._tag === 'Success' ? settled.success._tag : settled.failure._tag))
+
+const gitHubReviewAnswer = (world: ReviewWorld, tag: PullRequestReviewWrite['_tag']) =>
+  Effect.gen(function* () {
+    const id = 'PR_kwDOAbCdEf5xYz12'
+    const pullRequest = { id, headRefOid: world.headMoved ? pushedHead : seenHead, locked: world.locked, viewerDidAuthor: world.viewerIsAuthor }
+    const repository = { viewerPermission: world.writer ? 'WRITE' : 'READ', isArchived: false, pullRequest }
+    const accepted = { any: true }
+    const rest: RestReplay = subjectWrites.has(tag)
+      ? { _tag: 'Failure', error: new GitHubRequestFailed({ host: target.host, status: 500, message: 'not over REST' }) }
+      : { _tag: 'Answer', body: {} }
+    const replaying = makeReplayingGitHubPort({
+      viewer: 'ada',
+      answer: ({ operationName }) =>
+        operationName === 'PrCockpitReviewTarget' || operationName === 'PrCockpitReviewSubject'
+          ? { _tag: 'Answer', data: { repository, node: world.subjectDeleted ? null : { ofComment: { id } } } }
+          : {
+              _tag: 'Answer',
+              data: {
+                addComment: accepted,
+                addPullRequestReviewThreadReply: accepted,
+                updateIssueComment: accepted,
+                resolveReviewThread: accepted,
+                addReaction: accepted,
+                addPullRequestReview: accepted,
+              },
+            },
+      answerRest: () => rest,
+    })
+    return yield* settledReviewTag(yield* makeGitHubStrategy(replaying.port), reviewWrites[tag])
+  })
+
+const inMemoryReviewAnswer = (world: ReviewWorld, tag: PullRequestReviewWrite['_tag']) => {
+  const forge = makeInMemoryForgeStrategy({
+    viewer: 'ada',
+    details: [makePullRequestDetail({ number: 7, headSha: world.headMoved ? pushedHead : seenHead })],
+    activities: [
+      {
+        pullRequest: target,
+        activity: makePullRequestActivity({
+          comments: world.subjectDeleted ? [] : [makePullRequestComment({ viewerCanEdit: true })],
+          threads: world.subjectDeleted ? [] : [makeReviewThread()],
+          permissions: {
+            comment: !world.locked || world.writer,
+            verdicts: world.viewerIsAuthor ? ['comment'] : ['comment', 'approve', 'request-changes'],
+            requestReviewers: world.writer,
+            approvalCounts: world.writer,
+          },
+        }),
+      },
+    ],
+    reviewerCandidates: [{ login: 'grace', kind: 'person', name: null, avatarUrl: null, isRequested: false }],
+  })
+  return settledReviewTag(forge.strategy, reviewWrites[tag])
+}
+
+describe('the in-memory forge answers review writes as the GitHub strategy does', () => {
+  for (const { _tag: tag } of Object.values(reviewWrites)) {
+    it.effect(`${tag}: same outcome in every state`, () =>
+      Effect.gen(function* () {
+        const mismatches: Array<string> = []
+        for (const world of reviewWorlds) {
+          const gitHub = yield* gitHubReviewAnswer(world, tag)
+          const inMemory = yield* inMemoryReviewAnswer(world, tag)
+          if (gitHub !== inMemory) {
+            mismatches.push(`${JSON.stringify(world)}: GitHub ${gitHub}, in-memory ${inMemory}`)
           }
         }
         expect(mismatches).toEqual([])

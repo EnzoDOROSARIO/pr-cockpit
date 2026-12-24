@@ -1,11 +1,11 @@
 import { Context, Effect, Layer, Option } from 'effect'
 import type { PullRequestActionOutput, RunPullRequestActionInput } from '../../contracts/pull-request-action-contract.ts'
 import { pullRequestActionRefusal } from '../../domain/pull-request-action.ts'
-import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { ForgeRegistry } from '../forge/forge-registry.ts'
-import { ThreadPullRequests } from '../thread-links/thread-pull-requests.ts'
-import { PullRequestDetails, pullRequestReadFailureOf } from './pull-request-details.ts'
-import { PullRequestList } from './pull-request-list.ts'
+import type { ThreadPullRequests } from '../thread-links/thread-pull-requests.ts'
+import { PullRequestDetails, pullRequestReadFailureOf, unsupportedHost } from './pull-request-details.ts'
+import type { PullRequestList } from './pull-request-list.ts'
+import { makePullRequestWriteAnnouncement } from './pull-request-write-announcement.ts'
 
 export interface PullRequestActionsShape {
   readonly run: (input: RunPullRequestActionInput) => Effect.Effect<PullRequestActionOutput>
@@ -17,26 +17,13 @@ export const makePullRequestActions: Effect.Effect<PullRequestActionsShape, neve
   Effect.gen(function* () {
     const registry = yield* ForgeRegistry
     const details = yield* PullRequestDetails
-    const pullRequestList = yield* PullRequestList
-    const threadPullRequests = yield* ThreadPullRequests
 
-    const announceActedOn = Effect.fnUntraced(function* (pullRequest: PullRequestTarget) {
-      yield* pullRequestList.forgetAnswers
-      yield* details.invalidate(Option.some(pullRequest))
-      yield* threadPullRequests.refreshLinkedSnapshots(pullRequest).pipe(
-        Effect.tapError(error => Effect.logWarning('PR Cockpit pull request action: thread link snapshots not read again', error.message)),
-        Effect.ignore,
-      )
-    })
+    const announceActedOn = yield* makePullRequestWriteAnnouncement
 
     const run = Effect.fn('PullRequestActions.run')(function* ({ pullRequest, action }: RunPullRequestActionInput) {
       const strategy = registry.strategyFor(pullRequest.host)
       if (Option.isNone(strategy)) {
-        return {
-          _tag: 'UnsupportedHost',
-          host: pullRequest.host,
-          message: `No forge PR Cockpit knows serves ${pullRequest.host}`,
-        } satisfies PullRequestActionOutput
+        return unsupportedHost(pullRequest.host)
       }
       const fresh = yield* details.readFreshDetail(pullRequest)
       if (fresh._tag !== 'Found') {

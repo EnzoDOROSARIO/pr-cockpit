@@ -6,10 +6,12 @@ import type { ForgeRateLimit } from '../../domain/forge-rate-limit.ts'
 import { ForgeHost, RepositoryRef } from '../../domain/forge-repository.ts'
 import { ForgeSignInReason } from '../../domain/forge-sign-in.ts'
 import type { PullRequestAction, PullRequestActionResult } from '../../domain/pull-request-action.ts'
+import type { PullRequestActivity, ReviewThreadCommentsPage } from '../../domain/pull-request-activity.ts'
 import type { PullRequestChecks } from '../../domain/pull-request-checks.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import type { PullRequestFiles } from '../../domain/pull-request-files.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
+import type { PullRequestReviewWrite, ReviewerCandidates } from '../../domain/pull-request-review.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
 
@@ -88,5 +90,18 @@ export interface ForgeStrategy {
   readonly runAction: (
     pullRequest: PullRequestTarget,
     action: PullRequestAction,
+  ) => Effect.Effect<PullRequestActionResult, ForgeError | ForgePullRequestNotFound>
+  readonly pullRequestActivity: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestActivity, ForgeError | ForgePullRequestNotFound>
+  /** The comments of a long thread after `cursor`, a `nextCommentsCursor` of this thread. */
+  readonly reviewThreadComments: (
+    pullRequest: PullRequestTarget,
+    threadId: string,
+    cursor: string,
+  ) => Effect.Effect<ReviewThreadCommentsPage, ForgeError | ForgePullRequestNotFound>
+  readonly reviewerCandidates: (pullRequest: PullRequestTarget, search: string) => Effect.Effect<ReviewerCandidates, ForgeError | ForgePullRequestNotFound>
+  /** Asks `pullRequestReviewWriteRefusal` first, then refuses a review of another head than the current one, then writes. */
+  readonly runReviewWrite: (
+    pullRequest: PullRequestTarget,
+    write: PullRequestReviewWrite,
   ) => Effect.Effect<PullRequestActionResult, ForgeError | ForgePullRequestNotFound>
 }

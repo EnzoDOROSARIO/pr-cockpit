@@ -5,15 +5,18 @@ import type { ForgeRateLimit } from '../domain/forge-rate-limit.ts'
 import { ForgeHost, repositoryKey } from '../domain/forge-repository.ts'
 import type { RepositoryRef } from '../domain/forge-repository.ts'
 import type { PullRequestAction, PullRequestActionResult } from '../domain/pull-request-action.ts'
+import type { PullRequestActivity, PullRequestComment } from '../domain/pull-request-activity.ts'
 import { makePullRequestChecks } from '../domain/pull-request-checks.ts'
 import type { PullRequestCheck } from '../domain/pull-request-checks.ts'
 import type { PullRequestDetail } from '../domain/pull-request-detail.ts'
 import type { PullRequestFile } from '../domain/pull-request-files.ts'
 import { matchesPullRequestFilters } from '../domain/pull-request-filters.ts'
+import { pullRequestReviewWriteRefusal } from '../domain/pull-request-review.ts'
+import type { PullRequestReviewWrite, ReviewerCandidate } from '../domain/pull-request-review.ts'
 import { PullRequestTarget as PullRequestTargetSchema, pullRequestTargetKey, pullRequestTargetOf } from '../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../domain/pull-request.ts'
-import { ForgePullRequestNotFound, ForgeRepositoryNotFound } from '../server/forge/forge-strategy.ts'
+import { ForgePullRequestNotFound, ForgeRepositoryNotFound, ForgeRequestFailed } from '../server/forge/forge-strategy.ts'
 import type {
   BranchPullRequestAnswer,
   BranchPullRequestRequest,
@@ -23,6 +26,7 @@ import type {
   PullRequestSearchRequest,
   RepositoryLookup,
 } from '../server/forge/forge-strategy.ts'
+import { applyInMemoryReviewWrite } from './in-memory-review-writes.ts'
 
 export interface InMemoryForgeOptions {
   readonly host?: string
@@ -38,6 +42,16 @@ export interface InMemoryForgeOptions {
   readonly details?: ReadonlyArray<PullRequestDetail>
   readonly checks?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly checks: ReadonlyArray<PullRequestCheck> }>
   readonly files?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly files: ReadonlyArray<PullRequestFile> }>
+  /** A pull request without one has an empty conversation, where the viewer may do everything. */
+  readonly activities?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly activity: PullRequestActivity }>
+  /** What a thread's `nextCommentsCursor` leads to. */
+  readonly laterThreadComments?: ReadonlyArray<{ readonly threadId: string; readonly comments: ReadonlyArray<PullRequestComment> }>
+  readonly reviewerCandidates?: ReadonlyArray<ReviewerCandidate>
+}
+
+export interface InMemoryReviewWrite {
+  readonly pullRequest: PullRequestTarget
+  readonly write: PullRequestReviewWrite
 }
 
 export interface InMemoryActionRun {
@@ -56,6 +70,9 @@ export interface InMemoryForgeStrategy {
   readonly updateChecks: (pullRequest: PullRequestTarget, checks: ReadonlyArray<PullRequestCheck>) => void
   readonly actionRuns: () => ReadonlyArray<InMemoryActionRun>
   readonly answerNextAction: (answer: PullRequestActionResult | ForgeError) => void
+  readonly activityReads: () => ReadonlyArray<PullRequestTarget>
+  readonly reviewWrites: () => ReadonlyArray<InMemoryReviewWrite>
+  readonly answerNextReviewWrite: (answer: PullRequestActionResult | ForgeError) => void
 }
 
 const decodeOffsetCursor = Schema.decodeOption(Schema.FiniteFromString)
@@ -63,8 +80,19 @@ const decodeOffsetCursor = Schema.decodeOption(Schema.FiniteFromString)
 const PULL_REQUEST_PATH = /^\/(?<owner>[^/]+)\/(?<name>[^/]+)\/pull\/(?<number>\d{1,9})(?:\/.*)?$/u
 const decodeTarget = Schema.decodeUnknownOption(PullRequestTargetSchema)
 
+const emptyActivity: PullRequestActivity = {
+  headSha: '',
+  comments: [],
+  reviews: [],
+  threads: [],
+  reactions: [],
+  permissions: { comment: true, verdicts: ['comment', 'approve', 'request-changes'], requestReviewers: true, approvalCounts: true },
+  truncated: false,
+}
+
 export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemoryForgeStrategy => {
   const host = ForgeHost.make(options.host ?? 'github.com')
+  const forgeName = options.forgeName ?? 'In-memory forge'
   const searches: Array<PullRequestSearchRequest> = []
   const hidden = new Set((options.hiddenRepositories ?? []).map(repositoryKey))
   const viewer = typeof options.viewer === 'string' ? Effect.succeed({ login: options.viewer }) : Effect.fail(options.viewer)
@@ -219,10 +247,87 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       return Effect.flatMap(findDetail(pullRequest), detail => applyAction(detail, action))
     })
 
+  const activities = new Map((options.activities ?? []).map(entry => [pullRequestTargetKey(entry.pullRequest), entry.activity]))
+  const activityReads: Array<PullRequestTarget> = []
+  const reviewWrites: Array<InMemoryReviewWrite> = []
+  let nextReviewWriteAnswer: PullRequestActionResult | ForgeError | undefined
+  let candidates = options.reviewerCandidates ?? []
+  let writtenRemarks = 0
+
+  const activityOf = (detail: PullRequestDetail): PullRequestActivity => ({
+    ...(activities.get(pullRequestTargetKey(pullRequestTargetOf(detail))) ?? emptyActivity),
+    headSha: detail.headSha,
+  })
+
+  const pullRequestActivity = (pullRequest: PullRequestTarget) =>
+    Effect.suspend(() => {
+      activityReads.push(pullRequest)
+      return Effect.map(findDetail(pullRequest), activityOf)
+    })
+
+  const reviewThreadComments = (pullRequest: PullRequestTarget, threadId: string) =>
+    Effect.flatMap(findDetail(pullRequest), detail => {
+      const later = options.laterThreadComments?.find(entry => entry.threadId === threadId)
+      return later === undefined || !activityOf(detail).threads.some(thread => thread.id === threadId)
+        ? Effect.fail(new ForgeRequestFailed({ host, message: `In-memory forge shows no review thread ${threadId} with later comments` }))
+        : Effect.succeed({ comments: later.comments, nextCommentsCursor: null })
+    })
+
+  const reviewerCandidates = (pullRequest: PullRequestTarget, search: string) =>
+    Effect.map(findDetail(pullRequest), detail => ({
+      candidates: candidates.filter(
+        candidate =>
+          candidate.login !== detail.author?.login && `${candidate.login} ${candidate.name ?? ''}`.toLowerCase().includes(search.trim().toLowerCase()),
+      ),
+      truncated: false,
+    }))
+
+  const applyReviewWrite = Effect.fnUntraced(function* (detail: PullRequestDetail, write: PullRequestReviewWrite) {
+    const activity = activityOf(detail)
+    const refusal = pullRequestReviewWriteRefusal(write, { permissions: activity.permissions, forgeName, number: detail.number })
+    if (refusal !== null) {
+      return { _tag: 'NotPermitted', message: refusal } satisfies PullRequestActionResult
+    }
+    if (write._tag === 'SubmitReview' && write.expectedHeadSha !== detail.headSha) {
+      return { _tag: 'HeadMoved', headSha: detail.headSha } satisfies PullRequestActionResult
+    }
+    if (write._tag === 'SetReviewerRequested') {
+      const { reviewer, requested } = write
+      if (!candidates.some(({ login, kind }) => login === reviewer.login && kind === reviewer.kind)) {
+        return { _tag: 'Blocked', message: `In-memory forge: ${reviewer.login} may not review here` } satisfies PullRequestActionResult
+      }
+      candidates = candidates.map(candidate =>
+        candidate.login === reviewer.login && candidate.kind === reviewer.kind ? { ...candidate, isRequested: requested } : candidate,
+      )
+      return done
+    }
+    const written = applyInMemoryReviewWrite(activity, write, {
+      viewer: (yield* viewer).login,
+      now: yield* DateTime.now,
+      nextId: () => {
+        writtenRemarks += 1
+        return `written-${writtenRemarks}`
+      },
+    })
+    activities.set(pullRequestTargetKey(pullRequestTargetOf(detail)), written.activity)
+    return written.result
+  })
+
+  const runReviewWrite = (pullRequest: PullRequestTarget, write: PullRequestReviewWrite) =>
+    Effect.suspend(() => {
+      reviewWrites.push({ pullRequest, write })
+      const scripted = nextReviewWriteAnswer
+      nextReviewWriteAnswer = undefined
+      if (scripted !== undefined) {
+        return scripted._tag === 'ForgeSignInRequired' || scripted._tag === 'ForgeRequestFailed' ? Effect.fail(scripted) : Effect.succeed(scripted)
+      }
+      return Effect.flatMap(findDetail(pullRequest), detail => applyReviewWrite(detail, write))
+    })
+
   const strategy: ForgeStrategy = {
     host,
     sshOnlyHosts: (options.sshOnlyHosts ?? []).map(sshHost => ForgeHost.make(sshHost)),
-    forgeName: options.forgeName ?? 'In-memory forge',
+    forgeName,
     capabilities: options.capabilities ?? { actions: ['merge', 'ready'], mergeMethods: ['squash'] },
     viewer,
     lookUpRepository,
@@ -233,6 +338,10 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     pullRequestForBranch,
     pullRequestTargetFromUrl,
     runAction,
+    pullRequestActivity,
+    reviewThreadComments,
+    reviewerCandidates,
+    runReviewWrite,
   }
   return {
     strategy,
@@ -250,6 +359,11 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     actionRuns: () => [...actionRuns],
     answerNextAction: answer => {
       nextActionAnswer = answer
+    },
+    activityReads: () => [...activityReads],
+    reviewWrites: () => [...reviewWrites],
+    answerNextReviewWrite: answer => {
+      nextReviewWriteAnswer = answer
     },
   }
 }

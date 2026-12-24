@@ -1,8 +1,10 @@
 import { Cache, Context, DateTime, Duration, Effect, Exit, Layer, Option, Ref } from 'effect'
+import type { PullRequestActivityOutput } from '../../contracts/pull-request-activity-contract.ts'
 import type { PullRequestChecksOutput } from '../../contracts/pull-request-checks-contract.ts'
 import type { PullRequestDetailOutput } from '../../contracts/pull-request-detail-contract.ts'
 import type { PullRequestFilesOutput } from '../../contracts/pull-request-files-contract.ts'
 import type { RefetchSignal } from '../../contracts/pull-request-refresh-contracts.ts'
+import type { ForgeHost } from '../../domain/forge-repository.ts'
 import type { PullRequestChecks } from '../../domain/pull-request-checks.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import { pullRequestTargetKey } from '../../domain/pull-request-target.ts'
@@ -16,6 +18,7 @@ const DETAIL_TIME_TO_LIVE = Duration.seconds(60)
 const MERGED_DETAIL_TIME_TO_LIVE = Duration.minutes(10)
 const CHECKS_TIME_TO_LIVE = Duration.seconds(15)
 const FILES_TIME_TO_LIVE = Duration.seconds(60)
+const ACTIVITY_TIME_TO_LIVE = Duration.seconds(60)
 
 const caseFoldedTarget = (target: PullRequestTarget): PullRequestTarget => ({
   host: target.host,
@@ -36,6 +39,12 @@ export const pullRequestReadFailureOf = (strategy: ForgeStrategy, error: ForgeEr
   }
 }
 
+export const unsupportedHost = (host: ForgeHost): Extract<PullRequestReadFailure, { readonly _tag: 'UnsupportedHost' }> => ({
+  _tag: 'UnsupportedHost',
+  host,
+  message: `No forge PR Cockpit knows serves ${host}`,
+})
+
 const listFactsOfDetail = (detail: PullRequestDetail): string =>
   JSON.stringify([
     detail.title,
@@ -55,6 +64,7 @@ export interface PullRequestDetailsShape {
   readonly readFreshDetail: (target: PullRequestTarget) => Effect.Effect<PullRequestDetailOutput>
   readonly checks: (target: PullRequestTarget) => Effect.Effect<PullRequestChecksOutput>
   readonly files: (target: PullRequestTarget) => Effect.Effect<PullRequestFilesOutput>
+  readonly activity: (target: PullRequestTarget) => Effect.Effect<PullRequestActivityOutput>
   readonly invalidate: (target: Option.Option<PullRequestTarget>) => Effect.Effect<{ readonly invalidatedAt: DateTime.Utc }>
 }
 
@@ -69,8 +79,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
   const readFiles = Effect.fn('PullRequestDetails.readFiles')(function* (target: PullRequestTarget) {
     const strategy = registry.strategyFor(target.host)
     if (Option.isNone(strategy)) {
-      const unsupported: PullRequestFilesOutput = { _tag: 'UnsupportedHost', host: target.host, message: `No forge PR Cockpit knows serves ${target.host}` }
-      return unsupported
+      return unsupportedHost(target.host)
     }
     const read = yield* Effect.result(strategy.value.pullRequestFiles(target))
     if (read._tag === 'Failure') {
@@ -86,11 +95,30 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
     timeToLive: exit => (Exit.isSuccess(exit) && exit.value._tag === 'Found' ? FILES_TIME_TO_LIVE : Duration.zero),
   })
 
+  const readActivity = Effect.fn('PullRequestDetails.readActivity')(function* (target: PullRequestTarget) {
+    const strategy = registry.strategyFor(target.host)
+    if (Option.isNone(strategy)) {
+      return unsupportedHost(target.host)
+    }
+    const read = yield* Effect.result(strategy.value.pullRequestActivity(target))
+    if (read._tag === 'Failure') {
+      return pullRequestReadFailureOf(strategy.value, read.failure)
+    }
+    const found: PullRequestActivityOutput = { _tag: 'Found', activity: read.success, fetchedAt: yield* DateTime.now }
+    return found
+  })
+
+  const activity = yield* Cache.makeWith(readActivity, {
+    capacity: 50,
+    timeToLive: exit => (Exit.isSuccess(exit) && exit.value._tag === 'Found' ? ACTIVITY_TIME_TO_LIVE : Duration.zero),
+  })
+
   const noteListFacts = Effect.fnUntraced(function* (factsKey: string, target: PullRequestTarget, facts: string) {
     const previous = (yield* Ref.get(lastListFacts)).get(factsKey)
     yield* Ref.update(lastListFacts, known => new Map([...known, [factsKey, facts]]))
     if (previous !== undefined && previous !== facts) {
       yield* Cache.invalidate(files, caseFoldedTarget(target))
+      yield* Cache.invalidate(activity, caseFoldedTarget(target))
       yield* pullRequestList.forgetAnswers
       const signal: RefetchSignal = { reason: 'pull-request-changed', at: yield* DateTime.now, pullRequest: target }
       yield* refetchSignals.publish(signal)
@@ -100,8 +128,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
   const readDetail = Effect.fn('PullRequestDetails.readDetail')(function* (target: PullRequestTarget) {
     const strategy = registry.strategyFor(target.host)
     if (Option.isNone(strategy)) {
-      const unsupported: PullRequestDetailOutput = { _tag: 'UnsupportedHost', host: target.host, message: `No forge PR Cockpit knows serves ${target.host}` }
-      return unsupported
+      return unsupportedHost(target.host)
     }
     const read = yield* Effect.result(strategy.value.pullRequestDetail(target))
     if (read._tag === 'Failure') {
@@ -121,8 +148,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
   const readChecks = Effect.fn('PullRequestDetails.readChecks')(function* (target: PullRequestTarget) {
     const strategy = registry.strategyFor(target.host)
     if (Option.isNone(strategy)) {
-      const unsupported: PullRequestChecksOutput = { _tag: 'UnsupportedHost', host: target.host, message: `No forge PR Cockpit knows serves ${target.host}` }
-      return unsupported
+      return unsupportedHost(target.host)
     }
     const read = yield* Effect.result(strategy.value.pullRequestChecks(target))
     if (read._tag === 'Failure') {
@@ -154,6 +180,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
           yield* Cache.invalidateAll(details)
           yield* Cache.invalidateAll(checks)
           yield* Cache.invalidateAll(files)
+          yield* Cache.invalidateAll(activity)
           return yield* pullRequestList.invalidate
         }),
       onSome: pullRequest =>
@@ -161,6 +188,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
           yield* Cache.invalidate(details, caseFoldedTarget(pullRequest))
           yield* Cache.invalidate(checks, caseFoldedTarget(pullRequest))
           yield* Cache.invalidate(files, caseFoldedTarget(pullRequest))
+          yield* Cache.invalidate(activity, caseFoldedTarget(pullRequest))
           const invalidatedAt = yield* DateTime.now
           const signal: RefetchSignal = { reason: 'invalidated', at: invalidatedAt, pullRequest }
           yield* refetchSignals.publish(signal)
@@ -176,6 +204,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
       ),
     checks: target => Cache.get(checks, caseFoldedTarget(target)),
     files: target => Cache.get(files, caseFoldedTarget(target)),
+    activity: target => Cache.get(activity, caseFoldedTarget(target)),
     invalidate,
   })
 })

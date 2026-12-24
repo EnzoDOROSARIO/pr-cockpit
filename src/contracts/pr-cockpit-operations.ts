@@ -1,11 +1,13 @@
 import { prCockpitForgesList } from './forges-list-contract.ts'
 import { prCockpitPullRequestsRunAction } from './pull-request-action-contract.ts'
+import { prCockpitPullRequestsActivity, prCockpitPullRequestsThreadComments } from './pull-request-activity-contract.ts'
 import { prCockpitPullRequestsChecks } from './pull-request-checks-contract.ts'
 import { prCockpitPullRequestsDetail } from './pull-request-detail-contract.ts'
 import { prCockpitPullRequestsFiles } from './pull-request-files-contract.ts'
 import { prCockpitPullRequestsLinkedThreads } from './pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './pull-request-refresh-contracts.ts'
+import { prCockpitPullRequestsReviewerCandidates, prCockpitPullRequestsWriteReview } from './pull-request-review-contracts.ts'
 import { prCockpitPullRequestsStartThread } from './pull-request-start-thread-contract.ts'
 import { prCockpitReviewRequestCount } from './review-request-count-contract.ts'
 import {
@@ -21,6 +23,10 @@ export const prCockpitOperations = [
   prCockpitPullRequestsDetail,
   prCockpitPullRequestsChecks,
   prCockpitPullRequestsFiles,
+  prCockpitPullRequestsActivity,
+  prCockpitPullRequestsThreadComments,
+  prCockpitPullRequestsReviewerCandidates,
+  prCockpitPullRequestsWriteReview,
   prCockpitForgesList,
   prCockpitPullRequestsInvalidate,
   prCockpitPullRequestsRefetchSignals,

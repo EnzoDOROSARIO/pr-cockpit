@@ -5,11 +5,14 @@ import { preferredBranchPullRequest } from '../../domain/branch-pull-request.ts'
 import type { PullRequestAction, PullRequestActionResult } from '../../domain/pull-request-action.ts'
 import { ForgeHost, repositorySlug } from '../../domain/forge-repository.ts'
 import type { RepositoryRef } from '../../domain/forge-repository.ts'
+import type { PullRequestActivity } from '../../domain/pull-request-activity.ts'
 import { makePullRequestChecks } from '../../domain/pull-request-checks.ts'
 import type { PullRequestCheck } from '../../domain/pull-request-checks.ts'
 import { withinPatchLimit } from '../../domain/pull-request-files.ts'
 import type { PullRequestFile, PullRequestFiles } from '../../domain/pull-request-files.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
+import { pullRequestReviewWriteRefusal } from '../../domain/pull-request-review.ts'
+import type { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import { repositoryOfTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
@@ -40,6 +43,20 @@ import {
   GitHubMergeData,
   resultOfGitHubRefusal,
 } from './github-pull-request-actions.ts'
+import {
+  GITHUB_ACTIVITY_PAGE_LIMIT,
+  GITHUB_PULL_REQUEST_ACTIVITY_QUERY,
+  GITHUB_REVIEW_THREAD_COMMENTS_QUERY,
+  GITHUB_REVIEWER_CANDIDATES_QUERY,
+  GitHubPullRequestActivityData,
+  GitHubReviewerCandidatesData,
+  gitHubReviewPermissionsOf,
+  GitHubReviewTargetData,
+  GitHubReviewThreadCommentsData,
+  toPullRequestActivityPage,
+  toReviewerCandidates,
+  toReviewThreadCommentsPage,
+} from './github-pull-request-activity.ts'
 import { GITHUB_PULL_REQUEST_CHECKS_QUERY, GitHubPullRequestChecksData, toPullRequestChecksPage } from './github-pull-request-checks.ts'
 import { GITHUB_PULL_REQUEST_DETAIL_QUERY, GitHubPullRequestDetailData, toPullRequestDetail } from './github-pull-request-detail.ts'
 import {
@@ -51,7 +68,17 @@ import {
 } from './github-pull-request-files.ts'
 import { GITHUB_PULL_REQUEST_SEARCH_QUERY, GitHubPullRequestSearchData, toPullRequestListEntry } from './github-pull-request-mapping.ts'
 import type { GitHubGraphqlResponse, GitHubGraphqlVariables, GitHubPort, GitHubPortError } from './github-port.ts'
+import {
+  acceptedBy,
+  GITHUB_REVIEW_SUBJECT_QUERY,
+  GITHUB_REVIEW_TARGET_QUERY,
+  gitHubReviewerRequestOf,
+  gitHubReviewMutationOf,
+  subjectIdOf,
+} from './github-review-mutations.ts'
 import { batchRepositoriesForGitHubSearch, gitHubSearchQueryFor } from './github-search-query.ts'
+
+const GITHUB_FORGE_NAME = 'GitHub'
 
 const gitHubCapabilities: ForgeCapabilities = { actions: ['merge', 'ready', 'close', 'reopen'], mergeMethods: ['merge', 'squash', 'rebase'] }
 
@@ -91,6 +118,10 @@ const decodeBranchData = Schema.decodeUnknownEffect(GitHubBranchPullRequestsData
 const decodeActionTargetData = Schema.decodeUnknownEffect(GitHubActionTargetData)
 const decodeMarkReadyData = Schema.decodeUnknownOption(GitHubMarkReadyData)
 const decodeMergeData = Schema.decodeUnknownOption(GitHubMergeData)
+const decodeActivityData = Schema.decodeUnknownEffect(GitHubPullRequestActivityData)
+const decodeThreadCommentsData = Schema.decodeUnknownEffect(GitHubReviewThreadCommentsData)
+const decodeReviewerCandidatesData = Schema.decodeUnknownEffect(GitHubReviewerCandidatesData)
+const decodeReviewTargetData = Schema.decodeUnknownEffect(GitHubReviewTargetData)
 const decodeSearchCursor = Schema.decodeEffect(GitHubSearchCursor)
 const encodeSearchCursor = Schema.encodeEffect(GitHubSearchCursor)
 
@@ -325,6 +356,12 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     return found === null ? yield* missingPullRequest(pullRequest, response) : found
   })
 
+  const unconfirmed = (pullRequest: PullRequestTarget, lost: string, error: GitHubPortError) =>
+    new ForgeRequestFailed({
+      host,
+      message: `GitHub did not confirm ${lost} ${pullRequest.repository}#${pullRequest.number}, which may have happened: ${error.message}. Read the pull request again before you retry.`,
+    })
+
   const runMutation = Effect.fnUntraced(function* (
     pullRequest: PullRequestTarget,
     what: { readonly name: string; readonly lost: string },
@@ -332,16 +369,15 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     variables: GitHubGraphqlVariables,
     accepted: (data: unknown) => boolean,
   ) {
-    const response = yield* port.graphql(mutation, variables).pipe(
-      Effect.mapError(error =>
-        error._tag === 'GitHubRequestFailed' && (error.status === null || error.status >= 500)
-          ? new ForgeRequestFailed({
-              host,
-              message: `GitHub did not confirm ${what.lost} ${pullRequest.repository}#${pullRequest.number}, which may have happened: ${error.message}. Read the pull request again before you retry.`,
-            })
-          : toForgeError(error),
-      ),
-    )
+    const response = yield* port
+      .graphql(mutation, variables)
+      .pipe(
+        Effect.mapError(error =>
+          error._tag === 'GitHubRequestFailed' && (error.status === null || error.status >= 500)
+            ? unconfirmed(pullRequest, what.lost, error)
+            : toForgeError(error),
+        ),
+      )
     if (accepted(response.data)) {
       return { _tag: 'Accepted' } as const
     }
@@ -412,10 +448,133 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     return result
   })
 
+  const pullRequestActivity = Effect.fn('GitHubStrategy.pullRequestActivity')(function* (pullRequest: PullRequestTarget) {
+    const { owner, name } = repositoryOfTarget(pullRequest)
+    let activity: Omit<PullRequestActivity, 'truncated'> | undefined
+    let pending = { withComments: true, withReviews: true, withThreads: true }
+    let after: { commentsAfter: string | null; reviewsAfter: string | null; threadsAfter: string | null } = {
+      commentsAfter: null,
+      reviewsAfter: null,
+      threadsAfter: null,
+    }
+    for (let page = 0; page < GITHUB_ACTIVITY_PAGE_LIMIT; page += 1) {
+      const response = yield* runReadQuery(GITHUB_PULL_REQUEST_ACTIVITY_QUERY, { owner, name, number: pullRequest.number, ...pending, ...after })
+      const data = yield* decodeActivityData(response.data).pipe(Effect.mapError(error => unreadableAnswer('conversation', response, error.message)))
+      const repository = data.repository
+      if (repository === null || repository.pullRequest === null) {
+        return yield* missingPullRequest(pullRequest, response)
+      }
+      const read = toPullRequestActivityPage(repository, repository.pullRequest)
+      activity = {
+        ...read.activity,
+        comments: [...(activity?.comments ?? []), ...read.activity.comments],
+        reviews: [...(activity?.reviews ?? []), ...read.activity.reviews],
+        threads: [...(activity?.threads ?? []), ...read.activity.threads],
+      }
+      after = { commentsAfter: read.commentsAfter, reviewsAfter: read.reviewsAfter, threadsAfter: read.threadsAfter }
+      pending = { withComments: after.commentsAfter !== null, withReviews: after.reviewsAfter !== null, withThreads: after.threadsAfter !== null }
+      if (!pending.withComments && !pending.withReviews && !pending.withThreads) {
+        return { ...activity, truncated: false }
+      }
+    }
+    return activity === undefined
+      ? yield* new ForgeRequestFailed({ host, message: 'GitHub conversation answer unreadable: no page read' })
+      : { ...activity, truncated: true }
+  })
+
+  const reviewThreadComments = Effect.fn('GitHubStrategy.reviewThreadComments')(function* (pullRequest: PullRequestTarget, threadId: string, cursor: string) {
+    const { owner, name } = repositoryOfTarget(pullRequest)
+    const response = yield* runReadQuery(GITHUB_REVIEW_THREAD_COMMENTS_QUERY, { owner, name, number: pullRequest.number, threadId, after: cursor })
+    const data = yield* decodeThreadCommentsData(response.data).pipe(Effect.mapError(error => unreadableAnswer('review thread', response, error.message)))
+    if ((data.repository?.pullRequest ?? null) === null) {
+      return yield* missingPullRequest(pullRequest, response)
+    }
+    return (
+      toReviewThreadCommentsPage(data) ??
+      (yield* new ForgeRequestFailed({ host, message: `GitHub shows no such review thread on ${pullRequest.repository}#${pullRequest.number}` }))
+    )
+  })
+
+  const reviewerCandidates = Effect.fn('GitHubStrategy.reviewerCandidates')(function* (pullRequest: PullRequestTarget, search: string) {
+    const { owner, name } = repositoryOfTarget(pullRequest)
+    const response = yield* runReadQuery(GITHUB_REVIEWER_CANDIDATES_QUERY, { owner, name, number: pullRequest.number, search })
+    const data = yield* decodeReviewerCandidatesData(response.data).pipe(Effect.mapError(error => unreadableAnswer('reviewers', response, error.message)))
+    const repository = data.repository
+    if (repository === null || repository.pullRequest === null) {
+      return yield* missingPullRequest(pullRequest, response)
+    }
+    return toReviewerCandidates(repository.assignableUsers, repository.pullRequest, search)
+  })
+
+  const readReviewTarget = Effect.fnUntraced(function* (pullRequest: PullRequestTarget, subjectId: string | null) {
+    const { owner, name } = repositoryOfTarget(pullRequest)
+    const variables = { owner, name, number: pullRequest.number }
+    const response = yield* subjectId === null
+      ? runReadQuery(GITHUB_REVIEW_TARGET_QUERY, variables)
+      : runReadQuery(GITHUB_REVIEW_SUBJECT_QUERY, { ...variables, subjectId })
+    const data = yield* decodeReviewTargetData(response.data).pipe(Effect.mapError(error => unreadableAnswer('pull request', response, error.message)))
+    const repository = data.repository
+    if (repository === null || repository.pullRequest === null) {
+      return yield* missingPullRequest(pullRequest, response)
+    }
+    const { id, headRefOid } = repository.pullRequest
+    const node = data.node ?? null
+    const subjectPullRequest = node?.ofComment ?? node?.ofThreadComment ?? node?.ofReview ?? node?.ofThread ?? null
+    return {
+      id,
+      headSha: headRefOid,
+      permissions: gitHubReviewPermissionsOf(repository, repository.pullRequest),
+      holdsSubject: subjectId === null || subjectPullRequest?.id === id,
+    }
+  })
+
+  const setReviewerRequested = (pullRequest: PullRequestTarget, write: Extract<PullRequestReviewWrite, { readonly _tag: 'SetReviewerRequested' }>) =>
+    port.rest(gitHubReviewerRequestOf(pullRequest, write)).pipe(
+      Effect.as<PullRequestActionResult>({ _tag: 'Done' }),
+      Effect.catch((error): Effect.Effect<PullRequestActionResult, ForgeError> => {
+        if (error._tag === 'GitHubAuthUnavailable') {
+          return Effect.fail(toForgeError(error))
+        }
+        const message = error.refusal ?? error.message
+        // The pull request was just read, so a 404 hides its reviewers, not the pull request.
+        if (error.status === 403 || error.status === 404) {
+          return Effect.succeed({ _tag: 'NotPermitted', message })
+        }
+        if (error.status === 422) {
+          return Effect.succeed({ _tag: 'Blocked', message })
+        }
+        return Effect.fail(error.status === null || error.status >= 500 ? unconfirmed(pullRequest, 'the reviewers of', error) : toForgeError(error))
+      }),
+    )
+
+  const runReviewWrite = Effect.fn('GitHubStrategy.runReviewWrite')(function* (pullRequest: PullRequestTarget, write: PullRequestReviewWrite) {
+    const target = yield* readReviewTarget(pullRequest, subjectIdOf(write))
+    const refusal = pullRequestReviewWriteRefusal(write, { permissions: target.permissions, forgeName: GITHUB_FORGE_NAME, number: pullRequest.number })
+    if (refusal !== null) {
+      return { _tag: 'NotPermitted', message: refusal } satisfies PullRequestActionResult
+    }
+    // GitHub takes a review of an older commit without a word.
+    if (write._tag === 'SubmitReview' && write.expectedHeadSha !== target.headSha) {
+      return { _tag: 'HeadMoved', headSha: target.headSha } satisfies PullRequestActionResult
+    }
+    if (!target.holdsSubject) {
+      return {
+        _tag: 'Blocked',
+        message: `GitHub no longer shows this on ${pullRequest.repository}#${pullRequest.number}: it was deleted.`,
+      } satisfies PullRequestActionResult
+    }
+    if (write._tag === 'SetReviewerRequested') {
+      return yield* setReviewerRequested(pullRequest, write)
+    }
+    const { mutation, variables, lost } = gitHubReviewMutationOf(write, target.id)
+    const outcome = yield* runMutation(pullRequest, { name: mutation.field, lost }, mutation.document, variables, acceptedBy(mutation))
+    return outcome._tag === 'Accepted' ? ({ _tag: 'Done' } satisfies PullRequestActionResult) : resultOfGitHubRefusal(outcome)
+  })
+
   const strategy: ForgeStrategy = {
     host,
     sshOnlyHosts: host === 'github.com' ? [GITHUB_SSH_OVER_HTTPS_PORT_HOST] : [],
-    forgeName: 'GitHub',
+    forgeName: GITHUB_FORGE_NAME,
     capabilities: gitHubCapabilities,
     viewer: Effect.map(viewerLogin, login => ({ login })),
     lookUpRepository: repository => Cache.get(repositoryLookups, repositorySlug(repository)),
@@ -426,6 +585,10 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     pullRequestForBranch,
     pullRequestTargetFromUrl: url => gitHubPullRequestTargetFromUrl(host, url),
     runAction,
+    pullRequestActivity,
+    reviewThreadComments,
+    reviewerCandidates,
+    runReviewWrite,
   }
   return strategy
 })

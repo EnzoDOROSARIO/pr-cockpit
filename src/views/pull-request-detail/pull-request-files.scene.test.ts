@@ -7,9 +7,16 @@ import { ForgeHost } from '../../domain/forge-repository.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import { makePullRequestDetail, makePullRequestFile, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
 import { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts'
-import { makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
+import { makeFoundDetailPage, settleActivityRead, settleDetailReads, settleDraftsRestored } from '../testing/pull-request-detail-pages.ts'
 import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
-import { HighlightPullRequestFiles, PullRequestDetailPanel, ReadPullRequestFiles, ReadPullRequestPanelParams } from './pull-request-detail-panel.ts'
+import {
+  HighlightPullRequestFiles,
+  PullRequestDetailPanel,
+  ReadPullRequestActivity,
+  ReadPullRequestFiles,
+  ReadPullRequestPanelParams,
+  RestoreReviewDrafts,
+} from './pull-request-detail-panel.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { highlightToneSources, toneSourcesOf } from './pull-request-file-tones.ts'
 import { writePullRequestPanelParams } from './pull-request-panel-params.ts'
@@ -35,12 +42,13 @@ const filesButton = HtmlLocator.role('button', { name: 'Files changed (5)' })
 const tonedFiles = (files: ReadonlyArray<PullRequestFile>) =>
   Effect.map(highlightToneSources(toneSourcesOf(files)), tones => PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones }))
 
+/** Opens Files changed, with a review nobody has started; the diffs are still being read. */
+const openedFilesScene = Effect.map(summaryScene, s => settleDraftsRestored(settleActivityRead(s.click(filesButton))))
+
 const filesScene = (files: ReadonlyArray<PullRequestFile>, truncated = false) =>
   Effect.gen(function* () {
-    const s = yield* summaryScene
-    const read = s
-      .click(filesButton)
-      .resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output: foundFiles(files, truncated) }))
+    const s = yield* openedFilesScene
+    const read = s.resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output: foundFiles(files, truncated) }))
     return toneSourcesOf(files).length === 0 ? read : read.resolve(HighlightPullRequestFiles, yield* tonedFiles(files))
   })
 
@@ -52,8 +60,12 @@ describe('Pull request panel: files changed', () => {
       const s = yield* summaryScene
       s.expect(HtmlLocator.role('heading', { name: 'Description' })).toExist()
 
-      s.click(filesButton)
-        .expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
+      s.click(filesButton).expectExact(
+        ReadPullRequestActivity.make({ pullRequest: target }),
+        RestoreReviewDrafts.make({ pullRequest: target }),
+        ReadPullRequestFiles.make({ pullRequest: target }),
+      )
+      settleDraftsRestored(settleActivityRead(s))
         .expect(HtmlLocator.role('status', { name: 'Loading the changed files' }))
         .toExist()
         .expect(HtmlLocator.role('heading', { name: 'Description' }))
@@ -78,7 +90,7 @@ describe('Pull request panel: files changed', () => {
     Effect.gen(function* () {
       const s = yield* filesScene([makePullRequestFile(), makePullRequestFile({ path: 'pnpm-lock.yaml', additions: 5000 })])
       const patches = () => s.all(Locator.attr('data-diff-patch')).length
-      const lockfile = inFile('pnpm-lock.yaml', Locator.tag('button'))
+      const lockfile = inFile('pnpm-lock.yaml', Locator.attr('aria-expanded'))
 
       s.expect(lockfile).toHaveAttribute('aria-expanded', 'false')
       expect(patches()).toBe(1)
@@ -124,9 +136,10 @@ describe('Pull request panel: files changed', () => {
       const pushed = makePullRequestFile({ patch: '@@ -1,2 +1,2 @@ export const queue\n const size = 1\n-const open = false\n+let open = null' })
       const added = inFile('src/queue.ts', Locator.attr('data-diff-line', 'added'))
 
-      s.click(HtmlLocator.role('button', { name: 'Summary' }))
-        .click(filesButton)
-        .resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output: foundFiles([pushed]) }))
+      settleActivityRead(s.click(HtmlLocator.role('button', { name: 'Summary' })).click(filesButton)).resolve(
+        ReadPullRequestFiles,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output: foundFiles([pushed]) }),
+      )
       expect(s.all(Locator.inside(added, Locator.attr('data-tone')))).toEqual([])
       s.expect(added).toHaveText('2+let open = null')
 
@@ -166,8 +179,7 @@ describe('Pull request panel: files changed', () => {
     Effect.gen(function* () {
       const s = yield* filesScene([makePullRequestFile()])
 
-      s.click(HtmlLocator.role('button', { name: 'Summary' }))
-        .click(filesButton)
+      settleActivityRead(s.click(HtmlLocator.role('button', { name: 'Summary' })).click(filesButton))
         .expect(inFile('src/queue.ts', Locator.attr('data-diff-patch')))
         .toExist()
         .resolve(
@@ -183,14 +195,13 @@ describe('Pull request panel: files changed', () => {
 
   it.effect('says when the diffs could not be read at all', () =>
     Effect.gen(function* () {
-      const s = yield* summaryScene
-      s.click(filesButton)
-        .resolve(
-          ReadPullRequestFiles,
-          PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({
-            output: { _tag: 'ForgeRequestFailed', host: ForgeHost.make('github.com'), forgeName: 'GitHub', message: 'answered 502' },
-          }),
-        )
+      const s = yield* openedFilesScene
+      s.resolve(
+        ReadPullRequestFiles,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({
+          output: { _tag: 'ForgeRequestFailed', host: ForgeHost.make('github.com'), forgeName: 'GitHub', message: 'answered 502' },
+        }),
+      )
         .expect(HtmlLocator.role('alert'))
         .toHaveText('The changed files could not be read: GitHub could not be read: answered 502')
     }),

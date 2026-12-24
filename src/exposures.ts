@@ -1,12 +1,14 @@
 import type { ViewExposure } from '@notrecode/runtime-contracts/exposure'
 import { prCockpitForgesList } from './contracts/forges-list-contract.ts'
 import { prCockpitPullRequestsRunAction } from './contracts/pull-request-action-contract.ts'
+import { prCockpitPullRequestsActivity, prCockpitPullRequestsThreadComments } from './contracts/pull-request-activity-contract.ts'
 import { prCockpitPullRequestsChecks } from './contracts/pull-request-checks-contract.ts'
 import { prCockpitPullRequestsDetail } from './contracts/pull-request-detail-contract.ts'
 import { prCockpitPullRequestsFiles } from './contracts/pull-request-files-contract.ts'
 import { prCockpitPullRequestsLinkedThreads } from './contracts/pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
+import { prCockpitPullRequestsReviewerCandidates, prCockpitPullRequestsWriteReview } from './contracts/pull-request-review-contracts.ts'
 import { prCockpitPullRequestsStartThread } from './contracts/pull-request-start-thread-contract.ts'
 import { prCockpitReviewRequestCount } from './contracts/review-request-count-contract.ts'
 import {
@@ -26,6 +28,14 @@ export const prCockpitViewExposures: ReadonlyArray<ViewExposure> = [
   },
   { _tag: 'View', operation: prCockpitPullRequestsChecks.id, reason: 'The PR Cockpit Pull request panel lists the checks it reads.' },
   { _tag: 'View', operation: prCockpitPullRequestsFiles.id, reason: 'The PR Cockpit Pull request panel draws the diffs it reads.' },
+  { _tag: 'View', operation: prCockpitPullRequestsActivity.id, reason: 'The PR Cockpit Pull request panel shows the review conversation it reads.' },
+  { _tag: 'View', operation: prCockpitPullRequestsThreadComments.id, reason: 'The PR Cockpit Pull request panel’s Load more comments button.' },
+  { _tag: 'View', operation: prCockpitPullRequestsReviewerCandidates.id, reason: 'The PR Cockpit Pull request panel’s reviewer picker searches with it.' },
+  {
+    _tag: 'View',
+    operation: prCockpitPullRequestsWriteReview.id,
+    reason: 'The PR Cockpit comment, thread and review buttons, pressed by a person; never an agent tool, so no agent comments or approves through it.',
+  },
   {
     _tag: 'View',
     operation: prCockpitPullRequestsRunAction.id,

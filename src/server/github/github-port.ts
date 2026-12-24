@@ -13,6 +13,8 @@ export class GitHubRequestFailed extends Schema.TaggedError<GitHubRequestFailed,
   host: ForgeHost,
   status: Schema.NullOr(Schema.Int),
   message: Schema.String,
+  /** GitHub's own words for refusing the request, when its answer holds them. */
+  refusal: Schema.optionalKey(Schema.String),
 }) {}
 
 export type GitHubPortError = GitHubAuthUnavailable | GitHubRequestFailed
@@ -41,7 +43,9 @@ export interface GitHubRestResponse {
   readonly rateLimit: Option.Option<ForgeRateLimit>
 }
 
-export type GitHubGraphqlVariables = Readonly<Record<string, string | number | boolean | null>>
+export type GitHubGraphqlVariable = string | number | boolean | null | ReadonlyArray<GitHubGraphqlVariable> | { readonly [name: string]: GitHubGraphqlVariable }
+
+export type GitHubGraphqlVariables = Readonly<Record<string, GitHubGraphqlVariable>>
 
 export interface GitHubPort {
   readonly host: ForgeHost

@@ -23,6 +23,7 @@ const GitHubGraphqlEnvelope = Schema.Struct({
 
 const decodeJsonBody = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
 const decodeGraphqlEnvelope = Schema.decodeUnknownEffect(GitHubGraphqlEnvelope)
+const decodeRefusal = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ message: Schema.String })))
 const decodeViewer = Schema.decodeUnknownEffect(Schema.Struct({ viewer: Schema.Struct({ login: Schema.String }) }))
 
 const rateLimitFromHeaders = (host: ForgeHost, headers: Headers): Option.Option<ForgeRateLimit> => {
@@ -89,6 +90,7 @@ export const makeGitHubHttpPort = Effect.fnUntraced(function* (options: GitHubHt
         host,
         status: response.status,
         message: `GitHub request failed: ${what} answered ${response.status}: ${text.slice(0, 300)}`,
+        ...Option.match(decodeRefusal(text), { onNone: () => ({}), onSome: ({ message }) => ({ refusal: message }) }),
       })
     }
     if (text.trim() === '') {

@@ -5,16 +5,28 @@ import type { PullRequestChecksOutput } from '../../contracts/pull-request-check
 import type { PullRequestDetailOutput } from '../../contracts/pull-request-detail-contract.ts'
 import type { ForgeCapabilities } from '../../domain/forge-capabilities.ts'
 import { makePullRequestChecks } from '../../domain/pull-request-checks.ts'
+import type { PullRequestActivity } from '../../domain/pull-request-activity.ts'
 import type { PullRequestCheck } from '../../domain/pull-request-checks.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
-import { ReadPullRequestChecks, ReadPullRequestDetail, ReadPullRequestLinkedThreads } from '../pull-request-detail/pull-request-detail-panel.ts'
+import {
+  ReadPullRequestActivity,
+  ReadPullRequestChecks,
+  ReadPullRequestDetail,
+  ReadPullRequestLinkedThreads,
+  RestoreReviewDrafts,
+} from '../pull-request-detail/pull-request-detail-panel.ts'
 import type { PullRequestDetailPanel } from '../pull-request-detail/pull-request-detail-panel.ts'
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { tabTitleOf } from '../pull-request-detail/pull-request-detail-view.ts'
+import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
+import type { ReviewDrafts } from '../pull-request-review/pull-request-review-message.ts'
+import { reviewing } from '../pull-request-review/review-context.ts'
+import type { PullRequestActivityPage } from '../queries/get-pull-request-activity.ts'
 import type { PullRequestChecksPage, PullRequestChecksUnreadable } from '../queries/get-pull-request-checks.ts'
 import type { PullRequestDetailPage, PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import type { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request-linked-threads.ts'
+import { makePullRequestActivity } from '../../testing/pull-request-fixtures.ts'
 import { PAGE_RECEIVED_AT } from './pull-request-list-pages.ts'
 
 export const GITHUB_CAPABILITIES: ForgeCapabilities = { actions: ['merge', 'ready', 'close', 'reopen'], mergeMethods: ['merge', 'squash', 'rebase'] }
@@ -68,3 +80,15 @@ export const settleDetailReads = <S extends Steps.Steps<typeof PullRequestDetail
   const read = withChecks.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: detail }))
   return title === null || read.current.emitted.length === 0 ? read : read.emitted(IslandEvents.TitleChanged({ title }))
 }
+
+export const makeFoundActivityPage = (activity: PullRequestActivity): PullRequestActivityPage => ({
+  answer: { _tag: 'Found', activity, fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT) },
+  receivedAtMillis: PAGE_RECEIVED_AT,
+})
+
+export const settleActivityRead = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(s: S, activity: PullRequestActivity = makePullRequestActivity()): S =>
+  s.resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(activity) }))
+
+/** The drafts kept in the browser, which the panel reads the first time the review shows. */
+export const settleDraftsRestored = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(s: S, drafts: ReviewDrafts = { comments: [], texts: [] }): S =>
+  s.resolve(RestoreReviewDrafts, reviewing(ReviewMessage.RestoredDrafts({ drafts })))

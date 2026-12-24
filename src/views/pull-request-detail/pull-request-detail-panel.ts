@@ -1,20 +1,23 @@
 import { Command, Component, Subscription } from '@effect/ui'
-import { Html, HtmlSubscription } from '@effect/ui/html'
+import { Html, HtmlCommand, HtmlSubscription } from '@effect/ui/html'
 import { IslandEvents, IslandParams } from '@notrecode/web-plugin'
 import type { IslandModule } from '@notrecode/web-plugin'
 import { KernelClient } from '@notrecode/web-plugin/client'
 import { explainError } from '@notrecode/web-plugin/errors'
 import { panelClasses } from '@notrecode/web-plugin/panel'
-import { Effect, Option, Schema, Stream } from 'effect'
+import { Duration, Effect, Option, Schema, Stream } from 'effect'
 import { prCockpitPullRequestsRunAction } from '../../contracts/pull-request-action-contract.ts'
+import { prCockpitPullRequestsThreadComments } from '../../contracts/pull-request-activity-contract.ts'
 import { PullRequestFilesOutput } from '../../contracts/pull-request-files-contract.ts'
 import { PullRequestLinkedThreadsOutput } from '../../contracts/pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from '../../contracts/pull-request-refresh-contracts.ts'
+import { prCockpitPullRequestsReviewerCandidates, prCockpitPullRequestsWriteReview } from '../../contracts/pull-request-review-contracts.ts'
 import { prCockpitPullRequestsStartThread } from '../../contracts/pull-request-start-thread-contract.ts'
 import type { StartPullRequestThreadOutput } from '../../contracts/pull-request-start-thread-contract.ts'
 import type { RefetchReason } from '../../contracts/pull-request-refresh-contracts.ts'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import { headBranchLabelOf } from '../../domain/pull-request-branch-checkout.ts'
+import { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import { PullRequestTarget, pullRequestTargetKey, samePullRequestTarget } from '../../domain/pull-request-target.ts'
 import { copyTextToClipboard } from '../components/copy-to-clipboard.ts'
 import {
@@ -30,10 +33,19 @@ import {
 import {
   failingChecksOf,
   fixChecksPrompt,
+  fixFindingPrompt,
   resolveConflictsPrompt,
   THREAD_OPEN_PAGE_COMMAND,
   threadHandoffEvents,
 } from '../pull-request-actions/thread-handoff.ts'
+import { reviewFieldKey, ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
+import { afterActivityRead, initialReviewState, PullRequestReviewState, reviewAfter } from '../pull-request-review/pull-request-review-state.ts'
+import type { ReviewAsk, ReviewFacts } from '../pull-request-review/pull-request-review-state.ts'
+import { displayPullRequestActivity, reviewing } from '../pull-request-review/review-context.ts'
+import { keepReviewDrafts, readReviewDrafts } from '../pull-request-review/review-drafts-storage.ts'
+import { ReviewFieldRef } from '../pull-request-review/review-field-view.ts'
+import { findingOf } from '../pull-request-review/review-finding.ts'
+import { PullRequestActivityPage, PullRequestActivityUnreadable, readPullRequestActivity } from '../queries/get-pull-request-activity.ts'
 import {
   PullRequestChecksPage,
   pullRequestChecksReadAgainMillis,
@@ -145,6 +157,98 @@ export class ReadPullRequestFiles extends Command.Service<ReadPullRequestFiles>(
             onFailure: failure => PullRequestDetailPanelMessage.FailedReadPullRequestFiles({ failure }),
           }),
           Effect.provideService(KernelClient, client),
+        )
+    }),
+  )
+}
+
+export class ReadPullRequestActivity extends Command.Service<ReadPullRequestActivity>()('pr-cockpit/ReadPullRequestActivity', {
+  args: { pullRequest: PullRequestTarget },
+  success: PullRequestDetailPanelMessage,
+  mode: 'switch',
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* KernelClient
+      return ({ pullRequest }) =>
+        readPullRequestActivity(pullRequest).pipe(
+          Effect.match({
+            onSuccess: page => PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page }),
+            onFailure: failure => PullRequestDetailPanelMessage.FailedReadPullRequestActivity({ failure }),
+          }),
+          Effect.provideService(KernelClient, client),
+        )
+    }),
+  )
+}
+
+export class RestoreReviewDrafts extends Command.Service<RestoreReviewDrafts>()('pr-cockpit/RestoreReviewDrafts', {
+  args: { pullRequest: PullRequestTarget },
+  success: PullRequestDetailPanelMessage,
+  mode: 'switch',
+}) {
+  static readonly layer = this.toLayer(({ pullRequest }) =>
+    readReviewDrafts(pullRequest).pipe(Effect.map(drafts => reviewing(ReviewMessage.RestoredDrafts({ drafts })))),
+  )
+}
+
+/** Queued, so that what the person did is sent in the order they did it. */
+export class WritePullRequestReview extends Command.Service<WritePullRequestReview>()('pr-cockpit/WritePullRequestReview', {
+  args: { pullRequest: PullRequestTarget, write: PullRequestReviewWrite },
+  success: PullRequestDetailPanelMessage,
+  mode: 'queue',
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* KernelClient
+      return ({ pullRequest, write }) =>
+        client.invoke(prCockpitPullRequestsWriteReview, { pullRequest, write }).pipe(
+          Effect.match({
+            onSuccess: output => reviewing(ReviewMessage.SucceededWriteReview({ write, output })),
+            onFailure: error => reviewing(ReviewMessage.FailedWriteReview({ write, message: explainError(error).text })),
+          }),
+        )
+    }),
+  )
+}
+
+export class ReadReviewThreadComments extends Command.Service<ReadReviewThreadComments>()('pr-cockpit/ReadReviewThreadComments', {
+  args: { pullRequest: PullRequestTarget, threadId: Schema.String, cursor: Schema.String },
+  success: PullRequestDetailPanelMessage,
+  mode: 'queue',
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* KernelClient
+      return ({ pullRequest, threadId, cursor }) =>
+        client.invoke(prCockpitPullRequestsThreadComments, { pullRequest, threadId, cursor }).pipe(
+          Effect.match({
+            onSuccess: output => reviewing(ReviewMessage.SucceededReadThreadComments({ threadId, output })),
+            onFailure: error => reviewing(ReviewMessage.FailedReadThreadComments({ threadId, message: explainError(error).text })),
+          }),
+        )
+    }),
+  )
+}
+
+const REVIEWER_SEARCH_PAUSE_MILLIS = 250
+
+/** Waits for a pause in the typing: a newer search takes the place of this one. */
+export class FindPullRequestReviewers extends Command.Service<FindPullRequestReviewers>()('pr-cockpit/FindPullRequestReviewers', {
+  args: { pullRequest: PullRequestTarget, query: Schema.String },
+  success: PullRequestDetailPanelMessage,
+  mode: 'switch',
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* KernelClient
+      return ({ pullRequest, query }) =>
+        Effect.sleep(Duration.millis(query === '' ? 0 : REVIEWER_SEARCH_PAUSE_MILLIS)).pipe(
+          Effect.andThen(client.invoke(prCockpitPullRequestsReviewerCandidates, { pullRequest, query })),
+          Effect.match({
+            onSuccess: output => reviewing(ReviewMessage.SucceededFindReviewers({ output })),
+            onFailure: error => reviewing(ReviewMessage.FailedFindReviewers({ message: explainError(error).text })),
+          }),
         )
     }),
   )
@@ -293,6 +397,8 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   detail: RemoteAnswer(PullRequestDetailPage, PullRequestDetailUnreadable),
   checks: RemoteAnswer(PullRequestChecksPage, PullRequestChecksUnreadable),
   files: RemoteAnswer(PullRequestFilesOutput, PullRequestFilesUnreadable),
+  activity: RemoteAnswer(PullRequestActivityPage, PullRequestActivityUnreadable),
+  review: PullRequestReviewState,
   linkedThreads: RemoteAnswer(PullRequestLinkedThreadsOutput, PullRequestLinkedThreadsUnreadable),
 })
 export type PullRequestDetailPanelModel = typeof PullRequestDetailPanelModel.Type
@@ -308,16 +414,36 @@ const closedMergeDialog = PullRequestDetailPanelDef.update('RequestedCloseMergeD
 
 type PullRequestDetailPanelUpdate = Parameters<typeof closedMergeDialog>[0]
 
-type PullRequestDetailPanelStep = ReturnType<PullRequestDetailPanelUpdate['evolve']>
+/** What an answer to the review can run. */
+type PullRequestPanelCommands =
+  | ReadPullRequestDetail
+  | ReadPullRequestChecks
+  | ReadPullRequestLinkedThreads
+  | ReadPullRequestFiles
+  | ReadPullRequestActivity
+  | RestoreReviewDrafts
+  | WritePullRequestReview
+  | ReadReviewThreadComments
+  | FindPullRequestReviewers
 
-const readFilesAgain = (step: PullRequestDetailPanelStep | PullRequestDetailPanelUpdate, pullRequest: PullRequestTarget) =>
-  step.evolve({ files: readingAnswer }).run(ReadPullRequestFiles.make({ pullRequest }))
+type PullRequestDetailPanelStep = Component.Step<PullRequestDetailPanelModel, PullRequestDetailPanelMessage, IslandEvents, PullRequestPanelCommands>
+
+/** Reads what the view on screen shows past the detail: the review, with the diff it is on in the Files changed view. */
+const readShownAgain = (step: PullRequestDetailPanelStep | PullRequestDetailPanelUpdate, pullRequest: PullRequestTarget) => {
+  const { view, review } = step.model
+  if (view === 'summary') {
+    return step.evolve({})
+  }
+  const reading = step.evolve({ activity: readingAnswer }).run(ReadPullRequestActivity.make({ pullRequest }))
+  const restoring = review.restored ? reading : reading.run(RestoreReviewDrafts.make({ pullRequest }))
+  return view === 'files' ? restoring.evolve({ files: readingAnswer }).run(ReadPullRequestFiles.make({ pullRequest })) : restoring
+}
 
 const readPullRequestAgain = (step: PullRequestDetailPanelStep | PullRequestDetailPanelUpdate, pullRequest: PullRequestTarget) => {
   const reading = step
     .evolve({ detail: readingAnswer, checks: readingAnswer, linkedThreads: readingAnswer })
     .run(ReadPullRequestDetail.make({ pullRequest }), ReadPullRequestChecks.make({ pullRequest }), ReadPullRequestLinkedThreads.make({ pullRequest }))
-  return step.model.view === 'files' ? reading.evolve({ files: readingAnswer }).run(ReadPullRequestFiles.make({ pullRequest })) : reading
+  return readShownAgain(reading, pullRequest)
 }
 
 const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullRequestPanelParams', ($, { params }) => {
@@ -333,7 +459,7 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
   const knownHead = headShaOf(latestValueOf($.model.detail))
   const pushed = knownHead !== null && headShaOf(page) !== null && headShaOf(page) !== knownHead
   const answered = $.evolve({ detail: answeredWith(page) })
-  const read = pushed && target !== null && $.model.view === 'files' ? readFilesAgain(answered, target) : answered
+  const read = pushed && target !== null ? readShownAgain(answered, target) : answered
   const tabTitle = tabTitleOf(page)
   return tabTitle === null || tabTitle === $.model.tabTitle ? read : read.evolve({ tabTitle }).emit(IslandEvents.TitleChanged({ title: tabTitle }))
 })
@@ -376,7 +502,7 @@ const selectedView = PullRequestDetailPanelDef.update('SelectedView', ($, { view
     return $.model
   }
   const shown = $.evolve({ view })
-  return view === 'files' && target !== null ? readFilesAgain(shown, target) : shown
+  return target === null ? shown : readShownAgain(shown, target)
 })
 
 const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFiles', ($, { output }) => {
@@ -483,6 +609,60 @@ const handedOff = ($: PullRequestDetailPanelUpdate, kind: 'fix' | 'resolve') => 
   )
 }
 
+const reviewFactsOf = (model: PullRequestDetailPanelModel): ReviewFacts => {
+  const activity = displayPullRequestActivity(model.activity)
+  const { files } = model
+  return {
+    headSha: headShaOf(latestValueOf(model.detail)),
+    verdicts: activity._tag === 'Found' ? activity.activity.permissions.verdicts : [],
+    // While it is read again, or could not be, the diff on screen may not be the head's: no review is sent on it.
+    files: files._tag === 'Success' && !files.waiting && files.value._tag === 'Found' ? files.value.files.files : null,
+  }
+}
+
+const findingHandedOff = (step: PullRequestDetailPanelStep, subjectId: string): PullRequestDetailPanelStep => {
+  const read = actionFactsOf(step.model)
+  const activity = displayPullRequestActivity(step.model.activity)
+  const handoff = read?.facts.handoff ?? null
+  const finding = activity._tag === 'Found' ? findingOf(activity.activity, step.model.review, subjectId) : null
+  if (read === null || handoff === null || finding === null) {
+    return step
+  }
+  return step
+    .evolve({ review: review => ({ ...review, handedOff: { subjectId, threadTitle: handoff.title } }) })
+    .emit(...threadHandoffEvents({ threadId: handoff.threadId, threadTitle: handoff.title, prompt: fixFindingPrompt(read.found.detail, finding) }))
+}
+
+const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullRequest: PullRequestTarget): PullRequestDetailPanelStep => {
+  switch (ask._tag) {
+    case 'Write':
+      return step.run(WritePullRequestReview.make({ pullRequest, write: ask.write }))
+    case 'ReadThreadComments':
+      return step.run(ReadReviewThreadComments.make({ pullRequest, threadId: ask.threadId, cursor: ask.cursor }))
+    case 'FindReviewers':
+      return step.run(FindPullRequestReviewers.make({ pullRequest, query: ask.query }))
+    case 'FocusField':
+      return step.run(HtmlCommand.focus(ReviewFieldRef.at(reviewFieldKey(ask.field)), () => reviewing(ReviewMessage.CompletedFocusField())))
+    case 'ReadAgain':
+      return readPullRequestAgain(step, pullRequest)
+    case 'HandOffFinding':
+      return findingHandedOff(step, ask.subjectId)
+  }
+}
+
+const gotReviewMessage = PullRequestDetailPanelDef.update('GotReviewMessage', ($, { message }) => {
+  const { target } = $.model
+  if (target === null) {
+    return $.model
+  }
+  const { review, asks } = reviewAfter($.model.review, message, reviewFactsOf($.model))
+  let step: PullRequestDetailPanelStep = $.evolve({ review })
+  for (const ask of asks) {
+    step = answeredAsk(step, ask, target)
+  }
+  return step
+})
+
 const clickedStartThread = PullRequestDetailPanelDef.update('ClickedStartThread', $ => {
   const read = actionFactsOf($.model)
   const { target } = $.model
@@ -538,10 +718,12 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       detail: notAskedAnswer,
       checks: notAskedAnswer,
       files: notAskedAnswer,
+      activity: notAskedAnswer,
+      review: initialReviewState,
       linkedThreads: notAskedAnswer,
     }).run(ReadPullRequestPanelParams.make()),
   subscriptions: $ => {
-    const { target } = $.model
+    const { target, review } = $.model
     if (target === null) {
       return []
     }
@@ -552,6 +734,13 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       HtmlSubscription.onWindow('focus', () => PullRequestDetailPanelMessage.FocusedWindow()),
       readAgainEvery('pull-request-detail-timer', key, DETAIL_READ_AGAIN_EVERY_MILLIS, () => PullRequestDetailPanelMessage.TickedDetailTimer()),
       readAgainEvery('pull-request-checks-timer', [key, checksEveryMillis], checksEveryMillis, () => PullRequestDetailPanelMessage.TickedChecksTimer()),
+      ...(review.restored
+        ? [
+            Subscription.make('keep-review-drafts', [key, JSON.stringify(review.drafts)], () =>
+              Stream.unwrap(keepReviewDrafts(target, review.drafts).pipe(Effect.as(Stream.empty))),
+            ),
+          ]
+        : []),
     ]
   },
   update: {
@@ -564,6 +753,9 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     FailedReadPullRequestLinkedThreads: ($, { failure }) => $.evolve({ linkedThreads: answer => failedWith(answer, failure) }),
     SelectedView: selectedView,
     SucceededReadPullRequestFiles: filesRead,
+    SucceededReadPullRequestActivity: ($, { page }) => $.evolve({ activity: answeredWith(page), review: afterActivityRead }),
+    FailedReadPullRequestActivity: ($, { failure }) => $.evolve({ activity: answer => failedWith(answer, failure) }),
+    GotReviewMessage: gotReviewMessage,
     CompletedHighlightPullRequestFiles: ($, { tones }) => $.evolve({ fileTones: tones }),
     FailedReadPullRequestFiles: ($, { failure }) => $.evolve({ files: answer => failedWith(answer, failure) }),
     ToggledFile: ($, { path, open }) => $.evolve({ fileFolds: folds => ({ ...folds, [path]: open }) }),
@@ -608,6 +800,9 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           files: displayPullRequestFiles(model.files),
           fileFolds: model.fileFolds,
           fileTones: model.fileTones,
+          activity: displayPullRequestActivity(model.activity),
+          review: model.review,
+          reviewFacts: reviewFactsOf(model),
           linkedThreads: linkedThreadsOf(model.linkedThreads),
           refreshing: model.refreshing,
           refreshFailure: model.refreshFailure,
@@ -627,6 +822,11 @@ export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
       ReadPullRequestDetail.layer,
       ReadPullRequestChecks.layer,
       ReadPullRequestFiles.layer,
+      ReadPullRequestActivity.layer,
+      RestoreReviewDrafts.layer,
+      WritePullRequestReview.layer,
+      ReadReviewThreadComments.layer,
+      FindPullRequestReviewers.layer,
       HighlightPullRequestFiles.layer,
       ReadPullRequestLinkedThreads.layer,
       CheckPullRequestDetailAge.layer,

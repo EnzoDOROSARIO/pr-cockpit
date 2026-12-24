@@ -398,6 +398,182 @@
           "test": "starts a thread on the branch, busy while it runs, then opens it with nothing typed in its message box"
         }
       ]
+    },
+    {
+      "id": "pull-request-conversation",
+      "title": "Read and answer a pull request's conversation",
+      "summary": "The Conversation view of the Pull request panel shows the comments, the submitted reviews with their verdict and the review threads, oldest first, each thread with the diff lines it is on and whether it is resolved or outdated; a long thread loads its next comments on demand. You can comment, reply to a thread, resolve or reopen it, edit your own comments and react, each only where the forge lets you. A refused write keeps what you typed and says why.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.activity", "prCockpit.pullRequests.threadComments", "prCockpit.pullRequests.writeReview"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-review.test.ts",
+          "test": "reads comments, submitted reviews, threads with their place in the diff, and reactions"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-review.test.ts",
+          "test": "writes to no comment or thread of another pull request"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-reviews.test.ts",
+          "test": "shares one read of the conversation until somebody writes to it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows comments, reviews and threads oldest first, with the lines each thread is on"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "comments on the pull request, then empties the box and reads the conversation again"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps what was written when the forge refuses it, and says why"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "replies to a thread and resolves it, which folds it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "loads the rest of a long thread"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "edits the viewer’s own comments only"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "takes a reaction back, and adds one"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "offers nothing to write where the viewer may not"
+        }
+      ]
+    },
+    {
+      "id": "pull-request-review",
+      "title": "Review a pull request's diff",
+      "summary": "In Files changed, review threads show under their lines, and pressing a line's numbers writes a comment on it; Shift-press on another line of the hunk makes it cover the range. Comments are kept in this browser until Submit review sends them together with a summary and a verdict: comment, approve or request changes. The review is pinned to the commits you read: when new ones were pushed nothing is sent, and Load new commits reads the diff again, keeps your comments and marks those whose line changed or left the diff. A comment on lines the diff no longer shows must be removed before the review can be sent.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.activity", "prCockpit.pullRequests.files", "prCockpit.pullRequests.writeReview"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-review.test.ts",
+          "test": "submits the verdict, the summary and the inline comments in one mutation, on the commit the person reviewed"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-review.test.ts",
+          "test": "submits nothing when the head moved"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-review.test.ts",
+          "test": "gives no verdict on the viewer’s own pull request"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/diff-placement.test.ts",
+          "test": "tells a comment whose line is as it was from one whose line changed or left the diff"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/pull-request-review-state.test.ts",
+          "test": "clears only what the submitted review held"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/review-drafts-storage.test.ts",
+          "test": "gives back what was kept for a pull request, and nothing for another"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows each thread under its line, and an outdated one apart"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps a comment written on lines until the review is submitted with it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "refuses a review of commits that are no longer the head, and loads the new ones without losing the drafts"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "blocks a review holding a comment on lines the diff no longer shows, until it is removed"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "gives the author of the pull request no verdict but a comment, and says when an approval does not count"
+        }
+      ]
+    },
+    {
+      "id": "pull-request-reviewers",
+      "title": "Request reviews",
+      "summary": "Choose reviewers in the Conversation view searches the people and teams who can review the pull request, requests their review or takes the request back.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.reviewerCandidates", "prCockpit.pullRequests.writeReview"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-review.test.ts",
+          "test": "lists the reviewers already asked first, teams included, and leaves the author out"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-review.test.ts",
+          "test": "requests a person’s review and takes back a team’s over REST"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "finds a reviewer and requests their review"
+        }
+      ]
+    },
+    {
+      "id": "fix-review-finding",
+      "title": "Hand a review comment to a linked thread",
+      "summary": "When a linked thread exists, Fix in thread on a review thread or comment opens it and puts a prompt into its message box, sending nothing: the prompt quotes the comments with their place and diff, and asks to weigh them before fixing.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.activity", "prCockpit.pullRequests.linkedThreads"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-actions/thread-handoff.test.ts",
+          "test": "quotes the thread with its place and diff, and asks to weigh it before fixing"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-actions/thread-handoff.test.ts",
+          "test": "lets no comment close its own quote"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "puts a prompt about one thread in the linked thread’s message box, sending nothing"
+        }
+      ]
     }
   ]
 }

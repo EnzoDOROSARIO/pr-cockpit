@@ -1,5 +1,6 @@
 import { DateTime } from 'effect'
 import { ForgeHost, RepositoryRef } from '../domain/forge-repository.ts'
+import { PullRequestActivity, PullRequestComment, ReviewThread, SubmittedReview } from '../domain/pull-request-activity.ts'
 import { PullRequestCheck } from '../domain/pull-request-checks.ts'
 import { PullRequestDetail } from '../domain/pull-request-detail.ts'
 import { PullRequestFile } from '../domain/pull-request-files.ts'
@@ -104,5 +105,60 @@ export const makePullRequestFile = (overrides: Partial<PullRequestFile> = {}): P
     additions: 1,
     deletions: 1,
     patch: '@@ -1,2 +1,2 @@ export const queue\n const size = 1\n-const open = false\n+const open = true',
+    ...overrides,
+  })
+
+type RemarkOverrides<Remark extends { readonly createdAt: unknown; readonly editedAt: unknown }> = Partial<Omit<Remark, 'createdAt' | 'editedAt'>> & {
+  readonly createdAt?: string
+  readonly editedAt?: string | null
+}
+
+const remarkFields = (id: string, createdAt: string, editedAt: string | null) => ({
+  id,
+  author: { login: 'grace', avatarUrl: 'https://avatars.example/grace' },
+  url: `https://github.com/octo-org/octo-repo/pull/1#${id}`,
+  isHidden: false,
+  reactions: [],
+  createdAt: DateTime.makeUnsafe(createdAt),
+  editedAt: editedAt === null ? null : DateTime.makeUnsafe(editedAt),
+})
+
+export const makePullRequestComment = (overrides: RemarkOverrides<PullRequestComment> = {}): PullRequestComment => {
+  const { id = 'comment-1', createdAt = '2026-12-13T10:00:00Z', editedAt = null, ...fields } = overrides
+  return PullRequestComment.make({ ...remarkFields(id, createdAt, editedAt), body: 'Does this queue ever drain?', viewerCanEdit: false, ...fields })
+}
+
+export const makeSubmittedReview = (overrides: RemarkOverrides<SubmittedReview> = {}): SubmittedReview => {
+  const { id = 'review-1', createdAt = '2026-12-13T11:00:00Z', editedAt = null, ...fields } = overrides
+  return SubmittedReview.make({ ...remarkFields(id, createdAt, editedAt), body: 'Looks good.', state: 'approved', ...fields })
+}
+
+/** On the added line of `makePullRequestFile`. */
+export const makeReviewThread = (overrides: Partial<ReviewThread> = {}): ReviewThread =>
+  ReviewThread.make({
+    id: 'thread-1',
+    path: 'src/queue.ts',
+    side: 'new',
+    line: 2,
+    startLine: null,
+    diffHunk: '@@ -1,2 +1,2 @@ export const queue\n const size = 1\n-const open = false\n+const open = true',
+    isResolved: false,
+    isOutdated: false,
+    viewerCanReply: true,
+    viewerCanToggleResolved: true,
+    comments: [makePullRequestComment({ id: 'thread-comment-1', body: 'Why open by default?' })],
+    nextCommentsCursor: null,
+    ...overrides,
+  })
+
+export const makePullRequestActivity = (overrides: Partial<PullRequestActivity> = {}): PullRequestActivity =>
+  PullRequestActivity.make({
+    headSha: 'f3c2a1b0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4',
+    comments: [],
+    reviews: [],
+    threads: [],
+    reactions: [],
+    permissions: { comment: true, verdicts: ['comment', 'approve', 'request-changes'], requestReviewers: true, approvalCounts: true },
+    truncated: false,
     ...overrides,
   })

@@ -37,12 +37,20 @@ export const pullRequestActionControlOf = (facts: {
 export const PullRequestActionRunning = Schema.Literals(['ready', 'merge', 'handoff'])
 export type PullRequestActionRunning = typeof PullRequestActionRunning.Type
 
-export const PullRequestActionOutcome = Schema.TaggedUnion({
-  MarkedReady: {},
-  Merged: {},
+const writeFailures = {
   HeadMoved: { headSha: Schema.String },
   Refused: { message: Schema.String },
   Failed: { message: Schema.String },
+} as const
+
+/** Why the forge did not take a write: `Failed` may work when tried again, `Refused` will not as things stand. */
+export const PullRequestWriteFailure = Schema.TaggedUnion(writeFailures)
+export type PullRequestWriteFailure = typeof PullRequestWriteFailure.Type
+
+export const PullRequestActionOutcome = Schema.TaggedUnion({
+  MarkedReady: {},
+  Merged: {},
+  ...writeFailures,
   HandedOff: { threadTitle: Schema.NullOr(Schema.String) },
 })
 export type PullRequestActionOutcome = typeof PullRequestActionOutcome.Type
@@ -62,10 +70,8 @@ export const startedPullRequestAction = (action: PullRequestAction): PullRequest
   lastAction: action,
 })
 
-export const outcomeOfPullRequestActionOutput = (action: PullRequestAction, output: PullRequestActionOutput): PullRequestActionOutcome => {
+export const writeFailureOf = (output: Exclude<PullRequestActionOutput, { readonly _tag: 'Done' }>): PullRequestWriteFailure => {
   switch (output._tag) {
-    case 'Done':
-      return action._tag === 'merge' ? { _tag: 'Merged' } : { _tag: 'MarkedReady' }
     case 'HeadMoved':
       return { _tag: 'HeadMoved', headSha: output.headSha }
     case 'NotPermitted':
@@ -78,6 +84,13 @@ export const outcomeOfPullRequestActionOutput = (action: PullRequestAction, outp
     case 'ForgeRequestFailed':
       return { _tag: 'Failed', message: `${output.forgeName} could not do it: ${output.message}` }
   }
+}
+
+export const outcomeOfPullRequestActionOutput = (action: PullRequestAction, output: PullRequestActionOutput): PullRequestActionOutcome => {
+  if (output._tag !== 'Done') {
+    return writeFailureOf(output)
+  }
+  return action._tag === 'merge' ? { _tag: 'Merged' } : { _tag: 'MarkedReady' }
 }
 
 export const settledPullRequestAction = (

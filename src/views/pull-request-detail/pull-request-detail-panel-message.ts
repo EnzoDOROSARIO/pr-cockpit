@@ -7,13 +7,15 @@ import { StartPullRequestThreadOutput } from '../../contracts/pull-request-start
 import { RefetchReason } from '../../contracts/pull-request-refresh-contracts.ts'
 import { MergeMethod } from '../../domain/forge-capabilities.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
+import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
+import { PullRequestActivityPage, PullRequestActivityUnreadable } from '../queries/get-pull-request-activity.ts'
 import { PullRequestChecksPage, PullRequestChecksUnreadable } from '../queries/get-pull-request-checks.ts'
 import { PullRequestDetailPage, PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts'
 import { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request-linked-threads.ts'
 import { PullRequestFileTones } from './pull-request-file-tones.ts'
 
-export const PullRequestPanelView = Schema.Literals(['summary', 'files'])
+export const PullRequestPanelView = Schema.Literals(['summary', 'conversation', 'files'])
 export type PullRequestPanelView = typeof PullRequestPanelView.Type
 
 export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
@@ -27,6 +29,9 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   SelectedView: { view: PullRequestPanelView },
   SucceededReadPullRequestFiles: { output: PullRequestFilesOutput },
   FailedReadPullRequestFiles: { failure: PullRequestFilesUnreadable },
+  SucceededReadPullRequestActivity: { page: PullRequestActivityPage },
+  FailedReadPullRequestActivity: { failure: PullRequestActivityUnreadable },
+  GotReviewMessage: { message: ReviewMessage },
   CompletedHighlightPullRequestFiles: { tones: PullRequestFileTones },
   ToggledFile: { path: Schema.String, open: Schema.Boolean },
   ToggledAllFiles: { open: Schema.Boolean },

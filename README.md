@@ -11,6 +11,11 @@ badge on each thread list row shows the thread's current pull request. Both pull
 conflicts**, which put a prepared prompt into a linked thread's message box for you to review and send. The
 **Pull request** panel also starts a new thread on an open pull request's branch, in a workspace of its own.
 
+The **Pull request** panel is also where you review: read and answer the conversation, resolve threads, request reviewers,
+comment on lines of the diff, then submit those comments together with a verdict (comment, approve or request changes),
+pinned to the commits you read. Comments not submitted yet stay in this browser. Everything you send goes to the forge
+under your `gh` login.
+
 ![The Pull requests panel in NOTREcode: pull requests of three repositories grouped by involvement, with filters, state, size and age](docs/pull-requests-panel.png)
 
 `features.json` lists every feature with the operations it uses and the tests that prove it.

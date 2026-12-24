@@ -42,7 +42,15 @@ import type { PullRequestChecksPage, PullRequestChecksUnreadable } from '../quer
 import type { PullRequestDetailPage, PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import type { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts'
 import type { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request-linked-threads.ts'
+import { readFailureMessage } from '../queries/read-failure-message.ts'
 import type { RemoteAnswer } from '../queries/remote-answer.ts'
+import { Conversation } from '../pull-request-review/conversation-view.ts'
+import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
+import type { PullRequestReviewState, ReviewFacts } from '../pull-request-review/pull-request-review-state.ts'
+import { noReviewPermissions, reviewing } from '../pull-request-review/review-context.ts'
+import type { ActivityDisplay, ReviewContext } from '../pull-request-review/review-context.ts'
+import { ReviewerPickerDialog } from '../pull-request-review/reviewer-picker-dialog.ts'
+import { SubmitReviewDialog } from '../pull-request-review/submit-review-dialog.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import type { PullRequestPanelView } from './pull-request-detail-panel-message.ts'
 import { FilesChanged } from './pull-request-files-view.ts'
@@ -135,18 +143,6 @@ export type ChecksDisplay =
   | { readonly _tag: 'Loading' }
   | { readonly _tag: 'Found'; readonly checks: PullRequestChecks; readonly receivedAtMillis: number }
   | { readonly _tag: 'Failed'; readonly message: string }
-
-const readFailureMessage = (answer: Exclude<PullRequestChecksOutput | PullRequestFilesOutput, { readonly _tag: 'Found' }>): string => {
-  switch (answer._tag) {
-    case 'SignInRequired':
-      return `${answer.message} ${answer.hint}`
-    case 'NotFound':
-    case 'UnsupportedHost':
-      return answer.message
-    case 'ForgeRequestFailed':
-      return `${answer.forgeName} could not be read: ${answer.message}`
-  }
-}
 
 const checksDisplayOfPage = (page: { readonly answer: PullRequestChecksOutput; readonly receivedAtMillis: number }): ChecksDisplay =>
   page.answer._tag === 'Found'
@@ -365,7 +361,7 @@ const ReviewerRow = (h: H, reviewer: PullRequestReviewer) =>
       h.span.class(styles.reviewerState).children(ReviewerStateIcon(h, reviewer.state), reviewerStateLabel(reviewer.state)),
     )
 
-const ReviewersSection = (h: H, reviewers: ReadonlyArray<PullRequestReviewer>) =>
+const ReviewersSection = (h: H, reviewers: ReadonlyArray<PullRequestReviewer>, canChoose: boolean) =>
   Section(h, {
     key: 'reviewers',
     title: 'Reviewers',
@@ -376,6 +372,15 @@ const ReviewersSection = (h: H, reviewers: ReadonlyArray<PullRequestReviewer>) =
             .class(styles.reviewers)
             .attr('aria-label', 'Reviewers')
             .children(reviewers.map(reviewer => ReviewerRow(h, reviewer))),
+      canChoose &&
+        h.div.children(
+          h.button
+            .attr('type', 'button')
+            .class(buttonClasses.secondarySm)
+            .attr('aria-haspopup', 'dialog')
+            .on('click', reviewing(ReviewMessage.OpenedDialog({ dialog: 'reviewers' })))
+            .children('Choose reviewers'),
+        ),
     ],
   })
 
@@ -472,6 +477,9 @@ export interface FoundPullRequestOptions {
   readonly files: FilesDisplay
   readonly fileFolds: FileFolds
   readonly fileTones: PullRequestFileTones
+  readonly activity: ActivityDisplay
+  readonly review: PullRequestReviewState
+  readonly reviewFacts: ReviewFacts
   readonly linkedThreads: ReadonlyArray<LinkedThread>
   readonly refreshing: boolean
   readonly refreshFailure: string | null
@@ -502,16 +510,42 @@ const ViewSwitch = (h: H, detail: PullRequestDetail, view: PullRequestPanelView)
     value: view,
     options: [
       { value: 'summary', label: 'Summary' },
+      { value: 'conversation', label: 'Conversation' },
       { value: 'files', label: detail.changeSize === null ? 'Files changed' : `Files changed (${detail.changeSize.changedFiles})` },
     ],
-    onPick: picked => PullRequestDetailPanelMessage.SelectedView({ view: picked === 'files' ? 'files' : 'summary' }),
+    onPick: picked => PullRequestDetailPanelMessage.SelectedView({ view: picked === 'files' || picked === 'conversation' ? picked : 'summary' }),
     marker: 'data-pr-view',
   })
+
+const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContext) => {
+  const { detail } = options.found
+  switch (options.view) {
+    case 'summary':
+      return [
+        DescriptionSection(h, detail),
+        ReviewersSection(h, detail.reviewers, false),
+        LabelsSection(h, detail),
+        ChecksSection(h, options.checks),
+        CommentsSection(h, detail),
+      ]
+    case 'conversation':
+      return [ReviewersSection(h, detail.reviewers, context.permissions.requestReviewers), Conversation(h, options.activity, context)]
+    case 'files':
+      return [FilesChanged(h, { display: options.files, folds: options.fileFolds, tones: options.fileTones, activity: options.activity, context })]
+  }
+}
 
 const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
   const { detail } = options.found
   const facts = detailActionFactsOf(options.found, newestChecksRollupOf(detail, options.checks), options.linkedThreads)
   const conflict = conflictLabelOf(detail)
+  const { activity, review } = options
+  const context: ReviewContext = {
+    review,
+    permissions: activity._tag === 'Found' ? activity.activity.permissions : noReviewPermissions,
+    nowMillis: activity._tag === 'Found' ? activity.receivedAtMillis : options.found.receivedAtMillis,
+    handoff: detail.state === 'open' ? facts.handoff : null,
+  }
   return [
     PanelParts.header(h, {
       title: detail.title,
@@ -539,17 +573,11 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
       options.threadStart.problem !== null &&
         PanelParts.error(h, { id: 'pull-request-start-thread-problem', message: `Start thread: ${options.threadStart.problem}` }),
       ViewSwitch(h, detail, options.view),
-      options.view === 'files'
-        ? FilesChanged(h, options.files, options.fileFolds, options.fileTones)
-        : [
-            DescriptionSection(h, detail),
-            ReviewersSection(h, detail.reviewers),
-            LabelsSection(h, detail),
-            ChecksSection(h, options.checks),
-            CommentsSection(h, detail),
-          ],
+      ShownView(h, options, context),
     ),
     options.mergeDialog !== null && MergePullRequestDialog(h, { id: 'pull-request-merge', dialog: options.mergeDialog, messages: mergeDialogMessages }),
+    review.dialog === 'submit' && SubmitReviewDialog(h, { context, facts: options.reviewFacts }),
+    review.dialog === 'reviewers' && ReviewerPickerDialog(h, review),
   ]
 }
 

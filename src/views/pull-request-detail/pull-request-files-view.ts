@@ -1,19 +1,23 @@
-import type { Html } from '@effect/ui/html'
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { iconMasks } from '@notrecode/web-plugin/icons'
-import { toneClasses } from '@notrecode/web-plugin/highlight-tones'
 import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
 import { initiallyOpenPaths, missingPatchReasonOf } from '../../domain/pull-request-files.ts'
 import type { PullRequestFile, PullRequestFiles } from '../../domain/pull-request-files.ts'
 import { parseUnifiedPatch } from '../../domain/unified-patch.ts'
-import type { PatchLine } from '../../domain/unified-patch.ts'
+import type { PatchHunk } from '../../domain/unified-patch.ts'
 import { LineCounts } from '../components/pull-request-meta.ts'
 import { css } from '../design/css.ts'
+import { DraftsOffTheDiff, FileReviewLeftovers, fileReviewOf, hasFileReview, UnderLine } from '../pull-request-review/file-review-view.ts'
+import type { FileReview } from '../pull-request-review/file-review-view.ts'
+import { LineCommentButton } from '../pull-request-review/line-comment-button.ts'
+import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
+import { reviewing } from '../pull-request-review/review-context.ts'
+import type { ActivityDisplay, ReviewContext, ReviewH } from '../pull-request-review/review-context.ts'
+import type { ReviewThread } from '../../domain/pull-request-activity.ts'
+import { DiffRow } from './diff-row.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { tokensOfLine } from './pull-request-file-tones.ts'
-import type { FileTones, LineTokens, PullRequestFileTones } from './pull-request-file-tones.ts'
-
-type H = Html.H<PullRequestDetailPanelMessage>
+import type { FileTones, PullRequestFileTones } from './pull-request-file-tones.ts'
 
 export type FilesDisplay =
   | { readonly _tag: 'Loading' }
@@ -55,41 +59,21 @@ const styles = {
   previousPath: css.class({ color: 'fg-muted' }),
   patch: css.class({ fontFamily: 'mono', fontSize: 'xs', lineHeight: 'code' }),
   hunkHeader: css.class({ paddingBlock: 0.25, paddingInline: 1, backgroundColor: 'accent-subtle', color: 'fg-muted', overflowWrap: 'anywhere' }),
-  line: css.class({
-    display: 'grid',
-    gridTemplateColumns: '5ch 5ch 2ch minmax(0, 1fr)',
-    '&[data-diff-line="added"]': { backgroundColor: 'success-subtle' },
-    '&[data-diff-line="removed"]': { backgroundColor: 'danger-subtle' },
-    '&[data-diff-line="note"]': { color: 'fg-subtle', fontStyle: 'italic' },
-  }),
-  lineNumber: css.class({ paddingInlineEnd: 0.5, color: 'fg-subtle', textAlign: 'end', fontVariantNumeric: 'tabular-nums', userSelect: 'none' }),
-  sign: css.class({ textAlign: 'center', userSelect: 'none' }),
-  text: css.class({ minWidth: 0, paddingInlineEnd: 1, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }),
   note: css.class({ margin: 0, paddingBlock: 1, paddingInline: 1.25, color: 'fg-muted', fontSize: 'sm' }),
 }
 
-const signs = { added: '+', removed: '−', context: '', note: '' } as const satisfies Record<PatchLine['kind'], string>
+/** The parsed diff of a file: the same lines for as long as the same answer is on screen. */
+const parsedPatches = new WeakMap<PullRequestFile, ReadonlyArray<PatchHunk>>()
 
-/** A line's text in the highlighter's colours, or plain when it has no tokens that still spell it. */
-const LineText = <M>(h: Html.H<M>, line: PatchLine, tokens: LineTokens | null) =>
-  tokens === null
-    ? line.text
-    : tokens.map(token => (token.tone === null ? token.text : h.span.class(toneClasses[token.tone]).attr('data-tone', token.tone).children(token.text)))
-
-const DiffLine = <M>(h: Html.H<M>, line: PatchLine, index: number, tones: FileTones | undefined) =>
-  h.div
-    .key(String(index))
-    .class(styles.line)
-    .attr('data-diff-line', line.kind)
-    .children(
-      h.span.class(styles.lineNumber).children(line.oldLine === null ? '' : String(line.oldLine)),
-      h.span.class(styles.lineNumber).children(line.newLine === null ? '' : String(line.newLine)),
-      h.span.class(styles.sign).children(signs[line.kind]),
-      h.span
-        .class(styles.text)
-        .attr('data-diff-text', '')
-        .children(LineText(h, line, tokensOfLine(tones, line))),
-    )
+const hunksOf = (file: PullRequestFile, patch: string): ReadonlyArray<PatchHunk> => {
+  const held = parsedPatches.get(file)
+  if (held !== undefined) {
+    return held
+  }
+  const hunks = parseUnifiedPatch(patch)
+  parsedPatches.set(file, hunks)
+  return hunks
+}
 
 const missingPatchTexts = {
   'too-large': 'This diff is too large to show here. Open the pull request on its forge to read it.',
@@ -97,23 +81,58 @@ const missingPatchTexts = {
   'no-text': 'No text changes to show: a binary file, an empty file or a mode change.',
 } as const satisfies Record<ReturnType<typeof missingPatchReasonOf>, string>
 
-const FilePatch = <M>(h: Html.H<M>, file: PullRequestFile, tones: FileTones | undefined) =>
-  file.patch === null
+const FilePatch = (h: ReviewH, file: PullRequestFile, tones: FileTones | undefined, commentable: boolean) =>
+  DrawnPatch(h, { file, tones, commentable, review: null })
+
+const DrawnPatch = (
+  h: ReviewH,
+  options: { readonly file: PullRequestFile; readonly tones: FileTones | undefined; readonly commentable: boolean; readonly review: FileReview | null },
+) => {
+  const { file, tones, commentable, review } = options
+  return file.patch === null
     ? h.p.class(styles.note).attr('data-diff-missing', missingPatchReasonOf(file)).children(missingPatchTexts[missingPatchReasonOf(file)])
     : h.div
         .class(styles.patch)
         .attr('data-diff-patch', '')
         .children(
-          parseUnifiedPatch(file.patch).map((hunk, index) =>
+          hunksOf(file, file.patch).map((hunk, index) =>
             h.div.key(String(index)).children(
               h.div.class(styles.hunkHeader).attr('data-diff-hunk', '').children(hunk.header),
-              hunk.lines.map((line, lineIndex) => DiffLine(h, line, lineIndex, tones)),
+              hunk.lines.flatMap((line, lineIndex) => [
+                DiffRow(h, {
+                  line,
+                  tokens: tokensOfLine(tones, line),
+                  commented: review?.commented.has(line) ?? false,
+                  gutter: commentable ? LineCommentButton(h, { path: file.path, hunk, line, writing: review?.writing ?? [] }) : null,
+                }).key(String(lineIndex)),
+                review !== null && UnderLine(h, review, line),
+              ]),
             ),
           ),
         )
+}
 
-const ChangedFile = (h: H, file: PullRequestFile, open: boolean, tones: FileTones | undefined) =>
-  h.section
+const CommentCount = (h: ReviewH, count: number) =>
+  count > 0 &&
+  h.span
+    .class(panelClasses.chip)
+    .attr('data-diff-comments', String(count))
+    .children(`${count} ${count === 1 ? 'comment' : 'comments'}`)
+
+interface FilesReview {
+  readonly context: ReviewContext
+  readonly threads: ReadonlyArray<ReviewThread>
+}
+
+const ChangedFile = (
+  h: ReviewH,
+  options: { readonly file: PullRequestFile; readonly open: boolean; readonly tones: FileTones | undefined; readonly review: FilesReview },
+) => {
+  const { file, open, tones } = options
+  const { context, threads } = options.review
+  const commentable = context.permissions.verdicts.length > 0
+  const review = fileReviewOf({ path: file.path, hunks: file.patch === null ? [] : hunksOf(file, file.patch), threads, context })
+  return h.section
     .key(file.path)
     .class(styles.file)
     .attr('aria-label', file.path)
@@ -131,14 +150,44 @@ const ChangedFile = (h: H, file: PullRequestFile, open: boolean, tones: FileTone
               .class(styles.filePath)
               .children(file.previousPath !== null && h.span.class(styles.previousPath).children(`${file.previousPath} → `), file.path),
             file.status !== 'modified' && h.span.class(panelClasses.chip).attr('data-diff-status', file.status).children(file.status),
+            CommentCount(h, review.count),
             LineCounts(h, file),
           ),
       ),
-      // Parsed and drawn again only when the file's own answer or its colours change, whatever else the panel renders.
-      open && h.lazy(FilePatch, file, tones),
+      // Without a review on it, drawn again only when its own answer, its colours or the permission change.
+      open && (hasFileReview(review) ? DrawnPatch(h, { file, tones, commentable, review }) : h.lazy(FilePatch, file, tones, commentable)),
+      open && FileReviewLeftovers(h, review),
     )
+}
 
-const FilesList = (h: H, files: PullRequestFiles, folds: FileFolds, tones: PullRequestFileTones) => {
+const ReviewBar = (h: ReviewH, context: ReviewContext) => {
+  const kept = context.review.drafts.comments.length
+  return (
+    context.permissions.verdicts.length > 0 &&
+    h.div
+      .class(styles.toolbar)
+      .attr('data-pr-review-bar', String(kept))
+      .children(
+        h.span.children(
+          kept === 0
+            ? 'Comment on a line from its number, then submit your review.'
+            : `${kept} ${kept === 1 ? 'comment' : 'comments'} in your review, not sent yet.`,
+        ),
+        h.button
+          .attr('type', 'button')
+          .class(buttonClasses.primarySm)
+          .attr('aria-haspopup', 'dialog')
+          .on('click', reviewing(ReviewMessage.OpenedDialog({ dialog: 'submit' })))
+          .children('Submit review'),
+      )
+  )
+}
+
+const FilesList = (
+  h: ReviewH,
+  options: { readonly files: PullRequestFiles; readonly folds: FileFolds; readonly tones: PullRequestFileTones; readonly review: FilesReview },
+) => {
+  const { files, folds, tones, review } = options
   const initiallyOpen = initiallyOpenPaths(files.files)
   const isOpen = (path: string) => folds[path] ?? initiallyOpen.has(path)
   const anyOpen = files.files.some(file => isOpen(file.path))
@@ -157,20 +206,39 @@ const FilesList = (h: H, files: PullRequestFiles, folds: FileFolds, tones: PullR
         .on('click', PullRequestDetailPanelMessage.ToggledAllFiles({ open: !anyOpen }))
         .children(anyOpen ? 'Collapse all' : 'Expand all'),
     ),
-    ...files.files.map(file => ChangedFile(h, file, isOpen(file.path), tones[file.path])),
+    ...files.files.map(file => ChangedFile(h, { file, open: isOpen(file.path), tones: tones[file.path], review })),
+    DraftsOffTheDiff(h, new Set(files.files.map(file => file.path)), review.context),
   ]
 }
 
-export const FilesChanged = (h: H, display: FilesDisplay, folds: FileFolds, tones: PullRequestFileTones) =>
-  h.section
+export interface FilesChangedOptions {
+  readonly display: FilesDisplay
+  readonly folds: FileFolds
+  readonly tones: PullRequestFileTones
+  readonly activity: ActivityDisplay
+  readonly context: ReviewContext
+}
+
+export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
+  const { display, activity, context } = options
+  const review = { context, threads: activity._tag === 'Found' ? activity.activity.threads : [] }
+  return h.section
     .class(styles.files)
     .attr('aria-label', 'Files changed')
     .children(
+      activity._tag === 'Failed' && PanelParts.error(h, { message: `The review comments could not be read: ${activity.message}` }),
+      activity._tag === 'Found' &&
+        activity.refetchFailure !== null &&
+        PanelParts.error(h, { message: `The review comments could not be read again: ${activity.refetchFailure}` }),
+      ReviewBar(h, context),
       display._tag === 'Loading' && PanelParts.loading(h, { label: 'Loading the changed files', rows: 6, marker: 'data-pr-files-loading' }),
       display._tag === 'Failed' && PanelParts.error(h, { message: `The changed files could not be read: ${display.message}` }),
       display._tag === 'Found' &&
         display.refetchFailure !== null &&
         PanelParts.error(h, { message: `The changed files could not be read again: ${display.refetchFailure}` }),
       display._tag === 'Found' &&
-        (display.files.files.length === 0 ? h.p.class(styles.note).children('This pull request changes no files.') : FilesList(h, display.files, folds, tones)),
+        (display.files.files.length === 0
+          ? h.p.class(styles.note).children('This pull request changes no files.')
+          : FilesList(h, { files: display.files, folds: options.folds, tones: options.tones, review })),
     )
+}

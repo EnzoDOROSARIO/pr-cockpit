@@ -9,12 +9,14 @@ import { Context, Effect, Layer, Option, Schema } from 'effect'
 import { prCockpitForgesList } from './contracts/forges-list-contract.ts'
 import { prCockpitOperations } from './contracts/pr-cockpit-operations.ts'
 import { prCockpitPullRequestsRunAction } from './contracts/pull-request-action-contract.ts'
+import { prCockpitPullRequestsActivity, prCockpitPullRequestsThreadComments } from './contracts/pull-request-activity-contract.ts'
 import { prCockpitPullRequestsChecks } from './contracts/pull-request-checks-contract.ts'
 import { prCockpitPullRequestsDetail } from './contracts/pull-request-detail-contract.ts'
 import { prCockpitPullRequestsFiles } from './contracts/pull-request-files-contract.ts'
 import { prCockpitPullRequestsLinkedThreads } from './contracts/pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
+import { prCockpitPullRequestsReviewerCandidates, prCockpitPullRequestsWriteReview } from './contracts/pull-request-review-contracts.ts'
 import { prCockpitPullRequestsStartThread } from './contracts/pull-request-start-thread-contract.ts'
 import { prCockpitReviewRequestCount } from './contracts/review-request-count-contract.ts'
 import {
@@ -31,6 +33,7 @@ import { makeKernelProjectDirectory, ProjectDirectory } from './server/projects/
 import { PullRequestActions } from './server/pull-requests/pull-request-actions.ts'
 import { PullRequestDetails } from './server/pull-requests/pull-request-details.ts'
 import { PullRequestList } from './server/pull-requests/pull-request-list.ts'
+import { PullRequestReviews } from './server/pull-requests/pull-request-reviews.ts'
 import { PullRequestThreadStart } from './server/pull-requests/pull-request-thread-start.ts'
 import { RefetchSignals } from './server/pull-requests/refetch-signals.ts'
 import { ThreadLinkSweep } from './server/thread-links/thread-link-sweep.ts'
@@ -80,6 +83,7 @@ export default definePlugin({
     const refetchSignals = Context.get(services, RefetchSignals)
     const pullRequestDetails = Context.get(services, PullRequestDetails)
     const pullRequestActions = Context.get(services, PullRequestActions)
+    const pullRequestReviews = Context.get(services, PullRequestReviews)
     const threadPullRequests = Context.get(services, ThreadPullRequests)
     const threadLinkSweep = Context.get(services, ThreadLinkSweep)
     const pullRequestThreadStart = Context.get(services, PullRequestThreadStart)
@@ -97,6 +101,10 @@ export default definePlugin({
       contribute(prCockpitPullRequestsDetail).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.detail(input) }),
       contribute(prCockpitPullRequestsChecks).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.checks(input) }),
       contribute(prCockpitPullRequestsFiles).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.files(input) }),
+      contribute(prCockpitPullRequestsActivity).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.activity(input) }),
+      contribute(prCockpitPullRequestsThreadComments).impl({ name: 'pr-cockpit', run: input => pullRequestReviews.threadComments(input) }),
+      contribute(prCockpitPullRequestsReviewerCandidates).impl({ name: 'pr-cockpit', run: input => pullRequestReviews.reviewerCandidates(input) }),
+      contribute(prCockpitPullRequestsWriteReview).impl({ name: 'pr-cockpit', run: input => pullRequestReviews.write(input) }),
       contribute(prCockpitPullRequestsRunAction).impl({ name: 'pr-cockpit', run: input => pullRequestActions.run(input) }),
       contribute(prCockpitPullRequestsLinkedThreads).impl({
         name: 'pr-cockpit',
