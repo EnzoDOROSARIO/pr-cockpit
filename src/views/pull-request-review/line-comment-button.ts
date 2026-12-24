@@ -34,10 +34,6 @@ const stretchTo = (hunk: PatchHunk, field: LineField, ref: ReviewAnchor['end']):
   return to === null || quote === null ? null : ReviewMessage.StretchedLines({ from: field.anchor, to, quote })
 }
 
-/**
- * Over a line's numbers: opens a comment on it, or with Shift makes the comment being written in the same hunk reach
- * it. `writing` holds the new comments open in this file, last opened last.
- */
 export const LineCommentButton = (
   h: ReviewH,
   options: { readonly path: string; readonly hunk: PatchHunk; readonly line: PatchLine; readonly writing: ReadonlyArray<LineField> },
@@ -49,8 +45,7 @@ export const LineCommentButton = (
   }
   const anchor: ReviewAnchor = { path, start: null, end: ref }
   const near = options.writing.findLast(field => anchorSpanIn(hunk.lines, field.anchor) !== null)
-  // Read on the click: quoting each line of a long diff at every drawing would be slow.
-  const clicked = (shift: boolean) => {
+  const messageOfClick = (shift: boolean) => {
     const stretch = shift && near !== undefined ? stretchTo(hunk, near, ref) : null
     const quote = quotedLinesAt([hunk], anchor)
     return stretch !== null || quote === null ? stretch : ReviewMessage.OpenedField({ field: { _tag: 'Line', anchor, quote }, text: '' })
@@ -60,7 +55,7 @@ export const LineCommentButton = (
     .class(styles.button)
     .attr('aria-label', `Comment on ${anchorLabel(anchor)}`)
     .on('click', ({ shift }) => {
-      const message = clicked(shift)
+      const message = messageOfClick(shift)
       return message === null ? undefined : reviewing(message)
     })
     .children(h.span.class(iconMasks.plus).attr('aria-hidden', 'true'))

@@ -1,8 +1,6 @@
 import type { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import { reviewFieldKey } from './pull-request-review-message.ts'
 
-/** One thing at a time is asked of the forge per key: a field's own key for what is written in it. */
-
 export const resolveTaskKey = (threadId: string) => `resolve:${threadId}`
 export const reactionTaskKey = (subjectId: string | null) => `reaction:${subjectId ?? 'description'}`
 export const reviewerTaskKey = (reviewer: { readonly kind: string; readonly login: string }) => `reviewer:${reviewer.kind}:${reviewer.login}`

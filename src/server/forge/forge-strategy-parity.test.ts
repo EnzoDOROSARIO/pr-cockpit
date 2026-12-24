@@ -127,7 +127,6 @@ describe('the in-memory forge answers actions as the GitHub strategy does', () =
 
 const { cases } = PullRequestReviewWrite
 
-/** Every review write. A new `PullRequestReviewWrite` case does not typecheck until it is listed here. */
 const reviewWrites: Readonly<Record<PullRequestReviewWrite['_tag'], PullRequestReviewWrite>> = {
   Comment: cases.Comment.make({ body: 'Hello' }),
   Reply: cases.Reply.make({ threadId: 'thread-1', body: 'Fixed' }),

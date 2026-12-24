@@ -82,7 +82,6 @@ const blockText = (block: SubmissionBlock): string => {
 
 const BLOCK_ID = 'pull-request-submit-blocked'
 
-/** Why the review cannot be sent yet, beside the button that would send it. */
 const SubmissionBlocked = (h: ReviewH, block: SubmissionBlock) =>
   h.div.class(styles.blocked).children(
     h.p.class(styles.note).attr('id', BLOCK_ID).attr('data-pr-submit-blocked', block._tag).children(blockText(block)),

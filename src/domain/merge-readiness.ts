@@ -16,7 +16,6 @@ export const mergeReadinessTier = (entry: PullRequestListEntry): 1 | 2 | 3 | 4 |
   return entry.reviewDecision === 'approved' ? 1 : 2
 }
 
-/** What an author has to act on first in their own pull requests: 1 is the most urgent. */
 export const authoredUrgencyTier = (entry: PullRequestListEntry): 1 | 2 | 3 | 4 | 5 | 6 | 7 => {
   if (entry.state !== 'open') {
     return 7
@@ -48,7 +47,6 @@ const byOldest: PullRequestComparator = (left, right) => left.createdAt.epochMil
 const changedLinesOf = (entry: PullRequestListEntry): number | null =>
   entry.changeSize === null ? null : entry.changeSize.additions + entry.changeSize.deletions
 
-/** An unknown size comes last whichever way the known ones go. */
 const byChangedLines =
   (direction: 1 | -1): PullRequestComparator =>
   (left, right) => {
@@ -77,7 +75,6 @@ const blockedOnMeTier = (entry: PullRequestListEntry): number => {
   }
 }
 
-/** Involvement first, so that sorting the whole list and sorting inside each involvement group give the same order. */
 const byBlockedOnMe: PullRequestComparator = (left, right) =>
   involvementRank(left.involvement) - involvementRank(right.involvement) || blockedOnMeTier(left) - blockedOnMeTier(right)
 
@@ -94,7 +91,6 @@ const pullRequestComparators: Readonly<Record<PullRequestSort, PullRequestCompar
   smallest: bySmallest,
 }
 
-/** Whatever the sort, ties go to the most recently updated, then to the repository and number. */
 export const sortPullRequests = (entries: ReadonlyArray<PullRequestListEntry>, sort: PullRequestSort): ReadonlyArray<PullRequestListEntry> => {
   const compare = pullRequestComparators[sort]
   return entries.toSorted((left, right) => compare(left, right) || byRecentlyUpdated(left, right) || byRepositoryThenNumber(left, right))

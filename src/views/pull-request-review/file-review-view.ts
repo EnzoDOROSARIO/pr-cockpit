@@ -46,7 +46,6 @@ const styles = {
   warning: css.class({ margin: 0, color: 'warning-ink' }),
 }
 
-/** What the review holds under one line, or away from any. */
 interface ReviewSpot {
   readonly threads: ReadonlyArray<ReviewThread>
   readonly kept: ReadonlyArray<{ readonly comment: KeptComment; readonly standing: DraftStanding }>
@@ -61,22 +60,17 @@ const mergedSpots = (left: ReviewSpot, right: ReviewSpot): ReviewSpot => ({
   writing: [...left.writing, ...right.writing],
 })
 
-/** One file's part of the review, placed on the lines of its diff. */
 export interface FileReview {
   readonly context: ReviewContext
   readonly byLine: ReadonlyMap<PatchLine, ReviewSpot>
   readonly leftovers: ReviewSpot
-  /** The lines a comment is being written on. */
   readonly commented: ReadonlySet<PatchLine>
-  /** The comments being written that are not kept yet: Shift can still stretch them. */
   readonly writing: ReadonlyArray<LineField>
-  /** Its threads and the kept comments. */
   readonly count: number
 }
 
 const lineFieldsOf = ({ review }: ReviewContext) => review.drafts.texts.flatMap(({ field, text }) => (field._tag === 'Line' ? [{ field, text }] : []))
 
-/** The line a comment on `anchor` stands under, with every line it covers. */
 const linesOf = (hunks: ReadonlyArray<PatchHunk>, anchor: ReviewAnchor): ReadonlyArray<PatchLine> => {
   const found = anchorInHunks(hunks, anchor)
   return found === null ? [] : found.lines.slice(found.first, found.last + 1)
@@ -194,7 +188,6 @@ const Spot = (h: ReviewH, context: ReviewContext, options: { readonly spot: Revi
   ]
 }
 
-/** The threads, kept comments and open form that stand under `line`. */
 export const UnderLine = (h: ReviewH, review: FileReview, line: PatchLine) => {
   const spot = review.byLine.get(line)
   return (
@@ -207,7 +200,6 @@ export const UnderLine = (h: ReviewH, review: FileReview, line: PatchLine) => {
   )
 }
 
-/** The file's threads and drafts whose lines its diff does not show. */
 export const FileReviewLeftovers = (h: ReviewH, review: FileReview) =>
   !isEmptySpot(review.leftovers) &&
   h.div
@@ -216,7 +208,6 @@ export const FileReviewLeftovers = (h: ReviewH, review: FileReview) =>
     .attr('data-diff-leftovers', '')
     .children(Spot(h, review.context, { spot: review.leftovers, onItsLine: false }))
 
-/** What the person wrote on files the pull request no longer changes, so that none of it is out of reach. */
 export const DraftsOffTheDiff = (h: ReviewH, paths: ReadonlySet<string>, context: ReviewContext) => {
   const kept = context.review.drafts.comments.filter(({ anchor }) => !paths.has(anchor.path))
   const writing = lineFieldsOf(context).filter(({ field }) => !paths.has(field.anchor.path))

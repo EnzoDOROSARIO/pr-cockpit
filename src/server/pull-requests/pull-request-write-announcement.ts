@@ -4,7 +4,6 @@ import { ThreadPullRequests } from '../thread-links/thread-pull-requests.ts'
 import { PullRequestDetails } from './pull-request-details.ts'
 import { PullRequestList } from './pull-request-list.ts'
 
-/** Forgets every shared answer about a pull request PR Cockpit wrote to, and tells the open views to read it again. */
 export const makePullRequestWriteAnnouncement = Effect.gen(function* () {
   const details = yield* PullRequestDetails
   const pullRequestList = yield* PullRequestList

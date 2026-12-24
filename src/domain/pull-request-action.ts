@@ -14,7 +14,6 @@ export type PullRequestAction = typeof PullRequestAction.Type
 
 export const forgeActionOfPullRequestAction = (action: PullRequestAction): ForgeAction => action._tag
 
-/** What any write to a pull request can come to. */
 export const pullRequestWriteResults = {
   Done: {},
   HeadMoved: { headSha: Schema.String },

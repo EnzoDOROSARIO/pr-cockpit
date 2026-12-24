@@ -49,17 +49,14 @@ export const resolveConflictsPrompt = (pullRequest: PullRequestForPrompt): strin
 
 export interface FindingForPrompt {
   readonly url: string | null
-  /** The file and lines, or null for a remark on the whole pull request. */
   readonly place: string | null
   readonly diffHunk: string | null
   readonly comments: ReadonlyArray<{ readonly author: { readonly login: string } | null; readonly body: string }>
-  /** Later comments exist that were not read, so the prompt does not quote them. */
   readonly unread: boolean
 }
 
 const FINDING_HUNK_LINES = 20
 
-/** `text` between fences longer than any run of backticks in it, so that nothing quoted can close them. */
 const fenced = (text: string, language: string): ReadonlyArray<string> => {
   const longestRun = Math.max(2, ...Array.from(text.matchAll(/`+/gu), ([run]) => run.length))
   const fence = '`'.repeat(longestRun + 1)

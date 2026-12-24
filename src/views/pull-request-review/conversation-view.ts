@@ -93,7 +93,6 @@ const Composer = (h: ReviewH, context: ReviewContext) =>
         MaybeSentNotice(h, context, reviewFieldKey(comment)),
       ]
 
-/** Replies written to threads the conversation does not have: without this, they would be kept and out of reach. */
 const LostReplies = (h: ReviewH, activity: PullRequestActivity, context: ReviewContext) => {
   const { texts, unanswered } = context.review.drafts
   const known = new Set(activity.threads.map(({ id }) => id))

@@ -4,8 +4,6 @@ import { FieldText, KeptComment, reviewFieldKey } from './pull-request-review-me
 import type { ReviewDrafts, ReviewDraftsChange } from './pull-request-review-message.ts'
 import { writeTaskKey } from './review-task-keys.ts'
 
-/** Drafts are shared by every panel on a pull request, so what one of them did is applied draft by draft, never as a whole set. */
-
 export const noReviewDrafts: ReviewDrafts = { comments: [], texts: [], unanswered: [] }
 
 const DraftEntry = Schema.TaggedUnion({ Comment: { comment: KeptComment }, Text: { text: FieldText }, Unanswered: { write: PullRequestReviewWrite } })
@@ -34,11 +32,9 @@ const draftsOf = (entries: DraftEntries): ReviewDrafts => {
   }
 }
 
-/** What outlives the panel. An edit starts from the comment as the forge has it, so a kept one could bring an older text back over a newer. */
-export const draftsWorthKeeping = (drafts: ReviewDrafts): ReviewDrafts => ({
-  ...drafts,
-  texts: drafts.texts.filter(({ field, text }) => field._tag !== 'Edit' && text.trim() !== ''),
-})
+const isTextWorthKeeping = ({ field, text }: ReviewDrafts['texts'][number]): boolean => field._tag !== 'Edit' && text.trim() !== ''
+
+export const draftsWorthKeeping = (drafts: ReviewDrafts): ReviewDrafts => ({ ...drafts, texts: drafts.texts.filter(isTextWorthKeeping) })
 
 const changedKeys = (change: ReviewDraftsChange) => {
   const before = entriesOf(change.before)
@@ -49,7 +45,6 @@ const changedKeys = (change: ReviewDraftsChange) => {
 
 export const changesNothing = (change: ReviewDraftsChange): boolean => changedKeys(change).keys.length === 0
 
-/** The stored set with `change` in it: what `change` does not name stays, and nothing written since is removed. */
 export const storedDraftsAfter = (stored: ReviewDrafts, change: ReviewDraftsChange): ReviewDrafts => {
   const { before, after, keys } = changedKeys(change)
   const entries = new Map(entriesOf(stored))
@@ -64,7 +59,6 @@ export const storedDraftsAfter = (stored: ReviewDrafts, change: ReviewDraftsChan
   return draftsOf(entries)
 }
 
-/** A panel's drafts once another one made `change`: what this one wrote differently stays as it is. */
 export const shownDraftsAfter = (shown: ReviewDrafts, change: ReviewDraftsChange): ReviewDrafts => {
   const { before, after, keys } = changedKeys(change)
   const entries = new Map(entriesOf(shown))

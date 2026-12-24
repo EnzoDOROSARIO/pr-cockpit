@@ -117,7 +117,6 @@ const reviewStates: Readonly<Record<string, ReviewerState>> = {
   COMMENTED: 'commented',
 }
 
-/** Each person once: asked for a review, else their last verdict, else their last comment. */
 const reviewersOf = (pullRequest: GitHubDetailPullRequest): ReadonlyArray<PullRequestReviewer> => {
   const requested = (pullRequest.reviewRequests?.nodes ?? []).flatMap((request): ReadonlyArray<PullRequestReviewer> => {
     const reviewer = request?.requestedReviewer ?? null

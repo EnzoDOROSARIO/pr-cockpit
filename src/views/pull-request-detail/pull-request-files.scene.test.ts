@@ -42,7 +42,6 @@ const filesButton = HtmlLocator.role('button', { name: 'Files changed (5)' })
 const tonedFiles = (files: ReadonlyArray<PullRequestFile>) =>
   Effect.map(highlightToneSources(toneSourcesOf(files)), tones => PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones }))
 
-/** Opens Files changed, with a review nobody has started; the diffs are still being read. */
 const openedFilesScene = Effect.map(summaryScene, s => settleDraftsRestored(settleActivityRead(s.click(filesButton))))
 
 const filesScene = (files: ReadonlyArray<PullRequestFile>, truncated = false) =>

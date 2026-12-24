@@ -24,7 +24,7 @@ export class PullRequestReviews extends Context.Service<PullRequestReviews, Pull
 export const makePullRequestReviews: Effect.Effect<PullRequestReviewsShape, never, ForgeRegistry | PullRequestDetails | PullRequestList | ThreadPullRequests> =
   Effect.gen(function* () {
     const registry = yield* ForgeRegistry
-    const announceWrite = yield* makePullRequestWriteAnnouncement
+    const announceAttemptedWrite = yield* makePullRequestWriteAnnouncement
 
     const write = Effect.fn('PullRequestReviews.write')(function* (input: WritePullRequestReviewInput) {
       const { pullRequest } = input
@@ -33,8 +33,7 @@ export const makePullRequestReviews: Effect.Effect<PullRequestReviewsShape, neve
         return unsupportedHost(pullRequest.host)
       }
       const result = yield* Effect.result(strategy.value.runReviewWrite(pullRequest, input.write))
-      // After a refusal or a lost answer too: what the views show led to it, or may be out of date.
-      yield* announceWrite(pullRequest)
+      yield* announceAttemptedWrite(pullRequest)
       const output: PullRequestReviewOutput = result._tag === 'Failure' ? pullRequestReadFailureOf(strategy.value, result.failure) : result.success
       return output
     })

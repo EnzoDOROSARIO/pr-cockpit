@@ -22,13 +22,11 @@ const styles = {
 
 const signs = { added: '+', removed: '−', context: '', note: '' } as const satisfies Record<PatchLine['kind'], string>
 
-/** A line's text in the highlighter's colours, or plain when it has no tokens that still spell it. */
 const LineText = <M>(h: Html.H<M>, line: PatchLine, tokens: LineTokens | null) =>
   tokens === null
     ? line.text
     : tokens.map(token => (token.tone === null ? token.text : h.span.class(toneClasses[token.tone]).attr('data-tone', token.tone).children(token.text)))
 
-/** One line of a diff. `gutter` is drawn over its line numbers; `commented` marks the lines a comment is being written on. */
 export const DiffRow = <M>(
   h: Html.H<M>,
   options: {

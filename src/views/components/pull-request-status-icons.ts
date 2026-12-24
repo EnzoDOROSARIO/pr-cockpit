@@ -177,7 +177,6 @@ const checkStatusGlyphs: Readonly<Record<CheckOutcome, { readonly glyph: string;
 export const CheckStatusIcon = <M>(h: Html.H<M>, status: CheckOutcome) =>
   LabelledGlyph(h, { ...checkStatusGlyphs[status], label: checkStatusLabel(status) }).attr('data-check-status', status)
 
-/** Said after a verdict on commits that are no longer the last ones. */
 export const BEFORE_LATEST_COMMITS = ', before the latest commits'
 
 const reviewerStateName = (state: ReviewerState): string => {
@@ -203,7 +202,6 @@ const reviewerStateGlyphs: Readonly<Record<ReviewerState, { readonly glyph: stri
 export const reviewerStateLabel = (state: ReviewerState, freshness: VerdictFreshness | null): string =>
   freshness === 'before-latest-commits' ? `${reviewerStateName(state)}${BEFORE_LATEST_COMMITS}` : reviewerStateName(state)
 
-/** A verdict takes its colour only while it is about the latest commits. */
 export const ReviewerStateIcon = <M>(h: Html.H<M>, state: ReviewerState, freshness: VerdictFreshness | null) => {
   const { glyph, tone } = reviewerStateGlyphs[state]
   return LabelledGlyph(h, {

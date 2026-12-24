@@ -3,7 +3,6 @@ import type { RepositoryRef } from '../../domain/forge-repository.ts'
 import type { PullRequestFilterOptionKind, PullRequestFilterOptions } from '../../domain/pull-request-filter-options.ts'
 import type { GitHubGraphqlVariables } from './github-port.ts'
 
-/** Each repository costs GitHub one connection of the same request. */
 export const GITHUB_FILTER_OPTIONS_REPOSITORY_LIMIT = 20
 const GITHUB_FILTER_OPTIONS_PER_REPOSITORY = 50
 
@@ -15,7 +14,6 @@ const optionSelections = {
 
 const operationNames = { authors: 'PrCockpitAuthorOptions', labels: 'PrCockpitLabelOptions' } as const satisfies Record<PullRequestFilterOptionKind, string>
 
-/** Every repository in one request, each under an alias; owners and names travel as variables. */
 export const gitHubFilterOptionsRequest = (
   kind: PullRequestFilterOptionKind,
   repositories: ReadonlyArray<RepositoryRef>,
@@ -56,7 +54,6 @@ interface GitHubOptionsByRepository<Node> {
   } | null
 }
 
-/** One read for each repository GitHub shows; it answers `null` for one it does not. */
 const readsOf = <Node>(data: GitHubOptionsByRepository<Node>): ReadonlyArray<{ readonly nodes: ReadonlyArray<Node>; readonly truncated: boolean }> =>
   Object.values(data).flatMap(repository =>
     repository === null || repository.options === null

@@ -22,7 +22,6 @@ const file = (filename: string, overrides: Readonly<Record<string, string | numb
   ...overrides,
 })
 
-/** GitHub names a commit other than the head in the address of a removed file. */
 const removedFile = (filename: string) =>
   file(filename, { status: 'removed', contents_url: `https://api.github.com/repos/octo-org/octo-repo/contents/${filename}?ref=before-removal` })
 
@@ -100,7 +99,6 @@ describe('GitHubStrategy.pullRequestFiles', () => {
 
   it.effect('reads the head, then the files again, when a pull request only removes files, so that the commit is never newer than the diffs', () =>
     Effect.gen(function* () {
-      // Somebody pushes a removal right after the head is read.
       let pushed = false
       const { strategy, paths, headReads } = yield* strategyWith(
         () => (pushed ? answerOf(removedFile('a.ts'), removedFile('b.ts')) : answerOf(removedFile('a.ts'))),

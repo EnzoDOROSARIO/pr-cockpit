@@ -29,7 +29,6 @@ const styles = {
 const ForgeLink = (h: ReviewH, context: ReviewContext) =>
   h.a.class(buttonClasses.ghostSm).attr('href', context.pullRequestUrl).attr('target', '_blank').attr('rel', 'noreferrer').children('Open on the forge')
 
-/** Says that the diff on screen is no longer the newest, and what loads the newest. */
 export const NewCommitsNotice = (h: ReviewH, newCommits: Exclude<ReviewFacts['newCommits'], 'none'>) => {
   const loading = newCommits === 'loading'
   return h.div
@@ -54,7 +53,6 @@ export const NewCommitsNotice = (h: ReviewH, newCommits: Exclude<ReviewFacts['ne
     )
 }
 
-/** What was sent under `taskKey` without an answer: the person checks on the forge, then says what becomes of it. */
 export const MaybeSentNotice = (h: ReviewH, context: ReviewContext, taskKey: string) =>
   unansweredWriteOf(context.review, taskKey) !== null &&
   h.div
@@ -78,7 +76,6 @@ export const MaybeSentNotice = (h: ReviewH, context: ReviewContext, taskKey: str
       ),
     )
 
-/** The forge took the reply into the person's own unsubmitted review, where nobody else sees it. */
 export const HeldReplyNotice = (h: ReviewH, context: ReviewContext, threadId: string) =>
   context.review.heldReplies.includes(threadId) &&
   h.div
@@ -92,7 +89,6 @@ export const HeldReplyNotice = (h: ReviewH, context: ReviewContext, threadId: st
       h.div.class(styles.actions).children(ForgeLink(h, context)),
     )
 
-/** What went wrong with keeping the drafts in this browser. */
 export const DraftStorageNotices = (h: ReviewH, review: PullRequestReviewState) => [
   review.keepingRefused &&
     h.p

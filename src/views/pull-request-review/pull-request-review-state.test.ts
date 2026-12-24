@@ -36,7 +36,6 @@ const withDrafts = (drafts: Partial<PullRequestReviewState['drafts']>): PullRequ
   drafts: { ...initialReviewState.drafts, ...drafts },
 })
 
-/** The state after every message, with what the last one asked for. */
 const after = (review: PullRequestReviewState, ...messages: ReadonlyArray<ReviewMessage>) => {
   let step: { readonly review: PullRequestReviewState; readonly asks: ReadonlyArray<ReviewAsk> } = { review, asks: [] }
   for (const message of messages) {
@@ -132,7 +131,6 @@ describe('reviewAfter: what is sent', () => {
 describe('a write without an answer', () => {
   const write = { _tag: 'Comment', body: 'Hello' } as const
   const sent = after(initialReviewState, ReviewMessage.TypedText({ field: comment, text: 'Hello' }), ReviewMessage.SubmittedField({ field: comment })).review
-  /** What another opening of the panel finds in the browser's storage. */
   const reopened = after(initialReviewState, ReviewMessage.RestoredDrafts({ drafts: sent.drafts, setAsideAs: null })).review
 
   it('is marked before it leaves, and is not sent again by itself', () => {

@@ -24,7 +24,6 @@ export const GITHUB_REVIEW_SUBJECT_QUERY = `query PrCockpitReviewSubject($owner:
   }
 }`
 
-/** A mutation, and the field of its answer that is not null once GitHub accepted it. */
 export interface GitHubReviewMutation {
   readonly document: string
   readonly field: string
@@ -87,10 +86,8 @@ const isPendingReply = Schema.is(
   Schema.Struct({ addPullRequestReviewThreadReply: Schema.Struct({ comment: Schema.Struct({ state: Schema.Literal('PENDING') }) }) }),
 )
 
-/** GitHub puts a reply into the viewer's review when they have one they did not submit, and says so only in its state. */
 export const isHeldInPendingReview = (data: unknown): boolean => isPendingReply(data)
 
-/** GitHub takes no second review while the viewer has one they did not submit, and does not say what to do about it. */
 export const reviewRefusalOf = (refusal: Exclude<GitHubActionRefusal, { readonly _tag: 'NotFound' }>): PullRequestReviewResult =>
   /pending review/i.test(refusal.message)
     ? {
@@ -115,7 +112,6 @@ const gitHubDraftThreadOf = ({ anchor, body }: DraftReviewComment): GitHubGraphq
   ...(anchor.start === null ? null : { startLine: anchor.start.line, startSide: gitHubSides[anchor.start.side] }),
 })
 
-/** The comment, review or thread a write names; `null` when it writes to the pull request itself. */
 export const subjectIdOf = (write: PullRequestReviewWrite): string | null => {
   switch (write._tag) {
     case 'Reply':
@@ -134,7 +130,6 @@ export const subjectIdOf = (write: PullRequestReviewWrite): string | null => {
 
 export type GitHubGraphqlReviewWrite = Exclude<PullRequestReviewWrite, { readonly _tag: 'SetReviewerRequested' }>
 
-/** The mutation of a write, its variables, and the words for it in `GitHub did not confirm <lost> owner/name#7`. */
 export const gitHubReviewMutationOf = (
   write: GitHubGraphqlReviewWrite,
   pullRequestId: string,
@@ -177,7 +172,6 @@ export const gitHubReviewMutationOf = (
   }
 }
 
-/** Over REST: GraphQL wants the ids of the people and teams, and replaces the whole list. */
 export const gitHubReviewerRequestOf = (
   pullRequest: PullRequestTarget,
   { reviewer, requested }: Extract<PullRequestReviewWrite, { readonly _tag: 'SetReviewerRequested' }>,

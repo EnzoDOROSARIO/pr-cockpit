@@ -27,7 +27,6 @@ export class PullRequestListUnreadable extends Schema.TaggedError<PullRequestLis
 export const nextPullRequestListCursorOf = (page: PullRequestListPage): Option.Option<PullRequestListCursor> =>
   page.answer._tag === 'Listed' && page.answer.hasMore && page.answer.cursor !== null ? Option.some(page.answer.cursor) : Option.none()
 
-/** The first page holds complete groups, so later pages repeat some of its pull requests, without what only its reads could tell. */
 export const pullRequestListItemsOf = (pages: ReadonlyArray<PullRequestListPage>): ReadonlyArray<PullRequestListEntry> =>
   mergePullRequestReads(pages.flatMap(page => (page.answer._tag === 'Listed' ? page.answer.entries : [])))
 

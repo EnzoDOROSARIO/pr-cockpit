@@ -2,8 +2,7 @@
  * Test stand-in for `@notrecode/web-plugin/highlight` (NOTREcode `packages/web-plugin/src/highlight.ts` at 934f0d621).
  * `languageOf`, `splitPieces` and the limits are copied as the host writes them. `lines` does not load shiki: it keeps
  * the host's contract (null for a language it has no grammar for and for code over the limits, one token list per line
- * that spells the line) with a small tokenizer of its own, so a test sees coloured tokens without a grammar. Like the
- * host's, it holds no tone classes: those are in web-plugin-highlight-tones.ts.
+ * that spells the line) with a small tokenizer of its own, so a test sees coloured tokens without a grammar.
  */
 import { Effect } from 'effect'
 

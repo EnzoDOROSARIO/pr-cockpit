@@ -13,7 +13,6 @@ import type {
 } from '../../domain/pull-request-activity.ts'
 import type { ReviewerCandidate, ReviewerCandidates } from '../../domain/pull-request-review.ts'
 
-/** Pages of comments, reviews or threads read of one pull request. */
 export const GITHUB_ACTIVITY_PAGE_LIMIT = 5
 
 const REMARK_FIELDS =
@@ -23,7 +22,6 @@ const THREAD_COMMENT_FIELDS = `pageInfo { hasNextPage endCursor } nodes { ${COMM
 
 export const GITHUB_REVIEW_STANDING_FIELDS = 'id headRefOid locked viewerDidAuthor'
 
-/** Comments, reviews and threads page apart: each is asked for only while it holds more. */
 export const GITHUB_PULL_REQUEST_ACTIVITY_QUERY = `query PrCockpitPullRequestActivity($owner: String!, $name: String!, $number: Int!, $withComments: Boolean!, $commentsAfter: String, $withReviews: Boolean!, $reviewsAfter: String, $withThreads: Boolean!, $threadsAfter: String) {
   repository(owner: $owner, name: $name) {
     viewerPermission
@@ -45,7 +43,6 @@ export const GITHUB_PULL_REQUEST_ACTIVITY_QUERY = `query PrCockpitPullRequestAct
   }
 }`
 
-/** `threadPullRequest` tells a thread of another pull request apart. */
 export const GITHUB_REVIEW_THREAD_COMMENTS_QUERY = `query PrCockpitReviewThreadComments($owner: String!, $name: String!, $number: Int!, $threadId: ID!, $after: String!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { id } }
   node(id: $threadId) { ... on PullRequestReviewThread { threadPullRequest: pullRequest { id } comments(first: 100, after: $after) { ${THREAD_COMMENT_FIELDS} } } }
@@ -175,7 +172,6 @@ export const GitHubReviewThreadCommentsData = Schema.Struct({
 
 const GitHubSubjectPullRequest = Schema.optionalKey(Schema.NullOr(Schema.Struct({ id: Schema.String })))
 
-/** What a review write reads first: the head, what the viewer may do, and which pull request its subject is of. */
 export const GitHubReviewTargetData = Schema.Struct({
   repository: Schema.NullOr(Schema.Struct({ ...GitHubReviewStandingRepository.fields, pullRequest: Schema.NullOr(GitHubReviewStandingPullRequest) })),
   node: Schema.optionalKey(
@@ -337,7 +333,6 @@ export const toPullRequestActivityPage = (
   }
 }
 
-/** `null` when the thread is not one of this pull request. */
 export const toReviewThreadCommentsPage = (data: typeof GitHubReviewThreadCommentsData.Type): ReviewThreadCommentsPage | null => {
   const pullRequestId = data.repository?.pullRequest?.id
   const { node } = data
@@ -346,7 +341,6 @@ export const toReviewThreadCommentsPage = (data: typeof GitHubReviewThreadCommen
     : threadCommentsPageOf(node.comments)
 }
 
-/** The reviewers already asked come first; the author is left out, for GitHub refuses them. */
 export const toReviewerCandidates = (
   assignable: NonNullable<(typeof GitHubReviewerCandidatesData.Type)['repository']>['assignableUsers'],
   pullRequest: NonNullable<NonNullable<(typeof GitHubReviewerCandidatesData.Type)['repository']>['pullRequest']>,

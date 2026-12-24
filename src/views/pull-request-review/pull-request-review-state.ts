@@ -15,7 +15,6 @@ import { noReviewDrafts, shownDraftsAfter, storedDraftsAfter } from './review-dr
 import { reactionTaskKey, threadCommentsTaskKey, writeTaskKey } from './review-task-keys.ts'
 import type { KeptComment, ReviewField, ReviewMessage } from './pull-request-review-message.ts'
 
-/** Something asked of the forge that has not succeeded: still running, or why it did not. */
 export const ReviewTask = Schema.Struct({ key: Schema.String, failure: Schema.NullOr(PullRequestWriteFailure) })
 export type ReviewTask = typeof ReviewTask.Type
 
@@ -27,31 +26,21 @@ export const ReviewerSearch = Schema.Struct({
 })
 export type ReviewerSearch = typeof ReviewerSearch.Type
 
-/** A long thread's later pages being read: what this reading holds so far, and how many comments it must reach to replace what is shown. */
-const ThreadCommentsReading = Schema.Struct({ cursor: Schema.String, comments: Schema.Array(PullRequestComment), atLeast: Schema.Int })
+const ThreadCommentsReading = Schema.Struct({ cursor: Schema.String, comments: Schema.Array(PullRequestComment), minimumCount: Schema.Int })
 
 export const PullRequestReviewState = Schema.Struct({
-  /** The drafts kept in this browser were read; until then, writing them back would lose them. */
   restored: Schema.Boolean,
   drafts: ReviewDrafts,
-  /** The drafts this browser's storage holds, as far as this panel knows. */
   kept: ReviewDrafts,
-  /** The browser refused to store the last change to the drafts. */
   keepingRefused: Schema.Boolean,
-  /** The storage key under which kept drafts nobody could read were set aside. */
   setAsideAs: Schema.NullOr(Schema.String),
-  /** The threads whose reply went into a review the person has not submitted on the forge. */
   heldReplies: Schema.Array(Schema.String),
-  /** The field the submit dialog last led to: it takes the focus when the dialog goes. */
-  ledTo: Schema.NullOr(Schema.String),
+  fieldToFocusOnClose: Schema.NullOr(Schema.String),
   tasks: Schema.Array(ReviewTask),
   verdict: Schema.NullOr(ReviewVerdict),
   dialog: Schema.NullOr(ReviewDialog),
-  /** What the person opened (`true`) or folded (`false`); every other thread shows until it is resolved. */
   threadFolds: Schema.Record(Schema.String, Schema.Boolean),
-  /** The task key of the reactions whose picker is open. */
   reactionPicker: Schema.NullOr(Schema.String),
-  /** What was read of long threads past the comments their first answer holds, by thread. */
   laterComments: Schema.Record(Schema.String, ReviewThreadCommentsPage),
   threadReadings: Schema.Record(Schema.String, ThreadCommentsReading),
   reviewerSearch: ReviewerSearch,
@@ -68,7 +57,7 @@ export const initialReviewState: PullRequestReviewState = {
   keepingRefused: false,
   setAsideAs: null,
   heldReplies: [],
-  ledTo: null,
+  fieldToFocusOnClose: null,
   tasks: [],
   verdict: null,
   dialog: null,
@@ -80,17 +69,13 @@ export const initialReviewState: PullRequestReviewState = {
   handedOff: null,
 }
 
-/** What a review is decided on: the pull request as the panel shows it. */
 export interface ReviewFacts {
-  /** The commit the diff on screen was read at. */
   readonly headSha: string | null
   readonly verdicts: ReadonlyArray<ReviewVerdict>
   readonly diff: { readonly _tag: 'Reading' } | { readonly _tag: 'Unreadable' } | { readonly _tag: 'Read'; readonly files: ReadonlyArray<PullRequestFile> }
-  /** `waiting`: commits newer than the diff on screen were pushed; `loading`: the person asked for them. */
   readonly newCommits: 'none' | 'waiting' | 'loading'
 }
 
-/** What the panel must do about a message, past holding the new state. */
 export type ReviewAsk =
   | { readonly _tag: 'Write'; readonly write: PullRequestReviewWrite }
   | { readonly _tag: 'ReadThreadComments'; readonly threadId: string; readonly cursor: string }
@@ -136,7 +121,6 @@ export const isTaskRunning = (task: ReviewTask | null): boolean => task !== null
 
 const withoutTask = (review: PullRequestReviewState, key: string) => review.tasks.filter(task => task.key !== key)
 
-/** The verdict the review would carry: the one picked while the forge still offers it, else a plain comment, else the first offered. */
 export const verdictInForce = (review: PullRequestReviewState, offered: ReadonlyArray<ReviewVerdict>): ReviewVerdict | null => {
   if (review.verdict !== null && offered.includes(review.verdict)) {
     return review.verdict
@@ -144,18 +128,15 @@ export const verdictInForce = (review: PullRequestReviewState, offered: Readonly
   return offered.includes('comment') ? 'comment' : (offered[0] ?? null)
 }
 
-/** The kept comments with a change the person has not taken in yet: sending the older text would surprise them. */
 export const unsavedEditsOf = (review: PullRequestReviewState): ReadonlyArray<ReviewAnchor> =>
   review.drafts.comments.flatMap(({ anchor, body }) => {
     const text = fieldTextOf(review, { _tag: 'Line', anchor, quote: '' })
     return text === null || text === body ? [] : [anchor]
   })
 
-/** What was sent under `taskKey` and never answered, once nothing is on its way any more. */
 export const unansweredWriteOf = (review: PullRequestReviewState, taskKey: string): PullRequestReviewWrite | null =>
   isTaskRunning(taskOf(review, taskKey)) ? null : (review.drafts.unanswered.find(write => writeTaskKey(write) === taskKey) ?? null)
 
-/** What keeps the review from being sent. */
 export type SubmissionBlock =
   | { readonly _tag: 'NoVerdict' }
   | { readonly _tag: 'DiffReading' }
@@ -173,7 +154,6 @@ export type SubmissionStanding =
 
 const blocked = (block: SubmissionBlock): SubmissionStanding => ({ _tag: 'Blocked', block })
 
-/** The review as it would be sent now, or the first thing that keeps it from being sent. */
 export const submissionStandingOf = (review: PullRequestReviewState, facts: ReviewFacts): SubmissionStanding => {
   const verdict = verdictInForce(review, facts.verdicts)
   const { diff, headSha } = facts
@@ -216,7 +196,6 @@ export const submissionStandingOf = (review: PullRequestReviewState, facts: Revi
   }
 }
 
-/** A thread's comments read so far, and what asks for the rest. */
 export const threadCommentsOf = (thread: ReviewThread, review: PullRequestReviewState): ReviewThreadCommentsPage => {
   const later = review.laterComments[thread.id]
   if (later === undefined) {
@@ -243,7 +222,6 @@ const without = <A>(record: Readonly<Record<string, A>>, key: string): Readonly<
   return rest
 }
 
-/** Reads a thread's later pages again from the cursor `activity` gives, or lets them go with a thread that is gone or is now whole. */
 const threadReadAgain = (review: PullRequestReviewState, threadId: string, activity: PullRequestActivity): ReviewStep => {
   const cursor = activity.threads.find(({ id }) => id === threadId)?.nextCommentsCursor ?? null
   const key = threadCommentsTaskKey(threadId)
@@ -257,17 +235,13 @@ const threadReadAgain = (review: PullRequestReviewState, threadId: string, activ
   }
   const reading = review.threadReadings[threadId]
   const shown = review.laterComments[threadId]?.comments.length ?? 0
-  const atLeast = reading === undefined ? shown : Math.max(reading.atLeast, shown + 1)
+  const minimumCount = reading === undefined ? shown : Math.max(reading.minimumCount, shown + 1)
   return step(
-    { ...startedTask(review, key), threadReadings: { ...review.threadReadings, [threadId]: { cursor, comments: [], atLeast } } },
+    { ...startedTask(review, key), threadReadings: { ...review.threadReadings, [threadId]: { cursor, comments: [], minimumCount } } },
     { _tag: 'ReadThreadComments', threadId, cursor },
   )
 }
 
-/**
- * The later pages of a long thread continue one answer, so a newer one has them read again from its own cursor. What
- * was unfolded stays on screen until as much of it is read again.
- */
 export const afterActivityRead = (review: PullRequestReviewState, activity: PullRequestActivity): ReviewStep => {
   let next = review
   const asks: Array<ReviewAsk> = []
@@ -292,7 +266,7 @@ const threadCommentsRead = (review: PullRequestReviewState, threadId: string, cu
   const held = new Set(reading.comments.map(({ id }) => id))
   const comments = [...reading.comments, ...output.page.comments.filter(({ id }) => !held.has(id))]
   const { nextCommentsCursor } = output.page
-  return nextCommentsCursor !== null && comments.length < reading.atLeast
+  return nextCommentsCursor !== null && comments.length < reading.minimumCount
     ? step(
         { ...review, threadReadings: { ...threadReadings, [threadId]: { ...reading, cursor: nextCommentsCursor, comments } } },
         { _tag: 'ReadThreadComments', threadId, cursor: nextCommentsCursor },
@@ -305,7 +279,6 @@ const threadCommentsRead = (review: PullRequestReviewState, threadId: string, cu
       })
 }
 
-/** Sending one of these twice would show twice on the forge. */
 const showsTwiceWhenRepeated = (write: PullRequestReviewWrite): boolean => write._tag === 'Comment' || write._tag === 'Reply' || write._tag === 'SubmitReview'
 
 const withoutUnanswered = (drafts: ReviewDrafts, taskKey: string): ReviewDrafts => ({
@@ -313,7 +286,6 @@ const withoutUnanswered = (drafts: ReviewDrafts, taskKey: string): ReviewDrafts 
   unanswered: drafts.unanswered.filter(write => writeTaskKey(write) !== taskKey),
 })
 
-/** The drafts with what was not taken: its field may have been put away while the answer was awaited. */
 const withTextBack = (review: PullRequestReviewState, write: PullRequestReviewWrite): ReviewDrafts => {
   const drafts = withoutUnanswered(review.drafts, writeTaskKey(write))
   if (write._tag !== 'Comment' && write._tag !== 'Reply') {
@@ -323,13 +295,17 @@ const withTextBack = (review: PullRequestReviewState, write: PullRequestReviewWr
   return fieldTextOf(review, field) === null ? withFieldText(drafts, field, write.body) : drafts
 }
 
+const withUnanswered = (drafts: ReviewDrafts, write: PullRequestReviewWrite): ReviewDrafts => ({
+  ...drafts,
+  unanswered: [...withoutUnanswered(drafts, writeTaskKey(write)).unanswered, write],
+})
+
 const sent = (review: PullRequestReviewState, write: PullRequestReviewWrite): ReviewStep => {
   const key = writeTaskKey(write)
   if (isTaskRunning(taskOf(review, key)) || unansweredWriteOf(review, key) !== null) {
     return step(review)
   }
-  // Marked before it leaves: closing the panel or the page throws the answer away.
-  const drafts = showsTwiceWhenRepeated(write) ? { ...review.drafts, unanswered: [...withoutUnanswered(review.drafts, key).unanswered, write] } : review.drafts
+  const drafts = showsTwiceWhenRepeated(write) ? withUnanswered(review.drafts, write) : review.drafts
   return step(startedTask({ ...review, drafts, handedOff: null }, key), { _tag: 'Write', write })
 }
 
@@ -382,7 +358,6 @@ const stretchedLines = (review: PullRequestReviewState, from: ReviewAnchor, to: 
   return step({ ...review, drafts: withFieldText(left, field, text) }, { _tag: 'FocusField', field })
 }
 
-/** The drafts once `write` was taken: what the person typed or changed since it was sent stays. */
 const draftsAfter = (drafts: ReviewDrafts, write: PullRequestReviewWrite): ReviewDrafts => {
   if (!('body' in write)) {
     return drafts
@@ -445,7 +420,6 @@ const toldWhetherSent = (review: PullRequestReviewState, taskKey: string, arrive
   return arrived ? writeTaken(review, write) : step({ ...review, drafts: withTextBack(review, write), tasks: withoutTask(review, taskKey) })
 }
 
-/** What was typed before the kept drafts were read stands; everything else comes back. */
 const restoredDrafts = (review: PullRequestReviewState, kept: ReviewDrafts): ReviewDrafts => ({
   comments: [...kept.comments.filter(comment => !review.drafts.comments.some(isAt(comment.anchor))), ...review.drafts.comments],
   texts: [...kept.texts.filter(entry => fieldTextOf(review, entry.field) === null), ...review.drafts.texts],
@@ -467,7 +441,6 @@ export const reviewAfter = (review: PullRequestReviewState, message: ReviewMessa
     case 'ClosedField': {
       const key = reviewFieldKey(message.field)
       const drafts = withoutField(review.drafts, key)
-      // What is on its way still needs its answer.
       return isTaskRunning(taskOf(review, key))
         ? step({ ...review, drafts })
         : step({ ...review, drafts: withoutUnanswered(drafts, key), tasks: withoutTask(review, key) })
@@ -493,7 +466,7 @@ export const reviewAfter = (review: PullRequestReviewState, message: ReviewMessa
     case 'ClickedMoreThreadComments': {
       const { threadId, cursor } = message
       const key = threadCommentsTaskKey(threadId)
-      const reading = { cursor, comments: review.laterComments[threadId]?.comments ?? [], atLeast: 0 }
+      const reading = { cursor, comments: review.laterComments[threadId]?.comments ?? [], minimumCount: 0 }
       return isTaskRunning(taskOf(review, key))
         ? step(review)
         : step(
@@ -518,7 +491,7 @@ export const reviewAfter = (review: PullRequestReviewState, message: ReviewMessa
     case 'ClickedGoToComment': {
       const { anchor } = message
       return step(
-        { ...review, dialog: null, ledTo: reviewFieldKey({ _tag: 'Line', anchor, quote: '' }) },
+        { ...review, dialog: null, fieldToFocusOnClose: reviewFieldKey({ _tag: 'Line', anchor, quote: '' }) },
         { _tag: 'ShowFile', path: anchor.path },
         { _tag: 'FocusField', field: { _tag: 'Line', anchor, quote: '' } },
       )

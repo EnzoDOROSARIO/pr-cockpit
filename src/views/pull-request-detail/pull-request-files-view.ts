@@ -63,7 +63,6 @@ const styles = {
   note: css.class({ margin: 0, paddingBlock: 1, paddingInline: 1.25, color: 'fg-muted', fontSize: 'sm' }),
 }
 
-/** The parsed diff of a file: the same lines for as long as the same answer is on screen. */
 const parsedPatches = new WeakMap<PullRequestFile, ReadonlyArray<PatchHunk>>()
 
 const hunksOf = (file: PullRequestFile, patch: string): ReadonlyArray<PatchHunk> => {
@@ -155,7 +154,6 @@ const ChangedFile = (
             LineCounts(h, file),
           ),
       ),
-      // Without a review on it, drawn again only when its own answer, its colours or the permission change.
       open && (hasFileReview(review) ? DrawnPatch(h, { file, tones, commentable, review }) : h.lazy(FilePatch, file, tones, commentable)),
       open && FileReviewLeftovers(h, review),
     )

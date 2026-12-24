@@ -90,7 +90,6 @@ const panelScene = (threads: ReadonlyArray<LinkedThread> = []) => panelSceneOf(d
 
 type PanelScene = Effect.Success<ReturnType<typeof panelScene>>
 
-/** Each submitted review as it is read out, with where its verdict stands against the head commit. */
 const verdictsOf = (s: PanelScene) => {
   const verdict = Locator.attr('data-pr-verdict')
   const said = s.all(Locator.inside(verdict, Locator.tag('article'))).map(node => node.attrs?.['aria-label'])
@@ -105,7 +104,6 @@ const filesReadAt = (headSha: string, files: ReadonlyArray<PullRequestFile>) => 
   return PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output })
 }
 
-/** Answers the read of the diff with one that the panel shows, and colours. */
 const settleFilesRead = (s: PanelScene, files: ReadonlyArray<PullRequestFile> = [makePullRequestFile()], headSha = seenHead) =>
   s
     .resolve(ReadPullRequestFiles, filesReadAt(headSha, files))
@@ -118,7 +116,6 @@ const filesScene = (
     settleFilesRead(settleDraftsRestored(settleActivityRead(s.click(button(/^Files changed/u)), options.activity), options.drafts), options.files),
   )
 
-/** Reads everything again after a write, in the Conversation view. */
 const settleConversationAgain = (s: PanelScene, activity: PullRequestActivity) =>
   settleActivityRead(settleDetailReads(s, { detail: makeFoundDetailPage(detail) }), activity)
 
@@ -128,28 +125,23 @@ const pushedFile = makePullRequestFile({ patch: '@@ -1,2 +1,2 @@\n const size = 
 const approval = { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: seenHead } as const
 const newCommitsNotice = Locator.attr('data-pr-new-commits')
 
-/** The subscription that keeps the drafts as they are now: its key holds them. */
 const keepDrafts = (s: PanelScene) => s.current.subscriptions().find(key => key.startsWith('keep-review-drafts:')) ?? ''
 
-/** Another window's write, or this server's, has every panel on the pull request read it again. */
 const signalled = (s: PanelScene) =>
   s.subscription('refetch-signals', PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target }))
 
 const detailTimer = `pull-request-detail-timer:${JSON.stringify(pullRequestTargetKey(target))}`
-/** The timer's read of the detail alone. */
 const settleDetailTimer = (s: PanelScene, page: PullRequestDetailPage) =>
   s
     .subscription(detailTimer, PullRequestDetailPanelMessage.TickedDetailTimer())
     .resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page }))
 
-/** Everything read again in the Files changed view, on the commits pushed since the diff on screen. */
 const settlePushRead = (s: PanelScene) =>
   settleActivityRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail) }), pushedActivity).resolve(
     ReadPullRequestFiles,
     filesReadAt(pushedHead, [pushedFile]),
   )
 
-/** Presses Load new commits, wherever `pressed` finds it, and answers its reads with `file`'s diff. */
 const loadNewCommits = (s: PanelScene, pressed: Locator.Locator, file: PullRequestFile = pushedFile) => {
   s.click(pressed)
     .expectExact(RefreshPullRequest.make({ pullRequest: target }))
@@ -237,7 +229,6 @@ describe('Pull request panel: conversation', () => {
       settleDetailTimer(s, makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000))
       expect(verdictsOf(s)).toEqual(before)
 
-      // The conversation the server still held from before the push arrives last.
       settleActivityRead(s, approved)
       expect(verdictsOf(s)).toEqual(before)
     }),
@@ -699,7 +690,6 @@ describe('Pull request panel: review of the diff', () => {
       s.submit(submitForm)
         .expectExact(written(write))
         .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
-      // The refusal has the server signal the panel, which still changes nothing on screen.
       settlePushRead(signalled(s))
         .expect(Locator.attr('data-diff-line', 'added'))
         .toHaveText(/open = true$/u)

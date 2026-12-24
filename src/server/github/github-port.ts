@@ -13,7 +13,6 @@ export class GitHubRequestFailed extends Schema.TaggedError<GitHubRequestFailed,
   host: ForgeHost,
   status: Schema.NullOr(Schema.Int),
   message: Schema.String,
-  /** GitHub's own words for refusing the request, when its answer holds them. */
   refusal: Schema.optionalKey(Schema.String),
 }) {}
 

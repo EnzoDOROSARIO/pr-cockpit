@@ -95,6 +95,5 @@ export const makeFoundActivityPage = (activity: PullRequestActivity, fetchedAtMi
 export const settleActivityRead = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(s: S, activity: PullRequestActivity = makePullRequestActivity()): S =>
   s.resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(activity) }))
 
-/** The drafts kept in the browser, which the panel reads the first time the review shows. */
 export const settleDraftsRestored = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(s: S, drafts: ReviewDrafts = noReviewDrafts): S =>
   s.resolve(RestoreReviewDrafts, reviewing(ReviewMessage.RestoredDrafts({ drafts, setAsideAs: null })))

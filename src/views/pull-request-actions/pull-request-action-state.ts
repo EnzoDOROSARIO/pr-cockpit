@@ -44,7 +44,6 @@ const writeFailures = {
   Failed: { message: Schema.String },
 } as const
 
-/** Why the forge did not take a write: `Failed` may work when tried again, `Refused` will not as things stand. */
 export const PullRequestWriteFailure = Schema.TaggedUnion(writeFailures)
 export type PullRequestWriteFailure = typeof PullRequestWriteFailure.Type
 
@@ -71,7 +70,6 @@ export const startedPullRequestAction = (action: PullRequestAction): PullRequest
   lastAction: action,
 })
 
-/** Why the forge did not do it; the outputs that leave something on the forge are no failures. */
 export const writeFailureOf = (
   output: Exclude<PullRequestActionOutput | PullRequestReviewOutput, { readonly _tag: 'Done' | 'HeldInPendingReview' | 'Unconfirmed' }>,
 ): PullRequestWriteFailure => {

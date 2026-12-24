@@ -18,7 +18,6 @@ export const DiffLineRef = Schema.Struct({
 })
 export type DiffLineRef = typeof DiffLineRef.Type
 
-/** Where an inline comment sits: one line of a file's diff, or the lines from `start` to `end`. */
 export const ReviewAnchor = Schema.Struct({
   path: Schema.NonEmptyString,
   start: Schema.NullOr(DiffLineRef),
@@ -32,7 +31,6 @@ export const reviewAnchorKey = (anchor: ReviewAnchor): string =>
 export const DraftReviewComment = Schema.Struct({ anchor: ReviewAnchor, body: CommentBody })
 export type DraftReviewComment = typeof DraftReviewComment.Type
 
-/** GitHub answers 500 to a review holding two comments on the same lines. */
 const isOnePerAnchor = Schema.makeFilter(
   (comments: ReadonlyArray<DraftReviewComment>) =>
     new Set(comments.map(comment => reviewAnchorKey(comment.anchor))).size === comments.length || 'expected one comment per place in the diff',
@@ -62,19 +60,15 @@ export const PullRequestReviewWrite = Schema.TaggedUnion({
 export type PullRequestReviewWrite = typeof PullRequestReviewWrite.Type
 export type ReviewSubmission = Extract<PullRequestReviewWrite, { readonly _tag: 'SubmitReview' }>
 
-/** What a write to a pull request's review can come to. */
 export const pullRequestReviewResults = {
   ...pullRequestWriteResults,
-  /** Written, but into a review the person has not submitted on the forge: nobody else sees it until they do. */
   HeldInPendingReview: {},
-  /** Sent, and the forge never said whether it took it. */
   Unconfirmed: { message: Schema.String },
 }
 
 export const PullRequestReviewResult = Schema.TaggedUnion(pullRequestReviewResults)
 export type PullRequestReviewResult = typeof PullRequestReviewResult.Type
 
-/** Whether a review says anything: only an approval may be sent without a word. */
 export const isReviewWorthSending = (review: Pick<ReviewSubmission, 'verdict' | 'body'> & { readonly comments: ReadonlyArray<unknown> }): boolean =>
   review.verdict === 'approve' || review.body.trim() !== '' || (review.verdict === 'comment' && review.comments.length > 0)
 
@@ -88,15 +82,10 @@ export type ReviewerCandidate = typeof ReviewerCandidate.Type
 
 export const ReviewerCandidates = Schema.Struct({
   candidates: Schema.Array(ReviewerCandidate),
-  /** More people match than are listed: narrow the search. */
   truncated: Schema.Boolean,
 })
 export type ReviewerCandidates = typeof ReviewerCandidates.Type
 
-/**
- * Why the viewer may not send this write, in words for them, or `null`. Every forge strategy asks it before writing.
- * The forge alone knows whether one thread or one comment is theirs to change, and answers that itself.
- */
 export const pullRequestReviewWriteRefusal = (
   write: PullRequestReviewWrite,
   context: { readonly permissions: ReviewPermissions; readonly forgeName: string; readonly number: number },

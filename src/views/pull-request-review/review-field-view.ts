@@ -10,10 +10,8 @@ import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
 import { MaybeSentNotice } from './review-notices.ts'
 
-/** The submit dialog's own id, which `@effect/ui-kit` also looks for in `data-final-focus`. */
 export const SUBMIT_REVIEW_DIALOG_ID = 'pull-request-submit-review'
 
-/** Each review field's textarea, by its field's key. */
 export const ReviewFieldRef = Html.ref('ReviewField', 'textarea')
 
 const styles = {
@@ -41,7 +39,6 @@ const styles = {
   problem: css.class({ margin: 0, color: 'danger-ink', fontSize: 'sm', overflowWrap: 'anywhere' }),
 }
 
-/** Why what was asked did not happen. */
 export const TaskProblem = (h: ReviewH, task: ReviewTask | null) => {
   const failure = task?.failure ?? null
   if (failure === null) {
@@ -54,7 +51,6 @@ export const TaskProblem = (h: ReviewH, task: ReviewTask | null) => {
     .children(failure._tag === 'HeadMoved' ? 'New commits were pushed since you read this diff.' : failure.message)
 }
 
-/** The textarea of a field: Cmd or Ctrl+Enter sends it, Escape closes one that `closes` while nothing is typed in it. */
 export const ReviewTextArea = (
   h: ReviewH,
   options: {
@@ -73,7 +69,7 @@ export const ReviewTextArea = (
       .ref(ReviewFieldRef.at(reviewFieldKey(field)))
       .attr('aria-label', options.label)
       // The dialog's own way to name what takes the focus once it is gone: without it, its trigger would.
-      .attr('data-final-focus', options.context.review.ledTo === reviewFieldKey(field) ? SUBMIT_REVIEW_DIALOG_ID : undefined)
+      .attr('data-final-focus', options.context.review.fieldToFocusOnClose === reviewFieldKey(field) ? SUBMIT_REVIEW_DIALOG_ID : undefined)
       .attr('placeholder', options.placeholder)
       .attr('rows', '3')
       .attr('maxlength', String(COMMENT_MAX_LENGTH))
@@ -99,9 +95,7 @@ export interface ReviewFieldFormOptions {
   readonly placeholder: string
   readonly submit: string
   readonly submitting: string
-  /** Shown beside the buttons: what is commented on, when its place on the page does not tell. */
   readonly about?: string
-  /** Whether the form can be put away; the conversation's own composer stays. */
   readonly closes: boolean
 }
 

@@ -32,7 +32,6 @@ const withReaction = (reactions: ReadonlyArray<Reaction>, write: Extract<InMemor
 
 const submittedStates = { comment: 'commented', approve: 'approved', 'request-changes': 'changes-requested' } as const
 
-/** What a write leaves behind on the in-memory forge, once the viewer was found allowed to send it. */
 export const applyInMemoryReviewWrite = (
   activity: PullRequestActivity,
   write: InMemoryActivityWrite,

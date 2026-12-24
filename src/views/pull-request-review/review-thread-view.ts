@@ -55,7 +55,6 @@ const styles = {
 
 const EXCERPT_LINES = 4
 
-/** The end of the diff the thread was written on: its own lines are the last ones. */
 const ThreadExcerpt = (h: ReviewH, thread: ReviewThread) =>
   h.div
     .class(styles.excerpt)
@@ -76,7 +75,6 @@ export const threadPlaceOf = (thread: ReviewThread): string => {
   return `${thread.path}, ${anchorLabel({ start, end: ref(thread.line) })}`
 }
 
-/** A review thread. `onItsLine` when it is drawn in the diff under its own line, which then needs no path nor excerpt. */
 export const ThreadCard = (h: ReviewH, options: { readonly thread: ReviewThread; readonly context: ReviewContext; readonly onItsLine: boolean }) => {
   const { thread, context, onItsLine } = options
   const { review } = context

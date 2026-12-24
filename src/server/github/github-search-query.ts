@@ -33,7 +33,6 @@ const checksQualifiers = {
   none: [],
 } as const satisfies Record<PullRequestFilters['checks'], ReadonlyArray<string>>
 
-/** The login GitHub's `author:` takes for an author filter; an app keeps its `app/` there. */
 const authorLoginOf = (author: AuthorFilter, viewerLogin: string): string => (sameAuthorFilter(author, AUTHOR_FILTER_ME) ? viewerLogin : author)
 
 /** GitHub reads two `author:` qualifiers as "either": someone else's pull requests that the viewer opened cannot be searched, and there are none. */
@@ -60,7 +59,6 @@ const filterQualifiers = (filters: PullRequestFilters, viewerLogin: string): Rea
 // A comma separates alternatives in a label qualifier, and GitHub documents no escape for a quote.
 const isLabelGitHubCanSearch = (name: string): boolean => !/[",\\]/u.test(name)
 
-/** Every label that fits: the server filters by all of them after the search, so one left out only makes the search wider. */
 const labelQualifiersThatFit = (filters: PullRequestFilters, lengthLeft: number): ReadonlyArray<string> => {
   const qualifiers: Array<string> = []
   let left = lengthLeft
@@ -74,7 +72,6 @@ const labelQualifiersThatFit = (filters: PullRequestFilters, lengthLeft: number)
   return qualifiers
 }
 
-/** The query depends on nothing but its arguments, so that each page of a search asks the same question. */
 const buildGitHubSearch = (repositories: ReadonlyArray<RepositoryRef>, filters: PullRequestFilters, viewerLogin: string) => {
   const qualifiers = filterQualifiers(filters, viewerLogin)
   const scope = [...repositories.map(repository => `repo:${repositorySlug(repository)}`), 'sort:updated-desc']
@@ -85,7 +82,6 @@ const buildGitHubSearch = (repositories: ReadonlyArray<RepositoryRef>, filters: 
 export const gitHubSearchQueryFor = (repositories: ReadonlyArray<RepositoryRef>, filters: PullRequestFilters, viewerLogin: string): string =>
   buildGitHubSearch(repositories, filters, viewerLogin).query
 
-/** A repository joins a batch when the search still fits, with as many labels as before. */
 const canJoinBatch = (batch: ReadonlyArray<RepositoryRef>, repository: RepositoryRef, filters: PullRequestFilters, viewerLogin: string): boolean => {
   const joined = buildGitHubSearch([...batch, repository], filters, viewerLogin)
   return joined.query.length <= GITHUB_SEARCH_QUERY_LENGTH_LIMIT && joined.labelCount >= buildGitHubSearch(batch, filters, viewerLogin).labelCount

@@ -12,7 +12,6 @@ export const PullRequestReviewer = Schema.Struct({
   login: Schema.String,
   kind: ReviewerKind,
   state: ReviewerState,
-  /** The commit their review is on; `null` for a request, and when the forge no longer has that commit. */
   commitSha: Schema.NullOr(Schema.String),
 })
 export type PullRequestReviewer = typeof PullRequestReviewer.Type

@@ -13,10 +13,8 @@ const involvementGroupOrder: ReadonlyArray<{ readonly involvement: ViewerInvolve
   { involvement: 'other', title: 'Others' },
 ]
 
-/** Where an involvement stands among the groups: 0 is the closest to the viewer. */
 export const involvementRank = (involvement: ViewerInvolvement): number => involvementGroupOrder.findIndex(group => group.involvement === involvement)
 
-/** Each pull request once, where it first came, as the copy that says the most specific involvement: only some reads can tell it. */
 export const mergePullRequestReads = (entries: ReadonlyArray<PullRequestListEntry>): ReadonlyArray<PullRequestListEntry> => {
   const merged = new Map<string, PullRequestListEntry>()
   for (const entry of entries) {

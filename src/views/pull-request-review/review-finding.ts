@@ -4,7 +4,6 @@ import { threadCommentsOf } from './pull-request-review-state.ts'
 import type { PullRequestReviewState } from './pull-request-review-state.ts'
 import { threadPlaceOf } from './review-thread-view.ts'
 
-/** The thread, comment or review `subjectId` names, as an agent is told about it; `null` once the conversation no longer has it. */
 export const findingOf = (activity: PullRequestActivity, review: PullRequestReviewState, subjectId: string): FindingForPrompt | null => {
   const thread = activity.threads.find(({ id }) => id === subjectId)
   if (thread !== undefined) {

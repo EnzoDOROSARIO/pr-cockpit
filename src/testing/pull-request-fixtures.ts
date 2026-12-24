@@ -45,7 +45,6 @@ export const makePullRequestListEntry = (overrides: PullRequestListEntryOverride
   })
 }
 
-/** The head commit of a fixture that names none. */
 export const FIXTURE_HEAD_SHA = 'f3c2a1b0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4'
 
 export type PullRequestDetailOverrides = PullRequestListEntryOverrides &
@@ -136,7 +135,6 @@ export const makeSubmittedReview = (overrides: RemarkOverrides<SubmittedReview> 
   return SubmittedReview.make({ ...remarkFields(id, createdAt, editedAt), body: 'Looks good.', state: 'approved', commitSha: FIXTURE_HEAD_SHA, ...fields })
 }
 
-/** On the added line of `makePullRequestFile`. */
 export const makeReviewThread = (overrides: Partial<ReviewThread> = {}): ReviewThread =>
   ReviewThread.make({
     id: 'thread-1',

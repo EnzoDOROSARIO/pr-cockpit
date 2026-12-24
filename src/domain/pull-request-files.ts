@@ -18,7 +18,6 @@ export const PullRequestFiles = Schema.Struct({
   files: Schema.Array(PullRequestFile),
   /** Whether the pull request changes more files than are listed. */
   truncated: Schema.Boolean,
-  /** The head commit these diffs were read at; `null` when the forge names none, as when nothing changed. */
   headSha: Schema.NullOr(Schema.String),
 })
 export type PullRequestFiles = typeof PullRequestFiles.Type
