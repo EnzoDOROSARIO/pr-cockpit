@@ -9,23 +9,18 @@ import type { RemoteAnswer } from '../queries/remote-answer.ts'
 import type { ReviewMessage } from './pull-request-review-message.ts'
 import type { PullRequestReviewState, ReviewFacts } from './pull-request-review-state.ts'
 
-/** The review is drawn inside the Pull request panel, which hands every review message on to `reviewAfter`. */
 export type ReviewH = Html.H<PullRequestDetailPanelMessage>
 
 export const reviewing = (message: ReviewMessage) => PullRequestDetailPanelMessage.GotReviewMessage({ message })
 
-/** What every part of the review draws with. */
 export interface ReviewContext {
   readonly review: PullRequestReviewState
   readonly pullRequest: PullRequestTarget
-  /** The pull request on its forge, where the person can check what arrived. */
   readonly pullRequestUrl: string
   readonly newCommits: ReviewFacts['newCommits']
-  /** The head commit last heard of, which a verdict must be on to be current. */
   readonly newestHeadSha: string | null
   readonly permissions: ReviewPermissions
   readonly nowMillis: number
-  /** The linked thread a finding can be handed to. */
   readonly handoff: HandoffThread | null
 }
 
@@ -34,7 +29,6 @@ export type ActivityDisplay =
   | { readonly _tag: 'Found'; readonly activity: PullRequestActivity; readonly receivedAtMillis: number; readonly refetchFailure: string | null }
   | { readonly _tag: 'Failed'; readonly message: string }
 
-/** Until the conversation is read, nothing can be written. */
 export const noReviewPermissions: ReviewPermissions = { comment: false, verdicts: [], requestReviewers: false, approvalCounts: false }
 
 const displayOfPage = (page: PullRequestActivityPage, refetchFailure: string | null): ActivityDisplay =>

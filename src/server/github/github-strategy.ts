@@ -395,10 +395,6 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     )
   })
 
-  /**
-   * The first page of files and a commit no newer than them. When no file names it, as when all are removed, the head is
-   * read and then the files again: a push in between has a review refused, rather than sent on commits nobody saw.
-   */
   const readFirstFilesPage = Effect.fnUntraced(function* (pullRequest: PullRequestTarget) {
     const files = yield* readFilesPage(pullRequest, 1)
     const headSha = headShaOfFilesPage(files)
@@ -411,7 +407,6 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
   })
 
   const pullRequestFiles = Effect.fn('GitHubStrategy.pullRequestFiles')(function* (pullRequest: PullRequestTarget) {
-    // The commit is the first page's: a review of diffs read across a push is then refused, rather than sent on commits half seen.
     const { files: firstPage, headSha } = yield* readFirstFilesPage(pullRequest)
     const files = firstPage.map(toPullRequestFile)
     let truncated = firstPage.length === GITHUB_FILES_PAGE_SIZE
@@ -673,7 +668,6 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
           return Effect.fail(toForgeError(error))
         }
         const message = error.refusal ?? error.message
-        // The pull request was just read, so a 404 hides its reviewers, not the pull request.
         if (error.status === 403 || error.status === 404) {
           return Effect.succeed({ _tag: 'NotPermitted', message })
         }
@@ -694,7 +688,6 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     if (refusal !== null) {
       return { _tag: 'NotPermitted', message: refusal } satisfies PullRequestReviewResult
     }
-    // GitHub takes a review of an older commit without a word.
     if (write._tag === 'SubmitReview' && write.expectedHeadSha !== target.headSha) {
       return { _tag: 'HeadMoved', headSha: target.headSha } satisfies PullRequestReviewResult
     }

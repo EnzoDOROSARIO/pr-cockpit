@@ -26,7 +26,6 @@ const pullRequestListParamFields = {
   review: ReviewFilter,
   checks: ChecksFilter,
   author: AuthorFilter,
-  /** A label name may hold any character, so the param is the JSON of `normalizeLabelFilter`, or empty: equal filters are equal texts. */
   labels: Schema.String,
   sort: PullRequestSort,
   search: Schema.String,
@@ -143,7 +142,6 @@ export const pullRequestListArgsOf = (params: PullRequestListParams): ListPullRe
   }
 }
 
-/** Authors and labels compare without case, as the server reads them. */
 export const pullRequestListArgsKey = (args: ListPullRequestsArgs): string =>
   JSON.stringify([
     args.state,

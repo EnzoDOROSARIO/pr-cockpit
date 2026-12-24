@@ -117,7 +117,6 @@ const checksChoices: ReadonlyArray<{ readonly value: ChecksFilter; readonly labe
   { value: 'pending', label: 'Checks pending' },
   { value: 'none', label: 'No checks' },
 ]
-/** “shown”: a sort ranks the pull requests loaded so far, and older or larger ones may still wait behind “Load more”. */
 const sortChoices: ReadonlyArray<{ readonly value: PullRequestSort; readonly label: string }> = [
   { value: 'merge-readiness', label: 'Merge readiness' },
   { value: 'blocked-on-me', label: 'Blocked on me' },
@@ -169,7 +168,6 @@ const projectChoiceLabel = (names: ReadonlyArray<string>): string => {
   return first === undefined ? 'Every project' : names.length === 1 ? first : `${names.length} projects`
 }
 
-/** Looks like the selects beside it, and opens a dialog: these choices need a search. */
 const PickerButton = (
   h: H,
   options: {
@@ -311,7 +309,6 @@ export type PullRequestListDisplay =
       readonly reading: boolean
       readonly refetchFailure: PullRequestListUnreadable | null
     }
-  /** Another question's answer, held while this one's is read: its rows may match, but it tells nothing else. */
   | { readonly _tag: 'HeldFromOtherFilters'; readonly listed: ListedPullRequests }
 
 const problemKey = Schema.encodeSync(Schema.fromJsonString(Schema.toCodecJson(PullRequestListProblem)))
@@ -354,7 +351,6 @@ const displayOfPages = (
     : { _tag: 'Listed', listed: listedOf(pages), more: moreOf(pages, more), reading, refetchFailure }
 }
 
-/** Only the answer to `args` is shown as the result, and a failure only until the next read starts. */
 export const displayPullRequestList = (answer: PullRequestListAnswer, more: PullRequestListMoreState, args: ListPullRequestsArgs): PullRequestListDisplay => {
   const held = latestValueOf(answer)
   const failure = answer._tag === 'Failure' && !answer.waiting ? answer.failure : null
@@ -375,7 +371,6 @@ export const visiblePullRequests = (listed: ListedPullRequests, params: PullRequ
   )
 }
 
-/** An entry does not name its projects, so the project filter is matched through the repositories the answer covered. */
 const visibleFromOtherFilters = (listed: ListedPullRequests, params: PullRequestListParams): ReadonlyArray<PullRequestListEntry> => {
   const visible = visiblePullRequests(listed, params)
   const ticked = projectsOfParams(params)
@@ -506,7 +501,6 @@ const EmptyList = (h: H, listed: ListedPullRequests, params: PullRequestListPara
   })
 }
 
-/** The forge a problem left unread, whose pull requests are unknown; none when it is about one repository only. */
 const unreadForgeOf = (problem: PullRequestListProblem): ReadonlyArray<string> => {
   switch (problem._tag) {
     case 'SignInRequired':
@@ -640,7 +634,6 @@ export const PullRequestListContent = (h: H, options: { readonly display: PullRe
   }
 }
 
-/** The subtitle never goes away: the toolbar under it would move, and a second click would land on another control. */
 export const headerSummaryOf = (display: PullRequestListDisplay, params: PullRequestListParams): { readonly count?: number; readonly subtitle: string } => {
   switch (display._tag) {
     case 'Loading':

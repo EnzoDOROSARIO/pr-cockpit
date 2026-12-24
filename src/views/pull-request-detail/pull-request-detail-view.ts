@@ -331,7 +331,6 @@ const PullRequestLinks = (h: H, found: FoundPullRequest, linkCopy: 'idle' | 'cop
 
 const parsedDescriptions = new Map<string, { readonly body: string; readonly document: ReturnType<typeof parseMarkdown> }>()
 
-/** The panel draws on every Message and reads the detail again on a timer: a description is parsed again only once it changed. */
 const parsedDescriptionOf = (detail: PullRequestDetail) => {
   const held = parsedDescriptions.get(detail.url)
   if (held?.body === detail.body) {

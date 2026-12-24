@@ -55,7 +55,6 @@ const reactionFaces: Readonly<Record<ReactionContent, { readonly emoji: string; 
   eyes: { emoji: '👀', name: 'Eyes' },
 }
 
-/** The reactions to one remark, or to the description (`subjectId` null), and the picker that adds one. */
 export const ReactionBar = (
   h: ReviewH,
   options: { readonly subjectId: string | null; readonly reactions: ReadonlyArray<Reaction>; readonly context: ReviewContext },
@@ -114,7 +113,6 @@ export const ReactionBar = (
     )
 }
 
-/** Puts a prompt about the remark or thread in the linked thread's message box; nothing without a linked thread. */
 export const FixFindingButton = (h: ReviewH, subjectId: string, context: ReviewContext) => {
   const { handoff } = context
   if (handoff === null) {
@@ -150,13 +148,10 @@ export interface RemarkOptions {
   readonly remark: PullRequestComment | SubmittedReview
   readonly context: ReviewContext
   readonly place: 'conversation' | 'thread'
-  /** What stands between the author and the time, such as `approved these changes`. */
   readonly said: string
-  /** A thread is handed over whole, from its own row of buttons. */
   readonly fixable: boolean
 }
 
-/** One thing a person wrote: who, when, the text, its reactions, and its edit form when it is the viewer's own. */
 export const Remark = (h: ReviewH, options: RemarkOptions) => {
   const { remark, context } = options
   const edit: ReviewField = { _tag: 'Edit', commentId: remark.id, place: options.place }

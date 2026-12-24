@@ -62,7 +62,6 @@ export interface PullRequestSearchPage {
 export interface PullRequestFilterOptionsRequest {
   readonly kind: PullRequestFilterOptionKind
   readonly repositories: ReadonlyArray<RepositoryRef>
-  /** Empty for the first options by name. */
   readonly search: string
   readonly limit: number
 }
@@ -97,7 +96,6 @@ export interface ForgeStrategy {
   readonly viewer: Effect.Effect<ForgeViewer, ForgeError>
   readonly lookUpRepository: (repository: RepositoryRef) => Effect.Effect<RepositoryLookup, ForgeError>
   readonly listPullRequests: (request: PullRequestSearchRequest) => Effect.Effect<PullRequestSearchPage, ForgeError>
-  /** Who and which labels can filter the pull requests of these repositories. One the forge does not show adds nothing. */
   readonly pullRequestFilterOptions: (request: PullRequestFilterOptionsRequest) => Effect.Effect<PullRequestFilterOptionsAnswer, ForgeError>
   readonly pullRequestDetail: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestDetail, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestChecks: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestChecks, ForgeError | ForgePullRequestNotFound>
@@ -109,7 +107,6 @@ export interface ForgeStrategy {
     action: PullRequestAction,
   ) => Effect.Effect<PullRequestActionResult, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestActivity: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestActivity, ForgeError | ForgePullRequestNotFound>
-  /** The comments of a long thread after `cursor`, a `nextCommentsCursor` of this thread. */
   readonly reviewThreadComments: (
     pullRequest: PullRequestTarget,
     threadId: string,
@@ -120,7 +117,6 @@ export interface ForgeStrategy {
     image: PullRequestImageRef,
   ) => Effect.Effect<Option.Option<PullRequestImage>, ForgeError | ForgePullRequestNotFound>
   readonly reviewerCandidates: (pullRequest: PullRequestTarget, search: string) => Effect.Effect<ReviewerCandidates, ForgeError | ForgePullRequestNotFound>
-  /** Asks `pullRequestReviewWriteRefusal` first, then refuses a review of another head than the current one, then writes. */
   readonly runReviewWrite: (
     pullRequest: PullRequestTarget,
     write: PullRequestReviewWrite,

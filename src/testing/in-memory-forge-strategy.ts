@@ -49,13 +49,10 @@ export interface InMemoryForgeOptions {
   readonly details?: ReadonlyArray<PullRequestDetail>
   readonly checks?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly checks: ReadonlyArray<PullRequestCheck> }>
   readonly files?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly files: ReadonlyArray<PullRequestFile> }>
-  /** A pull request without one has an empty conversation, where the viewer may do everything. */
   readonly activities?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly activity: PullRequestActivity }>
-  /** What a thread's `nextCommentsCursor` leads to. */
   readonly laterThreadComments?: ReadonlyArray<{ readonly threadId: string; readonly comments: ReadonlyArray<PullRequestComment> }>
   readonly images?: ReadonlyArray<PullRequestImageRef & { readonly pullRequest: PullRequestTarget; readonly image: PullRequestImage }>
   readonly reviewerCandidates?: ReadonlyArray<ReviewerCandidate>
-  /** What each repository offers to the author and label filters. Like GitHub's, its people are no apps. */
   readonly filterOptions?: ReadonlyArray<{
     readonly repository: RepositoryRef
     readonly authors?: ReadonlyArray<PullRequestAuthor>

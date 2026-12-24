@@ -34,7 +34,6 @@ interface PullRequestListRead extends PullRequestFilters {
   readonly projects: ProjectFilter
   readonly limit: number
   readonly cursor: PullRequestListCursor | null
-  /** Only ever true for a first page of every involvement, so that asking for it elsewhere still shares the plain answer. */
   readonly completeGroups: boolean
   readonly initiator: ReadInitiator
 }
@@ -45,7 +44,6 @@ const toListRead = (input: PullRequestListInput, initiator: ReadInitiator): Pull
   draft: input.draft ?? 'any',
   review: input.review ?? 'any',
   checks: input.checks ?? 'any',
-  // Case does not matter to either filter: lower case lets equal reads share one answer.
   author: (input.author ?? '').toLowerCase(),
   labels: normalizeLabelFilter((input.labels ?? []).map(name => name.toLowerCase())),
   search: (input.search ?? '').trim(),
@@ -74,7 +72,6 @@ const problemsOf = (outcome: ForgeReadOutcome): ReadonlyArray<PullRequestListPro
   }
 }
 
-/** One forge's list, and the reads that completed its involvement groups. */
 interface ForgeListRead {
   readonly main: ForgeReadOutcome
   readonly groups: ReadonlyArray<ForgeReadOutcome>
@@ -83,7 +80,6 @@ interface ForgeListRead {
 const sayTheSame = (left: PullRequestListProblem, right: PullRequestListProblem): boolean =>
   left._tag === 'ForgeRequestFailed' && right._tag === 'ForgeRequestFailed' ? left.message === right.message : left._tag === right._tag
 
-/** A forge's reads mostly fail for one shared reason, which is said once. */
 const forgeProblemsOf = ({ main, groups }: ForgeListRead): ReadonlyArray<PullRequestListProblem> => {
   const problems = [main, ...groups].flatMap(problemsOf)
   return problems.filter((problem, index) => problems.findIndex(each => sayTheSame(each, problem)) === index)
@@ -142,15 +138,10 @@ export const makePullRequestList: Effect.Effect<PullRequestListShape, never, Rep
       } satisfies ForgeReadOutcome
     })
 
-    /**
-     * The list is sorted by update, so its first page misses the older pull requests of each group, and it cannot tell a review requested from a team.
-     * Every read starts at once: a page of a hundred takes seconds, and waiting to learn whether the list has more would double that.
-     */
     const readForgeList = Effect.fnUntraced(function* (search: ForgeSearchScope, read: PullRequestListRead, filters: PullRequestFilters) {
       if (!read.completeGroups) {
         return { main: yield* readForge(search, read, filters), groups: [] } satisfies ForgeListRead
       }
-      // The viewer's own pull requests are not theirs to review, and one author's are either all the viewer's or none.
       const groupReads = [
         ...(filters.author === AUTHOR_FILTER_ME ? [] : [readForge(search, read, { ...filters, involvement: 'reviewing' })]),
         ...(filters.author === '' ? [readForge(search, read, { ...filters, involvement: 'authored' })] : []),

@@ -151,7 +151,6 @@ const choiceRowsOf = (h: H, { picker, loaded, author, labels, projects, projectL
     : labelChoicesOf({ ...request, applied: labels, ticked: picker.ticked }).map(choice => LabelCheckbox(h, choice, picker.ticked))
 }
 
-/** What the forge could not add; the choices of the loaded pull requests stay usable. */
 const ReadProblems = (h: H, { options, kind }: ForgeOptionsPicker) => {
   if (options._tag === 'Failure') {
     return PanelParts.error(h, {

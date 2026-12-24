@@ -192,14 +192,12 @@ export class RestoreReviewDrafts extends Command.Service<RestoreReviewDrafts>()(
 }) {
   static readonly layer = this.toLayer(({ pullRequest }) =>
     readReviewDrafts(pullRequest).pipe(
-      // A storage that cannot be read refuses the next write too, which is when it costs something.
       Effect.orElseSucceed(() => ({ drafts: noReviewDrafts, setAsideAs: null })),
       Effect.map(({ drafts, setAsideAs }) => reviewing(ReviewMessage.RestoredDrafts({ drafts, setAsideAs }))),
     ),
   )
 }
 
-/** Queued, so that what the person did is sent in the order they did it. */
 export class WritePullRequestReview extends Command.Service<WritePullRequestReview>()('pr-cockpit/WritePullRequestReview', {
   args: { pullRequest: PullRequestTarget, write: PullRequestReviewWrite },
   success: PullRequestDetailPanelMessage,
@@ -240,7 +238,6 @@ export class ReadReviewThreadComments extends Command.Service<ReadReviewThreadCo
 
 const REVIEWER_SEARCH_PAUSE_MILLIS = 250
 
-/** Waits for a pause in the typing: a newer search takes the place of this one. */
 export class FindPullRequestReviewers extends Command.Service<FindPullRequestReviewers>()('pr-cockpit/FindPullRequestReviewers', {
   args: { pullRequest: PullRequestTarget, query: Schema.String },
   success: PullRequestDetailPanelMessage,
@@ -388,7 +385,6 @@ export type ThreadStartState = typeof ThreadStartState.Type
 
 const idleThreadStart: ThreadStartState = { starting: false, problem: null }
 
-/** A head commit, and when the forge gave it. */
 const HeardHead = Schema.Struct({ sha: Schema.NonEmptyString, readAtMillis: Schema.Finite })
 type HeardHead = typeof HeardHead.Type
 
@@ -408,9 +404,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   detail: RemoteAnswer(PullRequestDetailPage, PullRequestDetailUnreadable),
   checks: RemoteAnswer(PullRequestChecksPage, PullRequestChecksUnreadable),
   files: RemoteAnswer(PullRequestFilesOutput, PullRequestFilesUnreadable),
-  /** The person asked for the commits pushed since the diff on screen was read. */
   loadingNewCommits: Schema.Boolean,
-  /** The head commit last heard of, by any answer; the diff on screen stays on its own until the person asks. */
   newestHead: Schema.NullOr(HeardHead),
   activity: RemoteAnswer(PullRequestActivityPage, PullRequestActivityUnreadable),
   review: PullRequestReviewState,
@@ -429,7 +423,6 @@ const closedMergeDialog = PullRequestDetailPanelDef.update('RequestedCloseMergeD
 
 type PullRequestDetailPanelUpdate = Parameters<typeof closedMergeDialog>[0]
 
-/** What an answer to the review can run. */
 type PullRequestPanelCommands =
   | ReadPullRequestDetail
   | ReadPullRequestChecks
@@ -445,7 +438,6 @@ type PullRequestPanelCommands =
 
 type PullRequestDetailPanelStep = Component.Step<PullRequestDetailPanelModel, PullRequestDetailPanelMessage, IslandEvents, PullRequestPanelCommands>
 
-/** Reads what the view on screen shows past the detail: the review, with the diff it is on in the Files changed view. */
 const readShownAgain = (step: PullRequestDetailPanelStep | PullRequestDetailPanelUpdate, pullRequest: PullRequestTarget) => {
   const { view, review } = step.model
   if (view === 'summary') {
@@ -469,19 +461,13 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
   return target === null ? restored : readPullRequestAgain(restored, target)
 })
 
-/**
- * The newer of two heads, by when the forge gave them: each answer is kept on the server for a time of its own, so one
- * that arrives last may be the older one. An answer without a head changes nothing.
- */
 const newestHeadOf = (known: HeardHead | null, sha: string | null, readAt: DateTime.Utc): HeardHead | null =>
   sha === null || sha === '' || (known !== null && known.readAtMillis > readAt.epochMilliseconds) ? known : { sha, readAtMillis: readAt.epochMilliseconds }
 
-/** A write was refused because the head moved: that head is newer than all that was read. */
 const movedHeadOf = (known: HeardHead | null, sha: string): HeardHead | null => (sha === '' ? known : { sha, readAtMillis: known?.readAtMillis ?? 0 })
 
 const headShaOf = (page: PullRequestDetailPage | null): string | null => (page?.answer._tag === 'Found' ? page.answer.detail.headSha : null)
 
-/** The diff on screen, which a failed reading leaves there. */
 const shownFilesOf = (model: PullRequestDetailPanelModel) => {
   const answer = latestValueOf(model.files)
   return answer?._tag === 'Found' ? answer : null
@@ -489,7 +475,6 @@ const shownFilesOf = (model: PullRequestDetailPanelModel) => {
 
 const foundDetailOf = (page: PullRequestDetailPage | null) => (page?.answer._tag === 'Found' ? page.answer.detail : null)
 
-/** Whether someone did something to the pull request between two readings of it. */
 const changedBetween = (known: PullRequestDetailPage | null, page: PullRequestDetailPage): boolean => {
   const before = foundDetailOf(known)
   const now = foundDetailOf(page)
@@ -504,7 +489,6 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
   const changed = target !== null && changedBetween(latestValueOf($.model.detail), page)
   const rereadsActivity = changed && view !== 'summary' && latestValueOf(activity) !== null && !activity.waiting
   const withActivity = rereadsActivity ? answered.evolve({ activity: readingAnswer }).run(ReadPullRequestActivity.make({ pullRequest: target })) : answered
-  // A diff on screen stays on its commits; one that never came may come now.
   const rereadsFiles = changed && view === 'files' && files._tag !== 'Initial' && !files.waiting && shownFilesOf($.model) === null
   const read = rereadsFiles ? withActivity.evolve({ files: readingAnswer }).run(ReadPullRequestFiles.make({ pullRequest: target })) : withActivity
   const tabTitle = tabTitleOf(page)
@@ -561,7 +545,6 @@ const selectedView = PullRequestDetailPanelDef.update('SelectedView', ($, { view
 const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFiles', ($, { output }) => {
   const { model } = $
   const shown = shownFilesOf(model)
-  // Until the refresh asked with it is over, an answer may still be of the commits before.
   const loadingNewCommits = model.refreshing && model.loadingNewCommits
   if (output._tag !== 'Found') {
     return shown === null

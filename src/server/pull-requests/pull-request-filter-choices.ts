@@ -54,7 +54,6 @@ export const makePullRequestFilterChoices: Effect.Effect<PullRequestFilterChoice
       return { options: [read.success.options], problems: [] }
     })
 
-    /** The problems of the scope itself are the list's to say. */
     const readOptions = Effect.fn('PullRequestFilterChoices.read')(function* (read: FilterOptionsRead) {
       const projects = yield* (yield* ProjectDirectory).listProjects
       const scope = yield* resolveRepositoryScope(realProjectsInFilter(projects, read.projects), repositories, registry)

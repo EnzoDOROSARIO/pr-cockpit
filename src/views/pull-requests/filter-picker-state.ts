@@ -12,7 +12,6 @@ export type FilterPickerKind = typeof FilterPickerKind.Type
 const ForgeOptionsPicker = Schema.Struct({
   kind: PullRequestFilterOptionKind,
   search: Schema.String,
-  /** The labels to filter by once applied; an author applies as soon as it is picked. */
   ticked: LabelFilter,
   options: RemoteAnswer(FoundFilterOptions, PullRequestListUnreadable),
 })

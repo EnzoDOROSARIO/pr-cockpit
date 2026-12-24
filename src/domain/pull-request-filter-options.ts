@@ -4,14 +4,12 @@ import type { AuthorFilter, LabelFilter } from './pull-request-filters.ts'
 import { PullRequestAuthor, PullRequestLabel } from './pull-request.ts'
 import type { PullRequestListEntry } from './pull-request.ts'
 
-/** The filters whose choices a forge knows beyond the pull requests already read. */
 export const PullRequestFilterOptionKind = Schema.Literals(['authors', 'labels'])
 export type PullRequestFilterOptionKind = typeof PullRequestFilterOptionKind.Type
 
 export const PullRequestFilterOptions = Schema.Struct({
   authors: Schema.Array(PullRequestAuthor),
   labels: Schema.Array(PullRequestLabel),
-  /** More match than are listed: narrow the search. */
   truncated: Schema.Boolean,
 })
 export type PullRequestFilterOptions = typeof PullRequestFilterOptions.Type
@@ -20,7 +18,6 @@ export const authorOptionKey = (author: PullRequestAuthor): string => authorFilt
 
 export const labelOptionKey = (label: PullRequestLabel): string => label.name.toLowerCase()
 
-/** The first of the options that share a key, in the order of their keys. */
 const distinctByKey = <Option>(options: ReadonlyArray<Option>, keyOf: (option: Option) => string): ReadonlyArray<Option> => {
   const byKey = new Map<string, Option>()
   for (const option of options) {
@@ -31,7 +28,6 @@ const distinctByKey = <Option>(options: ReadonlyArray<Option>, keyOf: (option: O
   return [...byKey].toSorted(([left], [right]) => (left < right ? -1 : 1)).map(([, option]) => option)
 }
 
-/** Several repositories often share people and labels: one option for each, by name, at most `limit` of a kind. */
 export const mergePullRequestFilterOptions = (reads: ReadonlyArray<PullRequestFilterOptions>, limit: number): PullRequestFilterOptions => {
   const authors = distinctByKey(
     reads.flatMap(read => read.authors),
@@ -48,7 +44,6 @@ export const mergePullRequestFilterOptions = (reads: ReadonlyArray<PullRequestFi
   }
 }
 
-/** An option as a picker lists it, with how many of the pull requests already read have it. */
 export interface PullRequestFilterChoice<Option> {
   readonly key: string
   readonly option: Option
@@ -56,15 +51,11 @@ export interface PullRequestFilterChoice<Option> {
 }
 
 interface ChoiceSources<Option> {
-  /** The options of every loaded pull request, one for each time it occurs. */
   readonly loaded: ReadonlyArray<Option>
   readonly offered: ReadonlyArray<Option>
-  /** What `offered` answers: options found for another search are only shown while they match this one. */
   readonly offeredFor: string | null
   readonly search: string
-  /** Listed first whatever the search. */
   readonly applied: ReadonlyArray<Option>
-  /** Kept in their place, or listed first when the search leaves them out. */
   readonly ticked: ReadonlyArray<Option>
 }
 
@@ -108,7 +99,6 @@ export interface PullRequestFilterChoicesRequest {
   readonly search: string
 }
 
-/** The picked author, then the authors of the loaded pull requests, most pull requests first, then those the forge offers. */
 export const authorChoicesOf = (
   request: PullRequestFilterChoicesRequest & { readonly picked: AuthorFilter },
 ): ReadonlyArray<PullRequestFilterChoice<PullRequestAuthor>> =>
@@ -126,7 +116,6 @@ export const authorChoicesOf = (
 
 const unknownLabel = (name: string): PullRequestLabel => ({ name, color: '' })
 
-/** The labels that already filter, then those of the loaded pull requests, most pull requests first, then those the forge offers. */
 export const labelChoicesOf = (
   request: PullRequestFilterChoicesRequest & { readonly applied: LabelFilter; readonly ticked: LabelFilter },
 ): ReadonlyArray<PullRequestFilterChoice<PullRequestLabel>> =>

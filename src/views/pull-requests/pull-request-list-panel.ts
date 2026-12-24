@@ -177,7 +177,6 @@ export class ReadProjects extends Command.Service<ReadProjects>()('pr-cockpit/Re
   )
 }
 
-/** Read while a picker is open, and only then: the loaded pull requests offer their own choices at once. */
 export class ReadFilterOptions extends Command.Service<ReadFilterOptions>()('pr-cockpit/ReadFilterOptions', {
   args: { args: FilterOptionsArgs, delayMillis: Schema.Int },
   success: PullRequestListPanelMessage,
@@ -349,7 +348,6 @@ const readListFor = ($: PullRequestListPanelUpdate, params: PullRequestListParam
 const readList = ($: PullRequestListPanelUpdate) => readListFor($, $.model.params, 0)
 
 const recallCompleted = PullRequestListPanelDef.update('CompletedRecallPullRequestList', ($, { recalled, stale }) => {
-  // The filters changed before the memo answered, and their own list is already here.
   if (!$.model.list.waiting) {
     return $.model
   }
@@ -462,7 +460,6 @@ const typedFilterPickerSearch = PullRequestListPanelDef.update('TypedFilterPicke
       )
 })
 
-/** The open picker, when it still waits for this answer. */
 const pickerAwaiting = ($: PullRequestListPanelUpdate, args: FilterOptionsArgs): ForgeOptionsPicker | null => {
   const picker = $.model.filterPicker
   return picker !== null && picker.kind !== 'projects' && picker.kind === args.kind && picker.search.trim().toLowerCase() === args.search ? picker : null

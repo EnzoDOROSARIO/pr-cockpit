@@ -19,18 +19,15 @@ export type ReviewFilter = typeof ReviewFilter.Type
 export const ChecksFilter = Schema.Union([Schema.Literal('any'), ChecksState])
 export type ChecksFilter = typeof ChecksFilter.Type
 
-/** The author filter that means the viewer: no login holds an `@`. */
 export const AUTHOR_FILTER_ME = '@me'
 
 const APP_AUTHOR_PREFIX = 'app/'
 
-/** Whose pull requests: `''` for anyone, `@me` for the viewer, a login, or `app/<login>` for an app. */
 export const AuthorFilter = Schema.String.check(Schema.isPattern(/^(?:|@me|(?:app\/)?[a-z0-9][a-z0-9_-]{0,99})$/iu))
 export type AuthorFilter = typeof AuthorFilter.Type
 
 export const LABEL_FILTER_MAX = 10
 
-/** The labels a pull request must all carry. */
 export const LabelFilter = Schema.Array(Schema.String.check(Schema.isMaxLength(100))).check(Schema.isMaxLength(LABEL_FILTER_MAX))
 export type LabelFilter = typeof LabelFilter.Type
 
@@ -56,10 +53,8 @@ export const defaultPullRequestFilters: PullRequestFilters = {
   search: '',
 }
 
-/** The filter value that finds this author's pull requests. */
 export const authorFilterOf = (author: PullRequestAuthor): AuthorFilter => (author.isApp === true ? `${APP_AUTHOR_PREFIX}${author.login}` : author.login)
 
-/** The author a filter names, as far as the filter tells. */
 export const authorOfFilter = (filter: AuthorFilter): PullRequestAuthor =>
   filter.toLowerCase().startsWith(APP_AUTHOR_PREFIX)
     ? { login: filter.slice(APP_AUTHOR_PREFIX.length), avatarUrl: '', isApp: true }
@@ -69,7 +64,6 @@ export const sameAuthorFilter = (left: AuthorFilter, right: AuthorFilter): boole
 
 export const sameLabelName = (left: string, right: string): boolean => left.toLowerCase() === right.toLowerCase()
 
-/** One order and no repeats, so that the same labels are the same filter however they were given. */
 export const normalizeLabelFilter = (names: ReadonlyArray<string>): LabelFilter => {
   const byKey = new Map<string, string>()
   for (const name of names.map(text => text.trim())) {

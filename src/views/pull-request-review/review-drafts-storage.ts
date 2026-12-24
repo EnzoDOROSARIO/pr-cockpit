@@ -6,11 +6,6 @@ import type { StoredValue } from '../browser-storage/browser-storage.ts'
 import { ReviewDrafts, ReviewDraftsChange } from './pull-request-review-message.ts'
 import { changesNothing, draftsWorthKeeping, noReviewDrafts, storedDraftsAfter } from './review-drafts-change.ts'
 
-/**
- * Unsent review text, kept in this browser per pull request so that closing the panel or reloading the page loses
- * nothing. A browser that refuses storage (private window, full quota) only keeps it as long as the panel is open.
- */
-
 const StoredDrafts = Schema.fromJsonString(ReviewDrafts)
 const decodeStoredDrafts = Schema.decodeUnknownOption(StoredDrafts)
 const encodeStoredDrafts = Schema.encodeSync(StoredDrafts)
@@ -27,7 +22,6 @@ const withStorage = <A>(access: (storage: Storage) => A): Effect.Effect<A, Revie
 
 const storedDrafts = (storage: Storage, key: string): StoredValue<ReviewDrafts> => readOrSetAside(storage, key, decodeStoredDrafts, noReviewDrafts)
 
-/** The drafts kept for a pull request, and the storage key unreadable ones were set aside under. */
 export const readReviewDrafts = (
   target: PullRequestTarget,
 ): Effect.Effect<{ readonly drafts: ReviewDrafts; readonly setAsideAs: string | null }, ReviewDraftsStorageRefused> =>
@@ -39,12 +33,10 @@ export const readReviewDrafts = (
 const DRAFTS_CHANGED_EVENT = 'pr-cockpit:review-drafts-changed'
 
 export interface KeptReviewDrafts {
-  /** The part of the change that is kept: neither blank text nor edits are. */
   readonly change: ReviewDraftsChange
   readonly setAsideAs: string | null
 }
 
-/** Writes what a panel changed since it last did, leaving what other panels and windows keep. */
 export const keepReviewDrafts = (target: PullRequestTarget, change: ReviewDraftsChange): Effect.Effect<KeptReviewDrafts, ReviewDraftsStorageRefused> => {
   const kept: ReviewDraftsChange = { before: draftsWorthKeeping(change.before), after: draftsWorthKeeping(change.after) }
   if (changesNothing(kept)) {
@@ -81,7 +73,6 @@ const changeInAnotherWindow = (event: StorageEvent, key: string): ReviewDraftsCh
   return before === null || after === null ? null : { before, after }
 }
 
-/** Every change kept for a pull request, by any panel of this page or another window; a panel hears its own too. */
 export const reviewDraftsChanges = (target: PullRequestTarget) => {
   const key = reviewDraftsStorageKey(target)
   return storageChanges<ReviewDraftsChange>({
