@@ -18,7 +18,8 @@ under your `gh` login.
 
 ![The Pull requests panel in NOTREcode: pull requests of three repositories grouped by involvement, with filters, state, size and age](docs/pull-requests-panel.png)
 
-`features.json` lists every feature with the operations it uses and the tests that prove it.
+`features.json` lists the features, the operations they use and the tests that prove them.
+This line is part of the review playground.
 
 ## Requirements
 
