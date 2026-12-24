@@ -1,7 +1,7 @@
 import type { Html } from '@effect/ui/html'
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { iconMasks } from '@notrecode/web-plugin/icons'
-import { Highlight } from '@notrecode/web-plugin/highlight'
+import { toneClasses } from '@notrecode/web-plugin/highlight-tones'
 import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
 import { initiallyOpenPaths, missingPatchReasonOf } from '../../domain/pull-request-files.ts'
 import type { PullRequestFile, PullRequestFiles } from '../../domain/pull-request-files.ts'
@@ -74,9 +74,7 @@ const signs = { added: '+', removed: '−', context: '', note: '' } as const sat
 const LineText = <M>(h: Html.H<M>, line: PatchLine, tokens: LineTokens | null) =>
   tokens === null
     ? line.text
-    : tokens.map(token =>
-        token.tone === null ? token.text : h.span.class(Highlight.toneClasses[token.tone]).attr('data-tone', token.tone).children(token.text),
-      )
+    : tokens.map(token => (token.tone === null ? token.text : h.span.class(toneClasses[token.tone]).attr('data-tone', token.tone).children(token.text)))
 
 const DiffLine = <M>(h: Html.H<M>, line: PatchLine, index: number, tones: FileTones | undefined) =>
   h.div

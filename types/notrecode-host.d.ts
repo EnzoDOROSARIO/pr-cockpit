@@ -679,8 +679,7 @@ declare module '@notrecode/web-plugin/highlight' {
 
   /**
    * The page's one syntax highlighter (shiki's core, the JavaScript regex engine and a curated grammar list, each loaded
-   * the first time it is needed), coloured with the page's own theme tokens. The tone classes are in the page's
-   * stylesheet, so an island ships no CSS for them.
+   * the first time it is needed). Each token names its tone; the tone's class is in `highlight-tones`.
    */
   export class Highlight {
     static readonly tones: readonly ['keyword', 'string', 'comment', 'constant', 'function', 'parameter', 'punctuation', 'link']
@@ -691,14 +690,19 @@ declare module '@notrecode/web-plugin/highlight' {
      * with no grammar, code over `highlightLimits`, or a grammar that failed to load. Never fails.
      */
     static readonly lines: (input: { readonly code: string; readonly language: string }) => Effect.Effect<ReadonlyArray<ReadonlyArray<Token>> | null>
-    /** The class that colours each tone. */
-    static readonly toneClasses: Readonly<Record<Tone, string>>
     /** One line's tokens cut at the edges of `ranges`, so a mark draws over the colours without losing them. */
     static readonly splitPieces: <T>(input: {
       readonly tokens: ReadonlyArray<{ readonly text: string; readonly tone: T | null }>
       readonly ranges: ReadonlyArray<{ readonly start: number; readonly end: number; readonly index: number }>
     }) => ReadonlyArray<Piece<T>>
   }
+}
+
+declare module '@notrecode/web-plugin/highlight-tones' {
+  import type { Tone } from '@notrecode/web-plugin/highlight'
+
+  /** The class that colours each tone. The classes are in the page's stylesheet, so an island ships no CSS for them. */
+  export const toneClasses: Readonly<Record<Tone, string>>
 }
 
 declare module '@notrecode/web-plugin/errors' {

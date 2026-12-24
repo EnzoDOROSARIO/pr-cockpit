@@ -30,6 +30,7 @@ const HOST_MODULE_STAND_INS: Readonly<Record<string, string>> = {
   '@notrecode/web-plugin/dialog-chrome': `${root}test/notrecode-host/web-plugin-dialog-chrome.ts`,
   '@notrecode/web-plugin/errors': `${root}test/notrecode-host/web-plugin-errors.ts`,
   '@notrecode/web-plugin/highlight': `${root}test/notrecode-host/web-plugin-highlight.ts`,
+  '@notrecode/web-plugin/highlight-tones': `${root}test/notrecode-host/web-plugin-highlight-tones.ts`,
   '@notrecode/web-plugin/icons': `${root}test/notrecode-host/web-plugin-icons.ts`,
   '@notrecode/web-plugin/panel': `${root}test/notrecode-host/web-plugin-panel.ts`,
   '@notrecode/web-plugin/select-field': `${root}test/notrecode-host/web-plugin-select-field.ts`,

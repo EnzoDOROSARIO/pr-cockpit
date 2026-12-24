@@ -1,9 +1,9 @@
 /**
- * Test stand-in for `@notrecode/web-plugin/highlight` (NOTREcode `packages/web-plugin/src/highlight.ts` at 620c06c42).
+ * Test stand-in for `@notrecode/web-plugin/highlight` (NOTREcode `packages/web-plugin/src/highlight.ts` at 934f0d621).
  * `languageOf`, `splitPieces` and the limits are copied as the host writes them. `lines` does not load shiki: it keeps
  * the host's contract (null for a language it has no grammar for and for code over the limits, one token list per line
- * that spells the line) with a small tokenizer of its own, so a test sees coloured tokens without a grammar. Each tone's
- * class stands for a class of its own (`tone-<tone>`).
+ * that spells the line) with a small tokenizer of its own, so a test sees coloured tokens without a grammar. Like the
+ * host's, it holds no tone classes: those are in web-plugin-highlight-tones.ts.
  */
 import { Effect } from 'effect'
 
@@ -94,17 +94,6 @@ export interface Token {
   readonly tone: Tone | null
 }
 
-const toneClasses = {
-  keyword: 'tone-keyword',
-  string: 'tone-string',
-  comment: 'tone-comment',
-  constant: 'tone-constant',
-  function: 'tone-function',
-  parameter: 'tone-parameter',
-  punctuation: 'tone-punctuation',
-  link: 'tone-link',
-} satisfies Readonly<Record<Tone, string>>
-
 /** The stand-in's own tokenizer: a few keywords, quoted strings, numbers and booleans, line comments; the rest plain. */
 const TOKEN =
   /(?<comment>\/\/.*$)|(?<string>'[^']*'|"[^"]*")|(?<keyword>\b(?:const|let|var|import|export|from|return|function|if|else)\b)|(?<constant>\b(?:true|false|null|\d+)\b)/gu
@@ -170,6 +159,5 @@ export class Highlight {
   static readonly tones = Tones
   static readonly languageOf = languageOf
   static readonly lines = lines
-  static readonly toneClasses = toneClasses
   static readonly splitPieces = splitPieces
 }
