@@ -3,6 +3,7 @@ import { explainError } from '@notrecode/web-plugin/errors'
 import { Effect, Option, Schema } from 'effect'
 import { prCockpitPullRequestsList, PullRequestListOutput } from '../../contracts/pull-request-list-contract.ts'
 import type { PullRequestListCursor } from '../../contracts/pull-request-list-contract.ts'
+import { mergePullRequestReads } from '../../domain/involvement-groups.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
 import { ListPullRequestsArgs } from '../pull-requests/pull-request-list-params.ts'
 
@@ -26,8 +27,9 @@ export class PullRequestListUnreadable extends Schema.TaggedError<PullRequestLis
 export const nextPullRequestListCursorOf = (page: PullRequestListPage): Option.Option<PullRequestListCursor> =>
   page.answer._tag === 'Listed' && page.answer.hasMore && page.answer.cursor !== null ? Option.some(page.answer.cursor) : Option.none()
 
+/** The first page holds complete groups, so later pages repeat some of its pull requests, without what only its reads could tell. */
 export const pullRequestListItemsOf = (pages: ReadonlyArray<PullRequestListPage>): ReadonlyArray<PullRequestListEntry> =>
-  pages.flatMap(page => (page.answer._tag === 'Listed' ? page.answer.entries : []))
+  mergePullRequestReads(pages.flatMap(page => (page.answer._tag === 'Listed' ? page.answer.entries : [])))
 
 export const readPullRequestListPage = Effect.fn('readPullRequestListPage')(function* (
   args: ListPullRequestsArgs,
@@ -35,7 +37,10 @@ export const readPullRequestListPage = Effect.fn('readPullRequestListPage')(func
 ) {
   const client = yield* KernelClient
   const answer = yield* client
-    .invoke(prCockpitPullRequestsList, Option.match(cursor, { onNone: () => args, onSome: after => ({ ...args, cursor: after }) }))
+    .invoke(
+      prCockpitPullRequestsList,
+      Option.match(cursor, { onNone: () => ({ ...args, completeGroups: true }), onSome: after => ({ ...args, cursor: after }) }),
+    )
     .pipe(
       Effect.mapError(error =>
         error._tag === 'PrCockpitProjectsUnavailable'

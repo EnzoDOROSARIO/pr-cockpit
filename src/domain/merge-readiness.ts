@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 import { repositoryKey } from './forge-repository.ts'
-import type { PullRequestListEntry, ViewerInvolvement } from './pull-request.ts'
+import { involvementRank } from './involvement-groups.ts'
+import type { PullRequestListEntry } from './pull-request.ts'
 
 export const mergeReadinessTier = (entry: PullRequestListEntry): 1 | 2 | 3 | 4 | 5 => {
   if (entry.state !== 'open') {
@@ -65,8 +66,6 @@ const byLargest = byChangedLines(-1)
 
 const byMergeReadiness: PullRequestComparator = (left, right) => mergeReadinessTier(left) - mergeReadinessTier(right) || bySmallest(left, right)
 
-const involvementRanks: Readonly<Record<ViewerInvolvement, number>> = { authored: 1, 'review-requested': 2, other: 3 }
-
 const blockedOnMeTier = (entry: PullRequestListEntry): number => {
   switch (entry.involvement) {
     case 'authored':
@@ -80,7 +79,7 @@ const blockedOnMeTier = (entry: PullRequestListEntry): number => {
 
 /** Involvement first, so that sorting the whole list and sorting inside each involvement group give the same order. */
 const byBlockedOnMe: PullRequestComparator = (left, right) =>
-  involvementRanks[left.involvement] - involvementRanks[right.involvement] || blockedOnMeTier(left) - blockedOnMeTier(right)
+  involvementRank(left.involvement) - involvementRank(right.involvement) || blockedOnMeTier(left) - blockedOnMeTier(right)
 
 const byRepositoryThenNumber: PullRequestComparator = (left, right) =>
   repositoryKey(left.repository).localeCompare(repositoryKey(right.repository)) || left.number - right.number

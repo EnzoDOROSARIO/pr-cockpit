@@ -35,6 +35,9 @@ export interface InMemoryForgeOptions {
   readonly capabilities?: ForgeCapabilities
   readonly viewer: string | ForgeError
   readonly pullRequests?: ReadonlyArray<PullRequestListEntry>
+  /** Numbers of pull requests whose review is requested from a team of the viewer: as on GitHub, only a search for review requests tells. */
+  readonly teamReviewRequests?: ReadonlyArray<number>
+  readonly failSearch?: (request: PullRequestSearchRequest) => ForgeError | undefined
   readonly forkParents?: ReadonlyArray<{ readonly fork: RepositoryRef; readonly parent: RepositoryRef }>
   readonly hiddenRepositories?: ReadonlyArray<RepositoryRef>
   readonly appliesFilters?: boolean
@@ -90,6 +93,11 @@ const emptyActivity: PullRequestActivity = {
   truncated: false,
 }
 
+const asTeamReviewRequest = (entry: PullRequestListEntry, request: PullRequestSearchRequest): PullRequestListEntry => ({
+  ...entry,
+  involvement: request.filters.involvement === 'reviewing' ? 'review-requested' : 'other',
+})
+
 export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemoryForgeStrategy => {
   const host = ForgeHost.make(options.host ?? 'github.com')
   const forgeName = options.forgeName ?? 'In-memory forge'
@@ -101,9 +109,14 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     Effect.gen(function* () {
       searches.push(request)
       yield* viewer
+      const failure = options.failSearch?.(request)
+      if (failure !== undefined) {
+        return yield* failure
+      }
       const inScope = new Set(request.repositories.map(repositoryKey))
       const matching = (options.pullRequests ?? [])
         .filter(entry => inScope.has(repositoryKey(entry.repository)))
+        .map(entry => (options.teamReviewRequests?.includes(entry.number) === true ? asTeamReviewRequest(entry, request) : entry))
         .filter(entry => options.appliesFilters === false || matchesPullRequestFilters(entry, request.filters))
         .toSorted((left, right) => right.updatedAt.epochMilliseconds - left.updatedAt.epochMilliseconds)
       const offset = Option.getOrElse(Option.flatMap(request.after, decodeOffsetCursor), () => 0)

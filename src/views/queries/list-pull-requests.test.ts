@@ -30,7 +30,10 @@ describe('readPullRequestListPage', () => {
       expect(page.receivedAtMillis).toBe(Date.UTC(2026, 11, 13, 12, 0, 0))
       expect(pullRequestListItemsOf([page]).map(entry => entry.title)).toEqual(['Fix login'])
       expect(kernel.calls()).toEqual([
-        { operation: 'prCockpit.pullRequests.list', input: { state: 'open', involvement: 'all', draft: 'any', review: 'any', checks: 'any', search: '' } },
+        {
+          operation: 'prCockpit.pullRequests.list',
+          input: { state: 'open', involvement: 'all', draft: 'any', review: 'any', checks: 'any', search: '', completeGroups: true },
+        },
       ])
     }),
   )
@@ -58,9 +61,32 @@ describe('readPullRequestListPage', () => {
       expect(Option.isNone(nextPullRequestListCursorOf(pages[1]!))).toBe(true)
       expect(pullRequestListItemsOf(pages)).toHaveLength(105)
       expect(kernel.calls().map(call => call.input)).toEqual([
-        { state: 'open', involvement: 'all', draft: 'any', review: 'any', checks: 'any', search: '' },
+        { state: 'open', involvement: 'all', draft: 'any', review: 'any', checks: 'any', search: '', completeGroups: true },
         { state: 'open', involvement: 'all', draft: 'any', review: 'any', checks: 'any', search: '', cursor: '{"github.com":"100"}' },
       ])
+    }),
+  )
+
+  it.effect('shows once a pull request a later page repeats, under the involvement only the first page could tell', () =>
+    Effect.gen(function* () {
+      const entries = Array.from({ length: 105 }, (_, index) =>
+        makePullRequestListEntry({ number: index + 1, updatedAt: new Date(Date.UTC(2026, 11, 1) + index * 60_000).toISOString() }),
+      )
+      const kernel = yield* makePrCockpitKernel({
+        projects: [project],
+        origins: { [project.path]: octoRepo },
+        forges: [makeInMemoryForgeStrategy({ viewer: 'ada', pullRequests: entries, teamReviewRequests: [2] })],
+      })
+      const pages = yield* withKernel(
+        kernel.layer,
+        Effect.gen(function* () {
+          const first = yield* readPullRequestListPage(openArgs, Option.none())
+          return [first, yield* readPullRequestListPage(openArgs, nextPullRequestListCursorOf(first))]
+        }),
+      )
+      const items = pullRequestListItemsOf(pages)
+      expect(items).toHaveLength(105)
+      expect(items.filter(entry => entry.number === 2).map(entry => entry.involvement)).toEqual(['review-requested'])
     }),
   )
 

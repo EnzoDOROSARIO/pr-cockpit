@@ -25,10 +25,14 @@ export const PullRequestListInput = Schema.Struct({
     description: 'Words that must all appear in the title, #number, author, branches, labels or owner/name.',
   }),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: PULL_REQUEST_LIST_LIMIT_MAX }))).annotate({
-    description: `At most this many pull requests per forge (default ${PULL_REQUEST_LIST_LIMIT_DEFAULT}, at most ${PULL_REQUEST_LIST_LIMIT_MAX}).`,
+    description: `At most this many pull requests per forge (default ${PULL_REQUEST_LIST_LIMIT_DEFAULT}, at most ${PULL_REQUEST_LIST_LIMIT_MAX}); completeGroups may add to it.`,
   }),
   cursor: Schema.optionalKey(PullRequestListCursor).annotate({
     description: 'The `cursor` of the previous answer, to load the next pull requests with the same filters.',
+  }),
+  completeGroups: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      'With involvement all and no cursor: also read what the viewer opened and what awaits their review, teams included, however old, so each involvement is complete up to `limit`. The answer may then hold up to three times `limit` pull requests per forge; totalCount, hasMore and cursor stay those of the list itself, and later pages may repeat what it added. Reads two more lists per forge, at the same time as the main one. Off by default.',
   }),
 })
 export type PullRequestListInput = typeof PullRequestListInput.Type

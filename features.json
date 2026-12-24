@@ -4,7 +4,7 @@
     {
       "id": "pull-requests-list",
       "title": "Every pull request in your projects' repositories, in one list",
-      "summary": "The Pull requests panel lists the pull requests of every NOTREcode project's repository, and of each fork's parent, read with your `gh` login. It opens in the main area from a button in the left rail, whose pill counts the open pull requests awaiting your review, or from the palette (Open pull requests). Rows are grouped as Authored, Review requested and Others, sorted by merge readiness (or blocked on me, recently updated, newest, oldest, largest or smallest, among the rows loaded), filtered by state, involvement, project, drafts, review and checks, and searched as you type; the filters, sort and search are kept with the layout. A row shows the state, checks, review, size, author, repository, labels and age; what could not be listed (an unsupported host, an unreadable repository, a rate limit) shows under the rows, and a missing sign-in says what to run. The list is read again on a timer while the page shows, on window focus, on Refresh and whenever a pull request is seen to change.",
+      "summary": "The Pull requests panel lists the pull requests of every NOTREcode project's repository, and of each fork's parent, read with your `gh` login. It opens in the main area from a button in the left rail, whose pill counts the open pull requests awaiting your review, or from the palette (Open pull requests). Rows are grouped as Authored, Review requested and Others, where yours and those awaiting your review (or your team's) are read beside the list, however old, and sorted by merge readiness (or blocked on me, recently updated, newest, oldest, largest or smallest, among the rows loaded), filtered by state, involvement, project, drafts, review and checks, and searched as you type; the filters, sort and search are kept with the layout. A row shows the state, checks, review, size, author, repository, labels and age; what could not be listed (an unsupported host, an unreadable repository, a rate limit) shows under the rows, and a missing sign-in says what to run. The list is read again on a timer while the page shows, on window focus, on Refresh and whenever a pull request is seen to change.",
       "surfaces": ["web"],
       "operations": [
         "prCockpit.pullRequests.list",
@@ -48,6 +48,16 @@
           "kind": "scene",
           "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
           "test": "groups everyone’s pull requests as Authored, Review requested and Others, each in merge-readiness order"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-list.test.ts",
+          "test": "adds the authored and review-requested pull requests older than the first page, and keeps the count and cursor of the list"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/queries/list-pull-requests.test.ts",
+          "test": "shows once a pull request a later page repeats, under the involvement only the first page could tell"
         },
         {
           "kind": "unit",

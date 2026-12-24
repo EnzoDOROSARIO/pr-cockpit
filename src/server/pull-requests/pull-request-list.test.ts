@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { DateTime, Effect, Fiber, Option, Stream } from 'effect'
+import { DateTime, Deferred, Effect, Fiber, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import type { PullRequestListInput, PullRequestListOutput } from '../../contracts/pull-request-list-contract.ts'
 import { ForgeRateLimit } from '../../domain/forge-rate-limit.ts'
@@ -10,6 +10,7 @@ import type { InMemoryForgeStrategy } from '../../testing/in-memory-forge-strate
 import { makePullRequestListEntry, makeRepositoryRef } from '../../testing/pull-request-fixtures.ts'
 import { makeForgeRegistry } from '../forge/forge-registry.ts'
 import { ForgeRequestFailed, ForgeSignInRequired } from '../forge/forge-strategy.ts'
+import type { ForgeStrategy } from '../forge/forge-strategy.ts'
 import { ForgeRateLimits, makeForgeRateLimits } from '../forge/forge-rate-limits.ts'
 import { ForgeRegistry } from '../forge/forge-registry.ts'
 import { ProjectDirectory } from '../projects/project-directory.ts'
@@ -65,6 +66,10 @@ const listed = (output: PullRequestListOutput) => {
 }
 
 const numbersOf = (output: PullRequestListOutput) => listed(output).entries.map(entry => entry.number)
+
+const involvementsOf = (output: PullRequestListOutput) => Object.fromEntries(listed(output).entries.map(entry => [entry.number, entry.involvement]))
+
+const searchedInvolvements = (forge: InMemoryForgeStrategy) => forge.searches().map(search => search.filters.involvement)
 
 describe('PullRequestList.list', () => {
   it.effect("lists the pull requests of every project's repository, once per repository, in merge-readiness order", () =>
@@ -343,6 +348,113 @@ describe('PullRequestList.list', () => {
       const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
 
       expect(listed(yield* harness.list()).rateLimits).toEqual([rateLimit])
+    }),
+  )
+})
+
+describe('PullRequestList.list with completeGroups', () => {
+  const recent = [1, 2, 3].map(number => makePullRequestListEntry({ number, updatedAt: `2026-12-1${number}T10:00:00Z` }))
+  const oldAuthored = makePullRequestListEntry({ number: 4, involvement: 'authored', updatedAt: '2026-11-02T10:00:00Z' })
+  const oldReviewRequest = makePullRequestListEntry({ number: 5, involvement: 'review-requested', updatedAt: '2026-11-01T10:00:00Z' })
+
+  it.effect('adds the authored and review-requested pull requests older than the first page, and keeps the count and cursor of the list', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({ viewer: 'ada', pullRequests: [...recent, oldAuthored, oldReviewRequest] })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      const output = listed(yield* harness.list({ limit: 2, completeGroups: true }))
+
+      expect(involvementsOf(output)).toEqual({ 3: 'other', 2: 'other', 4: 'authored', 5: 'review-requested' })
+      expect(output).toMatchObject({ totalCount: 5, hasMore: true, cursor: { 'github.com': '2' }, problems: [] })
+      expect(searchedInvolvements(forge)).toEqual(['all', 'reviewing', 'authored'])
+    }),
+  )
+
+  it.effect('lists once, as review requested, what only a search for review requests tells', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({ viewer: 'ada', pullRequests: [...recent, oldAuthored], teamReviewRequests: [2] })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      const output = listed(yield* harness.list({ completeGroups: true }))
+
+      expect(output.entries).toHaveLength(4)
+      expect(involvementsOf(output)).toEqual({ 1: 'other', 2: 'review-requested', 3: 'other', 4: 'authored' })
+      expect(searchedInvolvements(forge)).toEqual(['all', 'reviewing', 'authored'])
+    }),
+  )
+
+  it.effect('reads the groups at the same time as the list: a list that ends only once both have started still answers', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({ viewer: 'ada', pullRequests: [...recent, oldAuthored, oldReviewRequest] })
+      const started = { reviewing: yield* Deferred.make<void>(), authored: yield* Deferred.make<void>() }
+      const listPullRequests: ForgeStrategy['listPullRequests'] = request => {
+        const { involvement } = request.filters
+        const order: Effect.Effect<unknown> =
+          involvement === 'all'
+            ? Effect.all([Deferred.await(started.reviewing), Deferred.await(started.authored)])
+            : Deferred.succeed(started[involvement], undefined)
+        return Effect.andThen(order, forge.strategy.listPullRequests(request))
+      }
+      const harness = yield* makeHarness({
+        projects: [projectA],
+        origins: { [projectA.path]: octoRepo },
+        forges: [{ ...forge, strategy: { ...forge.strategy, listPullRequests } }],
+      })
+
+      const output = listed(yield* harness.list({ limit: 2, completeGroups: true }))
+
+      expect(involvementsOf(output)).toEqual({ 3: 'other', 2: 'other', 4: 'authored', 5: 'review-requested' })
+    }),
+  )
+
+  it.effect('reads the list alone when not asked, on a later page, and for one involvement, which shares the plain answer', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({ viewer: 'ada', pullRequests: [...recent, oldReviewRequest] })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      expect(listed(yield* harness.list({ limit: 2 })).entries).toHaveLength(2)
+      yield* harness.list({ limit: 2, completeGroups: true, cursor: { 'github.com': '2' } })
+      yield* harness.list({ involvement: 'reviewing', completeGroups: true })
+      expect(yield* harness.reviewRequestCount()).toEqual({ count: 1, problems: [] })
+
+      expect(searchedInvolvements(forge)).toEqual(['all', 'all', 'reviewing'])
+    }),
+  )
+
+  it.effect('still lists when the extra reads fail, and says their shared problem once', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        pullRequests: [...recent, oldAuthored],
+        failSearch: ({ filters }) =>
+          filters.involvement === 'all' ? undefined : new ForgeRequestFailed({ host: octoRepo.host, message: 'In-memory forge answered 502' }),
+      })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      const output = listed(yield* harness.list({ limit: 2, completeGroups: true }))
+
+      expect(output.entries.map(entry => entry.number)).toEqual([3, 2])
+      expect(output.problems).toEqual([
+        { _tag: 'ForgeRequestFailed', host: 'github.com', forgeName: 'In-memory forge', message: 'In-memory forge answered 502' },
+      ])
+      expect(searchedInvolvements(forge)).toEqual(['all', 'reviewing', 'authored'])
+    }),
+  )
+
+  it.effect('answers as without it when the list itself fails', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        pullRequests: [oldReviewRequest],
+        failSearch: ({ filters }) =>
+          filters.involvement === 'all' ? new ForgeRequestFailed({ host: octoRepo.host, message: 'In-memory forge answered 502' }) : undefined,
+      })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      const output = listed(yield* harness.list({ completeGroups: true }))
+
+      expect(output.entries).toEqual([])
+      expect(output.problems.map(problem => problem._tag)).toEqual(['ForgeRequestFailed'])
     }),
   )
 })

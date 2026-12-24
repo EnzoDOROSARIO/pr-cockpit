@@ -10,6 +10,7 @@ import type {
 import type { RefetchSignal } from '../../contracts/pull-request-refresh-contracts.ts'
 import type { ReviewRequestCountOutput } from '../../contracts/review-request-count-contract.ts'
 import type { ForgeSignIn } from '../../domain/forge-sign-in.ts'
+import { mergePullRequestReads } from '../../domain/involvement-groups.ts'
 import { sortPullRequests } from '../../domain/merge-readiness.ts'
 import { matchesPullRequestFilters } from '../../domain/pull-request-filters.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
@@ -30,6 +31,8 @@ interface PullRequestListRead extends PullRequestFilters {
   readonly project: string | null
   readonly limit: number
   readonly cursor: PullRequestListCursor | null
+  /** Only ever true for a first page of every involvement, so that asking for it elsewhere still shares the plain answer. */
+  readonly completeGroups: boolean
   readonly initiator: ReadInitiator
 }
 
@@ -43,6 +46,7 @@ const toListRead = (input: PullRequestListInput, initiator: ReadInitiator): Pull
   project: input.project ?? null,
   limit: input.limit ?? PULL_REQUEST_LIST_LIMIT_DEFAULT,
   cursor: input.cursor ?? null,
+  completeGroups: input.completeGroups === true && (input.involvement ?? 'all') === 'all' && input.cursor === undefined,
   initiator,
 })
 
@@ -51,6 +55,33 @@ type ForgeReadOutcome =
   | { readonly _tag: 'SignInRequired'; readonly signIn: ForgeSignIn }
   | { readonly _tag: 'Problem'; readonly problem: PullRequestListProblem }
   | { readonly _tag: 'Skipped'; readonly problem: Extract<PullRequestListProblem, { readonly _tag: 'RateLimited' }> }
+
+const problemsOf = (outcome: ForgeReadOutcome): ReadonlyArray<PullRequestListProblem> => {
+  switch (outcome._tag) {
+    case 'Read':
+      return []
+    case 'SignInRequired':
+      return [{ _tag: 'SignInRequired', ...outcome.signIn }]
+    case 'Problem':
+    case 'Skipped':
+      return [outcome.problem]
+  }
+}
+
+/** One forge's list, and the reads that completed its involvement groups. */
+interface ForgeListRead {
+  readonly main: ForgeReadOutcome
+  readonly groups: ReadonlyArray<ForgeReadOutcome>
+}
+
+const sayTheSame = (left: PullRequestListProblem, right: PullRequestListProblem): boolean =>
+  left._tag === 'ForgeRequestFailed' && right._tag === 'ForgeRequestFailed' ? left.message === right.message : left._tag === right._tag
+
+/** A forge's reads mostly fail for one shared reason, which is said once. */
+const forgeProblemsOf = ({ main, groups }: ForgeListRead): ReadonlyArray<PullRequestListProblem> => {
+  const problems = [main, ...groups].flatMap(problemsOf)
+  return problems.filter((problem, index) => problems.findIndex(each => sayTheSame(each, problem)) === index)
+}
 
 interface PullRequestListAnswer {
   readonly output: PullRequestListOutput
@@ -105,23 +136,31 @@ export const makePullRequestList: Effect.Effect<PullRequestListShape, never, Rep
       } satisfies ForgeReadOutcome
     })
 
+    /**
+     * The list is sorted by update, so its first page misses the older pull requests of each group, and it cannot tell a review requested from a team.
+     * Every read starts at once: a page of a hundred takes seconds, and waiting to learn whether the list has more would double that.
+     */
+    const readForgeList = Effect.fnUntraced(function* (search: ForgeSearchScope, read: PullRequestListRead, filters: PullRequestFilters) {
+      if (!read.completeGroups) {
+        return { main: yield* readForge(search, read, filters), groups: [] } satisfies ForgeListRead
+      }
+      const groupReads = [readForge(search, read, { ...filters, involvement: 'reviewing' }), readForge(search, read, { ...filters, involvement: 'authored' })]
+      const [main, ...groups] = yield* Effect.all([readForge(search, read, filters), ...groupReads], { concurrency: 'unbounded' })
+      return { main, groups: main._tag === 'Read' ? groups : [] } satisfies ForgeListRead
+    })
+
     const readList = Effect.fn('PullRequestList.read')(function* (read: PullRequestListRead) {
-      const { initiator: _initiator, project, limit: _limit, cursor, ...filters } = read
+      const { initiator: _initiator, project, limit: _limit, cursor, completeGroups: _completeGroups, ...filters } = read
       const projects = yield* (yield* ProjectDirectory).listProjects
       const scope = yield* resolveRepositoryScope(project === null ? projects : projects.filter(each => each.path === project), repositories, registry)
       const searches = cursor === null ? scope.searches : scope.searches.filter(search => Object.hasOwn(cursor, search.strategy.host))
-      const outcomes = yield* Effect.forEach(searches, search => readForge(search, read, filters), { concurrency: 'unbounded' })
+      const forgeLists = yield* Effect.forEach(searches, search => readForgeList(search, read, filters), { concurrency: 'unbounded' })
+      const outcomes = forgeLists.map(({ main }) => main)
+      const everyOutcome = forgeLists.flatMap(({ main, groups }) => [main, ...groups])
 
-      const entries = outcomes.flatMap(outcome => (outcome._tag === 'Read' ? outcome.entries : []))
+      const entries = mergePullRequestReads(everyOutcome.flatMap(outcome => (outcome._tag === 'Read' ? outcome.entries : [])))
       const signIns = outcomes.flatMap(outcome => (outcome._tag === 'SignInRequired' ? [outcome.signIn] : []))
-      const forgeProblems = outcomes.flatMap((outcome): ReadonlyArray<PullRequestListProblem> =>
-        outcome._tag === 'Problem' || outcome._tag === 'Skipped'
-          ? [outcome.problem]
-          : outcome._tag === 'SignInRequired'
-            ? [{ _tag: 'SignInRequired', ...outcome.signIn }]
-            : [],
-      )
-      const skippedAForge = outcomes.some(outcome => outcome._tag === 'Skipped')
+      const skippedAForge = everyOutcome.some(outcome => outcome._tag === 'Skipped')
       const attempted = outcomes.filter(outcome => outcome._tag !== 'Skipped').length
       if (entries.length === 0 && signIns.length > 0 && signIns.length === attempted) {
         const answer: PullRequestListAnswer = { output: { _tag: 'SignInRequired', forges: signIns, problems: scope.problems }, skippedAForge }
@@ -137,7 +176,7 @@ export const makePullRequestList: Effect.Effect<PullRequestListShape, never, Rep
         _tag: 'Listed',
         entries: sortPullRequests(entries, 'merge-readiness'),
         repositories: scope.repositories,
-        problems: [...scope.problems, ...forgeProblems],
+        problems: [...scope.problems, ...forgeLists.flatMap(forgeProblemsOf)],
         totalCount: outcomes.reduce((total, outcome) => total + (outcome._tag === 'Read' ? outcome.totalCount : 0), 0),
         hasMore: Object.keys(nextCursor).length > 0,
         cursor: Object.keys(nextCursor).length > 0 ? nextCursor : null,

@@ -1,6 +1,25 @@
 import { describe, expect, it } from '@effect/vitest'
 import { makePullRequestListEntry } from '../testing/pull-request-fixtures.ts'
-import { groupPullRequestsByInvolvement } from './involvement-groups.ts'
+import { groupPullRequestsByInvolvement, mergePullRequestReads } from './involvement-groups.ts'
+
+describe('mergePullRequestReads', () => {
+  it('keeps each pull request once, where it first came, with the most specific involvement any read gave it', () => {
+    const merged = mergePullRequestReads([
+      makePullRequestListEntry({ number: 1 }),
+      makePullRequestListEntry({ number: 2, involvement: 'authored' }),
+      makePullRequestListEntry({ number: 3 }),
+      makePullRequestListEntry({ number: 1, involvement: 'review-requested' }),
+      makePullRequestListEntry({ number: 2, involvement: 'review-requested' }),
+      makePullRequestListEntry({ number: 1 }),
+    ])
+
+    expect(merged.map(entry => [entry.number, entry.involvement])).toEqual([
+      [1, 'review-requested'],
+      [2, 'authored'],
+      [3, 'other'],
+    ])
+  })
+})
 
 describe('groupPullRequestsByInvolvement', () => {
   it('splits pull requests into Authored, Review requested and Others, keeping their order within each group', () => {
