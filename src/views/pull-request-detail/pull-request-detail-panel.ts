@@ -590,7 +590,7 @@ const toggledAllFiles = PullRequestDetailPanelDef.update('ToggledAllFiles', ($, 
 })
 
 const actionFactsOf = (model: PullRequestDetailPanelModel) => {
-  const display = displayPullRequestDetail({ restored: true, hasTarget: true, result: model.detail })
+  const display = displayPullRequestDetail({ restored: true, openedPullRequest: model.target, result: model.detail })
   if (display._tag !== 'Found') {
     return null
   }
@@ -918,7 +918,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       .attr('data-pr-cockpit', 'pull-request')
       .children(
         PullRequestDetailContent(h, {
-          display: displayPullRequestDetail({ restored: model.restored, hasTarget: model.target !== null, result: model.detail }),
+          display: displayPullRequestDetail({ restored: model.restored, openedPullRequest: model.target, result: model.detail }),
           view: model.view,
           checks: displayPullRequestChecks(model.checks),
           files: displayPullRequestFiles(model.files),

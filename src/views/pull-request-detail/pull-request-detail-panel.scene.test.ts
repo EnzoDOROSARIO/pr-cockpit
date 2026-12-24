@@ -168,7 +168,7 @@ describe('PullRequestDetailPanel scene', () => {
     }),
   )
 
-  it.effect('draws the HTML a description holds: screenshots, details and links, without the template’s comments', () =>
+  it.effect('draws the HTML a description holds: details and links, without the template’s comments', () =>
     Effect.gen(function* () {
       const body = [
         '<!-- Describe your change -->',
@@ -184,13 +184,7 @@ describe('PullRequestDetailPanel scene', () => {
       const s = yield* foundScene(detailOf({ body }))
 
       expect(descriptionTextOf(s)).not.toContain('Describe your change')
-      s.expect(Locator.inside(description, Locator.tag('img')))
-        .toHaveAttribute('src', 'https://github.com/user-attachments/assets/1')
-        .expect(Locator.inside(description, Locator.tag('img')))
-        .toHaveAttribute('width', '400')
-        .expect(Locator.inside(description, HtmlLocator.role('link', { name: 'The queue' })))
-        .toHaveAttribute('href', 'https://github.com/user-attachments/assets/1')
-        .expect(Locator.inside(Locator.inside(description, Locator.tag('details')), Locator.tag('summary')))
+      s.expect(Locator.inside(Locator.inside(description, Locator.tag('details')), Locator.tag('summary')))
         .toHaveText('Release notes')
         .expect(Locator.inside(Locator.inside(description, Locator.tag('details')), Locator.tag('strong')))
         .toHaveText('Full')
@@ -220,7 +214,7 @@ describe('PullRequestDetailPanel scene', () => {
       }
       expect(descriptionTextOf(s)).not.toContain('alert')
       s.expect(Locator.inside(description, Locator.tag('input'))).toHaveAttribute('type', 'checkbox')
-      expect(namesOf(s, Locator.inside(description, HtmlLocator.role('link')))).toEqual(['Image'])
+      expect(namesOf(s, Locator.inside(description, HtmlLocator.role('link')))).toEqual([])
       expect(descriptionTextOf(s)).toContain('one two three')
     }),
   )

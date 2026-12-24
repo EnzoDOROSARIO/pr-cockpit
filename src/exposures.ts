@@ -7,6 +7,7 @@ import { prCockpitPullRequestsChecks } from './contracts/pull-request-checks-con
 import { prCockpitPullRequestsDetail } from './contracts/pull-request-detail-contract.ts'
 import { prCockpitPullRequestsFiles } from './contracts/pull-request-files-contract.ts'
 import { prCockpitPullRequestsFilterOptions } from './contracts/pull-request-filter-options-contract.ts'
+import { prCockpitPullRequestsImage } from './contracts/pull-request-image-contract.ts'
 import { prCockpitPullRequestsLinkedThreads } from './contracts/pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
@@ -33,6 +34,7 @@ export const prCockpitViewExposures: ReadonlyArray<ViewExposure> = [
   { _tag: 'View', operation: prCockpitPullRequestsFiles.id, reason: 'The PR Cockpit Pull request panel draws the diffs it reads.' },
   { _tag: 'View', operation: prCockpitPullRequestsActivity.id, reason: 'The PR Cockpit Pull request panel shows the review conversation it reads.' },
   { _tag: 'View', operation: prCockpitPullRequestsThreadComments.id, reason: 'The PR Cockpit Pull request panel’s Load more comments button.' },
+  { _tag: 'View', operation: prCockpitPullRequestsImage.id, reason: 'The PR Cockpit Pull request panel shows the images of the texts it draws.' },
   { _tag: 'View', operation: prCockpitPullRequestsReviewerCandidates.id, reason: 'The PR Cockpit Pull request panel’s reviewer picker searches with it.' },
   {
     _tag: 'View',

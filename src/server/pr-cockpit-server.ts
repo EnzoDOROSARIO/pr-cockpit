@@ -5,6 +5,7 @@ import { layerForgeRateLimits } from './forge/forge-rate-limits.ts'
 import { ForgeRegistry, makeForgeRegistry } from './forge/forge-registry.ts'
 import { readGhAuthToken } from './github/gh-auth-token.ts'
 import { makeGitHubHttpPort } from './github/github-http-port.ts'
+import { makeGitHubImageDownload } from './github/github-image-download.ts'
 import { makeGitHubStrategy } from './github/github-strategy.ts'
 import { layerPullRequestActions } from './pull-requests/pull-request-actions.ts'
 import { layerPullRequestDetails } from './pull-requests/pull-request-details.ts'
@@ -19,18 +20,16 @@ import { layerThreadPullRequestBadges } from './thread-links/thread-pull-request
 import { layerSqlThreadPullRequestLinkStore } from './thread-links/thread-pull-request-link-store.ts'
 import { layerThreadPullRequests } from './thread-links/thread-pull-requests.ts'
 
+/** The global `fetch`: NOTREcode lends a plugin no HTTP client module. */
+const fetch: typeof globalThis.fetch = (input, init) => globalThis.fetch(input, init)
+
 const layerForgeRegistry = Layer.effect(
   ForgeRegistry,
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const host = ForgeHost.make('github.com')
-    const port = yield* makeGitHubHttpPort({
-      host,
-      // The global `fetch`: NOTREcode lends a plugin no HTTP client module.
-      fetch: (input, init) => globalThis.fetch(input, init),
-      readToken: readGhAuthToken(spawner, host),
-    })
-    return makeForgeRegistry([yield* makeGitHubStrategy(port)])
+    const port = yield* makeGitHubHttpPort({ host, fetch, readToken: readGhAuthToken(spawner, host) })
+    return makeForgeRegistry([yield* makeGitHubStrategy(port, yield* makeGitHubImageDownload({ fetch }))])
   }),
 )
 

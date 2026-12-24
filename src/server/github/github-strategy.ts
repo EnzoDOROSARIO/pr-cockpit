@@ -1,4 +1,4 @@
-import { Cache, Duration, Effect, Exit, Option, Schema } from 'effect'
+import { Cache, Clock, Duration, Effect, Exit, Option, Schema } from 'effect'
 import type { ForgeCapabilities } from '../../domain/forge-capabilities.ts'
 import type { ForgeRateLimit } from '../../domain/forge-rate-limit.ts'
 import { preferredBranchPullRequest } from '../../domain/branch-pull-request.ts'
@@ -12,6 +12,7 @@ import { withinPatchLimit } from '../../domain/pull-request-files.ts'
 import type { PullRequestFiles } from '../../domain/pull-request-files.ts'
 import { mergePullRequestFilterOptions } from '../../domain/pull-request-filter-options.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
+import type { PullRequestImage, PullRequestImageRef } from '../../domain/pull-request-image.ts'
 import { pullRequestReviewWriteRefusal } from '../../domain/pull-request-review.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import { repositoryOfTarget } from '../../domain/pull-request-target.ts'
@@ -78,6 +79,16 @@ import {
   GitHubPullRequestFilesPage,
   toPullRequestFile,
 } from './github-pull-request-files.ts'
+import type { DownloadGitHubImage } from './github-image-download.ts'
+import {
+  GITHUB_DESCRIPTION_HTML_QUERY,
+  GITHUB_REMARK_HTML_QUERY,
+  gitHubImageAddressOf,
+  gitHubRenderedImagesOf,
+  GitHubRenderedTextData,
+  remarkHtmlOf,
+} from './github-pull-request-images.ts'
+import type { GitHubRenderedImage } from './github-pull-request-images.ts'
 import { GITHUB_PULL_REQUEST_SEARCH_QUERY, GitHubPullRequestSearchData, toPullRequestListEntry } from './github-pull-request-mapping.ts'
 import type { GitHubGraphqlResponse, GitHubGraphqlVariables, GitHubPort, GitHubPortError } from './github-port.ts'
 import {
@@ -123,6 +134,10 @@ const GitHubSearchCursor = Schema.fromJsonString(
 
 const GITHUB_CHECKS_PAGE_LIMIT = 10
 
+/** Well under the 300 s GitHub signs an attachment's address for. */
+const RENDERED_IMAGES_TIME_TO_LIVE = Duration.seconds(120)
+const REREAD_FOR_MISSING_IMAGE_AFTER_MILLIS = 5000
+
 const decodeSearchData = Schema.decodeUnknownEffect(GitHubPullRequestSearchData)
 const decodeAuthorOptionsData = Schema.decodeUnknownEffect(GitHubAuthorOptionsData)
 const decodeLabelOptionsData = Schema.decodeUnknownEffect(GitHubLabelOptionsData)
@@ -138,6 +153,7 @@ const decodeActivityData = Schema.decodeUnknownEffect(GitHubPullRequestActivityD
 const decodeThreadCommentsData = Schema.decodeUnknownEffect(GitHubReviewThreadCommentsData)
 const decodeReviewerCandidatesData = Schema.decodeUnknownEffect(GitHubReviewerCandidatesData)
 const decodeReviewTargetData = Schema.decodeUnknownEffect(GitHubReviewTargetData)
+const decodeRenderedTextData = Schema.decodeUnknownEffect(GitHubRenderedTextData)
 const decodeSearchCursor = Schema.decodeEffect(GitHubSearchCursor)
 const encodeSearchCursor = Schema.encodeEffect(GitHubSearchCursor)
 
@@ -146,10 +162,22 @@ interface PendingSearch {
   readonly after: string | null
 }
 
+interface RenderedTextKey {
+  readonly pullRequest: PullRequestTarget
+  readonly subjectId: string | null
+}
+
+interface RenderedImages {
+  readonly images: ReadonlyArray<GitHubRenderedImage>
+  readonly readAtMillis: number
+}
+
 const unconfirmedMessage = (pullRequest: PullRequestTarget, lost: string, error: GitHubPortError) =>
   `GitHub did not confirm ${lost} ${pullRequest.repository}#${pullRequest.number}, which may have happened: ${error.message}. Read the pull request again before you retry.`
 
-export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort) {
+const noImageDownload: DownloadGitHubImage = () => Effect.succeed({ _tag: 'Refused', reason: 'network', status: null })
+
+export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort, downloadImage: DownloadGitHubImage = noImageDownload) {
   const { host } = port
 
   const signInHint = `Run \`gh auth login --hostname ${host}\`.`
@@ -555,6 +583,55 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     )
   })
 
+  const readRenderedImages = Effect.fn('GitHubStrategy.readRenderedImages')(function* ({ pullRequest, subjectId }: RenderedTextKey) {
+    const { owner, name } = repositoryOfTarget(pullRequest)
+    const variables = { owner, name, number: pullRequest.number }
+    const response = yield* subjectId === null
+      ? runReadQuery(GITHUB_DESCRIPTION_HTML_QUERY, variables)
+      : runReadQuery(GITHUB_REMARK_HTML_QUERY, { ...variables, subjectId })
+    const data = yield* decodeRenderedTextData(response.data).pipe(
+      Effect.mapError(_mayHoldSignedAddress => unreadableAnswer('rendered text', response, 'not in its shape')),
+    )
+    const found = data.repository?.pullRequest ?? null
+    if (found === null) {
+      return yield* missingPullRequest(pullRequest, response)
+    }
+    const html = subjectId === null ? (found.bodyHTML ?? null) : remarkHtmlOf(data, found.id)
+    const read: RenderedImages = { images: html === null ? [] : gitHubRenderedImagesOf(html), readAtMillis: yield* Clock.currentTimeMillis }
+    return read
+  })
+
+  const renderedImages = yield* Cache.makeWith(readRenderedImages, {
+    capacity: 200,
+    timeToLive: exit => (Exit.isSuccess(exit) ? RENDERED_IMAGES_TIME_TO_LIVE : Duration.zero),
+  })
+
+  const readRenderedImagesAfter = (key: RenderedTextKey, outdated: RenderedImages) =>
+    Effect.andThen(
+      Cache.invalidateWhen(renderedImages, key, held => held === outdated),
+      Cache.get(renderedImages, key),
+    )
+
+  const pullRequestImage = Effect.fn('GitHubStrategy.pullRequestImage')(function* (pullRequest: PullRequestTarget, image: PullRequestImageRef) {
+    const key: RenderedTextKey = { pullRequest, subjectId: image.subjectId }
+    let rendered = yield* Cache.get(renderedImages, key)
+    let address = gitHubImageAddressOf(rendered.images, image.address)
+    if (address === null && (yield* Clock.currentTimeMillis) - rendered.readAtMillis > REREAD_FOR_MISSING_IMAGE_AFTER_MILLIS) {
+      rendered = yield* readRenderedImagesAfter(key, rendered)
+      address = gitHubImageAddressOf(rendered.images, image.address)
+    }
+    if (address === null) {
+      return Option.none<PullRequestImage>()
+    }
+    const outdated = rendered
+    const download = yield* downloadImage(
+      pullRequest,
+      address,
+      Effect.map(readRenderedImagesAfter(key, outdated), ({ images }) => gitHubImageAddressOf(images, image.address)),
+    )
+    return download._tag === 'Downloaded' ? Option.some(download.image) : Option.none<PullRequestImage>()
+  })
+
   const reviewerCandidates = Effect.fn('GitHubStrategy.reviewerCandidates')(function* (pullRequest: PullRequestTarget, search: string) {
     const { owner, name } = repositoryOfTarget(pullRequest)
     const response = yield* runReadQuery(GITHUB_REVIEWER_CANDIDATES_QUERY, { owner, name, number: pullRequest.number, search })
@@ -660,6 +737,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     runAction,
     pullRequestActivity,
     reviewThreadComments,
+    pullRequestImage,
     reviewerCandidates,
     runReviewWrite,
   }

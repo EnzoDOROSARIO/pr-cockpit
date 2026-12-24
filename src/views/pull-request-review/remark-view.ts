@@ -3,6 +3,7 @@ import { iconMasks } from '@notrecode/web-plugin/icons'
 import { panelClasses } from '@notrecode/web-plugin/panel'
 import { ReactionContent } from '../../domain/pull-request-activity.ts'
 import type { PullRequestComment, Reaction, SubmittedReview } from '../../domain/pull-request-activity.ts'
+import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { Markdown, parseMarkdown } from '../components/markdown.ts'
 import { AuthorMark } from '../components/pull-request-meta.ts'
 import { RelativeTime } from '../components/relative-time.ts'
@@ -142,8 +143,8 @@ export const HandedOffNote = (h: ReviewH, subjectId: string, context: ReviewCont
     : null
 }
 
-const RemarkBody = (h: ReviewH, remark: PullRequestComment | SubmittedReview) =>
-  Markdown(h, { document: parseMarkdown(remark.body), baseUrl: remark.url }).attr('data-pr-remark-body', '')
+const RemarkBody = (h: ReviewH, remark: PullRequestComment | SubmittedReview, pullRequest: PullRequestTarget) =>
+  Markdown(h, { document: parseMarkdown(remark.body), baseUrl: remark.url, pullRequest, subjectId: remark.id }).attr('data-pr-remark-body', '')
 
 export interface RemarkOptions {
   readonly remark: PullRequestComment | SubmittedReview
@@ -162,7 +163,10 @@ export const Remark = (h: ReviewH, options: RemarkOptions) => {
   const editing = fieldTextOf(context.review, edit)
   const canEdit = 'viewerCanEdit' in remark && remark.viewerCanEdit
   const written = remark.body.trim() !== ''
-  const body = [written && h.lazy(RemarkBody, remark), written && ReactionBar(h, { subjectId: remark.id, reactions: remark.reactions, context })]
+  const body = [
+    written && h.lazy(RemarkBody, remark, context.pullRequest),
+    written && ReactionBar(h, { subjectId: remark.id, reactions: remark.reactions, context }),
+  ]
   return h.article
     .key(remark.id)
     .class(styles.remark)

@@ -12,6 +12,7 @@ import type { PullRequestDetail } from '../domain/pull-request-detail.ts'
 import type { PullRequestFile } from '../domain/pull-request-files.ts'
 import { mergePullRequestFilterOptions } from '../domain/pull-request-filter-options.ts'
 import { matchesPullRequestFilters } from '../domain/pull-request-filters.ts'
+import type { PullRequestImage, PullRequestImageRef } from '../domain/pull-request-image.ts'
 import { pullRequestReviewWriteRefusal } from '../domain/pull-request-review.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidate } from '../domain/pull-request-review.ts'
 import { PullRequestTarget as PullRequestTargetSchema, pullRequestTargetKey, pullRequestTargetOf } from '../domain/pull-request-target.ts'
@@ -52,6 +53,7 @@ export interface InMemoryForgeOptions {
   readonly activities?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly activity: PullRequestActivity }>
   /** What a thread's `nextCommentsCursor` leads to. */
   readonly laterThreadComments?: ReadonlyArray<{ readonly threadId: string; readonly comments: ReadonlyArray<PullRequestComment> }>
+  readonly images?: ReadonlyArray<PullRequestImageRef & { readonly pullRequest: PullRequestTarget; readonly image: PullRequestImage }>
   readonly reviewerCandidates?: ReadonlyArray<ReviewerCandidate>
   /** What each repository offers to the author and label filters. Like GitHub's, its people are no apps. */
   readonly filterOptions?: ReadonlyArray<{
@@ -326,6 +328,15 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
         : Effect.succeed({ comments: later.comments, nextCommentsCursor: null })
     })
 
+  const pullRequestImage = (pullRequest: PullRequestTarget, { subjectId, address }: PullRequestImageRef) =>
+    Effect.map(findDetail(pullRequest), () =>
+      Option.fromUndefinedOr(
+        options.images?.find(
+          shown => pullRequestTargetKey(shown.pullRequest) === pullRequestTargetKey(pullRequest) && shown.subjectId === subjectId && shown.address === address,
+        )?.image,
+      ),
+    )
+
   const reviewerCandidates = (pullRequest: PullRequestTarget, search: string) =>
     Effect.map(findDetail(pullRequest), detail => ({
       candidates: candidates.filter(
@@ -394,6 +405,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     runAction,
     pullRequestActivity,
     reviewThreadComments,
+    pullRequestImage,
     reviewerCandidates,
     runReviewWrite,
   }

@@ -1,5 +1,6 @@
 import type { Html } from '@effect/ui/html'
 import type { PullRequestActivity, ReviewPermissions } from '../../domain/pull-request-activity.ts'
+import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { HandoffThread } from '../pull-request-actions/pull-request-action-state.ts'
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import type { PullRequestActivityPage, PullRequestActivityUnreadable } from '../queries/get-pull-request-activity.ts'
@@ -16,6 +17,7 @@ export const reviewing = (message: ReviewMessage) => PullRequestDetailPanelMessa
 /** What every part of the review draws with. */
 export interface ReviewContext {
   readonly review: PullRequestReviewState
+  readonly pullRequest: PullRequestTarget
   /** The pull request on its forge, where the person can check what arrived. */
   readonly pullRequestUrl: string
   readonly newCommits: ReviewFacts['newCommits']

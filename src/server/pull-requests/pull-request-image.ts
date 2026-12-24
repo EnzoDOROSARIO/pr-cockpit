@@ -1,0 +1,18 @@
+import { Effect, Option } from 'effect'
+import type { PullRequestImageInput, PullRequestImageOutput } from '../../contracts/pull-request-image-contract.ts'
+import type { ForgeRegistryShape } from '../forge/forge-registry.ts'
+import { pullRequestReadFailureOf, unsupportedHost } from './pull-request-details.ts'
+
+export const readPullRequestImage = Effect.fn('readPullRequestImage')(function* (registry: ForgeRegistryShape, input: PullRequestImageInput) {
+  const { pullRequest, subjectId, address } = input
+  const strategy = registry.strategyFor(pullRequest.host)
+  if (Option.isNone(strategy)) {
+    return unsupportedHost(pullRequest.host)
+  }
+  const read = yield* Effect.result(strategy.value.pullRequestImage(pullRequest, { subjectId, address }))
+  const output: PullRequestImageOutput =
+    read._tag === 'Failure'
+      ? pullRequestReadFailureOf(strategy.value, read.failure)
+      : Option.match(read.success, { onNone: () => ({ _tag: 'Unavailable' }), onSome: image => ({ _tag: 'Found', ...image }) })
+  return output
+})

@@ -1,5 +1,6 @@
 import type { View } from '@effect/ui'
 import type { Html } from '@effect/ui/html'
+import type { KernelClient } from '@notrecode/web-plugin/client'
 import type { Element, Nodes, Properties } from 'hast'
 import { raw } from 'hast-util-raw'
 import { defaultSchema, sanitize } from 'hast-util-sanitize'
@@ -8,7 +9,11 @@ import { gfmFromMarkdown } from 'mdast-util-gfm'
 import { newlineToBreak } from 'mdast-util-newline-to-break'
 import { toHast } from 'mdast-util-to-hast'
 import { gfm } from 'micromark-extension-gfm'
+import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { css } from '../design/css.ts'
+import { firstAddressOfSrcset, schemeOfMedia } from './image-sources.ts'
+import type { ImageSource } from './image-sources.ts'
+import { PullRequestImageView } from './pull-request-image.ts'
 
 const cell = css.class({
   paddingBlock: 0.75,
@@ -56,7 +61,6 @@ const styles = {
   summary: css.class({ cursor: 'pointer', fontWeight: 'medium' }),
   task: css.class({ listStyle: 'none' }),
   checkbox: css.class({ marginInlineStart: '-1.5', marginInlineEnd: 0.5, marginBlock: 0, verticalAlign: 'middle' }),
-  image: css.class({ maxWidth: '100%', height: 'auto', verticalAlign: 'middle' }),
   tableScroll: css.class({ maxWidth: '100%', overflowX: 'auto' }),
   table: css.class({ borderCollapse: 'collapse', overflowWrap: 'normal' }),
   headerCell: css.class({ fontWeight: 'semibold', backgroundColor: 'bg-muted' }),
@@ -119,7 +123,9 @@ const DRAWN_TAGS = [
   'input',
   'li',
   'ol',
+  'picture',
   'pre',
+  'source',
   'summary',
   'table',
   'td',
@@ -165,35 +171,64 @@ interface Place {
   readonly depth: number
   readonly inLink: boolean
   readonly inCodeBlock: boolean
+  readonly sources: ReadonlyArray<ImageSource>
 }
 
 /**
  * Draws a parsed description as elements, never as `innerHTML`: its headings placed under the panel's own `h2`, its
  * relative addresses read from `baseUrl` (the page it was written on).
  */
-export const Markdown = <M>(h: Html.H<M>, options: { readonly document: Nodes; readonly baseUrl: string }) => {
-  type Content = View.Children<M>[number]
-  const { document, baseUrl } = options
+export const Markdown = <M>(
+  h: Html.H<M>,
+  options: {
+    readonly document: Nodes
+    readonly baseUrl: string
+    readonly pullRequest: PullRequestTarget
+    readonly subjectId: string | null
+  },
+) => {
+  type Content = View.Children<M, KernelClient>[number]
+  const { document, baseUrl, pullRequest, subjectId } = options
+  let imageCount = 0
 
   const link = (href: string, children: ReadonlyArray<Content>): Content =>
     h.a.class(styles.link).attr('href', href).attr('target', '_blank').attr('rel', 'noreferrer').children(children)
 
-  /** An image opens in full on press: the forge's page shows a private repository's, which this page may not load. */
   const image = (properties: Properties, place: Place): ReadonlyArray<Content> => {
     const alt = textOf(properties, 'alt') ?? ''
-    const src = resolveUrl(textOf(properties, 'src') ?? '', baseUrl, IMAGE_PROTOCOLS)
-    if (src === null) {
+    const address = resolveUrl(textOf(properties, 'src') ?? '', baseUrl, IMAGE_PROTOCOLS)
+    if (address === null) {
       return [alt]
     }
-    const drawn = h.img
-      .class(styles.image)
-      .attr('src', src)
-      .attr('alt', alt === '' ? 'Image' : alt)
-      .attr('width', textOf(properties, 'width'))
-      .attr('loading', 'lazy')
-      .attr('referrerpolicy', 'no-referrer')
-    return [place.inLink ? drawn : link(src, [drawn])]
+    imageCount += 1
+    return [
+      PullRequestImageView(h, {
+        key: `${subjectId ?? 'description'}:${imageCount}`,
+        props: {
+          pullRequest,
+          subjectId,
+          sources: place.sources,
+          address,
+          alt,
+          width: textOf(properties, 'width') ?? null,
+          height: textOf(properties, 'height') ?? null,
+          inLink: place.inLink,
+        },
+      }),
+    ]
   }
+
+  const sourcesOf = (picture: Element): ReadonlyArray<ImageSource> =>
+    picture.children.flatMap(child => {
+      if (child.type !== 'element' || child.tagName !== 'source') {
+        return []
+      }
+      const scheme = schemeOfMedia(textOf(child.properties, 'media'))
+      const srcset = child.properties['srcSet']
+      const first = firstAddressOfSrcset(Array.isArray(srcset) ? String(srcset[0] ?? '') : (textOf(child.properties, 'srcSet') ?? ''))
+      const address = resolveUrl(first, baseUrl, IMAGE_PROTOCOLS)
+      return scheme === 'unsupported' || address === null ? [] : [{ scheme: scheme === 'any' ? null : scheme, address }]
+    })
 
   const element = (node: Element, place: Place): ReadonlyArray<Content> => {
     const { tagName, properties } = node
@@ -216,6 +251,8 @@ export const Markdown = <M>(h: Html.H<M>, options: { readonly document: Nodes; r
       }
       case 'img':
         return image(properties, place)
+      case 'picture':
+        return children({ sources: sourcesOf(node) })
       case 'br':
         return [h.br]
       case 'hr':
@@ -274,5 +311,5 @@ export const Markdown = <M>(h: Html.H<M>, options: { readonly document: Nodes; r
 
   return h.div
     .class(styles.markdown)
-    .children(contents(document.type === 'root' ? document.children : [document], { depth: 0, inLink: false, inCodeBlock: false }))
+    .children(contents(document.type === 'root' ? document.children : [document], { depth: 0, inLink: false, inCodeBlock: false, sources: [] }))
 }

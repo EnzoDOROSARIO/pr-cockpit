@@ -493,7 +493,7 @@
         {
           "kind": "scene",
           "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
-          "test": "draws the HTML a description holds: screenshots, details and links, without the template’s comments"
+          "test": "draws the HTML a description holds: details and links, without the template’s comments"
         },
         {
           "kind": "scene",
@@ -1029,6 +1029,30 @@
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
           "test": "puts a prompt about one thread in the linked thread’s message box, sending nothing"
+        }
+      ]
+    },
+    {
+      "id": "show-pull-request-images",
+      "title": "See the images of a pull request’s texts",
+      "summary": "Descriptions, comments and reviews show their images: the server fetches each one GitHub rendered in that text, without credentials, and the page draws it in the variant for its theme. An image that cannot be shown keeps its alternative text and its link.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.image"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-images.test.ts",
+          "test": "downloads nothing for a text of another pull request, or for none"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-image-download.test.ts",
+          "test": "sends no token, cookie or other credential"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/components/pull-request-image.scene.test.ts",
+          "test": "keeps the alternative text until the image is ready, then shows it in the link to the original"
         }
       ]
     }

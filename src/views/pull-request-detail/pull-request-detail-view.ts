@@ -15,6 +15,7 @@ import type { PullRequestCheck, PullRequestChecks } from '../../domain/pull-requ
 import { headBranchLabelOf } from '../../domain/pull-request-branch-checkout.ts'
 import type { PullRequestDetail, PullRequestReviewer } from '../../domain/pull-request-detail.ts'
 import type { ChecksState } from '../../domain/pull-request.ts'
+import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
 import { ForgeSignInState } from '../components/forge-sign-in-state.ts'
 import { Markdown, parseMarkdown } from '../components/markdown.ts'
@@ -85,15 +86,17 @@ export type PullRequestDetailDisplay =
   | {
       readonly _tag: 'Found'
       readonly found: FoundPullRequest
+      readonly openedPullRequest: PullRequestTarget
       readonly refetchFailure: string | null
     }
 
-const displayOfAnswer = (answer: PullRequestDetailOutput, receivedAtMillis: number): PullRequestDetailDisplay => {
+const displayOfAnswer = (answer: PullRequestDetailOutput, receivedAtMillis: number, openedPullRequest: PullRequestTarget): PullRequestDetailDisplay => {
   switch (answer._tag) {
     case 'Found':
       return {
         _tag: 'Found',
         found: { detail: answer.detail, forgeName: answer.forgeName, capabilities: answer.capabilities, receivedAtMillis },
+        openedPullRequest,
         refetchFailure: null,
       }
     case 'SignInRequired':
@@ -112,27 +115,27 @@ const displayOfAnswer = (answer: PullRequestDetailOutput, receivedAtMillis: numb
 
 export const displayPullRequestDetail = (options: {
   readonly restored: boolean
-  readonly hasTarget: boolean
+  readonly openedPullRequest: PullRequestTarget | null
   readonly result: PullRequestDetailResult
 }): PullRequestDetailDisplay => {
   if (!options.restored) {
     return { _tag: 'Loading' }
   }
-  if (!options.hasTarget) {
+  const { result, openedPullRequest } = options
+  if (openedPullRequest === null) {
     return { _tag: 'NoPullRequest' }
   }
-  const { result } = options
   switch (result._tag) {
     case 'Initial':
       return { _tag: 'Loading' }
     case 'Success':
-      return displayOfAnswer(result.value.answer, result.value.receivedAtMillis)
+      return displayOfAnswer(result.value.answer, result.value.receivedAtMillis, openedPullRequest)
     case 'Failure': {
       const { message } = result.failure
       if (result.previous === null) {
         return { _tag: 'Failed', message }
       }
-      const display = displayOfAnswer(result.previous.answer, result.previous.receivedAtMillis)
+      const display = displayOfAnswer(result.previous.answer, result.previous.receivedAtMillis, openedPullRequest)
       return display._tag === 'Found' ? { ...display, refetchFailure: message } : { _tag: 'Failed', message }
     }
   }
@@ -339,14 +342,14 @@ const parsedDescriptionOf = (detail: PullRequestDetail) => {
   return document
 }
 
-const DescriptionSection = (h: H, detail: PullRequestDetail) =>
+const DescriptionSection = (h: H, detail: PullRequestDetail, pullRequest: PullRequestTarget) =>
   Section(h, {
     key: 'description',
     title: 'Description',
     children: [
       detail.body.trim() === ''
         ? h.p.class(styles.quiet).children('No description provided.')
-        : Markdown(h, { document: parsedDescriptionOf(detail), baseUrl: detail.url }).attr('data-pr-description', ''),
+        : Markdown(h, { document: parsedDescriptionOf(detail), baseUrl: detail.url, pullRequest, subjectId: null }).attr('data-pr-description', ''),
     ],
   })
 
@@ -473,6 +476,7 @@ export interface ThreadStartView {
 
 export interface FoundPullRequestOptions {
   readonly found: FoundPullRequest
+  readonly openedPullRequest: PullRequestTarget
   readonly view: PullRequestPanelView
   readonly checks: ChecksDisplay
   readonly files: FilesDisplay
@@ -524,7 +528,7 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
   switch (options.view) {
     case 'summary':
       return [
-        DescriptionSection(h, detail),
+        DescriptionSection(h, detail, context.pullRequest),
         ReviewersSection(h, detail.reviewers, context.newestHeadSha, false),
         LabelsSection(h, detail),
         ChecksSection(h, options.checks),
@@ -544,6 +548,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
   const { activity, review } = options
   const context: ReviewContext = {
     review,
+    pullRequest: options.openedPullRequest,
     pullRequestUrl: detail.url,
     newCommits: options.reviewFacts.newCommits,
     newestHeadSha: options.newestHeadSha,
@@ -596,7 +601,7 @@ export const LoadingPullRequest = (h: H) => PanelParts.loading(h, { label: 'Load
 
 export const PullRequestDetailContent = (
   h: H,
-  options: Omit<FoundPullRequestOptions, 'found' | 'refetchFailure'> & { readonly display: PullRequestDetailDisplay },
+  options: Omit<FoundPullRequestOptions, 'found' | 'openedPullRequest' | 'refetchFailure'> & { readonly display: PullRequestDetailDisplay },
 ) => {
   const { display } = options
   switch (display._tag) {
@@ -635,6 +640,11 @@ export const PullRequestDetailContent = (
         }),
       ]
     case 'Found':
-      return FoundPullRequestContent(h, { ...options, found: display.found, refetchFailure: display.refetchFailure })
+      return FoundPullRequestContent(h, {
+        ...options,
+        found: display.found,
+        openedPullRequest: display.openedPullRequest,
+        refetchFailure: display.refetchFailure,
+      })
   }
 }

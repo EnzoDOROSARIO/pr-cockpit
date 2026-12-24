@@ -15,6 +15,7 @@ import { prCockpitPullRequestsChecks } from './contracts/pull-request-checks-con
 import { prCockpitPullRequestsDetail } from './contracts/pull-request-detail-contract.ts'
 import { prCockpitPullRequestsFiles } from './contracts/pull-request-files-contract.ts'
 import { prCockpitPullRequestsFilterOptions } from './contracts/pull-request-filter-options-contract.ts'
+import { prCockpitPullRequestsImage } from './contracts/pull-request-image-contract.ts'
 import { prCockpitPullRequestsLinkedThreads } from './contracts/pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
@@ -36,6 +37,7 @@ import type { DiskFolders } from './server/projects/project-directory.ts'
 import { PullRequestActions } from './server/pull-requests/pull-request-actions.ts'
 import { PullRequestDetails } from './server/pull-requests/pull-request-details.ts'
 import { PullRequestFilterChoices } from './server/pull-requests/pull-request-filter-choices.ts'
+import { readPullRequestImage } from './server/pull-requests/pull-request-image.ts'
 import { PullRequestList } from './server/pull-requests/pull-request-list.ts'
 import { PullRequestReviews } from './server/pull-requests/pull-request-reviews.ts'
 import { PullRequestThreadStart } from './server/pull-requests/pull-request-thread-start.ts'
@@ -116,6 +118,7 @@ export default definePlugin({
       contribute(prCockpitPullRequestsFiles).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.files(input) }),
       contribute(prCockpitPullRequestsActivity).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.activity(input) }),
       contribute(prCockpitPullRequestsThreadComments).impl({ name: 'pr-cockpit', run: input => pullRequestReviews.threadComments(input) }),
+      contribute(prCockpitPullRequestsImage).impl({ name: 'pr-cockpit', run: input => readPullRequestImage(registry, input) }),
       contribute(prCockpitPullRequestsReviewerCandidates).impl({ name: 'pr-cockpit', run: input => pullRequestReviews.reviewerCandidates(input) }),
       contribute(prCockpitPullRequestsWriteReview).impl({ name: 'pr-cockpit', run: input => pullRequestReviews.write(input) }),
       contribute(prCockpitPullRequestsRunAction).impl({ name: 'pr-cockpit', run: input => pullRequestActions.run(input) }),
