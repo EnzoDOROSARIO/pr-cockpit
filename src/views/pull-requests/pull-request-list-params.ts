@@ -3,13 +3,17 @@ import { PULL_REQUESTS_PANEL_PARAMS } from '../../contracts/pr-cockpit-panels.ts
 import type { PullRequestsPanelParam } from '../../contracts/pr-cockpit-panels.ts'
 import { PullRequestSort } from '../../domain/merge-readiness.ts'
 import {
+  AuthorFilter,
   ChecksFilter,
   defaultPullRequestFilters,
   DraftFilter,
   InvolvementFilter,
+  LabelFilter,
+  normalizeLabelFilter,
   PullRequestStateFilter,
   ReviewFilter,
 } from '../../domain/pull-request-filters.ts'
+import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 
 const pullRequestListParamFields = {
   state: PullRequestStateFilter,
@@ -18,6 +22,9 @@ const pullRequestListParamFields = {
   draft: DraftFilter,
   review: ReviewFilter,
   checks: ChecksFilter,
+  author: AuthorFilter,
+  /** A label name may hold any character, so the param is the JSON of `normalizeLabelFilter`, or empty: equal filters are equal texts. */
+  labels: Schema.String,
   sort: PullRequestSort,
   search: Schema.String,
 } satisfies Readonly<Record<PullRequestsPanelParam, Schema.Top>>
@@ -32,6 +39,8 @@ export const defaultPullRequestListParams: PullRequestListParams = {
   draft: defaultPullRequestFilters.draft,
   review: defaultPullRequestFilters.review,
   checks: defaultPullRequestFilters.checks,
+  author: defaultPullRequestFilters.author,
+  labels: '',
   sort: 'merge-readiness',
   search: '',
 }
@@ -41,7 +50,18 @@ const readInvolvementParam = Schema.decodeUnknownOption(InvolvementFilter)
 const readDraftParam = Schema.decodeUnknownOption(DraftFilter)
 const readReviewParam = Schema.decodeUnknownOption(ReviewFilter)
 const readChecksParam = Schema.decodeUnknownOption(ChecksFilter)
+const readAuthorParam = Schema.decodeUnknownOption(AuthorFilter)
+const readLabelsParam = Schema.decodeUnknownOption(Schema.fromJsonString(LabelFilter))
 const readSortParam = Schema.decodeUnknownOption(PullRequestSort)
+
+export const writeLabelsParam = (names: ReadonlyArray<string>): string => {
+  const labels = normalizeLabelFilter(names)
+  return labels.length === 0 ? '' : JSON.stringify(labels)
+}
+
+export const labelsOfParams = (params: PullRequestListParams): LabelFilter => Option.getOrElse(readLabelsParam(params.labels), () => [])
+
+export const pullRequestFiltersOf = (params: PullRequestListParams): PullRequestFilters => ({ ...params, labels: labelsOfParams(params) })
 
 export const readPullRequestListParams = (text: Readonly<Record<string, string>>): PullRequestListParams => ({
   state: Option.getOrElse(readStateParam(text['state']), () => defaultPullRequestListParams.state),
@@ -50,6 +70,8 @@ export const readPullRequestListParams = (text: Readonly<Record<string, string>>
   draft: Option.getOrElse(readDraftParam(text['draft']), () => defaultPullRequestListParams.draft),
   review: Option.getOrElse(readReviewParam(text['review']), () => defaultPullRequestListParams.review),
   checks: Option.getOrElse(readChecksParam(text['checks']), () => defaultPullRequestListParams.checks),
+  author: Option.getOrElse(readAuthorParam(text['author']), () => defaultPullRequestListParams.author),
+  labels: writeLabelsParam(Option.getOrElse(readLabelsParam(text['labels']), () => [])),
   sort: Option.getOrElse(readSortParam(text['sort']), () => defaultPullRequestListParams.sort),
   search: text['search'] ?? defaultPullRequestListParams.search,
 })
@@ -61,6 +83,8 @@ export const writePullRequestListParams = (params: PullRequestListParams): Reado
   draft: params.draft,
   review: params.review,
   checks: params.checks,
+  author: params.author,
+  labels: params.labels,
   sort: params.sort,
   search: params.search,
 })
@@ -75,24 +99,40 @@ export const ListPullRequestsArgs = Schema.Struct({
   draft: DraftFilter,
   review: ReviewFilter,
   checks: ChecksFilter,
+  author: Schema.optionalKey(AuthorFilter),
+  labels: Schema.optionalKey(LabelFilter),
   search: Schema.String,
 })
 export type ListPullRequestsArgs = typeof ListPullRequestsArgs.Type
 
 export const pullRequestListArgsOf = (params: PullRequestListParams): ListPullRequestsArgs => {
-  const args = {
+  const labels = labelsOfParams(params)
+  return {
     state: params.state,
     involvement: params.involvement,
     draft: params.draft,
     review: params.review,
     checks: params.checks,
     search: params.search.trim(),
+    ...(params.project === '' ? null : { project: params.project }),
+    ...(params.author === '' ? null : { author: params.author }),
+    ...(labels.length === 0 ? null : { labels }),
   }
-  return params.project === '' ? args : { ...args, project: params.project }
 }
 
+/** Authors and labels compare without case, as the server reads them. */
 export const pullRequestListArgsKey = (args: ListPullRequestsArgs): string =>
-  JSON.stringify([args.state, args.involvement, args.project ?? '', args.draft, args.review, args.checks, args.search])
+  JSON.stringify([
+    args.state,
+    args.involvement,
+    args.project ?? '',
+    args.draft,
+    args.review,
+    args.checks,
+    (args.author ?? '').toLowerCase(),
+    (args.labels ?? []).map(name => name.toLowerCase()),
+    args.search,
+  ])
 
 export const hasNonDefaultFilters = (params: PullRequestListParams): boolean =>
   params.state !== defaultPullRequestListParams.state ||
@@ -100,4 +140,6 @@ export const hasNonDefaultFilters = (params: PullRequestListParams): boolean =>
   params.project !== defaultPullRequestListParams.project ||
   params.draft !== defaultPullRequestListParams.draft ||
   params.review !== defaultPullRequestListParams.review ||
-  params.checks !== defaultPullRequestListParams.checks
+  params.checks !== defaultPullRequestListParams.checks ||
+  params.author !== defaultPullRequestListParams.author ||
+  params.labels !== defaultPullRequestListParams.labels

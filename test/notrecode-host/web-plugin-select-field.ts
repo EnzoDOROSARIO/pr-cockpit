@@ -22,6 +22,9 @@ const SelectFieldProps = Schema.Struct({
 
 export const SelectFieldEvents = UiSchema.TaggedEnum({ Changed: { value: Schema.String } })
 
+/** Names for the host's classes, which a control drawn like the select reads. */
+export const selectFieldClasses = { trigger: 'select-field-trigger', value: 'select-field-value', chevron: 'select-field-chevron' }
+
 const SelectFieldMessage = UiSchema.TaggedEnum({ Picked: { value: Schema.String } })
 
 export const SelectField = Html.component({

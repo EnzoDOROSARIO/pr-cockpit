@@ -5,6 +5,7 @@ import { prCockpitPullRequestsActivity, prCockpitPullRequestsThreadComments } fr
 import { prCockpitPullRequestsChecks } from './contracts/pull-request-checks-contract.ts'
 import { prCockpitPullRequestsDetail } from './contracts/pull-request-detail-contract.ts'
 import { prCockpitPullRequestsFiles } from './contracts/pull-request-files-contract.ts'
+import { prCockpitPullRequestsFilterOptions } from './contracts/pull-request-filter-options-contract.ts'
 import { prCockpitPullRequestsLinkedThreads } from './contracts/pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
@@ -20,6 +21,7 @@ import {
 
 export const prCockpitViewExposures: ReadonlyArray<ViewExposure> = [
   { _tag: 'View', operation: prCockpitPullRequestsList.id, reason: 'The PR Cockpit list view reads it; agents have their own forge tools.' },
+  { _tag: 'View', operation: prCockpitPullRequestsFilterOptions.id, reason: 'The PR Cockpit list view’s author and label pickers search with it.' },
   { _tag: 'View', operation: prCockpitReviewRequestCount.id, reason: 'The PR Cockpit badge reads it.' },
   {
     _tag: 'View',

@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { repositorySlug } from './forge-repository.ts'
 import { ChecksState, ReviewDecision } from './pull-request.ts'
-import type { PullRequestListEntry } from './pull-request.ts'
+import type { PullRequestAuthor, PullRequestListEntry } from './pull-request.ts'
 
 export const PullRequestStateFilter = Schema.Literals(['open', 'closed', 'merged', 'all'])
 export type PullRequestStateFilter = typeof PullRequestStateFilter.Type
@@ -18,12 +18,29 @@ export type ReviewFilter = typeof ReviewFilter.Type
 export const ChecksFilter = Schema.Union([Schema.Literal('any'), ChecksState])
 export type ChecksFilter = typeof ChecksFilter.Type
 
+/** The author filter that means the viewer: no login holds an `@`. */
+export const AUTHOR_FILTER_ME = '@me'
+
+const APP_AUTHOR_PREFIX = 'app/'
+
+/** Whose pull requests: `''` for anyone, `@me` for the viewer, a login, or `app/<login>` for an app. */
+export const AuthorFilter = Schema.String.check(Schema.isPattern(/^(?:|@me|(?:app\/)?[a-z0-9][a-z0-9_-]{0,99})$/iu))
+export type AuthorFilter = typeof AuthorFilter.Type
+
+export const LABEL_FILTER_MAX = 10
+
+/** The labels a pull request must all carry. */
+export const LabelFilter = Schema.Array(Schema.String.check(Schema.isMaxLength(100))).check(Schema.isMaxLength(LABEL_FILTER_MAX))
+export type LabelFilter = typeof LabelFilter.Type
+
 export interface PullRequestFilters {
   readonly state: PullRequestStateFilter
   readonly involvement: InvolvementFilter
   readonly draft: DraftFilter
   readonly review: ReviewFilter
   readonly checks: ChecksFilter
+  readonly author: AuthorFilter
+  readonly labels: LabelFilter
   readonly search: string
 }
 
@@ -33,7 +50,37 @@ export const defaultPullRequestFilters: PullRequestFilters = {
   draft: 'any',
   review: 'any',
   checks: 'any',
+  author: '',
+  labels: [],
   search: '',
+}
+
+/** The filter value that finds this author's pull requests. */
+export const authorFilterOf = (author: PullRequestAuthor): AuthorFilter => (author.isApp === true ? `${APP_AUTHOR_PREFIX}${author.login}` : author.login)
+
+/** The author a filter names, as far as the filter tells. */
+export const authorOfFilter = (filter: AuthorFilter): PullRequestAuthor =>
+  filter.toLowerCase().startsWith(APP_AUTHOR_PREFIX)
+    ? { login: filter.slice(APP_AUTHOR_PREFIX.length), avatarUrl: '', isApp: true }
+    : { login: filter, avatarUrl: '' }
+
+export const sameAuthorFilter = (left: AuthorFilter, right: AuthorFilter): boolean => left.toLowerCase() === right.toLowerCase()
+
+export const sameLabelName = (left: string, right: string): boolean => left.toLowerCase() === right.toLowerCase()
+
+/** One order and no repeats, so that the same labels are the same filter however they were given. */
+export const normalizeLabelFilter = (names: ReadonlyArray<string>): LabelFilter => {
+  const byKey = new Map<string, string>()
+  for (const name of names.map(text => text.trim())) {
+    const key = name.toLowerCase()
+    if (name !== '' && !byKey.has(key)) {
+      byKey.set(key, name)
+    }
+  }
+  return [...byKey]
+    .toSorted(([left], [right]) => (left < right ? -1 : 1))
+    .slice(0, LABEL_FILTER_MAX)
+    .map(([, name]) => name)
 }
 
 const searchableTextOf = (entry: PullRequestListEntry): ReadonlyArray<string> =>
@@ -78,10 +125,25 @@ const matchesDraft = (entry: PullRequestListEntry, draft: DraftFilter): boolean 
   }
 }
 
+const matchesAuthor = (entry: PullRequestListEntry, author: AuthorFilter): boolean => {
+  if (author === '') {
+    return true
+  }
+  if (sameAuthorFilter(author, AUTHOR_FILTER_ME)) {
+    return entry.involvement === 'authored'
+  }
+  return entry.author !== null && sameAuthorFilter(authorFilterOf(entry.author), author)
+}
+
+const carriesEveryLabel = (entry: PullRequestListEntry, labels: LabelFilter): boolean =>
+  labels.every(name => entry.labels.some(label => sameLabelName(label.name, name)))
+
 export const matchesPullRequestFilters = (entry: PullRequestListEntry, filters: PullRequestFilters): boolean =>
   (filters.state === 'all' || entry.state === filters.state) &&
   matchesInvolvement(entry, filters.involvement) &&
   matchesDraft(entry, filters.draft) &&
   (filters.review === 'any' || entry.reviewDecision === filters.review) &&
   (filters.checks === 'any' || entry.checksState === filters.checks) &&
+  matchesAuthor(entry, filters.author) &&
+  carriesEveryLabel(entry, filters.labels) &&
   matchesSearch(entry, filters.search)

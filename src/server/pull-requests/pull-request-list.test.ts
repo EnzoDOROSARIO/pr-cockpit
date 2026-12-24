@@ -207,7 +207,16 @@ describe('PullRequestList.list', () => {
       const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
 
       expect(numbersOf(yield* harness.list({ search: 'fix login', involvement: 'authored', draft: 'hide' }))).toEqual([1])
-      expect(forge.searches()[0]?.filters).toEqual({ state: 'open', involvement: 'authored', draft: 'hide', review: 'any', checks: 'any', search: 'fix login' })
+      expect(forge.searches()[0]?.filters).toEqual({
+        state: 'open',
+        involvement: 'authored',
+        draft: 'hide',
+        review: 'any',
+        checks: 'any',
+        author: '',
+        labels: [],
+        search: 'fix login',
+      })
     }),
   )
 
@@ -319,6 +328,29 @@ describe('PullRequestList.list', () => {
     }),
   )
 
+  it.effect('shares one answer between equal filters: labels in another order or case, an author in another case', () =>
+    Effect.gen(function* () {
+      const labels = [
+        { name: 'bug', color: 'd73a4a' },
+        { name: 'docs', color: '0e8a16' },
+      ]
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        pullRequests: [
+          makePullRequestListEntry({ number: 1, labels, author: { login: 'grace', avatarUrl: '' } }),
+          makePullRequestListEntry({ number: 2, labels: labels.slice(0, 1), author: { login: 'grace', avatarUrl: '' } }),
+        ],
+      })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      expect(numbersOf(yield* harness.list({ author: 'grace', labels: ['bug', 'docs'] }))).toEqual([1])
+      expect(numbersOf(yield* harness.list({ author: 'Grace', labels: ['Docs', 'BUG', 'bug'] }))).toEqual([1])
+      expect(forge.searches()).toHaveLength(1)
+      expect(numbersOf(yield* harness.list({ author: 'grace', labels: ['bug'] }))).toHaveLength(2)
+      expect(forge.searches()).toHaveLength(2)
+    }),
+  )
+
   it.effect('forgets the shared answers on invalidate and tells every follower to read again', () =>
     Effect.gen(function* () {
       const forge = makeInMemoryForgeStrategy({ viewer: 'ada', pullRequests: [makePullRequestListEntry()] })
@@ -418,6 +450,18 @@ describe('PullRequestList.list with completeGroups', () => {
       expect(yield* harness.reviewRequestCount()).toEqual({ count: 1, problems: [] })
 
       expect(searchedInvolvements(forge)).toEqual(['all', 'all', 'reviewing'])
+    }),
+  )
+
+  it.effect('reads no group beside the list that an author filter leaves nothing to add to', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({ viewer: 'ada', pullRequests: [makePullRequestListEntry({ number: 1, involvement: 'authored' })] })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      yield* harness.list({ completeGroups: true, author: '@me' })
+      expect(searchedInvolvements(forge)).toEqual(['all'])
+      yield* harness.list({ completeGroups: true, author: 'grace' })
+      expect(searchedInvolvements(forge).slice(1).toSorted()).toEqual(['all', 'reviewing'])
     }),
   )
 

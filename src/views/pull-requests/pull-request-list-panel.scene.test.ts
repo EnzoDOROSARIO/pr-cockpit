@@ -4,8 +4,10 @@ import { describe, expect, it } from '@effect/vitest'
 import { IslandEvents } from '@notrecode/web-plugin'
 import { SelectField, SelectFieldEvents } from '@notrecode/web-plugin/select-field'
 import { Effect } from 'effect'
+import type { PullRequestFilterOptionsOutput } from '../../contracts/pull-request-filter-options-contract.ts'
 import { ForgeHost } from '../../domain/forge-repository.ts'
 import { makePullRequestListEntry, makeRepositoryRef } from '../../testing/pull-request-fixtures.ts'
+import type { FilterOptionsArgs } from '../queries/list-filter-options.ts'
 import { PullRequestListUnreadable } from '../queries/list-pull-requests.ts'
 import type { PullRequestListPage } from '../queries/list-pull-requests.ts'
 import { makeListedPage, makeSignInRequiredPage } from '../testing/pull-request-list-pages.ts'
@@ -13,6 +15,7 @@ import { RestoreFocusAfterRemount } from './focus-after-remount.ts'
 import { LocatePanel } from './locate-panel.ts'
 import {
   PullRequestListPanel,
+  ReadFilterOptions,
   ReadMorePullRequests,
   ReadPanelParams,
   ReadProjects,
@@ -22,7 +25,7 @@ import {
   RememberFocusForRemount,
 } from './pull-request-list-panel.ts'
 import { PullRequestListPanelMessage } from './pull-request-list-panel-message.ts'
-import { pullRequestListArgsOf, readPullRequestListParams } from './pull-request-list-params.ts'
+import { pullRequestListArgsOf, writeLabelsParam, readPullRequestListParams } from './pull-request-list-params.ts'
 
 const projects = [{ path: '/work/octo-repo', name: 'octo-repo' }]
 
@@ -81,6 +84,15 @@ const reviewRequested = makePullRequestListEntry({
   author: { login: 'grace', avatarUrl: 'https://avatars.example/grace' },
 })
 const someoneElses = makePullRequestListEntry({ number: 30, title: 'Draft the new docs', isDraft: true, reviewDecision: 'changes-requested' })
+
+/** The kit's dialogs count as hidden here: they show themselves only once the browser mounted them. */
+const inFilterPicker = (role: 'button' | 'searchbox' | 'checkbox', name: string | RegExp) =>
+  Locator.inside(Locator.attr('data-pr-filter-picker'), HtmlLocator.role(role, { name, hidden: true }))
+
+const foundOptions = (args: FilterOptionsArgs, answer: Partial<PullRequestFilterOptionsOutput>) =>
+  PullRequestListPanelMessage.SucceededReadFilterOptions({
+    found: { args, answer: { authors: [], labels: [], truncated: false, problems: [], ...answer }, receivedAtMillis: Date.UTC(2026, 11, 13, 12) },
+  })
 
 describe('PullRequestListPanel scene', () => {
   it.effect('moves itself to the main area when it mounts in a sidebar, as a left rail tab an older PR Cockpit placed shows it', () =>
@@ -283,7 +295,18 @@ describe('PullRequestListPanel scene', () => {
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(
           IslandEvents.ParamsChanged({
-            params: { state: 'open', involvement: 'all', project: '', draft: 'any', review: 'any', checks: 'any', sort: 'merge-readiness', search: '' },
+            params: {
+              state: 'open',
+              involvement: 'all',
+              project: '',
+              draft: 'any',
+              review: 'any',
+              checks: 'any',
+              author: '',
+              labels: '',
+              sort: 'merge-readiness',
+              search: '',
+            },
           }),
         )
         .resolve(ReadPullRequestList, listed(makeListedPage([])))
@@ -393,9 +416,136 @@ describe('PullRequestListPanel scene', () => {
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(
           IslandEvents.ParamsChanged({
-            params: { state: 'open', involvement: 'all', project: '', draft: 'any', review: 'any', checks: 'any', sort: 'recently-updated', search: '' },
+            params: {
+              state: 'open',
+              involvement: 'all',
+              project: '',
+              draft: 'any',
+              review: 'any',
+              checks: 'any',
+              author: '',
+              labels: '',
+              sort: 'recently-updated',
+              search: '',
+            },
           }),
         )
+    }),
+  )
+
+  it.effect('picks an author from the loaded pull requests or the forge, applies it at once and hands the focus back', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      s.resolve(ReadPullRequestList, listed(makeListedPage([reviewRequested, someoneElses])))
+        .click(HtmlLocator.role('button', { name: 'Author: Any author' }))
+        .expectExact(ReadFilterOptions.make({ args: { kind: 'authors', search: '' }, delayMillis: 0 }))
+        .expect(inFilterPicker('button', 'Anyone'))
+        .toHaveAttribute('aria-pressed', 'true')
+        .expect(inFilterPicker('button', 'Me'))
+        .toHaveAttribute('aria-pressed', 'false')
+        .expect(inFilterPicker('button', /grace/u))
+        .toExist()
+        .resolve(ReadFilterOptions, foundOptions({ kind: 'authors', search: '' }, { authors: [{ login: 'linus', avatarUrl: '' }] }))
+        .click(inFilterPicker('button', /linus/u))
+        .expect(Locator.attr('data-pr-filter-picker'))
+        .toBeAbsent()
+        .expectExact(ReadPullRequestList, RememberFocusForRemount.make({ focus: 'author' }))
+        .expect(HtmlLocator.role('button', { name: 'Author: By linus' }))
+        .toExist()
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(
+          IslandEvents.ParamsChanged({
+            params: {
+              state: 'open',
+              involvement: 'all',
+              project: '',
+              draft: 'any',
+              review: 'any',
+              checks: 'any',
+              author: 'linus',
+              labels: '',
+              sort: 'merge-readiness',
+              search: '',
+            },
+          }),
+        )
+        .resolve(ReadPullRequestList, listed(makeListedPage([]), { author: 'linus' }))
+    }),
+  )
+
+  it.effect('ticks labels in the picker, and filters by all of them only once applied', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady, someoneElses])))
+        .click(HtmlLocator.role('button', { name: 'Labels: Any label' }))
+        .resolve(ReadFilterOptions, foundOptions({ kind: 'labels', search: '' }, { labels: [{ name: 'area: core', color: '0e8a16' }], truncated: true }))
+        .click(inFilterPicker('checkbox', /^bug/u))
+        .click(inFilterPicker('checkbox', /^auth/u))
+        .expectNone()
+        .expect(HtmlLocator.role('link', { name: '#30 Draft the new docs' }))
+        .toExist()
+        .click(inFilterPicker('button', 'Apply'))
+        .expectExact(ReadPullRequestList, RememberFocusForRemount.make({ focus: 'labels' }))
+        .expect(HtmlLocator.role('button', { name: 'Labels: auth, bug' }))
+        .toExist()
+        .expect(HtmlLocator.role('link', { name: '#30 Draft the new docs' }))
+        .toBeAbsent()
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(
+          IslandEvents.ParamsChanged({
+            params: {
+              state: 'open',
+              involvement: 'all',
+              project: '',
+              draft: 'any',
+              review: 'any',
+              checks: 'any',
+              author: '',
+              labels: '["auth","bug"]',
+              sort: 'merge-readiness',
+              search: '',
+            },
+          }),
+        )
+        .resolve(ReadPullRequestList, listed(makeListedPage([authoredReady]), { labels: writeLabelsParam(['bug', 'auth']) }))
+    }),
+  )
+
+  it.effect('drops the ticked labels when the picker is cancelled', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady])))
+        .click(HtmlLocator.role('button', { name: 'Labels: Any label' }))
+        .resolve(ReadFilterOptions, foundOptions({ kind: 'labels', search: '' }, {}))
+        .click(inFilterPicker('checkbox', /^bug/u))
+        .click(inFilterPicker('button', 'Cancel'))
+        .expectNone()
+        .expect(Locator.attr('data-pr-filter-picker'))
+        .toBeAbsent()
+        .expect(HtmlLocator.role('button', { name: 'Labels: Any label' }))
+        .toExist()
+    }),
+  )
+
+  it.effect('searches the forge once typing stops, and keeps the loaded choices when it cannot answer', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene({ project: '/work/octo-repo' })
+      const args = { kind: 'authors', project: '/work/octo-repo', search: 'gr' } as const
+      s.resolve(ReadPullRequestList, listed(makeListedPage([reviewRequested, someoneElses]), { project: '/work/octo-repo' }))
+        .click(HtmlLocator.role('button', { name: 'Author: Any author' }))
+        .resolve(ReadFilterOptions, foundOptions({ ...args, search: '' }, {}))
+        .type(inFilterPicker('searchbox', 'Search authors'), 'Gr')
+        .expectExact(ReadFilterOptions.make({ args, delayMillis: 250 }))
+        .resolve(
+          ReadFilterOptions,
+          PullRequestListPanelMessage.FailedReadFilterOptions({ args, failure: new PullRequestListUnreadable({ message: 'server away', hint: null }) }),
+        )
+        .expect(Locator.attr('data-pr-filter-picker'))
+        .toHaveText(/More authors could not be read: server away/u)
+        .expect(inFilterPicker('button', /grace/u))
+        .toExist()
+        .expect(inFilterPicker('button', /someone-else/u))
+        .toBeAbsent()
     }),
   )
 
@@ -421,7 +571,18 @@ describe('PullRequestListPanel scene', () => {
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(
           IslandEvents.ParamsChanged({
-            params: { state: 'merged', involvement: 'all', project: '', draft: 'any', review: 'any', checks: 'any', sort: 'merge-readiness', search: '' },
+            params: {
+              state: 'merged',
+              involvement: 'all',
+              project: '',
+              draft: 'any',
+              review: 'any',
+              checks: 'any',
+              author: '',
+              labels: '',
+              sort: 'merge-readiness',
+              search: '',
+            },
           }),
         )
         .resolve(ReadPullRequestList, listed(makeListedPage([]), { state: 'merged' }))

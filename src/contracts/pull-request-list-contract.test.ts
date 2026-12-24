@@ -37,6 +37,18 @@ describe('prCockpit.pullRequests.list contract', () => {
     expect(Schema.decodeUnknownSync(outputJson)(wire)).toEqual(listed)
   })
 
+  it('takes one author and up to ten labels of any name, and refuses anything else before the list runs', () => {
+    const decode = Schema.decodeUnknownSync(inputJson)
+    const labels = ['area: core', 'say "hi"', 'a,b']
+    for (const author of ['', '@me', 'ada', 'app/dependabot']) {
+      expect(decode({ author, labels })).toEqual({ author, labels })
+    }
+    for (const author of ['ada repo:other/private', '@ada', 'team/ada']) {
+      expect(() => decode({ author })).toThrow()
+    }
+    expect(() => decode({ labels: Array.from({ length: 11 }, (_, index) => `label ${index}`) })).toThrow()
+  })
+
   it('takes an empty input, and refuses a malformed cursor before the list runs', () => {
     const decodeInput = Schema.decodeSync(inputJson)
     expect(decodeInput({})).toEqual({})

@@ -1,7 +1,8 @@
 import type { Html } from '@effect/ui/html'
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { panelClasses, panelIcons, PanelParts } from '@notrecode/web-plugin/panel'
-import { SelectField } from '@notrecode/web-plugin/select-field'
+import { iconMasks } from '@notrecode/web-plugin/icons'
+import { SelectField, selectFieldClasses } from '@notrecode/web-plugin/select-field'
 import { Option, Schema } from 'effect'
 import { PullRequestListProblem } from '../../contracts/pull-request-list-contract.ts'
 import type { RepositoryInScope } from '../../contracts/pull-request-list-contract.ts'
@@ -9,8 +10,16 @@ import type { ProjectRef } from '../../domain/forge-repository.ts'
 import type { ForgeSignIn } from '../../domain/forge-sign-in.ts'
 import { groupPullRequestsByInvolvement } from '../../domain/involvement-groups.ts'
 import { PullRequestSort, sortPullRequests } from '../../domain/merge-readiness.ts'
-import { ChecksFilter, DraftFilter, matchesPullRequestFilters, ReviewFilter } from '../../domain/pull-request-filters.ts'
-import type { InvolvementFilter, PullRequestStateFilter } from '../../domain/pull-request-filters.ts'
+import {
+  AUTHOR_FILTER_ME,
+  authorOfFilter,
+  ChecksFilter,
+  DraftFilter,
+  matchesPullRequestFilters,
+  ReviewFilter,
+  sameAuthorFilter,
+} from '../../domain/pull-request-filters.ts'
+import type { AuthorFilter, InvolvementFilter, LabelFilter, PullRequestStateFilter } from '../../domain/pull-request-filters.ts'
 import { pullRequestTargetOf } from '../../domain/pull-request-target.ts'
 import type { PullRequestListEntry, ViewerInvolvement } from '../../domain/pull-request.ts'
 import { ForgeSignInState } from '../components/forge-sign-in-state.ts'
@@ -21,7 +30,7 @@ import type { PullRequestListPage, PullRequestListPages } from '../queries/list-
 import type { RemoteAnswer } from '../queries/remote-answer.ts'
 import { RestoreFocusAfterRemount } from './focus-after-remount.ts'
 import { PullRequestListPanelMessage } from './pull-request-list-panel-message.ts'
-import { hasNonDefaultFilters, pullRequestListArgsKey } from './pull-request-list-params.ts'
+import { hasNonDefaultFilters, labelsOfParams, pullRequestFiltersOf, pullRequestListArgsKey } from './pull-request-list-params.ts'
 import type { ListPullRequestsArgs, PullRequestListParams } from './pull-request-list-params.ts'
 import { describePullRequestListProblem } from './pull-request-list-problems.ts'
 
@@ -46,6 +55,7 @@ const styles = {
   searchForm: css.class({ display: 'flex', flex: '1 1 240px', minWidth: 0, maxWidth: '420px' }),
   searchInput: css.class({ maxWidth: 'none' }),
   filters: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, minWidth: 0 }),
+  picker: css.class({ display: 'inline-flex', minWidth: 0, maxWidth: '220px' }),
   stale: css.class({ opacity: 0.6, transitionProperty: 'opacity', transitionDuration: 'base', transitionTimingFunction: 'out' }),
   groups: css.class({ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }),
   groupCount: css.class({ color: 'fg-subtle', fontSize: 'sm', fontVariantNumeric: 'tabular-nums' }),
@@ -147,8 +157,45 @@ const ToolbarSelect = (
     }),
   )
 
+const authorChoiceLabel = (author: AuthorFilter): string =>
+  author === '' ? 'Any author' : sameAuthorFilter(author, AUTHOR_FILTER_ME) ? 'By me' : `By ${authorOfFilter(author).login}`
+
+const labelChoiceLabel = (labels: LabelFilter): string => {
+  const [first] = labels
+  return first === undefined ? 'Any label' : labels.length === 1 ? first : `${labels.length} labels`
+}
+
+/** Looks like the selects beside it, and opens a dialog: these choices need a search. */
+const PickerButton = (
+  h: H,
+  options: {
+    readonly key: 'author' | 'labels'
+    readonly label: string
+    readonly text: string
+    readonly names: string
+    readonly open: PullRequestListPanelMessage
+  },
+) =>
+  h.span
+    .class(styles.picker)
+    .attr('data-pr-focus', options.key)
+    .children(
+      h.button
+        .attr('type', 'button')
+        .class(selectFieldClasses.trigger)
+        .attr('aria-haspopup', 'dialog')
+        .attr('aria-label', `${options.label}: ${options.names}`)
+        .attr('data-tip', options.names)
+        .on('click', () => options.open)
+        .children(
+          h.span.class(selectFieldClasses.value).children(options.text),
+          h.span.class(`${iconMasks.chevronDown} ${selectFieldClasses.chevron}`).attr('aria-hidden', 'true'),
+        ),
+    )
+
 export const PullRequestListToolbar = (h: H, options: { readonly params: PullRequestListParams; readonly projects: ReadonlyArray<ProjectRef> }) => {
   const { params } = options
+  const labels = labelsOfParams(params)
   return h.div
     .class(panelClasses.toolbar)
     .attr('data-pr-toolbar', '')
@@ -212,6 +259,20 @@ export const PullRequestListToolbar = (h: H, options: { readonly params: PullReq
           value: params.checks,
           choices: checksChoices,
           onChange: value => Option.getOrUndefined(Option.map(decodeChecks(value), checks => PullRequestListPanelMessage.ChangedChecksFilter({ checks }))),
+        }),
+        PickerButton(h, {
+          key: 'author',
+          label: 'Author',
+          text: authorChoiceLabel(params.author),
+          names: authorChoiceLabel(params.author),
+          open: PullRequestListPanelMessage.OpenedFilterPicker({ kind: 'authors' }),
+        }),
+        PickerButton(h, {
+          key: 'labels',
+          label: 'Labels',
+          text: labelChoiceLabel(labels),
+          names: labels.length === 0 ? labelChoiceLabel(labels) : labels.join(', '),
+          open: PullRequestListPanelMessage.OpenedFilterPicker({ kind: 'labels' }),
         }),
         ToolbarSelect(h, {
           key: 'sort',
@@ -304,11 +365,13 @@ export const displayPullRequestList = (answer: PullRequestListAnswer, more: Pull
   }
 }
 
-export const visiblePullRequests = (listed: ListedPullRequests, params: PullRequestListParams): ReadonlyArray<PullRequestListEntry> =>
-  sortPullRequests(
-    listed.entries.filter(entry => matchesPullRequestFilters(entry, params)),
+export const visiblePullRequests = (listed: ListedPullRequests, params: PullRequestListParams): ReadonlyArray<PullRequestListEntry> => {
+  const filters = pullRequestFiltersOf(params)
+  return sortPullRequests(
+    listed.entries.filter(entry => matchesPullRequestFilters(entry, filters)),
     params.sort,
   )
+}
 
 interface RowGroup {
   readonly involvement: ViewerInvolvement | null

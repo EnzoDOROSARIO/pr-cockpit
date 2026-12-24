@@ -3,7 +3,7 @@ import { rollupChecksState } from '../../domain/checks-rollup.ts'
 import type { CheckOutcome } from '../../domain/checks-rollup.ts'
 import type { ForgeHost } from '../../domain/forge-repository.ts'
 import { PullRequestNumber } from '../../domain/pull-request.ts'
-import type { Mergeability, PullRequestListEntry, PullRequestState, ReviewDecision, ViewerInvolvement } from '../../domain/pull-request.ts'
+import type { Mergeability, PullRequestAuthor, PullRequestListEntry, PullRequestState, ReviewDecision, ViewerInvolvement } from '../../domain/pull-request.ts'
 
 export const GITHUB_PULL_REQUEST_SEARCH_QUERY = `query PrCockpitPullRequestSearch($searchQuery: String!, $first: Int!, $after: String) {
   search(type: ISSUE, query: $searchQuery, first: $first, after: $after) {
@@ -14,9 +14,9 @@ export const GITHUB_PULL_REQUEST_SEARCH_QUERY = `query PrCockpitPullRequestSearc
         number title url state isDraft createdAt updatedAt
         additions deletions changedFiles
         headRefName baseRefName mergeable reviewDecision
-        author { login avatarUrl }
+        author { __typename login avatarUrl }
         repository { name owner { login } }
-        labels(first: 20) { nodes { name color } }
+        labels(first: 100) { nodes { name color } }
         reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       }
@@ -47,7 +47,7 @@ export const GitHubSearchPullRequest = Schema.Struct({
   baseRefName: Schema.String,
   mergeable: Schema.Literals(['MERGEABLE', 'CONFLICTING', 'UNKNOWN']),
   reviewDecision: Schema.NullOr(Schema.Literals(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED'])),
-  author: Schema.NullOr(Schema.Struct({ login: Schema.String, avatarUrl: Schema.String })),
+  author: Schema.NullOr(Schema.Struct({ __typename: Schema.optionalKey(Schema.String), login: Schema.String, avatarUrl: Schema.String })),
   repository: Schema.Struct({ name: Schema.String, owner: Schema.Struct({ login: Schema.String }) }),
   labels: nodesOf(Schema.Struct({ name: Schema.String, color: Schema.String })),
   reviewRequests: nodesOf(Schema.Struct({ requestedReviewer: Schema.NullOr(Schema.Struct({ login: Schema.optionalKey(Schema.String) })) })),
@@ -97,6 +97,9 @@ const involvementOf = (pullRequest: GitHubSearchPullRequest, context: GitHubEntr
   return requested || context.searchedReviewRequests ? 'review-requested' : 'other'
 }
 
+const toAuthor = (author: GitHubSearchPullRequest['author']): PullRequestAuthor | null =>
+  author === null ? null : { login: author.login, avatarUrl: author.avatarUrl, ...(author.__typename === 'Bot' ? { isApp: true } : null) }
+
 export const toPullRequestListEntry = (pullRequest: GitHubSearchPullRequest, context: GitHubEntryContext): PullRequestListEntry => {
   const rollup = pullRequest.commits?.nodes?.at(-1)?.commit.statusCheckRollup ?? null
   const { additions, deletions, changedFiles } = pullRequest
@@ -107,7 +110,7 @@ export const toPullRequestListEntry = (pullRequest: GitHubSearchPullRequest, con
     url: pullRequest.url,
     state: pullRequestStates[pullRequest.state],
     isDraft: pullRequest.isDraft,
-    author: pullRequest.author,
+    author: toAuthor(pullRequest.author),
     headBranch: pullRequest.headRefName,
     baseBranch: pullRequest.baseRefName,
     labels: (pullRequest.labels?.nodes ?? []).flatMap(label => (label === null ? [] : [label])),

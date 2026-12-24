@@ -2,10 +2,16 @@ import { describe, expect, it } from '@effect/vitest'
 import {
   defaultPullRequestListParams,
   hasNonDefaultFilters,
+  labelsOfParams,
+  pullRequestListArgsKey,
   pullRequestListArgsOf,
   readPullRequestListParams,
+  writeLabelsParam,
   writePullRequestListParams,
 } from './pull-request-list-params.ts'
+
+const keyOf = (author: string, label: string) =>
+  pullRequestListArgsKey(pullRequestListArgsOf({ ...defaultPullRequestListParams, author, labels: writeLabelsParam([label]) }))
 
 describe('pull request list panel params', () => {
   it('reads a panel opened with no params as open pull requests in merge-readiness order, unsearched', () => {
@@ -16,6 +22,8 @@ describe('pull request list panel params', () => {
       draft: 'any',
       review: 'any',
       checks: 'any',
+      author: '',
+      labels: '',
       sort: 'merge-readiness',
       search: '',
     })
@@ -29,6 +37,8 @@ describe('pull request list panel params', () => {
       draft: 'hide',
       review: 'changes-requested',
       checks: 'failing',
+      author: 'app/dependabot',
+      labels: '["area: core","bug"]',
       sort: 'newest',
       search: 'login bug',
     } as const
@@ -43,6 +53,8 @@ describe('pull request list panel params', () => {
       draft: 'any',
       review: 'any',
       checks: 'any',
+      author: '',
+      labels: '',
       sort: 'merge-readiness',
       search: '',
     })
@@ -67,9 +79,32 @@ describe('pull request list panel params', () => {
     expect(pullRequestListArgsOf({ ...defaultPullRequestListParams, project: '/work/octo-repo' })).toMatchObject({ project: '/work/octo-repo' })
   })
 
+  it('keeps labels as one text, the same whatever their order, that gives back any name', () => {
+    const names = ['say "hi"', 'a,b', 'area: core', 'été']
+    const labels = writeLabelsParam(names)
+    expect(writeLabelsParam(names.toReversed())).toBe(labels)
+    expect(labelsOfParams(readPullRequestListParams({ labels }))).toEqual(['a,b', 'area: core', 'say "hi"', 'été'])
+    expect(readPullRequestListParams({ labels: JSON.stringify(names) }).labels).toBe(labels)
+    expect(writeLabelsParam([])).toBe('')
+  })
+
+  it('reads an author or labels it cannot understand as no filter', () => {
+    expect(readPullRequestListParams({ author: 'not a login', labels: 'bug' })).toEqual(defaultPullRequestListParams)
+  })
+
+  it('asks for the author and the labels when set, and takes another case for the same question', () => {
+    const args = pullRequestListArgsOf({ ...defaultPullRequestListParams, author: '@me', labels: writeLabelsParam(['bug']) })
+    expect(args).toMatchObject({ author: '@me', labels: ['bug'] })
+    expect(keyOf('Ada', 'Bug')).toBe(keyOf('ada', 'bug'))
+    expect(keyOf('ada', 'bug')).not.toBe(keyOf('grace', 'bug'))
+    expect(keyOf('ada', 'bug')).not.toBe(keyOf('ada', 'docs'))
+  })
+
   it('tells filters set away from their defaults, whatever the sort and the search', () => {
     expect(hasNonDefaultFilters({ ...defaultPullRequestListParams, sort: 'newest', search: 'x' })).toBe(false)
     expect(hasNonDefaultFilters({ ...defaultPullRequestListParams, state: 'all' })).toBe(true)
     expect(hasNonDefaultFilters({ ...defaultPullRequestListParams, project: '/work/octo-repo' })).toBe(true)
+    expect(hasNonDefaultFilters({ ...defaultPullRequestListParams, author: '@me' })).toBe(true)
+    expect(hasNonDefaultFilters({ ...defaultPullRequestListParams, labels: writeLabelsParam(['bug']) })).toBe(true)
   })
 })

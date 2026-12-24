@@ -2,8 +2,10 @@ import { UiSchema } from '@effect/ui'
 import { Schema } from 'effect'
 import { ProjectRef } from '../../domain/forge-repository.ts'
 import { PullRequestSort } from '../../domain/merge-readiness.ts'
-import { ChecksFilter, DraftFilter, InvolvementFilter, PullRequestStateFilter, ReviewFilter } from '../../domain/pull-request-filters.ts'
+import { AuthorFilter, ChecksFilter, DraftFilter, InvolvementFilter, PullRequestStateFilter, ReviewFilter } from '../../domain/pull-request-filters.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
+import { PullRequestFilterOptionKind } from '../../domain/pull-request-filter-options.ts'
+import { FilterOptionsArgs, FoundFilterOptions } from '../queries/list-filter-options.ts'
 import { ProjectListUnreadable } from '../queries/list-projects.ts'
 import { PullRequestListPage, PullRequestListUnreadable } from '../queries/list-pull-requests.ts'
 import { ListPullRequestsArgs } from './pull-request-list-params.ts'
@@ -16,6 +18,15 @@ export const PullRequestListPanelMessage = UiSchema.TaggedEnum({
   ChangedDraftFilter: { draft: DraftFilter },
   ChangedReviewFilter: { review: ReviewFilter },
   ChangedChecksFilter: { checks: ChecksFilter },
+  OpenedFilterPicker: { kind: PullRequestFilterOptionKind },
+  TypedFilterPickerSearch: { search: Schema.String },
+  PickedAuthor: { author: AuthorFilter },
+  ToggledLabel: { name: Schema.String },
+  ClickedClearLabels: {},
+  ClickedApplyLabels: {},
+  ClosedFilterPicker: {},
+  SucceededReadFilterOptions: { found: FoundFilterOptions },
+  FailedReadFilterOptions: { args: FilterOptionsArgs, failure: PullRequestListUnreadable },
   ChangedSort: { sort: PullRequestSort },
   UpdatedSearch: { search: Schema.String },
   SubmittedSearch: {},

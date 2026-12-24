@@ -10,18 +10,21 @@ import { makePullRequestChecks } from '../domain/pull-request-checks.ts'
 import type { PullRequestCheck } from '../domain/pull-request-checks.ts'
 import type { PullRequestDetail } from '../domain/pull-request-detail.ts'
 import type { PullRequestFile } from '../domain/pull-request-files.ts'
+import { mergePullRequestFilterOptions } from '../domain/pull-request-filter-options.ts'
 import { matchesPullRequestFilters } from '../domain/pull-request-filters.ts'
 import { pullRequestReviewWriteRefusal } from '../domain/pull-request-review.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidate } from '../domain/pull-request-review.ts'
 import { PullRequestTarget as PullRequestTargetSchema, pullRequestTargetKey, pullRequestTargetOf } from '../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../domain/pull-request-target.ts'
-import type { PullRequestListEntry } from '../domain/pull-request.ts'
+import type { PullRequestAuthor, PullRequestLabel, PullRequestListEntry } from '../domain/pull-request.ts'
 import { ForgePullRequestNotFound, ForgeRepositoryNotFound, ForgeRequestFailed } from '../server/forge/forge-strategy.ts'
 import type {
   BranchPullRequestAnswer,
   BranchPullRequestRequest,
   ForgeError,
   ForgeStrategy,
+  PullRequestFilterOptionsAnswer,
+  PullRequestFilterOptionsRequest,
   PullRequestSearchPage,
   PullRequestSearchRequest,
   RepositoryLookup,
@@ -50,6 +53,13 @@ export interface InMemoryForgeOptions {
   /** What a thread's `nextCommentsCursor` leads to. */
   readonly laterThreadComments?: ReadonlyArray<{ readonly threadId: string; readonly comments: ReadonlyArray<PullRequestComment> }>
   readonly reviewerCandidates?: ReadonlyArray<ReviewerCandidate>
+  /** What each repository offers to the author and label filters. Like GitHub's, its people are no apps. */
+  readonly filterOptions?: ReadonlyArray<{
+    readonly repository: RepositoryRef
+    readonly authors?: ReadonlyArray<PullRequestAuthor>
+    readonly labels?: ReadonlyArray<PullRequestLabel>
+  }>
+  readonly failFilterOptions?: (request: PullRequestFilterOptionsRequest) => ForgeError | undefined
 }
 
 export interface InMemoryReviewWrite {
@@ -65,6 +75,7 @@ export interface InMemoryActionRun {
 export interface InMemoryForgeStrategy {
   readonly strategy: ForgeStrategy
   readonly searches: () => ReadonlyArray<PullRequestSearchRequest>
+  readonly filterOptionReads: () => ReadonlyArray<PullRequestFilterOptionsRequest>
   readonly detailReads: () => ReadonlyArray<PullRequestTarget>
   readonly checksReads: () => ReadonlyArray<PullRequestTarget>
   readonly filesReads: () => ReadonlyArray<PullRequestTarget>
@@ -102,6 +113,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
   const host = ForgeHost.make(options.host ?? 'github.com')
   const forgeName = options.forgeName ?? 'In-memory forge'
   const searches: Array<PullRequestSearchRequest> = []
+  const filterOptionReads: Array<PullRequestFilterOptionsRequest> = []
   const hidden = new Set((options.hiddenRepositories ?? []).map(repositoryKey))
   const viewer = typeof options.viewer === 'string' ? Effect.succeed({ login: options.viewer }) : Effect.fail(options.viewer)
 
@@ -128,6 +140,30 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
         rateLimit: Option.fromUndefinedOr(options.rateLimit),
       }
       return page
+    })
+
+  const pullRequestFilterOptions = (request: PullRequestFilterOptionsRequest) =>
+    Effect.gen(function* () {
+      filterOptionReads.push(request)
+      yield* viewer
+      const failure = options.failFilterOptions?.(request)
+      if (failure !== undefined) {
+        return yield* failure
+      }
+      const inScope = new Set(request.repositories.map(repositoryKey))
+      const sought = request.search.toLowerCase()
+      const reads = (options.filterOptions ?? [])
+        .filter(offer => inScope.has(repositoryKey(offer.repository)))
+        .map(offer => ({
+          authors: request.kind === 'authors' ? (offer.authors ?? []).filter(author => author.login.toLowerCase().includes(sought)) : [],
+          labels: request.kind === 'labels' ? (offer.labels ?? []).filter(label => label.name.toLowerCase().includes(sought)) : [],
+          truncated: false,
+        }))
+      const answer: PullRequestFilterOptionsAnswer = {
+        options: mergePullRequestFilterOptions(reads, request.limit),
+        rateLimit: Option.fromUndefinedOr(options.rateLimit),
+      }
+      return answer
     })
 
   const lookUpRepository = (repository: RepositoryRef): Effect.Effect<RepositoryLookup> =>
@@ -349,6 +385,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     viewer,
     lookUpRepository,
     listPullRequests,
+    pullRequestFilterOptions,
     pullRequestDetail,
     pullRequestChecks,
     pullRequestFiles,
@@ -363,6 +400,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
   return {
     strategy,
     searches: () => [...searches],
+    filterOptionReads: () => [...filterOptionReads],
     detailReads: () => [...detailReads],
     checksReads: () => [...checksReads],
     filesReads: () => [...filesReads],

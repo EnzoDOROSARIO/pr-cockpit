@@ -8,6 +8,7 @@ import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import { makeRepositoryRef } from '../../testing/pull-request-fixtures.ts'
 import { makeReplayingGitHubPort } from '../../testing/replaying-github-port.ts'
 import type { GraphqlReplay, ReplayedGraphqlCall } from '../../testing/replaying-github-port.ts'
+import type { PullRequestFilterOptionsRequest } from '../forge/forge-strategy.ts'
 import { GitHubAuthUnavailable, GitHubRequestFailed } from './github-port.ts'
 import { makeGitHubStrategy } from './github-strategy.ts'
 
@@ -245,6 +246,59 @@ describe('GitHubStrategy.listPullRequests', () => {
     }),
   )
 
+  it.effect('searches one author, as an app when it is one, and the viewer for me', () =>
+    Effect.gen(function* () {
+      expect(yield* queryFor({ author: 'grace' })).toContain(' author:grace ')
+      expect(yield* queryFor({ author: 'app/dependabot' })).toContain(' author:app/dependabot ')
+      expect(yield* queryFor({ author: '@me' })).toContain(' author:ada ')
+      expect(String(yield* queryFor({ author: '@me', involvement: 'authored' })).match(/author:/gu)).toHaveLength(1)
+      expect(yield* queryFor({ author: 'grace', involvement: 'reviewing' })).toContain('review-requested:ada author:grace')
+    }),
+  )
+
+  it.effect('answers no pull request, without asking GitHub, for those the viewer authored by someone else', () =>
+    Effect.gen(function* () {
+      const { page, calls } = yield* listWith(() => searchAnswer([searchNode()]), { author: 'grace', involvement: 'authored' })
+      expect(page.entries).toEqual([])
+      expect(page.totalCount).toBe(0)
+      expect(calls).toEqual([])
+    }),
+  )
+
+  it.effect('marks the author GitHub calls a bot as an app', () =>
+    Effect.gen(function* () {
+      const { page } = yield* listWith(() =>
+        searchAnswer([
+          searchNode({ number: 1, author: { __typename: 'Bot', login: 'dependabot', avatarUrl: '' } }),
+          searchNode({ number: 2, author: { __typename: 'User', login: 'grace', avatarUrl: '' } }),
+        ]),
+      )
+      expect(page.entries.map(entry => entry.author)).toEqual([
+        { login: 'dependabot', avatarUrl: '', isApp: true },
+        { login: 'grace', avatarUrl: '' },
+      ])
+    }),
+  )
+
+  it.effect('quotes each label it searches, and leaves out the names GitHub could misread', () =>
+    Effect.gen(function* () {
+      const query = yield* queryFor({ labels: ['area: core', 'needs review', 'a,b', 'say "hi"'] })
+      expect(query).toContain(' label:"area: core" label:"needs review" ')
+      expect(String(query).match(/label:/gu)).toHaveLength(2)
+    }),
+  )
+
+  it.effect('sends the labels that fit the search query limit and leaves the others out', () =>
+    Effect.gen(function* () {
+      const query = String(yield* queryFor({ labels: ['x'.repeat(100), 'y'.repeat(100), 'bug'] }))
+      expect(query.length).toBeLessThanOrEqual(256)
+      expect(query).toContain(`label:"${'x'.repeat(100)}"`)
+      expect(query).not.toContain('yyy')
+      expect(query).toContain('label:"bug"')
+      expect(query).toContain('repo:octo-org/octo-repo')
+    }),
+  )
+
   it.effect('reports the rate limit of the last answer', () =>
     Effect.gen(function* () {
       const rateLimit = ForgeRateLimit.make({ host, resource: 'graphql', limit: 5000, remaining: 4200, resetAt: DateTime.makeUnsafe('2026-12-13T12:00:00Z') })
@@ -324,6 +378,84 @@ describe('GitHubStrategy.listPullRequests', () => {
 
       expect(error).toMatchObject({ _tag: 'ForgeRequestFailed', host: 'github.com' })
       expect(error.message).toContain('Something went wrong')
+    }),
+  )
+})
+
+const optionsAnswer = (nodes: ReadonlyArray<unknown>, hasNextPage = false) => ({ options: { pageInfo: { hasNextPage }, nodes } })
+
+const filterOptionsWith = (answer: GraphqlReplay, request: Partial<PullRequestFilterOptionsRequest> = {}) =>
+  Effect.gen(function* () {
+    const replaying = makeReplayingGitHubPort({ viewer: 'ada', answer: () => answer })
+    const strategy = yield* makeGitHubStrategy(replaying.port)
+    const read = yield* Effect.result(strategy.pullRequestFilterOptions({ kind: 'labels', repositories: [octoRepo], search: '', limit: 100, ...request }))
+    return { read, calls: replaying.graphqlCalls() }
+  })
+
+describe('GitHubStrategy.pullRequestFilterOptions', () => {
+  it.effect('reads the labels of every repository in one request and merges them, without the repositories GitHub does not show', () =>
+    Effect.gen(function* () {
+      const { read, calls } = yield* filterOptionsWith(
+        {
+          _tag: 'Answer',
+          data: {
+            repository0: optionsAnswer([{ name: 'bug', color: 'd73a4a' }, null]),
+            repository1: optionsAnswer([
+              { name: 'Bug', color: 'ffffff' },
+              { name: 'big', color: '0e8a16' },
+            ]),
+            repository2: null,
+          },
+          errors: [{ type: 'NOT_FOUND', message: 'Could not resolve to a Repository' }],
+        },
+        { repositories: [octoRepo, makeRepositoryRef({ name: 'octo-tools' }), makeRepositoryRef({ name: 'gone' })], search: 'b' },
+      )
+      expect(read).toMatchObject({
+        _tag: 'Success',
+        success: {
+          options: {
+            authors: [],
+            labels: [
+              { name: 'big', color: '0e8a16' },
+              { name: 'bug', color: 'd73a4a' },
+            ],
+            truncated: false,
+          },
+        },
+      })
+      expect(calls).toHaveLength(1)
+      expect(calls[0]).toMatchObject({
+        operationName: 'PrCockpitLabelOptions',
+        variables: { search: 'b', owner0: 'octo-org', name0: 'octo-repo', name1: 'octo-tools', name2: 'gone' },
+      })
+    }),
+  )
+
+  it.effect('reads authors, and says when more match', () =>
+    Effect.gen(function* () {
+      const { read, calls } = yield* filterOptionsWith(
+        { _tag: 'Answer', data: { repository0: optionsAnswer([{ login: 'grace', avatarUrl: '' }], true) } },
+        { kind: 'authors' },
+      )
+      expect(read).toMatchObject({ _tag: 'Success', success: { options: { authors: [{ login: 'grace', avatarUrl: '' }], truncated: true } } })
+      expect(calls[0]?.operationName).toBe('PrCockpitAuthorOptions')
+    }),
+  )
+
+  it.effect('asks for at most 20 repositories, and says that more may match', () =>
+    Effect.gen(function* () {
+      const repositories = Array.from({ length: 21 }, (_, index) => makeRepositoryRef({ name: `repo-${index}` }))
+      const { read, calls } = yield* filterOptionsWith({ _tag: 'Answer', data: { repository0: optionsAnswer([]) } }, { repositories })
+      expect(calls[0]?.variables).toHaveProperty('name19', 'repo-19')
+      expect(calls[0]?.variables).not.toHaveProperty('name20')
+      expect(read).toMatchObject({ _tag: 'Success', success: { options: { truncated: true } } })
+    }),
+  )
+
+  it.effect('fails when GitHub shows none of the repositories', () =>
+    Effect.gen(function* () {
+      const { read } = yield* filterOptionsWith({ _tag: 'Answer', data: { repository0: null }, errors: [{ type: 'NOT_FOUND', message: 'gone' }] })
+      expect(read).toMatchObject({ _tag: 'Failure', failure: { _tag: 'ForgeRequestFailed' } })
     }),
   )
 })

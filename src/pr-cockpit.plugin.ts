@@ -13,6 +13,7 @@ import { prCockpitPullRequestsActivity, prCockpitPullRequestsThreadComments } fr
 import { prCockpitPullRequestsChecks } from './contracts/pull-request-checks-contract.ts'
 import { prCockpitPullRequestsDetail } from './contracts/pull-request-detail-contract.ts'
 import { prCockpitPullRequestsFiles } from './contracts/pull-request-files-contract.ts'
+import { prCockpitPullRequestsFilterOptions } from './contracts/pull-request-filter-options-contract.ts'
 import { prCockpitPullRequestsLinkedThreads } from './contracts/pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
@@ -32,6 +33,7 @@ import { layerPrCockpitServer } from './server/pr-cockpit-server.ts'
 import { makeKernelProjectDirectory, ProjectDirectory } from './server/projects/project-directory.ts'
 import { PullRequestActions } from './server/pull-requests/pull-request-actions.ts'
 import { PullRequestDetails } from './server/pull-requests/pull-request-details.ts'
+import { PullRequestFilterChoices } from './server/pull-requests/pull-request-filter-choices.ts'
 import { PullRequestList } from './server/pull-requests/pull-request-list.ts'
 import { PullRequestReviews } from './server/pull-requests/pull-request-reviews.ts'
 import { PullRequestThreadStart } from './server/pull-requests/pull-request-thread-start.ts'
@@ -82,6 +84,7 @@ export default definePlugin({
     const registry = Context.get(services, ForgeRegistry)
     const refetchSignals = Context.get(services, RefetchSignals)
     const pullRequestDetails = Context.get(services, PullRequestDetails)
+    const pullRequestFilterChoices = Context.get(services, PullRequestFilterChoices)
     const pullRequestActions = Context.get(services, PullRequestActions)
     const pullRequestReviews = Context.get(services, PullRequestReviews)
     const threadPullRequests = Context.get(services, ThreadPullRequests)
@@ -97,6 +100,10 @@ export default definePlugin({
 
     return [
       contribute(prCockpitPullRequestsList).impl({ name: 'pr-cockpit', run: input => withCallerProjects(pullRequestList.list(input)) }),
+      contribute(prCockpitPullRequestsFilterOptions).impl({
+        name: 'pr-cockpit',
+        run: input => withCallerProjects(pullRequestFilterChoices.options(input)),
+      }),
       contribute(prCockpitReviewRequestCount).impl({ name: 'pr-cockpit', run: () => withCallerProjects(pullRequestList.reviewRequestCount) }),
       contribute(prCockpitPullRequestsDetail).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.detail(input) }),
       contribute(prCockpitPullRequestsChecks).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.checks(input) }),

@@ -3,7 +3,15 @@ import { Schema } from 'effect'
 import { ForgeRateLimit } from '../domain/forge-rate-limit.ts'
 import { ForgeHost, ProjectRef, RepositoryRef, RepositoryUnreadableReason } from '../domain/forge-repository.ts'
 import { ForgeSignIn, ForgeSignInReason } from '../domain/forge-sign-in.ts'
-import { ChecksFilter, DraftFilter, InvolvementFilter, PullRequestStateFilter, ReviewFilter } from '../domain/pull-request-filters.ts'
+import {
+  AuthorFilter,
+  ChecksFilter,
+  DraftFilter,
+  InvolvementFilter,
+  LabelFilter,
+  PullRequestStateFilter,
+  ReviewFilter,
+} from '../domain/pull-request-filters.ts'
 import { PullRequestListEntry } from '../domain/pull-request.ts'
 
 export const PULL_REQUEST_LIST_LIMIT_MAX = 500
@@ -21,6 +29,10 @@ export const PullRequestListInput = Schema.Struct({
   draft: Schema.optionalKey(DraftFilter).annotate({ description: 'any (default), only or hide.' }),
   review: Schema.optionalKey(ReviewFilter).annotate({ description: 'any (default), approved, changes-requested, review-required or none.' }),
   checks: Schema.optionalKey(ChecksFilter).annotate({ description: 'any (default), passing, failing, pending or none.' }),
+  author: Schema.optionalKey(AuthorFilter).annotate({
+    description: 'Only this author: @me (the viewer), a login, or app/<login> for an app such as app/dependabot. Anyone by default.',
+  }),
+  labels: Schema.optionalKey(LabelFilter).annotate({ description: 'Label names a pull request must all carry, at most 10, in any order or case.' }),
   search: Schema.optionalKey(Schema.String).annotate({
     description: 'Words that must all appear in the title, #number, author, branches, labels or owner/name.',
   }),
@@ -78,7 +90,7 @@ export const prCockpitPullRequestsList = defineOperation({
   id: 'prCockpit.pullRequests.list',
   kind: 'query',
   description:
-    'The PR Cockpit list: pull requests in the repositories of every NOTREcode project (each origin remote, and the parent of a fork), filtered by state, involvement, project, draft, review, checks and free text, with per-repository problems and a sign-in state when the forge CLI has no login. Answers are shared for 30 seconds. Read-only.',
+    'The PR Cockpit list: pull requests in the repositories of every NOTREcode project (each origin remote, and the parent of a fork), filtered by state, involvement, project, draft, review, checks, author, labels and free text, with per-repository problems and a sign-in state when the forge CLI has no login. Answers are shared for 30 seconds. Read-only.',
   input: PullRequestListInput,
   output: PullRequestListOutput,
   error: PrCockpitProjectsUnavailable,

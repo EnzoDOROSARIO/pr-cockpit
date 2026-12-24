@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
 import { makePullRequestListEntry, makeRepositoryRef } from '../testing/pull-request-fixtures.ts'
-import { defaultPullRequestFilters, matchesPullRequestFilters } from './pull-request-filters.ts'
+import { authorFilterOf, authorOfFilter, defaultPullRequestFilters, matchesPullRequestFilters, normalizeLabelFilter } from './pull-request-filters.ts'
 import type { PullRequestFilters } from './pull-request-filters.ts'
 
 const matches = (overrides: Partial<PullRequestFilters>, entry = makePullRequestListEntry()) =>
@@ -41,6 +41,35 @@ describe('matchesPullRequestFilters', () => {
     expect(matches({ checks: 'failing' }, approvedGreen)).toBe(false)
   })
 
+  it('filters by one author whatever the case, me being whoever wrote the authored ones', () => {
+    const byAda = makePullRequestListEntry({ author: { login: 'Ada', avatarUrl: '' } })
+    expect(matches({ author: 'ada' }, byAda)).toBe(true)
+    expect(matches({ author: 'grace' }, byAda)).toBe(false)
+    expect(matches({ author: 'ada' }, makePullRequestListEntry({ author: null }))).toBe(false)
+    expect(matches({ author: '@me' }, byAda)).toBe(false)
+    expect(matches({ author: '@me' }, makePullRequestListEntry({ involvement: 'authored' }))).toBe(true)
+  })
+
+  it('tells an app from a person of the same login', () => {
+    const app = { login: 'dependabot', avatarUrl: '', isApp: true }
+    expect(authorFilterOf(app)).toBe('app/dependabot')
+    expect(authorOfFilter('app/dependabot')).toEqual(app)
+    expect(matches({ author: 'app/dependabot' }, makePullRequestListEntry({ author: app }))).toBe(true)
+    expect(matches({ author: 'dependabot' }, makePullRequestListEntry({ author: app }))).toBe(false)
+  })
+
+  it('shows only what carries every label, whatever the case', () => {
+    const entry = makePullRequestListEntry({
+      labels: [
+        { name: 'Bug', color: 'd73a4a' },
+        { name: 'area: core', color: '0e8a16' },
+      ],
+    })
+    expect(matches({ labels: ['bug'] }, entry)).toBe(true)
+    expect(matches({ labels: ['AREA: core', 'bug'] }, entry)).toBe(true)
+    expect(matches({ labels: ['bug', 'docs'] }, entry)).toBe(false)
+  })
+
   it('searches every word, case-insensitively, in the title, number, author, branches, labels and repository', () => {
     const entry = makePullRequestListEntry({
       number: 42,
@@ -56,5 +85,13 @@ describe('matchesPullRequestFilters', () => {
     expect(matches({ search: 'acme/portal fix/login' }, entry)).toBe(true)
     expect(matches({ search: 'login logout' }, entry)).toBe(false)
     expect(matches({ search: '   ' }, entry)).toBe(true)
+  })
+})
+
+describe('normalizeLabelFilter', () => {
+  it('gives the same labels one order, without repeats or blanks, and at most ten', () => {
+    expect(normalizeLabelFilter(['docs', ' Bug ', 'bug', ''])).toEqual(['Bug', 'docs'])
+    expect(normalizeLabelFilter(['a, "quoted"', 'area: core'])).toEqual(['a, "quoted"', 'area: core'])
+    expect(normalizeLabelFilter(Array.from({ length: 12 }, (_, index) => `label ${index}`))).toHaveLength(10)
   })
 })

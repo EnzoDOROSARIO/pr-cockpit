@@ -41,18 +41,15 @@ const LABEL_COLOR = /^[0-9a-f]{6}$/iu
 
 export const LABEL_CHIPS_SHOWN = 3
 
-const LabelChip = <M>(h: Html.H<M>, label: PullRequestLabel) =>
+export const LabelDot = <M>(h: Html.H<M>, label: PullRequestLabel) =>
+  LABEL_COLOR.test(label.color) &&
   h.span
-    .class(panelClasses.chip)
-    .attr('data-pull-request-label', label.name)
-    .children(
-      LABEL_COLOR.test(label.color) &&
-        h.span
-          .class(styles.labelDot)
-          .attr('aria-hidden', 'true')
-          .style({ backgroundColor: `#${label.color}` }),
-      label.name,
-    )
+    .class(styles.labelDot)
+    .attr('aria-hidden', 'true')
+    .style({ backgroundColor: `#${label.color}` })
+
+const LabelChip = <M>(h: Html.H<M>, label: PullRequestLabel) =>
+  h.span.class(panelClasses.chip).attr('data-pull-request-label', label.name).children(LabelDot(h, label), label.name)
 
 export const LabelChips = <M>(h: Html.H<M>, labels: ReadonlyArray<PullRequestLabel>, shown: number = LABEL_CHIPS_SHOWN) => {
   if (labels.length === 0) {

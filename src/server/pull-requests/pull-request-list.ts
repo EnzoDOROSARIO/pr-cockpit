@@ -12,7 +12,7 @@ import type { ReviewRequestCountOutput } from '../../contracts/review-request-co
 import type { ForgeSignIn } from '../../domain/forge-sign-in.ts'
 import { mergePullRequestReads } from '../../domain/involvement-groups.ts'
 import { sortPullRequests } from '../../domain/merge-readiness.ts'
-import { matchesPullRequestFilters } from '../../domain/pull-request-filters.ts'
+import { AUTHOR_FILTER_ME, matchesPullRequestFilters, normalizeLabelFilter } from '../../domain/pull-request-filters.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
 import { ForgeRateLimits } from '../forge/forge-rate-limits.ts'
@@ -42,6 +42,9 @@ const toListRead = (input: PullRequestListInput, initiator: ReadInitiator): Pull
   draft: input.draft ?? 'any',
   review: input.review ?? 'any',
   checks: input.checks ?? 'any',
+  // Case does not matter to either filter: lower case lets equal reads share one answer.
+  author: (input.author ?? '').toLowerCase(),
+  labels: normalizeLabelFilter((input.labels ?? []).map(name => name.toLowerCase())),
   search: (input.search ?? '').trim(),
   project: input.project ?? null,
   limit: input.limit ?? PULL_REQUEST_LIST_LIMIT_DEFAULT,
@@ -144,7 +147,11 @@ export const makePullRequestList: Effect.Effect<PullRequestListShape, never, Rep
       if (!read.completeGroups) {
         return { main: yield* readForge(search, read, filters), groups: [] } satisfies ForgeListRead
       }
-      const groupReads = [readForge(search, read, { ...filters, involvement: 'reviewing' }), readForge(search, read, { ...filters, involvement: 'authored' })]
+      // The viewer's own pull requests are not theirs to review, and one author's are either all the viewer's or none.
+      const groupReads = [
+        ...(filters.author === AUTHOR_FILTER_ME ? [] : [readForge(search, read, { ...filters, involvement: 'reviewing' })]),
+        ...(filters.author === '' ? [readForge(search, read, { ...filters, involvement: 'authored' })] : []),
+      ]
       const [main, ...groups] = yield* Effect.all([readForge(search, read, filters), ...groupReads], { concurrency: 'unbounded' })
       return { main, groups: main._tag === 'Read' ? groups : [] } satisfies ForgeListRead
     })

@@ -10,6 +10,7 @@ import { makePullRequestChecks } from '../../domain/pull-request-checks.ts'
 import type { PullRequestCheck } from '../../domain/pull-request-checks.ts'
 import { withinPatchLimit } from '../../domain/pull-request-files.ts'
 import type { PullRequestFiles } from '../../domain/pull-request-files.ts'
+import { mergePullRequestFilterOptions } from '../../domain/pull-request-filter-options.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import { pullRequestReviewWriteRefusal } from '../../domain/pull-request-review.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
@@ -22,6 +23,8 @@ import type {
   BranchPullRequestRequest,
   ForgeError,
   ForgeStrategy,
+  PullRequestFilterOptionsAnswer,
+  PullRequestFilterOptionsRequest,
   PullRequestSearchPage,
   PullRequestSearchRequest,
   RepositoryLookup,
@@ -60,6 +63,14 @@ import {
 import { GITHUB_PULL_REQUEST_CHECKS_QUERY, GitHubPullRequestChecksData, toPullRequestChecksPage } from './github-pull-request-checks.ts'
 import { GITHUB_PULL_REQUEST_DETAIL_QUERY, GitHubPullRequestDetailData, toPullRequestDetail } from './github-pull-request-detail.ts'
 import {
+  GITHUB_FILTER_OPTIONS_REPOSITORY_LIMIT,
+  GitHubAuthorOptionsData,
+  gitHubFilterOptionsRequest,
+  GitHubLabelOptionsData,
+  toAuthorOptions,
+  toLabelOptions,
+} from './github-filter-options.ts'
+import {
   GITHUB_FILES_PAGE_LIMIT,
   GITHUB_FILES_PAGE_SIZE,
   gitHubPullRequestFilesPath,
@@ -79,7 +90,7 @@ import {
   reviewRefusalOf,
   subjectIdOf,
 } from './github-review-mutations.ts'
-import { batchRepositoriesForGitHubSearch, gitHubSearchQueryFor } from './github-search-query.ts'
+import { batchRepositoriesForGitHubSearch, gitHubSearchCanMatch, gitHubSearchQueryFor } from './github-search-query.ts'
 
 const GITHUB_FORGE_NAME = 'GitHub'
 
@@ -113,6 +124,8 @@ const GitHubSearchCursor = Schema.fromJsonString(
 const GITHUB_CHECKS_PAGE_LIMIT = 10
 
 const decodeSearchData = Schema.decodeUnknownEffect(GitHubPullRequestSearchData)
+const decodeAuthorOptionsData = Schema.decodeUnknownEffect(GitHubAuthorOptionsData)
+const decodeLabelOptionsData = Schema.decodeUnknownEffect(GitHubLabelOptionsData)
 const decodeDetailData = Schema.decodeUnknownEffect(GitHubPullRequestDetailData)
 const decodeChecksData = Schema.decodeUnknownEffect(GitHubPullRequestChecksData)
 const decodeFilesPage = Schema.decodeUnknownEffect(GitHubPullRequestFilesPage)
@@ -231,6 +244,10 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
 
   const listPullRequests = Effect.fn('GitHubStrategy.listPullRequests')(function* (request: PullRequestSearchRequest) {
     const login = (yield* viewerLogin).trim()
+    if (!gitHubSearchCanMatch(request.filters, login)) {
+      const nothing: PullRequestSearchPage = { entries: [], totalCount: 0, cursor: Option.none(), rateLimit: Option.none() }
+      return nothing
+    }
     const pending = [...(yield* pendingSearchesOf(request, login))]
     const entries: Array<PullRequestListEntry> = []
     const remaining: Array<PendingSearch> = []
@@ -262,6 +279,26 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
 
   const unreadableAnswer = (what: string, response: GitHubGraphqlResponse, reason: string) =>
     new ForgeRequestFailed({ host, message: `GitHub ${what} answer unreadable: ${response.errors[0]?.message ?? reason}` })
+
+  const pullRequestFilterOptions = Effect.fn('GitHubStrategy.pullRequestFilterOptions')(function* (request: PullRequestFilterOptionsRequest) {
+    const asked = request.repositories.slice(0, GITHUB_FILTER_OPTIONS_REPOSITORY_LIMIT)
+    const { query, variables } = gitHubFilterOptionsRequest(request.kind, asked, request.search)
+    const response = yield* runReadQuery(query, variables)
+    const reads = yield* (
+      request.kind === 'authors'
+        ? Effect.map(decodeAuthorOptionsData(response.data), toAuthorOptions)
+        : Effect.map(decodeLabelOptionsData(response.data), toLabelOptions)
+    ).pipe(Effect.mapError(error => unreadableAnswer(request.kind, response, error.message)))
+    if (reads.length === 0) {
+      return yield* unreadableAnswer(request.kind, response, 'no repository is shown')
+    }
+    const options = mergePullRequestFilterOptions(reads, request.limit)
+    const answer: PullRequestFilterOptionsAnswer = {
+      options: { ...options, truncated: options.truncated || asked.length < request.repositories.length },
+      rateLimit: response.rateLimit,
+    }
+    return answer
+  })
 
   const missingPullRequest = (pullRequest: PullRequestTarget, response: GitHubGraphqlResponse) => {
     const notFound = response.errors.find(error => error.type === 'NOT_FOUND')
@@ -614,6 +651,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     viewer: Effect.map(viewerLogin, login => ({ login })),
     lookUpRepository: repository => Cache.get(repositoryLookups, repositorySlug(repository)),
     listPullRequests,
+    pullRequestFilterOptions,
     pullRequestDetail,
     pullRequestChecks,
     pullRequestFiles,

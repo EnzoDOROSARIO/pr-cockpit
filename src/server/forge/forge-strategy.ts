@@ -10,6 +10,7 @@ import type { PullRequestActivity, ReviewThreadCommentsPage } from '../../domain
 import type { PullRequestChecks } from '../../domain/pull-request-checks.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import type { PullRequestFiles } from '../../domain/pull-request-files.ts'
+import type { PullRequestFilterOptionKind, PullRequestFilterOptions } from '../../domain/pull-request-filter-options.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidates } from '../../domain/pull-request-review.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
@@ -57,6 +58,19 @@ export interface PullRequestSearchPage {
   readonly rateLimit: Option.Option<ForgeRateLimit>
 }
 
+export interface PullRequestFilterOptionsRequest {
+  readonly kind: PullRequestFilterOptionKind
+  readonly repositories: ReadonlyArray<RepositoryRef>
+  /** Empty for the first options by name. */
+  readonly search: string
+  readonly limit: number
+}
+
+export interface PullRequestFilterOptionsAnswer {
+  readonly options: PullRequestFilterOptions
+  readonly rateLimit: Option.Option<ForgeRateLimit>
+}
+
 export type RepositoryLookup =
   | { readonly _tag: 'Visible'; readonly forkParent: Option.Option<RepositoryRef> }
   | { readonly _tag: 'NotVisible'; readonly message: string }
@@ -82,6 +96,8 @@ export interface ForgeStrategy {
   readonly viewer: Effect.Effect<ForgeViewer, ForgeError>
   readonly lookUpRepository: (repository: RepositoryRef) => Effect.Effect<RepositoryLookup, ForgeError>
   readonly listPullRequests: (request: PullRequestSearchRequest) => Effect.Effect<PullRequestSearchPage, ForgeError>
+  /** Who and which labels can filter the pull requests of these repositories. One the forge does not show adds nothing. */
+  readonly pullRequestFilterOptions: (request: PullRequestFilterOptionsRequest) => Effect.Effect<PullRequestFilterOptionsAnswer, ForgeError>
   readonly pullRequestDetail: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestDetail, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestChecks: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestChecks, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestFiles: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestFiles, ForgeError | ForgePullRequestNotFound>

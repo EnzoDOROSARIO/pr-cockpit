@@ -3,6 +3,7 @@ import { Effect, Option } from 'effect'
 import { prCockpitPullRequestsChecks } from '../../contracts/pull-request-checks-contract.ts'
 import { prCockpitPullRequestsDetail } from '../../contracts/pull-request-detail-contract.ts'
 import { prCockpitPullRequestsFiles } from '../../contracts/pull-request-files-contract.ts'
+import { prCockpitPullRequestsFilterOptions } from '../../contracts/pull-request-filter-options-contract.ts'
 import { prCockpitPullRequestsList } from '../../contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from '../../contracts/pull-request-refresh-contracts.ts'
 import type { ProjectRef, RepositoryRef } from '../../domain/forge-repository.ts'
@@ -10,6 +11,7 @@ import { ForgeRateLimits, makeForgeRateLimits } from '../../server/forge/forge-r
 import { ForgeRegistry, makeForgeRegistry } from '../../server/forge/forge-registry.ts'
 import { ProjectDirectory } from '../../server/projects/project-directory.ts'
 import { makePullRequestDetails } from '../../server/pull-requests/pull-request-details.ts'
+import { makePullRequestFilterChoices } from '../../server/pull-requests/pull-request-filter-choices.ts'
 import { makePullRequestList, PullRequestList } from '../../server/pull-requests/pull-request-list.ts'
 import { makeRefetchSignals, RefetchSignals } from '../../server/pull-requests/refetch-signals.ts'
 import { Repositories, RepositoryUnreadable } from '../../server/repositories/repositories.ts'
@@ -37,11 +39,17 @@ export const makePrCockpitKernel = (options: PrCockpitKernelOptions): Effect.Eff
           : Effect.succeed(origin)
       },
     })
+    const rateLimits = yield* makeForgeRateLimits
     const pullRequestList = yield* makePullRequestList.pipe(
       Effect.provideService(Repositories, repositories),
       Effect.provideService(ForgeRegistry, registry),
       Effect.provideService(RefetchSignals, refetchSignals),
-      Effect.provideService(ForgeRateLimits, yield* makeForgeRateLimits),
+      Effect.provideService(ForgeRateLimits, rateLimits),
+    )
+    const pullRequestFilterChoices = yield* makePullRequestFilterChoices.pipe(
+      Effect.provideService(Repositories, repositories),
+      Effect.provideService(ForgeRegistry, registry),
+      Effect.provideService(ForgeRateLimits, rateLimits),
     )
     const pullRequestDetails = yield* makePullRequestDetails.pipe(
       Effect.provideService(ForgeRegistry, registry),
@@ -51,6 +59,9 @@ export const makePrCockpitKernel = (options: PrCockpitKernelOptions): Effect.Eff
     const projectDirectory = ProjectDirectory.of({ listProjects: Effect.succeed(options.projects) })
     return makeFakeKernelClient([
       answerOperation(prCockpitPullRequestsList, input => pullRequestList.list(input).pipe(Effect.provideService(ProjectDirectory, projectDirectory))),
+      answerOperation(prCockpitPullRequestsFilterOptions, input =>
+        pullRequestFilterChoices.options(input).pipe(Effect.provideService(ProjectDirectory, projectDirectory)),
+      ),
       answerOperation(prCockpitPullRequestsDetail, input => pullRequestDetails.detail(input)),
       answerOperation(prCockpitPullRequestsChecks, input => pullRequestDetails.checks(input)),
       answerOperation(prCockpitPullRequestsFiles, input => pullRequestDetails.files(input)),

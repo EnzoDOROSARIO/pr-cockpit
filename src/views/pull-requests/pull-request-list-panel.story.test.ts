@@ -10,6 +10,7 @@ import { makeListedPage, PAGE_RECEIVED_AT } from '../testing/pull-request-list-p
 import {
   CheckPullRequestListAge,
   PullRequestListPanel,
+  ReadFilterOptions,
   ReadMorePullRequests,
   ReadPanelParams,
   ReadProjects,
@@ -19,7 +20,7 @@ import {
   RememberFocusForRemount,
 } from './pull-request-list-panel.ts'
 import { PullRequestListPanelMessage } from './pull-request-list-panel-message.ts'
-import { pullRequestListArgsOf, readPullRequestListParams } from './pull-request-list-params.ts'
+import { pullRequestListArgsOf, readPullRequestListParams, writePullRequestListParams } from './pull-request-list-params.ts'
 import type { ListPullRequestsArgs } from './pull-request-list-params.ts'
 
 const openArgs: ListPullRequestsArgs = { state: 'open', involvement: 'all', draft: 'any', review: 'any', checks: 'any', search: '' }
@@ -29,7 +30,7 @@ const argsOf = (params: Readonly<Record<string, string>>) => pullRequestListArgs
 const pendingArgs = (s: { readonly pending: ReadonlyArray<{ readonly command: { readonly args?: unknown } }> }) => s.pending.map(entry => entry.command.args)
 
 const timerKey = (args: ListPullRequestsArgs) =>
-  `pull-request-list-timer:${JSON.stringify(JSON.stringify([args.state, args.involvement, args.project ?? '', args.draft, args.review, args.checks, args.search]))}`
+  `pull-request-list-timer:${JSON.stringify(JSON.stringify([args.state, args.involvement, args.project ?? '', args.draft, args.review, args.checks, args.author ?? '', args.labels ?? [], args.search]))}`
 
 const restoredStory = (params: Readonly<Record<string, string>> = {}) =>
   Effect.gen(function* () {
@@ -48,6 +49,11 @@ const listedStory = (params: Readonly<Record<string, string>> = {}, page: PullRe
     expect(pendingArgs(s)).toEqual([{ args, delayMillis: 0 }])
     s.resolve(ReadPullRequestList, PullRequestListPanelMessage.SucceededReadPullRequestList({ args, page })).expectNone()
     return s
+  })
+
+const foundLabels = (search: string) =>
+  PullRequestListPanelMessage.SucceededReadFilterOptions({
+    found: { args: { kind: 'labels', search }, answer: { authors: [], labels: [], truncated: false, problems: [] }, receivedAtMillis: 0 },
   })
 
 describe('PullRequestListPanel story', () => {
@@ -112,6 +118,69 @@ describe('PullRequestListPanel story', () => {
     }),
   )
 
+  it.effect('ignores choices found for a search typed over, or once the picker is closed', () =>
+    Effect.gen(function* () {
+      const s = yield* listedStory()
+      s.send(PullRequestListPanelMessage.OpenedFilterPicker({ kind: 'labels' })).resolve(ReadFilterOptions, foundLabels(''))
+      s.send(PullRequestListPanelMessage.TypedFilterPickerSearch({ search: 'bug' })).send(foundLabels('bu'))
+      expect(s.model.filterPicker?.options.waiting).toBe(true)
+      s.resolve(ReadFilterOptions, foundLabels('bug'))
+      expect(s.model.filterPicker?.options).toMatchObject({ _tag: 'Success', waiting: false })
+      s.send(PullRequestListPanelMessage.ClosedFilterPicker()).send(foundLabels('bug'))
+      expect(s.model.filterPicker).toBe(null)
+    }),
+  )
+
+  it.effect('ticks at most ten labels, and applying the ones already set only closes the picker', () =>
+    Effect.gen(function* () {
+      const names = Array.from({ length: 10 }, (_, index) => `label ${index}`)
+      const s = yield* listedStory({ labels: JSON.stringify(names) })
+      s.send(PullRequestListPanelMessage.OpenedFilterPicker({ kind: 'labels' }))
+        .resolve(ReadFilterOptions, foundLabels(''))
+        .send(PullRequestListPanelMessage.ToggledLabel({ name: 'bug' }))
+      expect(s.model.filterPicker?.ticked).toEqual(names)
+      s.send(PullRequestListPanelMessage.ClickedApplyLabels()).expectNone()
+      expect(s.model.filterPicker).toBe(null)
+    }),
+  )
+
+  it.effect('clears the ticked labels, and stops filtering by them once applied', () =>
+    Effect.gen(function* () {
+      const s = yield* listedStory({ labels: '["bug"]' })
+      s.send(PullRequestListPanelMessage.OpenedFilterPicker({ kind: 'labels' }))
+        .resolve(ReadFilterOptions, foundLabels(''))
+        .send(PullRequestListPanelMessage.ClickedClearLabels())
+      expect(s.model.params.labels).toBe('["bug"]')
+      s.send(PullRequestListPanelMessage.ClickedApplyLabels())
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(IslandEvents.ParamsChanged({ params: writePullRequestListParams(s.model.params) }))
+        .resolve(ReadPullRequestList, PullRequestListPanelMessage.SucceededReadPullRequestList({ args: openArgs, page: makeListedPage([]) }))
+      expect(s.model.params.labels).toBe('')
+    }),
+  )
+
+  it.effect('waits for the picker to close before it keeps a typed search with the layout', () =>
+    Effect.gen(function* () {
+      const s = yield* listedStory()
+      s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'login' })).resolve(
+        ReadPullRequestList,
+        PullRequestListPanelMessage.SucceededReadPullRequestList({ args: { ...openArgs, search: 'login' }, page: makeListedPage([]) }),
+      )
+      s.send(PullRequestListPanelMessage.OpenedFilterPicker({ kind: 'authors' })).resolve(
+        ReadFilterOptions,
+        PullRequestListPanelMessage.FailedReadFilterOptions({
+          args: { kind: 'authors', search: '' },
+          failure: new PullRequestListUnreadable({ message: 'server away', hint: null }),
+        }),
+      )
+      s.send(PullRequestListPanelMessage.BlurredWindow())
+      expect(s.model.persisted.search).toBe('')
+      s.send(PullRequestListPanelMessage.ClosedFilterPicker()).send(PullRequestListPanelMessage.BlurredWindow())
+      expect(s.model.persisted.search).toBe('login')
+      s.emitted(IslandEvents.ParamsChanged({ params: writePullRequestListParams(s.model.params) }))
+    }),
+  )
+
   it.effect('asks for the list again on a filter change, then keeps every param with the layout and hands the focus over', () =>
     Effect.gen(function* () {
       const s = yield* listedStory()
@@ -122,7 +191,18 @@ describe('PullRequestListPanel story', () => {
       s.resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
       s.emitted(
         IslandEvents.ParamsChanged({
-          params: { state: 'closed', involvement: 'all', project: '', draft: 'any', review: 'any', checks: 'any', sort: 'merge-readiness', search: '' },
+          params: {
+            state: 'closed',
+            involvement: 'all',
+            project: '',
+            draft: 'any',
+            review: 'any',
+            checks: 'any',
+            author: '',
+            labels: '',
+            sort: 'merge-readiness',
+            search: '',
+          },
         }),
       )
       s.resolve(
@@ -145,7 +225,18 @@ describe('PullRequestListPanel story', () => {
       s.send(PullRequestListPanelMessage.ChangedSort({ sort: 'newest' })).expectExact(RememberFocusForRemount)
       s.resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount()).emitted(
         IslandEvents.ParamsChanged({
-          params: { state: 'open', involvement: 'all', project: '', draft: 'any', review: 'any', checks: 'any', sort: 'newest', search: '' },
+          params: {
+            state: 'open',
+            involvement: 'all',
+            project: '',
+            draft: 'any',
+            review: 'any',
+            checks: 'any',
+            author: '',
+            labels: '',
+            sort: 'newest',
+            search: '',
+          },
         }),
       )
     }),
@@ -215,7 +306,18 @@ describe('PullRequestListPanel story', () => {
       s.resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
       s.emitted(
         IslandEvents.ParamsChanged({
-          params: { state: 'open', involvement: 'all', project: '', draft: 'any', review: 'any', checks: 'any', sort: 'merge-readiness', search: 'login ' },
+          params: {
+            state: 'open',
+            involvement: 'all',
+            project: '',
+            draft: 'any',
+            review: 'any',
+            checks: 'any',
+            author: '',
+            labels: '',
+            sort: 'merge-readiness',
+            search: 'login ',
+          },
         }),
       )
       s.resolve(
@@ -232,7 +334,18 @@ describe('PullRequestListPanel story', () => {
       s.send(PullRequestListPanelMessage.BlurredWindow()).expectExact(ReadPullRequestList)
       s.emitted(
         IslandEvents.ParamsChanged({
-          params: { state: 'open', involvement: 'all', project: '', draft: 'any', review: 'any', checks: 'any', sort: 'merge-readiness', search: 'flaky' },
+          params: {
+            state: 'open',
+            involvement: 'all',
+            project: '',
+            draft: 'any',
+            review: 'any',
+            checks: 'any',
+            author: '',
+            labels: '',
+            sort: 'merge-readiness',
+            search: 'flaky',
+          },
         }),
       )
       s.send(PullRequestListPanelMessage.BlurredWindow()).expectExact(ReadPullRequestList)
@@ -309,7 +422,18 @@ describe('PullRequestListPanel story', () => {
       s.resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(
           IslandEvents.ParamsChanged({
-            params: { state: 'merged', involvement: 'all', project: '', draft: 'any', review: 'any', checks: 'any', sort: 'merge-readiness', search: '' },
+            params: {
+              state: 'merged',
+              involvement: 'all',
+              project: '',
+              draft: 'any',
+              review: 'any',
+              checks: 'any',
+              author: '',
+              labels: '',
+              sort: 'merge-readiness',
+              search: '',
+            },
           }),
         )
         .resolve(

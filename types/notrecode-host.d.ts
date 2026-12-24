@@ -747,6 +747,9 @@ declare module '@notrecode/web-plugin/select-field' {
 
   /** The page's one select (ui-kit's `Select`, drawn as the app draws its controls): a component named `SelectField`. */
   export const SelectField: Component.Mountable<SelectFieldProps, SelectFieldEvents>
+
+  /** The select's own classes, for a control that draws the same field another way (`selectFieldClasses`). */
+  export const selectFieldClasses: Readonly<Record<'trigger' | 'value' | 'chevron', string>>
 }
 
 declare module '@notrecode/threads/projects' {

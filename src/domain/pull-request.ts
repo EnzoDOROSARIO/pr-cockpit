@@ -22,6 +22,8 @@ export type PullRequestNumber = typeof PullRequestNumber.Type
 export const PullRequestAuthor = Schema.Struct({
   login: Schema.String,
   avatarUrl: Schema.String,
+  /** An app such as Dependabot. Its login may also be a person's, so a forge tells them apart when it searches. */
+  isApp: Schema.optionalKey(Schema.Boolean),
 })
 export type PullRequestAuthor = typeof PullRequestAuthor.Type
 
