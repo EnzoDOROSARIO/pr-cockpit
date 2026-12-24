@@ -50,6 +50,18 @@ To share it, `notre plugins install <dir | github:…>` reads `notrecode.plugin.
 install needs the built files committed or a release step, and an installed plugin shows islands only when granted
 `trusted` (`--grant trusted`).
 
+## Update
+
+```sh
+jj git fetch
+jj new master
+pnpm install       # only when pnpm-lock.yaml changed
+node --run build
+```
+
+Then reload the page. `src/ui/` is not versioned: without the build, the page keeps the old panels, NOTREcode refuses
+their calls to the new server code, and a panel can stay on its loading rows without a message.
+
 ## Editor
 
 `@effect/tsgo` patches `typescript`, `oxlint` and `oxlint-tsgolint` on `pnpm install` (`prepare`), so `oxlint` reports
