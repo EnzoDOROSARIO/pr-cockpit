@@ -15,7 +15,7 @@ import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import type { PullRequestImageRef, PullRequestImageText } from '../../domain/pull-request-image.ts'
 import { pullRequestReviewWriteRefusal } from '../../domain/pull-request-review.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
-import { repositoryOfTarget } from '../../domain/pull-request-target.ts'
+import { pullRequestTargetKey, pullRequestTargetOf, repositoryOfTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
 import { ForgePullRequestNotFound, ForgeRepositoryNotFound, ForgeRequestFailed, ForgeSignInRequired } from '../forge/forge-strategy.ts'
@@ -26,7 +26,9 @@ import type {
   ForgeStrategy,
   PullRequestFilterOptionsAnswer,
   PullRequestFilterOptionsRequest,
+  PullRequestSearchEnd,
   PullRequestSearchPage,
+  PullRequestSearchReadEnd,
   PullRequestSearchRequest,
   RepositoryLookup,
 } from '../forge/forge-strategy.ts'
@@ -113,7 +115,18 @@ const gitHubCapabilities: ForgeCapabilities = { actions: ['merge', 'ready', 'clo
  */
 const GITHUB_SEARCH_PAGE_SIZE = 50
 
+// GitHub returns at most 1,000 search results, then reports no next page even when issueCount is higher.
+const GITHUB_SEARCH_RESULT_LIMIT = 1000
+
 const GITHUB_SSH_OVER_HTTPS_PORT_HOST = ForgeHost.make('ssh.github.com')
+
+const searchEndOf = (entries: ReadonlyArray<PullRequestListEntry>, everything: boolean): Option.Option<PullRequestSearchEnd> => {
+  if (everything) {
+    return Option.some({ _tag: 'Everything' })
+  }
+  const last = entries.at(-1)
+  return last === undefined ? Option.none() : Option.some({ _tag: 'UpdatedAt', updatedAt: last.updatedAt })
+}
 
 const isGitHubTimeout = (error: GitHubPortError): boolean =>
   error._tag === 'GitHubRequestFailed' && error.status !== null && error.status >= 502 && error.status <= 504
@@ -227,7 +240,9 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     const searchQuery = gitHubSearchQueryFor(search.repositories, filters, login)
     const context = { host, viewerLogin: login, searchedReviewRequests: filters.involvement === 'reviewing' }
     const entries: Array<PullRequestListEntry> = []
+    const receivedTargets = new Set<string>()
     let after = search.after
+    let droppedNull = false
     let rateLimit = Option.none<ForgeRateLimit>()
     for (;;) {
       const first = Math.min(GITHUB_SEARCH_PAGE_SIZE, wanted - entries.length)
@@ -239,14 +254,30 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
         Effect.mapError(error => new ForgeRequestFailed({ host, message: `GitHub search answer unreadable: ${response.errors[0]?.message ?? error.message}` })),
       )
       const { issueCount } = data.search
-      entries.push(...data.search.nodes.flatMap(node => (node === null ? [] : [toPullRequestListEntry(node, context)])))
+      const nodes = data.search.nodes
+      if (nodes.some(node => node === null)) {
+        droppedNull = true
+      }
+      const received = nodes.flatMap(node => (node === null ? [] : [toPullRequestListEntry(node, context)]))
+      entries.push(...received)
+      for (const entry of received) {
+        receivedTargets.add(pullRequestTargetKey(pullRequestTargetOf(entry)))
+      }
       const { hasNextPage, endCursor } = data.search.pageInfo
       if (!hasNextPage || endCursor === null) {
-        return { entries, issueCount, next: Option.none<PendingSearch>(), rateLimit }
+        const everything =
+          !hasNextPage && issueCount <= GITHUB_SEARCH_RESULT_LIMIT && !droppedNull && (search.after !== null || receivedTargets.size >= issueCount)
+        return { entries, issueCount, next: Option.none<PendingSearch>(), rateLimit, end: searchEndOf(entries, everything) }
       }
       after = endCursor
       if (entries.length >= wanted) {
-        return { entries, issueCount, next: Option.some<PendingSearch>({ repositories: search.repositories, after }), rateLimit }
+        return {
+          entries,
+          issueCount,
+          next: Option.some<PendingSearch>({ repositories: search.repositories, after }),
+          rateLimit,
+          end: searchEndOf(entries, false),
+        }
       }
     }
   })
@@ -273,12 +304,19 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
   const listPullRequests = Effect.fn('GitHubStrategy.listPullRequests')(function* (request: PullRequestSearchRequest) {
     const login = (yield* viewerLogin).trim()
     if (!gitHubSearchCanMatch(request.filters, login)) {
-      const nothing: PullRequestSearchPage = { entries: [], totalCount: 0, cursor: Option.none(), rateLimit: Option.none() }
+      const nothing: PullRequestSearchPage = {
+        entries: [],
+        totalCount: 0,
+        cursor: Option.none(),
+        rateLimit: Option.none(),
+        readEnds: [{ repositories: request.repositories, end: { _tag: 'Everything' } }],
+      }
       return nothing
     }
     const pending = [...(yield* pendingSearchesOf(request, login))]
     const entries: Array<PullRequestListEntry> = []
     const remaining: Array<PendingSearch> = []
+    const readEnds: Array<PullRequestSearchReadEnd> = []
     let totalCount = 0
     let rateLimit = Option.none<ForgeRateLimit>()
     for (const search of pending) {
@@ -291,6 +329,9 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
       totalCount += result.issueCount
       rateLimit = Option.orElse(result.rateLimit, () => rateLimit)
       remaining.push(...Option.toArray(result.next))
+      if (Option.isSome(result.end)) {
+        readEnds.push({ repositories: search.repositories, end: result.end.value })
+      }
     }
     const cursor =
       remaining.length === 0
@@ -298,7 +339,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
         : Option.some(
             yield* Effect.orDie(encodeSearchCursor(remaining.map(search => ({ repositories: search.repositories.map(repositorySlug), after: search.after })))),
           )
-    const page: PullRequestSearchPage = { entries, totalCount, cursor, rateLimit }
+    const page: PullRequestSearchPage = { entries, totalCount, cursor, rateLimit, readEnds }
     return page
   })
 

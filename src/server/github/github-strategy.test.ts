@@ -11,6 +11,7 @@ import type { GraphqlReplay, ReplayedGraphqlCall } from '../../testing/replaying
 import type { PullRequestFilterOptionsRequest } from '../forge/forge-strategy.ts'
 import { GitHubAuthUnavailable, GitHubRequestFailed } from './github-port.ts'
 import { GITHUB_PULL_REQUEST_SEARCH_QUERY } from './github-pull-request-mapping.ts'
+import { batchRepositoriesForGitHubSearch } from './github-search-query.ts'
 import { makeGitHubStrategy } from './github-strategy.ts'
 
 const host = ForgeHost.make('github.com')
@@ -258,7 +259,8 @@ describe('GitHubStrategy.listPullRequests', () => {
   it.effect('splits many repositories into several searches that each fit the search query limit', () =>
     Effect.gen(function* () {
       const repositories = Array.from({ length: 12 }, (_, index) => makeRepositoryRef({ owner: 'an-organisation-name', name: `a-repository-name-${index}` }))
-      const replaying = makeReplayingGitHubPort({ viewer: 'ada', answer: () => searchAnswer([searchNode()], { issueCount: 4 }) })
+      const fourNodes = Array.from({ length: 4 }, (_, index) => searchNode({ number: index + 1 }))
+      const replaying = makeReplayingGitHubPort({ viewer: 'ada', answer: () => searchAnswer(fourNodes, { issueCount: 4 }) })
       const strategy = yield* makeGitHubStrategy(replaying.port)
 
       const page = yield* strategy.listPullRequests({ repositories, filters: defaultPullRequestFilters, limit: 100, after: Option.none() })
@@ -268,6 +270,202 @@ describe('GitHubStrategy.listPullRequests', () => {
       expect(queries.every(query => query.length <= 256)).toBe(true)
       expect(queries.flatMap(query => query.split(' ').filter(word => word.startsWith('repo:')))).toHaveLength(12)
       expect(page.totalCount).toBe(4 * queries.length)
+    }),
+  )
+
+  it.effect('says how far a search read: its last received date when it has a next page, Everything otherwise', () =>
+    Effect.gen(function* () {
+      const updatedAt = '2026-12-11T10:00:00Z'
+      const replaying = makeReplayingGitHubPort({
+        viewer: 'ada',
+        answer: () => searchAnswer([searchNode({ updatedAt })], { hasNextPage: true, endCursor: 'next', issueCount: 2 }),
+      })
+      const strategy = yield* makeGitHubStrategy(replaying.port)
+      const withNext = yield* strategy.listPullRequests({
+        repositories: [octoRepo],
+        filters: defaultPullRequestFilters,
+        limit: 1,
+        after: Option.none(),
+      })
+      const withoutNext = yield* listWith(() => searchAnswer([searchNode()]))
+
+      expect(withNext.readEnds).toEqual([{ repositories: [octoRepo], end: { _tag: 'UpdatedAt', updatedAt: DateTime.makeUnsafe(updatedAt) } }])
+      expect(withoutNext.page.readEnds).toEqual([{ repositories: [octoRepo], end: { _tag: 'Everything' } }])
+    }),
+  )
+
+  it.effect('says UpdatedAt when GitHub reports a next page without a cursor', () =>
+    Effect.gen(function* () {
+      const updatedAt = '2026-12-11T10:00:00Z'
+      const { page } = yield* listWith(() => searchAnswer([searchNode({ updatedAt })], { hasNextPage: true, endCursor: null, issueCount: 2 }))
+
+      expect(page.readEnds).toEqual([{ repositories: [octoRepo], end: { _tag: 'UpdatedAt', updatedAt: DateTime.makeUnsafe(updatedAt) } }])
+    }),
+  )
+
+  it.effect('gives each repository batch its own end and reads only the batches the page or its cursor reached', () =>
+    Effect.gen(function* () {
+      const repositories = Array.from({ length: 12 }, (_, index) => makeRepositoryRef({ owner: 'an-organisation-name', name: `a-repository-name-${index}` }))
+      const batches = batchRepositoriesForGitHubSearch(repositories, defaultPullRequestFilters, 'ada')
+      expect(batches).toHaveLength(3)
+      const batchIndexOf = (query: string) =>
+        batches.findIndex(batch => batch.every(repository => query.includes(`repo:${repository.owner}/${repository.name}`)))
+      const replaying = makeReplayingGitHubPort({
+        viewer: 'ada',
+        answer: call => {
+          const index = batchIndexOf(String(call.variables['searchQuery']))
+          if (index === 0) {
+            return searchAnswer([searchNode({ number: 1, updatedAt: '2026-12-10T10:00:00Z' })], { issueCount: 1 })
+          }
+          if (index === 1) {
+            return call.variables['after'] === null
+              ? searchAnswer([searchNode({ number: 2, updatedAt: '2026-12-09T10:00:00Z' })], {
+                  hasNextPage: true,
+                  endCursor: 'b1-next',
+                  issueCount: 2,
+                })
+              : searchAnswer([searchNode({ number: 3, updatedAt: '2026-12-08T10:00:00Z' })], { issueCount: 2 })
+          }
+          if (index === 2) {
+            return searchAnswer([searchNode({ number: 4, updatedAt: '2026-12-07T10:00:00Z' })], {
+              hasNextPage: true,
+              endCursor: 'b2-next',
+              issueCount: 2,
+            })
+          }
+          return searchAnswer([])
+        },
+      })
+      const strategy = yield* makeGitHubStrategy(replaying.port)
+      const request = { repositories, filters: defaultPullRequestFilters, limit: 2 }
+
+      const first = yield* strategy.listPullRequests({ ...request, after: Option.none() })
+      const second = yield* strategy.listPullRequests({ ...request, after: first.cursor })
+
+      expect(first.readEnds).toEqual([
+        { repositories: batches[0], end: { _tag: 'Everything' } },
+        { repositories: batches[1], end: { _tag: 'UpdatedAt', updatedAt: DateTime.makeUnsafe('2026-12-09T10:00:00Z') } },
+      ])
+      expect(second.readEnds).toEqual([
+        { repositories: batches[1], end: { _tag: 'Everything' } },
+        { repositories: batches[2], end: { _tag: 'UpdatedAt', updatedAt: DateTime.makeUnsafe('2026-12-07T10:00:00Z') } },
+      ])
+    }),
+  )
+
+  it.effect('does not answer Everything when GitHub stopped at its 1,000 result limit', () =>
+    Effect.gen(function* () {
+      const updatedAt = '2026-12-12T15:30:00Z'
+      const totalNodes = 1000
+      const replaying = (issueCount: number) =>
+        makeReplayingGitHubPort({
+          viewer: 'ada',
+          answer: call => {
+            const start = call.variables['after'] === null ? 0 : Number(call.variables['after'])
+            const count = Math.min(Number(call.variables['first']), totalNodes - start)
+            const end = start + count
+            const nodes = Array.from({ length: count }, (_, index) => searchNode({ number: start + index + 1, updatedAt }))
+            return searchAnswer(nodes, {
+              hasNextPage: end < totalNodes,
+              endCursor: end < totalNodes ? String(end) : null,
+              issueCount,
+            })
+          },
+        })
+      const cappedPort = replaying(1001)
+      const cappedStrategy = yield* makeGitHubStrategy(cappedPort.port)
+      const exactPort = replaying(1000)
+      const exactStrategy = yield* makeGitHubStrategy(exactPort.port)
+      const request = { repositories: [octoRepo], filters: defaultPullRequestFilters, limit: totalNodes }
+
+      const capped = yield* cappedStrategy.listPullRequests({ ...request, after: Option.none() })
+      const exact = yield* exactStrategy.listPullRequests({ ...request, after: Option.none() })
+
+      expect(capped.readEnds).toEqual([{ repositories: [octoRepo], end: { _tag: 'UpdatedAt', updatedAt: DateTime.makeUnsafe(updatedAt) } }])
+      expect(exact.readEnds).toEqual([{ repositories: [octoRepo], end: { _tag: 'Everything' } }])
+    }),
+  )
+
+  it.effect('says Everything for what cannot match, without asking GitHub', () =>
+    Effect.gen(function* () {
+      const { page, calls } = yield* listWith(() => searchAnswer([searchNode()]), { author: 'grace', involvement: 'authored' })
+
+      expect(calls).toEqual([])
+      expect(page.readEnds).toEqual([{ repositories: [octoRepo], end: { _tag: 'Everything' } }])
+    }),
+  )
+
+  it.effect('says UpdatedAt when GitHub drops a null node from the search', () =>
+    Effect.gen(function* () {
+      const lastUpdatedAt = '2026-12-11T10:00:00Z'
+      const { page, calls } = yield* listWith(() =>
+        searchAnswer([searchNode({ number: 7, updatedAt: '2026-12-12T15:30:00Z' }), null, searchNode({ number: 8, updatedAt: lastUpdatedAt })], {
+          issueCount: 2,
+        }),
+      )
+
+      expect(calls).toHaveLength(1)
+      expect(page.entries.map(entry => entry.number)).toEqual([7, 8])
+      expect(page.readEnds).toEqual([{ repositories: [octoRepo], end: { _tag: 'UpdatedAt', updatedAt: DateTime.makeUnsafe(lastUpdatedAt) } }])
+    }),
+  )
+
+  it.effect('puts the repository in no item of a read whose only node is null', () =>
+    Effect.gen(function* () {
+      const { page } = yield* listWith(() => searchAnswer([null]))
+
+      expect(page.entries).toEqual([])
+      expect(page.readEnds).toEqual([])
+    }),
+  )
+
+  it.effect('says UpdatedAt when a search read from the start receives fewer entries than its issueCount', () =>
+    Effect.gen(function* () {
+      const lastUpdatedAt = '2026-12-11T10:00:00Z'
+      const { page, calls } = yield* listWith(call =>
+        call.variables['after'] === null
+          ? searchAnswer([searchNode({ number: 1 })], { hasNextPage: true, endCursor: 'next', issueCount: 3 })
+          : searchAnswer([searchNode({ number: 2, updatedAt: lastUpdatedAt })], { issueCount: 3 }),
+      )
+
+      expect(calls).toHaveLength(2)
+      expect(page.entries.map(entry => entry.number)).toEqual([1, 2])
+      expect(page.readEnds).toEqual([{ repositories: [octoRepo], end: { _tag: 'UpdatedAt', updatedAt: DateTime.makeUnsafe(lastUpdatedAt) } }])
+    }),
+  )
+
+  it.effect('does not count a pull request received twice as two received entries', () =>
+    Effect.gen(function* () {
+      const lastUpdatedAt = '2026-12-10T10:00:00Z'
+      const { page, calls } = yield* listWith(call =>
+        call.variables['after'] === null
+          ? searchAnswer([searchNode({ number: 1 }), searchNode({ number: 2 })], { hasNextPage: true, endCursor: 'next', issueCount: 4 })
+          : searchAnswer([searchNode({ number: 2 }), searchNode({ number: 3, updatedAt: lastUpdatedAt })], { issueCount: 4 }),
+      )
+
+      expect(calls).toHaveLength(2)
+      expect(page.entries.map(entry => entry.number)).toEqual([1, 2, 2, 3])
+      expect(page.readEnds).toEqual([{ repositories: [octoRepo], end: { _tag: 'UpdatedAt', updatedAt: DateTime.makeUnsafe(lastUpdatedAt) } }])
+    }),
+  )
+
+  it.effect('says Everything for a read from a cursor that reaches the end, though issueCount is larger than what it received', () =>
+    Effect.gen(function* () {
+      const replaying = makeReplayingGitHubPort({
+        viewer: 'ada',
+        answer: call =>
+          call.variables['after'] === null
+            ? searchAnswer([searchNode({ number: 1 })], { hasNextPage: true, endCursor: 'next', issueCount: 5 })
+            : searchAnswer([searchNode({ number: 2, updatedAt: '2026-12-11T10:00:00Z' })], { issueCount: 5 }),
+      })
+      const strategy = yield* makeGitHubStrategy(replaying.port)
+      const request = { repositories: [octoRepo], filters: defaultPullRequestFilters, limit: 1 }
+
+      const first = yield* strategy.listPullRequests({ ...request, after: Option.none() })
+      const second = yield* strategy.listPullRequests({ ...request, after: first.cursor })
+
+      expect(Option.isSome(first.cursor)).toBe(true)
+      expect(second.readEnds).toEqual([{ repositories: [octoRepo], end: { _tag: 'Everything' } }])
     }),
   )
 

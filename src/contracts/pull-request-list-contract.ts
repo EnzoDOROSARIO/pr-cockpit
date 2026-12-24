@@ -76,6 +76,22 @@ export const PullRequestListProblem = Schema.TaggedUnion({
 })
 export type PullRequestListProblem = typeof PullRequestListProblem.Type
 
+export const PullRequestListReadEnd = Schema.Struct({
+  read: Schema.Literals(['list', 'authored', 'reviewing']).annotate({
+    description: 'list: the main search; authored and reviewing: the extra searches of completeGroups.',
+  }),
+  repositories: Schema.Array(RepositoryRef),
+  end: Schema.TaggedUnion({
+    Everything: {},
+    UpdatedAt: {
+      updatedAt: Schema.DateTimeUtcFromString.annotate({
+        description: 'Update date of the last pull request received from the forge for this search, before filtering here.',
+      }),
+    },
+  }),
+})
+export type PullRequestListReadEnd = typeof PullRequestListReadEnd.Type
+
 export const PullRequestListOutput = Schema.TaggedUnion({
   Listed: {
     entries: Schema.Array(PullRequestListEntry),
@@ -86,6 +102,10 @@ export const PullRequestListOutput = Schema.TaggedUnion({
     cursor: Schema.NullOr(PullRequestListCursor),
     rateLimits: Schema.Array(ForgeRateLimit),
     fetchedAt: Schema.DateTimeUtcFromString,
+    readEnds: Schema.Array(PullRequestListReadEnd).annotate({
+      description:
+        'For each search this answer read: the repositories it covered and how far it read. Everything when the search is exhausted within GitHub’s 1,000 results; otherwise UpdatedAt of the last pull request received, before filtering here. A repository in no item of a read was not read by that search in this answer (page full, failed, or read on an earlier page), so Everything on one item never makes the whole read complete. In an answer read from a cursor, an end speaks only of what comes after that cursor.',
+    }),
   },
   SignInRequired: { forges: Schema.Array(ForgeSignIn), problems: Schema.Array(PullRequestListProblem) },
 })

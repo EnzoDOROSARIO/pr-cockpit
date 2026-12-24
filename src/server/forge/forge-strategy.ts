@@ -1,5 +1,5 @@
 import { Option, Schema } from 'effect'
-import type { Effect } from 'effect'
+import type { DateTime, Effect } from 'effect'
 import type { BranchPullRequest } from '../../domain/branch-pull-request.ts'
 import type { ForgeCapabilities } from '../../domain/forge-capabilities.ts'
 import type { ForgeRateLimit } from '../../domain/forge-rate-limit.ts'
@@ -52,11 +52,19 @@ export interface PullRequestSearchRequest {
   readonly after: Option.Option<string>
 }
 
+export type PullRequestSearchEnd = { readonly _tag: 'Everything' } | { readonly _tag: 'UpdatedAt'; readonly updatedAt: DateTime.Utc }
+
+export interface PullRequestSearchReadEnd {
+  readonly repositories: ReadonlyArray<RepositoryRef>
+  readonly end: PullRequestSearchEnd
+}
+
 export interface PullRequestSearchPage {
   readonly entries: ReadonlyArray<PullRequestListEntry>
   readonly totalCount: number
   readonly cursor: Option.Option<string>
   readonly rateLimit: Option.Option<ForgeRateLimit>
+  readonly readEnds: ReadonlyArray<PullRequestSearchReadEnd>
 }
 
 export interface PullRequestFilterOptionsRequest {

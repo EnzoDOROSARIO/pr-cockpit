@@ -27,6 +27,7 @@ import type {
   PullRequestFilterOptionsAnswer,
   PullRequestFilterOptionsRequest,
   PullRequestSearchPage,
+  PullRequestSearchReadEnd,
   PullRequestSearchRequest,
   RepositoryLookup,
 } from '../server/forge/forge-strategy.ts'
@@ -45,6 +46,7 @@ export interface InMemoryForgeOptions {
   readonly forkParents?: ReadonlyArray<{ readonly fork: RepositoryRef; readonly parent: RepositoryRef }>
   readonly hiddenRepositories?: ReadonlyArray<RepositoryRef>
   readonly appliesFilters?: boolean
+  readonly repositoriesPerSearch?: number
   readonly rateLimit?: ForgeRateLimit
   readonly details?: ReadonlyArray<PullRequestDetail>
   readonly checks?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly checks: ReadonlyArray<PullRequestCheck> }>
@@ -90,6 +92,17 @@ export interface InMemoryForgeStrategy {
 
 const decodeOffsetCursor = Schema.decodeOption(Schema.FiniteFromString)
 
+const cutRepositories = (repositories: ReadonlyArray<RepositoryRef>, size: number | undefined): ReadonlyArray<ReadonlyArray<RepositoryRef>> => {
+  if (size === undefined) {
+    return [repositories]
+  }
+  const batches: Array<ReadonlyArray<RepositoryRef>> = []
+  for (let start = 0; start < repositories.length; start += size) {
+    batches.push(repositories.slice(start, start + size))
+  }
+  return batches
+}
+
 const PULL_REQUEST_PATH = /^\/(?<owner>[^/]+)\/(?<name>[^/]+)\/pull\/(?<number>\d{1,9})(?:\/.*)?$/u
 const decodeTarget = Schema.decodeUnknownOption(PullRequestTargetSchema)
 
@@ -129,18 +142,47 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
         return yield* failure
       }
       const inScope = new Set(request.repositories.map(repositoryKey))
-      const matching = (options.pullRequests ?? [])
+      const scoped = (options.pullRequests ?? [])
         .filter(entry => inScope.has(repositoryKey(entry.repository)))
         .map(entry => (options.teamReviewRequests?.includes(entry.number) === true ? asTeamReviewRequest(entry, request) : entry))
         .filter(entry => options.appliesFilters === false || matchesPullRequestFilters(entry, request.filters))
-        .toSorted((left, right) => right.updatedAt.epochMilliseconds - left.updatedAt.epochMilliseconds)
+      const batches = cutRepositories(request.repositories, options.repositoriesPerSearch).map(repositories => {
+        const keys = new Set(repositories.map(repositoryKey))
+        return {
+          repositories,
+          entries: scoped
+            .filter(entry => keys.has(repositoryKey(entry.repository)))
+            .toSorted((left, right) => right.updatedAt.epochMilliseconds - left.updatedAt.epochMilliseconds),
+        }
+      })
+      const matching = batches.flatMap(batch => batch.entries)
       const offset = Option.getOrElse(Option.flatMap(request.after, decodeOffsetCursor), () => 0)
       const end = offset + request.limit
+      const entries = matching.slice(offset, end)
+      const sliceEnd = offset + entries.length
+      let nextStart = 0
+      const placedBatches = batches.map(batch => {
+        const start = nextStart
+        nextStart += batch.entries.length
+        return { ...batch, start, end: nextStart }
+      })
+      const last = entries.at(-1)
+      const readEnds = placedBatches.flatMap((batch): ReadonlyArray<PullRequestSearchReadEnd> => {
+        const beforePage = batch.entries.length === 0 ? batch.start < offset : batch.end <= offset
+        if (beforePage || batch.start >= end) {
+          return []
+        }
+        if (batch.end <= sliceEnd) {
+          return [{ repositories: batch.repositories, end: { _tag: 'Everything' } }]
+        }
+        return last === undefined ? [] : [{ repositories: batch.repositories, end: { _tag: 'UpdatedAt', updatedAt: last.updatedAt } }]
+      })
       const page: PullRequestSearchPage = {
-        entries: matching.slice(offset, end),
+        entries,
         totalCount: matching.length,
         cursor: end < matching.length ? Option.some(String(end)) : Option.none(),
         rateLimit: Option.fromUndefinedOr(options.rateLimit),
+        readEnds,
       }
       return page
     })

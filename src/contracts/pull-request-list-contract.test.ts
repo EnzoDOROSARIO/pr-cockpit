@@ -22,6 +22,14 @@ describe('prCockpit.pullRequests.list contract', () => {
       cursor: { 'github.com': 'opaque' },
       rateLimits: [],
       fetchedAt: DateTime.makeUnsafe('2026-12-13T11:00:00Z'),
+      readEnds: [
+        { read: 'list', repositories: [repository], end: { _tag: 'Everything' } },
+        {
+          read: 'reviewing',
+          repositories: [repository],
+          end: { _tag: 'UpdatedAt', updatedAt: DateTime.makeUnsafe('2026-12-12T15:30:00Z') },
+        },
+      ],
     }
 
     const text = JSON.stringify(Schema.encodeSync(outputJson)(listed))
@@ -33,6 +41,14 @@ describe('prCockpit.pullRequests.list contract', () => {
       problems: [{ _tag: 'RateLimited', resetAt: '2026-12-13T12:00:00.000Z' }],
       cursor: '{"github.com":"opaque"}',
       fetchedAt: '2026-12-13T11:00:00.000Z',
+      readEnds: [
+        { read: 'list', repositories: [{ host: 'github.com', owner: 'octo-org', name: 'octo-repo' }], end: { _tag: 'Everything' } },
+        {
+          read: 'reviewing',
+          repositories: [{ host: 'github.com', owner: 'octo-org', name: 'octo-repo' }],
+          end: { _tag: 'UpdatedAt', updatedAt: '2026-12-12T15:30:00.000Z' },
+        },
+      ],
     })
     expect(Schema.decodeUnknownSync(outputJson)(wire)).toEqual(listed)
   })

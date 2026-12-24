@@ -330,6 +330,104 @@ describe('PullRequestList.list', () => {
     }),
   )
 
+  it.effect('says how far the forge read before free text removed the last rows of the page', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        appliesFilters: false,
+        pullRequests: [
+          makePullRequestListEntry({ number: 1, title: 'Fix login', updatedAt: '2026-12-13T10:00:00Z' }),
+          makePullRequestListEntry({ number: 2, title: 'Something else', updatedAt: '2026-12-12T10:00:00Z' }),
+          makePullRequestListEntry({ number: 3, title: 'More', updatedAt: '2026-12-11T10:00:00Z' }),
+        ],
+      })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      const output = listed(yield* harness.list({ search: 'login', limit: 2 }))
+
+      expect(numbersOf(output)).toEqual([1])
+      expect(output.readEnds).toEqual([
+        { read: 'list', repositories: [octoRepo], end: { _tag: 'UpdatedAt', updatedAt: DateTime.makeUnsafe('2026-12-12T10:00:00Z') } },
+      ])
+    }),
+  )
+
+  it.effect('gives each repository batch the end of its own search', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        repositoriesPerSearch: 1,
+        pullRequests: [
+          makePullRequestListEntry({ number: 1, updatedAt: '2026-12-13T10:00:00Z' }),
+          makePullRequestListEntry({ number: 2, repository: toolsRepo, updatedAt: '2026-12-12T10:00:00Z' }),
+          makePullRequestListEntry({ number: 3, repository: toolsRepo, updatedAt: '2026-12-11T10:00:00Z' }),
+        ],
+      })
+      const harness = yield* makeHarness({
+        projects: [projectA, projectTools],
+        origins: { [projectA.path]: octoRepo, [projectTools.path]: toolsRepo },
+        forges: [forge],
+      })
+
+      const output = listed(yield* harness.list({ limit: 2 }))
+
+      expect(output.readEnds).toEqual([
+        { read: 'list', repositories: [octoRepo], end: { _tag: 'Everything' } },
+        { read: 'list', repositories: [toolsRepo], end: { _tag: 'UpdatedAt', updatedAt: DateTime.makeUnsafe('2026-12-12T10:00:00Z') } },
+      ])
+    }),
+  )
+
+  it.effect('says Everything for a filter that matches nothing, for the list and the two completeGroups searches', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        pullRequests: [makePullRequestListEntry({ number: 1, title: 'Fix login' })],
+      })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      const listOnly = listed(yield* harness.list({ search: 'absent' }))
+      const groups = listed(yield* harness.list({ search: 'absent', completeGroups: true }))
+
+      expect(listOnly.readEnds).toEqual([{ read: 'list', repositories: [octoRepo], end: { _tag: 'Everything' } }])
+      expect(groups.readEnds).toEqual(
+        expect.arrayContaining([
+          { read: 'list', repositories: [octoRepo], end: { _tag: 'Everything' } },
+          { read: 'authored', repositories: [octoRepo], end: { _tag: 'Everything' } },
+          { read: 'reviewing', repositories: [octoRepo], end: { _tag: 'Everything' } },
+        ]),
+      )
+      expect(groups.readEnds).toHaveLength(3)
+    }),
+  )
+
+  it.effect('gives an item only to the forge that answered when another fails', () =>
+    Effect.gen(function* () {
+      const brokenRepo = makeRepositoryRef({ host: 'git.example.org' })
+      const brokenProject: ProjectRef = { path: '/work/broken', name: 'broken' }
+      const working = makeInMemoryForgeStrategy({ viewer: 'ada', pullRequests: [makePullRequestListEntry({ number: 1 })] })
+      const failing = makeInMemoryForgeStrategy({
+        host: 'git.example.org',
+        forgeName: 'Example forge',
+        viewer: 'ada',
+        pullRequests: [makePullRequestListEntry({ number: 2, repository: brokenRepo })],
+        failSearch: () => new ForgeRequestFailed({ host: brokenRepo.host, message: 'Example forge answered 502' }),
+      })
+      const harness = yield* makeHarness({
+        projects: [projectA, brokenProject],
+        origins: { [projectA.path]: octoRepo, [brokenProject.path]: brokenRepo },
+        forges: [working, failing],
+      })
+
+      const output = listed(yield* harness.list())
+
+      expect(output.problems).toEqual([
+        { _tag: 'ForgeRequestFailed', host: 'git.example.org', forgeName: 'Example forge', message: 'Example forge answered 502' },
+      ])
+      expect(output.readEnds).toEqual([{ read: 'list', repositories: [octoRepo], end: { _tag: 'Everything' } }])
+    }),
+  )
+
   it.effect('answers with the sign-in state when every forge needs a sign-in and nothing could be listed', () =>
     Effect.gen(function* () {
       const host = ForgeHost.make('github.com')
@@ -609,6 +707,64 @@ describe('PullRequestList.list with completeGroups', () => {
 
       expect(output.entries).toEqual([])
       expect(output.problems.map(problem => problem._tag)).toEqual(['ForgeRequestFailed'])
+    }),
+  )
+
+  it.effect('says how far each of the list and the two completeGroups searches read', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        pullRequests: [
+          makePullRequestListEntry({ number: 1, updatedAt: '2026-12-13T10:00:00Z' }),
+          makePullRequestListEntry({ number: 2, updatedAt: '2026-12-09T10:00:00Z' }),
+          makePullRequestListEntry({ number: 3, involvement: 'authored', updatedAt: '2026-12-12T10:00:00Z' }),
+          makePullRequestListEntry({ number: 4, involvement: 'authored', updatedAt: '2026-12-08T10:00:00Z' }),
+          makePullRequestListEntry({ number: 5, involvement: 'review-requested', updatedAt: '2026-12-11T10:00:00Z' }),
+          makePullRequestListEntry({ number: 6, involvement: 'review-requested', updatedAt: '2026-12-07T10:00:00Z' }),
+        ],
+      })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      const output = listed(yield* harness.list({ limit: 1, completeGroups: true }))
+
+      expect(output.readEnds).toEqual(
+        expect.arrayContaining([
+          { read: 'list', repositories: [octoRepo], end: { _tag: 'UpdatedAt', updatedAt: DateTime.makeUnsafe('2026-12-13T10:00:00Z') } },
+          { read: 'authored', repositories: [octoRepo], end: { _tag: 'UpdatedAt', updatedAt: DateTime.makeUnsafe('2026-12-12T10:00:00Z') } },
+          { read: 'reviewing', repositories: [octoRepo], end: { _tag: 'UpdatedAt', updatedAt: DateTime.makeUnsafe('2026-12-11T10:00:00Z') } },
+        ]),
+      )
+      expect(output.readEnds).toHaveLength(3)
+    }),
+  )
+
+  it.effect('gives no item to a failed group search, and keeps the list item', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        pullRequests: recent,
+        failSearch: ({ filters }) =>
+          filters.involvement === 'all' ? undefined : new ForgeRequestFailed({ host: octoRepo.host, message: 'In-memory forge answered 502' }),
+      })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      const output = listed(yield* harness.list({ limit: 2, completeGroups: true }))
+
+      expect(output.readEnds).toEqual([
+        { read: 'list', repositories: [octoRepo], end: { _tag: 'UpdatedAt', updatedAt: DateTime.makeUnsafe('2026-12-12T10:00:00Z') } },
+      ])
+    }),
+  )
+
+  it.effect('reads a first page with completeGroups in exactly three searches', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({ viewer: 'ada', pullRequests: [...recent, oldAuthored, oldReviewRequest] })
+      const harness = yield* makeHarness({ projects: [projectA], origins: { [projectA.path]: octoRepo }, forges: [forge] })
+
+      yield* harness.list({ limit: 2, completeGroups: true })
+
+      expect(forge.searches()).toHaveLength(3)
+      expect(searchedInvolvements(forge)).toEqual(['all', 'reviewing', 'authored'])
     }),
   )
 })

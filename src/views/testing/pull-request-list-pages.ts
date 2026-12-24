@@ -33,6 +33,7 @@ export const makeListedPage = (
     cursor: overrides.hasMore === true ? { 'github.com': String(entries.length) } : null,
     rateLimits: [],
     fetchedAt: DateTime.makeUnsafe(overrides.receivedAtMillis ?? PAGE_RECEIVED_AT),
+    readEnds: [],
   },
   receivedAtMillis: overrides.receivedAtMillis ?? PAGE_RECEIVED_AT,
 })

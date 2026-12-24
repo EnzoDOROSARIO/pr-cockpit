@@ -6,6 +6,7 @@ import type {
   PullRequestListInput,
   PullRequestListOutput,
   PullRequestListProblem,
+  PullRequestListReadEnd,
 } from '../../contracts/pull-request-list-contract.ts'
 import type { RefetchSignal } from '../../contracts/pull-request-refresh-contracts.ts'
 import type { ReviewRequestCountOutput } from '../../contracts/review-request-count-contract.ts'
@@ -20,6 +21,7 @@ import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
 import { ForgeRateLimits } from '../forge/forge-rate-limits.ts'
 import { ForgeRegistry } from '../forge/forge-registry.ts'
+import type { PullRequestSearchReadEnd } from '../forge/forge-strategy.ts'
 import { ProjectDirectory } from '../projects/project-directory.ts'
 import { Repositories } from '../repositories/repositories.ts'
 import { RefetchSignals } from './refetch-signals.ts'
@@ -55,7 +57,13 @@ const toListRead = (input: PullRequestListInput, initiator: ReadInitiator): Pull
 })
 
 type ForgeReadOutcome =
-  | { readonly _tag: 'Read'; readonly entries: ReadonlyArray<PullRequestListEntry>; readonly totalCount: number; readonly cursor: Option.Option<string> }
+  | {
+      readonly _tag: 'Read'
+      readonly entries: ReadonlyArray<PullRequestListEntry>
+      readonly totalCount: number
+      readonly cursor: Option.Option<string>
+      readonly readEnds: ReadonlyArray<PullRequestSearchReadEnd>
+    }
   | { readonly _tag: 'SignInRequired'; readonly signIn: ForgeSignIn }
   | { readonly _tag: 'Problem'; readonly problem: PullRequestListProblem }
   | { readonly _tag: 'Skipped'; readonly problem: Extract<PullRequestListProblem, { readonly _tag: 'RateLimited' }> }
@@ -72,18 +80,28 @@ const problemsOf = (outcome: ForgeReadOutcome): ReadonlyArray<PullRequestListPro
   }
 }
 
+type ForgeGroupReadName = Exclude<PullRequestListReadEnd['read'], 'list'>
+
+interface ForgeGroupRead {
+  readonly read: ForgeGroupReadName
+  readonly outcome: ForgeReadOutcome
+}
+
 interface ForgeListRead {
   readonly main: ForgeReadOutcome
-  readonly groups: ReadonlyArray<ForgeReadOutcome>
+  readonly groups: ReadonlyArray<ForgeGroupRead>
 }
 
 const sayTheSame = (left: PullRequestListProblem, right: PullRequestListProblem): boolean =>
   left._tag === 'ForgeRequestFailed' && right._tag === 'ForgeRequestFailed' ? left.message === right.message : left._tag === right._tag
 
 const forgeProblemsOf = ({ main, groups }: ForgeListRead): ReadonlyArray<PullRequestListProblem> => {
-  const problems = [main, ...groups].flatMap(problemsOf)
+  const problems = [main, ...groups.map(group => group.outcome)].flatMap(problemsOf)
   return problems.filter((problem, index) => problems.findIndex(each => sayTheSame(each, problem)) === index)
 }
+
+const readEndsOf = (read: PullRequestListReadEnd['read'], outcome: ForgeReadOutcome): ReadonlyArray<PullRequestListReadEnd> =>
+  outcome._tag === 'Read' ? outcome.readEnds.map(({ repositories, end }) => ({ read, repositories, end })) : []
 
 interface PullRequestListAnswer {
   readonly output: PullRequestListOutput
@@ -135,6 +153,7 @@ export const makePullRequestList: Effect.Effect<PullRequestListShape, never, Rep
         entries: page.success.entries.filter(entry => matchesPullRequestFilters(entry, filters)),
         totalCount: page.success.totalCount,
         cursor: page.success.cursor,
+        readEnds: page.success.readEnds,
       } satisfies ForgeReadOutcome
     })
 
@@ -142,9 +161,23 @@ export const makePullRequestList: Effect.Effect<PullRequestListShape, never, Rep
       if (!read.completeGroups) {
         return { main: yield* readForge(search, read, filters), groups: [] } satisfies ForgeListRead
       }
-      const groupReads = [
-        ...(filters.author === AUTHOR_FILTER_ME ? [] : [readForge(search, read, { ...filters, involvement: 'reviewing' })]),
-        ...(filters.author === '' ? [readForge(search, read, { ...filters, involvement: 'authored' })] : []),
+      const groupReads: Array<Effect.Effect<ForgeGroupRead>> = [
+        ...(filters.author === AUTHOR_FILTER_ME
+          ? []
+          : [
+              Effect.map(readForge(search, read, { ...filters, involvement: 'reviewing' }), (outcome): ForgeGroupRead => ({
+                read: 'reviewing',
+                outcome,
+              })),
+            ]),
+        ...(filters.author === ''
+          ? [
+              Effect.map(readForge(search, read, { ...filters, involvement: 'authored' }), (outcome): ForgeGroupRead => ({
+                read: 'authored',
+                outcome,
+              })),
+            ]
+          : []),
       ]
       const [main, ...groups] = yield* Effect.all([readForge(search, read, filters), ...groupReads], { concurrency: 'unbounded' })
       return { main, groups: main._tag === 'Read' ? groups : [] } satisfies ForgeListRead
@@ -157,7 +190,7 @@ export const makePullRequestList: Effect.Effect<PullRequestListShape, never, Rep
       const searches = cursor === null ? scope.searches : scope.searches.filter(search => Object.hasOwn(cursor, search.strategy.host))
       const forgeLists = yield* Effect.forEach(searches, search => readForgeList(search, read, filters), { concurrency: 'unbounded' })
       const outcomes = forgeLists.map(({ main }) => main)
-      const everyOutcome = forgeLists.flatMap(({ main, groups }) => [main, ...groups])
+      const everyOutcome = forgeLists.flatMap(({ main, groups }) => [main, ...groups.map(group => group.outcome)])
 
       const entries = mergePullRequestReads(everyOutcome.flatMap(outcome => (outcome._tag === 'Read' ? outcome.entries : [])))
       const signIns = outcomes.flatMap(outcome => (outcome._tag === 'SignInRequired' ? [outcome.signIn] : []))
@@ -182,6 +215,7 @@ export const makePullRequestList: Effect.Effect<PullRequestListShape, never, Rep
         hasMore: Object.keys(nextCursor).length > 0,
         cursor: Object.keys(nextCursor).length > 0 ? nextCursor : null,
         rateLimits: yield* rateLimits.known,
+        readEnds: forgeLists.flatMap(({ main, groups }) => [...readEndsOf('list', main), ...groups.flatMap(({ read, outcome }) => readEndsOf(read, outcome))]),
         fetchedAt: yield* DateTime.now,
       }
       const answer: PullRequestListAnswer = { output, skippedAForge }
