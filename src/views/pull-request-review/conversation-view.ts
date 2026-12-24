@@ -2,6 +2,8 @@ import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
 import { conversationEntriesOf } from '../../domain/pull-request-activity.ts'
 import type { ConversationEntry, PullRequestActivity, SubmittedReviewState } from '../../domain/pull-request-activity.ts'
+import { verdictFreshnessOf } from '../../domain/verdict-freshness.ts'
+import { BEFORE_LATEST_COMMITS } from '../components/pull-request-status-icons.ts'
 import { css } from '../design/css.ts'
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
@@ -23,8 +25,9 @@ const styles = {
     borderColor: 'border',
     borderRadius: 'md',
     minWidth: 0,
-    '&[data-pr-verdict="approved"]': { borderColor: 'success' },
-    '&[data-pr-verdict="changes-requested"]': { borderColor: 'danger' },
+    '&[data-pr-verdict="approved"][data-pr-verdict-freshness="current"]': { borderColor: 'success' },
+    '&[data-pr-verdict="changes-requested"][data-pr-verdict-freshness="current"]': { borderColor: 'danger' },
+    '&[data-pr-verdict-freshness="before-latest-commits"]': { borderStyle: 'dashed', borderColor: 'border-strong' },
   }),
   lost: css.class({
     display: 'flex',
@@ -56,12 +59,16 @@ const Entry = (h: ReviewH, entry: ConversationEntry, context: ReviewContext) => 
         .key(`comment:${entry.comment.id}`)
         .class(styles.entry)
         .children(Remark(h, { remark: entry.comment, context, place: 'conversation', said: 'commented', fixable: true }))
-    case 'Review':
+    case 'Review': {
+      const freshness = verdictFreshnessOf(entry.review, context.newestHeadSha)
+      const said = `${reviewTexts[entry.review.state]}${freshness === 'before-latest-commits' ? BEFORE_LATEST_COMMITS : ''}`
       return h.div
         .key(`review:${entry.review.id}`)
         .class(styles.entry)
         .attr('data-pr-verdict', entry.review.state)
-        .children(Remark(h, { remark: entry.review, context, place: 'conversation', said: reviewTexts[entry.review.state], fixable: true }))
+        .attr('data-pr-verdict-freshness', freshness ?? undefined)
+        .children(Remark(h, { remark: entry.review, context, place: 'conversation', said, fixable: true }))
+    }
     case 'Thread':
       return ThreadCard(h, { thread: entry.thread, context, onItsLine: false })
   }

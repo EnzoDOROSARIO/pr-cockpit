@@ -6,6 +6,7 @@ import { KernelClient } from '@notrecode/web-plugin/client'
 import { explainError } from '@notrecode/web-plugin/errors'
 import { panelClasses } from '@notrecode/web-plugin/panel'
 import { Duration, Effect, Option, Schema, Stream } from 'effect'
+import type { DateTime } from 'effect'
 import { prCockpitPullRequestsRunAction } from '../../contracts/pull-request-action-contract.ts'
 import { prCockpitPullRequestsThreadComments } from '../../contracts/pull-request-activity-contract.ts'
 import { PullRequestFilesOutput } from '../../contracts/pull-request-files-contract.ts'
@@ -387,6 +388,10 @@ export type ThreadStartState = typeof ThreadStartState.Type
 
 const idleThreadStart: ThreadStartState = { starting: false, problem: null }
 
+/** A head commit, and when the forge gave it. */
+const HeardHead = Schema.Struct({ sha: Schema.NonEmptyString, readAtMillis: Schema.Finite })
+type HeardHead = typeof HeardHead.Type
+
 export const PullRequestDetailPanelModel = Schema.Struct({
   restored: Schema.Boolean,
   target: Schema.NullOr(PullRequestTarget),
@@ -406,7 +411,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   /** The person asked for the commits pushed since the diff on screen was read. */
   loadingNewCommits: Schema.Boolean,
   /** The head commit last heard of, by any answer; the diff on screen stays on its own until the person asks. */
-  newestHeadSha: Schema.NullOr(Schema.String),
+  newestHead: Schema.NullOr(HeardHead),
   activity: RemoteAnswer(PullRequestActivityPage, PullRequestActivityUnreadable),
   review: PullRequestReviewState,
   linkedThreads: RemoteAnswer(PullRequestLinkedThreadsOutput, PullRequestLinkedThreadsUnreadable),
@@ -464,6 +469,16 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
   return target === null ? restored : readPullRequestAgain(restored, target)
 })
 
+/**
+ * The newer of two heads, by when the forge gave them: each answer is kept on the server for a time of its own, so one
+ * that arrives last may be the older one. An answer without a head changes nothing.
+ */
+const newestHeadOf = (known: HeardHead | null, sha: string | null, readAt: DateTime.Utc): HeardHead | null =>
+  sha === null || sha === '' || (known !== null && known.readAtMillis > readAt.epochMilliseconds) ? known : { sha, readAtMillis: readAt.epochMilliseconds }
+
+/** A write was refused because the head moved: that head is newer than all that was read. */
+const movedHeadOf = (known: HeardHead | null, sha: string): HeardHead | null => (sha === '' ? known : { sha, readAtMillis: known?.readAtMillis ?? 0 })
+
 const headShaOf = (page: PullRequestDetailPage | null): string | null => (page?.answer._tag === 'Found' ? page.answer.detail.headSha : null)
 
 /** The diff on screen, which a failed reading leaves there. */
@@ -483,7 +498,9 @@ const changedBetween = (known: PullRequestDetailPage | null, page: PullRequestDe
 
 const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDetail', ($, { page }) => {
   const { target, view, activity, files } = $.model
-  const answered = $.evolve({ detail: answeredWith(page), newestHeadSha: headShaOf(page) ?? $.model.newestHeadSha })
+  const { answer } = page
+  const newestHead = answer._tag === 'Found' ? newestHeadOf($.model.newestHead, answer.detail.headSha, answer.fetchedAt) : $.model.newestHead
+  const answered = $.evolve({ detail: answeredWith(page), newestHead })
   const changed = target !== null && changedBetween(latestValueOf($.model.detail), page)
   const rereadsActivity = changed && view !== 'summary' && latestValueOf(activity) !== null && !activity.waiting
   const withActivity = rereadsActivity ? answered.evolve({ activity: readingAnswer }).run(ReadPullRequestActivity.make({ pullRequest: target })) : answered
@@ -492,6 +509,12 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
   const read = rereadsFiles ? withActivity.evolve({ files: readingAnswer }).run(ReadPullRequestFiles.make({ pullRequest: target })) : withActivity
   const tabTitle = tabTitleOf(page)
   return tabTitle === null || tabTitle === $.model.tabTitle ? read : read.evolve({ tabTitle }).emit(IslandEvents.TitleChanged({ title: tabTitle }))
+})
+
+const checksRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestChecks', ($, { page }) => {
+  const { answer } = page
+  const newestHead = answer._tag === 'Found' ? newestHeadOf($.model.newestHead, answer.checks.headSha, answer.fetchedAt) : $.model.newestHead
+  return $.evolve({ checks: answeredWith(page), newestHead })
 })
 
 const refreshRequested = PullRequestDetailPanelDef.update($ => {
@@ -552,11 +575,11 @@ const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFile
     target === null || headSha === null || detailHead === null || headSha === detailHead || model.detail.waiting
       ? step
       : step.evolve({ detail: readingAnswer }).run(ReadPullRequestDetail.make({ pullRequest: target }))
-  const newestHeadSha = headSha ?? model.newestHeadSha
+  const newestHead = newestHeadOf(model.newestHead, output.files.headSha, output.fetchedAt)
   if (shown !== null && shown.files.headSha !== null && shown.files.headSha !== headSha && !model.loadingNewCommits) {
-    return readingDetail($.evolve({ files: answeredWith(shown), newestHeadSha }))
+    return readingDetail($.evolve({ files: answeredWith(shown), newestHead }))
   }
-  const answered = $.evolve({ files: answeredWith({ ...output, files: { ...output.files, headSha } }), newestHeadSha, loadingNewCommits })
+  const answered = $.evolve({ files: answeredWith({ ...output, files: { ...output.files, headSha } }), newestHead, loadingNewCommits })
   const sources = toneSourcesOf(output.files.files)
   return readingDetail(sources.length === 0 ? answered : answered.run(HighlightPullRequestFiles.make({ sources })))
 })
@@ -625,11 +648,10 @@ const submittedMergeForm = PullRequestDetailPanelDef.update('SubmittedMergeForm'
 const readAfter = (step: PullRequestDetailPanelStep, target: PullRequestTarget | null) => (target === null ? step : readPullRequestAgain(step, target))
 
 const succeededRunAction = PullRequestDetailPanelDef.update('SucceededRunPullRequestAction', ($, { output }) => {
-  const sent = $.model.action.lastAction
-  return readAfter(
-    sent === null ? $.evolve({}) : $.evolve({ action: settledPullRequestAction($.model.action, sent, output), mergeDialog: null }),
-    $.model.target,
-  )
+  const { action, newestHead: known, target } = $.model
+  const sent = action.lastAction
+  const heard = $.evolve({ newestHead: output._tag === 'HeadMoved' ? movedHeadOf(known, output.headSha) : known })
+  return readAfter(sent === null ? heard : heard.evolve({ action: settledPullRequestAction(action, sent, output), mergeDialog: null }), target)
 })
 
 const clickedRetryAction = PullRequestDetailPanelDef.update('ClickedRetryPullRequestAction', $ => {
@@ -667,7 +689,7 @@ const newCommitsOf = (model: PullRequestDetailPanelModel): ReviewFacts['newCommi
   if (model.loadingNewCommits) {
     return 'loading'
   }
-  return model.newestHeadSha !== null && model.newestHeadSha !== shownHead ? 'waiting' : 'none'
+  return model.newestHead !== null && model.newestHead.sha !== shownHead ? 'waiting' : 'none'
 }
 
 const reviewFactsOf = (model: PullRequestDetailPanelModel): ReviewFacts => {
@@ -732,23 +754,24 @@ const reviewStepped = (step: PullRequestDetailPanelStep, { review, asks }: Revie
   return next
 }
 
-/** The head commit a refused review names as the pull request's own. */
-const headRefusedOf = (message: ReviewMessage): string | null =>
-  message._tag === 'SucceededWriteReview' && message.output._tag === 'HeadMoved' && message.output.headSha !== '' ? message.output.headSha : null
-
 const gotReviewMessage = PullRequestDetailPanelDef.update('GotReviewMessage', ($, { message }) => {
   const { target } = $.model
   if (target === null) {
     return $.model
   }
-  const newestHeadSha = headRefusedOf(message) ?? $.model.newestHeadSha
-  return reviewStepped($.evolve({ newestHeadSha }), reviewAfter($.model.review, message, reviewFactsOf($.model)), target)
+  const known = $.model.newestHead
+  const newestHead = message._tag === 'SucceededWriteReview' && message.output._tag === 'HeadMoved' ? movedHeadOf(known, message.output.headSha) : known
+  return reviewStepped($.evolve({ newestHead }), reviewAfter($.model.review, message, reviewFactsOf($.model)), target)
 })
 
 const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestActivity', ($, { page }) => {
   const { target, review } = $.model
-  const answered = $.evolve({ activity: answeredWith(page) })
-  return target === null || page.answer._tag !== 'Found' ? answered : reviewStepped(answered, afterActivityRead(review, page.answer.activity), target)
+  const { answer } = page
+  if (answer._tag !== 'Found') {
+    return $.evolve({ activity: answeredWith(page) })
+  }
+  const answered = $.evolve({ activity: answeredWith(page), newestHead: newestHeadOf($.model.newestHead, answer.activity.headSha, answer.fetchedAt) })
+  return target === null ? answered : reviewStepped(answered, afterActivityRead(review, answer.activity), target)
 })
 
 const clickedStartThread = PullRequestDetailPanelDef.update('ClickedStartThread', $ => {
@@ -807,7 +830,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       checks: notAskedAnswer,
       files: notAskedAnswer,
       loadingNewCommits: false,
-      newestHeadSha: null,
+      newestHead: null,
       activity: notAskedAnswer,
       review: initialReviewState,
       linkedThreads: notAskedAnswer,
@@ -847,7 +870,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     CompletedReadPullRequestPanelParams: readParamsCompleted,
     SucceededReadPullRequestDetail: detailRead,
     FailedReadPullRequestDetail: ($, { failure }) => $.evolve({ detail: answer => failedWith(answer, failure) }),
-    SucceededReadPullRequestChecks: ($, { page }) => $.evolve({ checks: answeredWith(page) }),
+    SucceededReadPullRequestChecks: checksRead,
     FailedReadPullRequestChecks: ($, { failure }) => $.evolve({ checks: answer => failedWith(answer, failure) }),
     SucceededReadPullRequestLinkedThreads: ($, { output }) => $.evolve({ linkedThreads: answeredWith(output) }),
     FailedReadPullRequestLinkedThreads: ($, { failure }) => $.evolve({ linkedThreads: answer => failedWith(answer, failure) }),
@@ -904,6 +927,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           activity: displayPullRequestActivity(model.activity),
           review: model.review,
           reviewFacts: reviewFactsOf(model),
+          newestHeadSha: model.newestHead?.sha ?? null,
           linkedThreads: linkedThreadsOf(model.linkedThreads),
           refreshing: model.refreshing,
           refreshFailure: model.refreshFailure,

@@ -3,7 +3,7 @@ import { Locator } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { ForgeHost } from '../../domain/forge-repository.ts'
-import { makePullRequestCheck, makePullRequestDetail, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
+import { FIXTURE_HEAD_SHA, makePullRequestCheck, makePullRequestDetail, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
 import type { PullRequestDetailOverrides } from '../../testing/pull-request-fixtures.ts'
 import { PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import {
@@ -13,6 +13,7 @@ import {
   makeFoundDetailPage,
   settleDetailReads,
 } from '../testing/pull-request-detail-pages.ts'
+import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
 import {
   CopyPullRequestLink,
   PullRequestDetailPanel,
@@ -47,10 +48,10 @@ const restoredScene = (params: Readonly<Record<string, string>> = writePullReque
     return s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params }))
   })
 
-const foundScene = (detail = detailOf(), checks: Parameters<typeof makeFoundChecksPage>[0] = []) =>
+const foundScene = (detail = detailOf(), checks: Parameters<typeof makeFoundChecksPage>[0] = [], checksHead?: string) =>
   Effect.gen(function* () {
     const s = yield* restoredScene()
-    return settleDetailReads(s, { detail: makeFoundDetailPage(detail), checks: makeFoundChecksPage(checks) })
+    return settleDetailReads(s, { detail: makeFoundDetailPage(detail), checks: makeFoundChecksPage(checks, checksHead) })
   })
 
 const namesOf = (s: { readonly root: Locator.Node; all(locator: Locator.Locator): ReadonlyArray<Locator.Node> }, locator: Locator.Locator) =>
@@ -238,11 +239,11 @@ describe('PullRequestDetailPanel scene', () => {
       const s = yield* foundScene(
         detailOf({
           reviewers: [
-            { login: 'linus', kind: 'person', state: 'pending-request' },
-            { login: 'octo-org/reviewers', kind: 'team', state: 'pending-request' },
-            { login: 'ada', kind: 'person', state: 'approved' },
-            { login: 'barbara', kind: 'person', state: 'changes-requested' },
-            { login: 'copilot', kind: 'person', state: 'commented' },
+            { login: 'linus', kind: 'person', state: 'pending-request', commitSha: null },
+            { login: 'octo-org/reviewers', kind: 'team', state: 'pending-request', commitSha: null },
+            { login: 'ada', kind: 'person', state: 'approved', commitSha: FIXTURE_HEAD_SHA },
+            { login: 'barbara', kind: 'person', state: 'changes-requested', commitSha: FIXTURE_HEAD_SHA },
+            { login: 'copilot', kind: 'person', state: 'commented', commitSha: null },
           ],
         }),
       )
@@ -251,19 +252,61 @@ describe('PullRequestDetailPanel scene', () => {
         'llinusReview requested',
         'octo-org/reviewersReview requested',
         'aadaApproved',
-        'bbarbaraRequested changes',
+        'bbarbaraChanges requested',
         'ccopilotCommented',
       ])
       expect(namesOf(s, Locator.inside(section('Reviewers'), HtmlLocator.role('img')))).toEqual([
         'Review requested',
         'Review requested',
         'Approved',
-        'Requested changes',
+        'Changes requested',
         'Commented',
       ])
 
       const none = yield* foundScene(detailOf())
       none.expect(Locator.inside(section('Reviewers'), Locator.tag('p'))).toHaveText('No reviewers yet.')
+    }),
+  )
+
+  it.effect('says in words that a verdict was given before the latest commits, and takes its colour away', () =>
+    Effect.gen(function* () {
+      const reviewers = [
+        { login: 'ada', kind: 'person', state: 'approved', commitSha: FIXTURE_HEAD_SHA },
+        { login: 'barbara', kind: 'person', state: 'approved', commitSha: 'older' },
+        { login: 'grace', kind: 'person', state: 'changes-requested', commitSha: 'older' },
+        { login: 'linus', kind: 'person', state: 'approved', commitSha: null },
+        { login: 'margaret', kind: 'person', state: 'commented', commitSha: 'older' },
+      ] as const
+      const s = yield* foundScene(detailOf({ reviewers }))
+      const icons = Locator.inside(section('Reviewers'), HtmlLocator.role('img'))
+
+      expect(namesOf(s, icons)).toEqual([
+        'Approved',
+        'Approved, before the latest commits',
+        'Changes requested, before the latest commits',
+        'Approved, before the latest commits',
+        'Commented',
+      ])
+      expect(s.all(Locator.inside(section('Reviewers'), Locator.tag('li'))).map(node => Locator.textOf(node))).toContain(
+        'ggraceChanges requested, before the latest commits',
+      )
+      const [current, older] = s.all(icons)
+      expect(older?.attrs?.['class']).not.toBe(current?.attrs?.['class'])
+
+      const unknown = yield* foundScene(detailOf({ headSha: '', reviewers }), [], '')
+      expect(namesOf(unknown, icons)).toEqual(['Approved', 'Approved', 'Changes requested', 'Approved', 'Commented'])
+      expect(unknown.all(icons)[0]?.attrs?.['class']).toBe(older?.attrs?.['class'])
+    }),
+  )
+
+  it.effect('compares a verdict with the newest head any answer gave, however late an older answer arrives', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      const detail = detailOf({ reviewers: [{ login: 'ada', kind: 'person', state: 'approved', commitSha: FIXTURE_HEAD_SHA }] })
+      const checks = makeFoundChecksPage([], 'pushed-since', PAGE_RECEIVED_AT + 1000)
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail), checks })
+
+      expect(namesOf(s, Locator.inside(section('Reviewers'), HtmlLocator.role('img')))).toEqual(['Approved, before the latest commits'])
     }),
   )
 

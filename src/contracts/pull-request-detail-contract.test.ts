@@ -36,7 +36,7 @@ describe('prCockpit.pullRequests.detail and .checks contracts', () => {
         number: 7,
         state: 'merged',
         mergedAt: '2026-12-12T10:00:00Z',
-        reviewers: [{ login: 'ada', kind: 'person', state: 'approved' }],
+        reviewers: [{ login: 'ada', kind: 'person', state: 'approved', commitSha: null }],
       }),
       forgeName: 'GitHub',
       capabilities: { actions: ['merge'], mergeMethods: ['squash'] },

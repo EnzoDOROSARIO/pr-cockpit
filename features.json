@@ -175,7 +175,7 @@
     {
       "id": "pull-request-panel",
       "title": "One pull request in full, beside the list",
-      "summary": "Pressing a row opens the Pull request panel beside the list, one tab per pull request, named `#number title`. It shows the header (state, repository, author, branches, size), where the pull request stands with its next action, a conflict notice, the description's Markdown (with the HTML it holds, sanitized), the reviewers and where each review stands, the labels, the checks rolled up in one line then listed failing first with their details links, and the comment and commit counts, with Open on GitHub, Copy link and Refresh. The detail and checks are read again on a timer while the page shows, on window focus, on Refresh and after an action; a fresh read that finds the pull request changed has open lists read it again.",
+      "summary": "Pressing a row opens the Pull request panel beside the list, one tab per pull request, named `#number title`. It shows the header (state, repository, author, branches, size), where the pull request stands with its next action, a conflict notice, the description's Markdown (with the HTML it holds, sanitized), the reviewers and where each review stands (a verdict stays through a later comment, and says when it was given before the latest commits), the labels, the checks rolled up in one line then listed failing first with their details links, and the comment and commit counts, with Open on GitHub, Copy link and Refresh. The detail and checks are read again on a timer while the page shows, on window focus, on Refresh and after an action; a fresh read that finds the pull request changed has open lists read it again.",
       "surfaces": ["web"],
       "operations": [
         "prCockpit.pullRequests.detail",
@@ -233,6 +233,16 @@
           "kind": "unit",
           "file": "src/views/pull-request-detail/pull-request-detail-panel.story.test.ts",
           "test": "reads again on a signal about everything or a refresh of this pull request, and not on one about another or its own change"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
+          "test": "says in words that a verdict was given before the latest commits, and takes its colour away"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-detail.test.ts",
+          "test": "lists each reviewer once: a request over an older review, a verdict over a later comment, no dismissed verdict, each with its commit"
         }
       ]
     },
@@ -508,7 +518,7 @@
     {
       "id": "pull-request-conversation",
       "title": "Read and answer a pull request's conversation",
-      "summary": "The Conversation view of the Pull request panel shows the comments, the submitted reviews with their verdict and the review threads, oldest first, each thread with the diff lines it is on and whether it is resolved or outdated; a long thread loads its next comments on demand. You can comment, reply to a thread, resolve or reopen it, edit your own comments and react, each only where the forge lets you. A refused write keeps what you typed and says why; one that got no answer is marked as maybe sent, and goes again only once you say it is not there. The conversation is read again when the pull request changed, without folding what you opened. A reply the forge holds in a review you have not submitted there, and one written to a thread that is gone, are pointed out.",
+      "summary": "The Conversation view of the Pull request panel shows the comments, the submitted reviews with their verdict, marked when it was given before the latest commits, and the review threads, oldest first, each thread with the diff lines it is on and whether it is resolved or outdated; a long thread loads its next comments on demand. You can comment, reply to a thread, resolve or reopen it, edit your own comments and react, each only where the forge lets you. A refused write keeps what you typed and says why; one that got no answer is marked as maybe sent, and goes again only once you say it is not there. The conversation is read again when the pull request changed, without folding what you opened. A reply the forge holds in a review you have not submitted there, and one written to a thread that is gone, are pointed out.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.activity", "prCockpit.pullRequests.threadComments", "prCockpit.pullRequests.writeReview"],
       "proof": [
@@ -591,6 +601,11 @@
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
           "test": "offers nothing to write where the viewer may not"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says which verdicts were given before the latest commits, and draws them apart"
         }
       ]
     },

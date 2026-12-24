@@ -11,6 +11,8 @@ import { makeGitHubStrategy } from './github-strategy.ts'
 const host = ForgeHost.make('github.com')
 const target = makePullRequestTarget(7)
 
+const review = (state: string, login: string, commit: string | null) => ({ state, author: { login }, commit: commit === null ? null : { oid: commit } })
+
 const detailNode = (overrides: Readonly<Record<string, Schema.Json>> = {}) => ({
   number: 7,
   title: 'Add the merge queue',
@@ -41,12 +43,16 @@ const detailNode = (overrides: Readonly<Record<string, Schema.Json>> = {}) => ({
   labels: { nodes: [{ name: 'feature', color: 'a2eeef' }] },
   latestReviews: {
     nodes: [
-      { state: 'APPROVED', author: { login: 'ada' } },
-      { state: 'CHANGES_REQUESTED', author: { login: 'linus' } },
-      { state: 'COMMENTED', author: { login: 'copilot-pull-request-reviewer' } },
-      { state: 'DISMISSED', author: { login: 'barbara' } },
-      { state: 'COMMENTED', author: null },
+      review('COMMENTED', 'ada', 'head'),
+      review('CHANGES_REQUESTED', 'linus', 'older'),
+      review('COMMENTED', 'copilot-pull-request-reviewer', 'older'),
+      review('DISMISSED', 'barbara', 'head'),
+      review('APPROVED', 'margaret', null),
+      { state: 'COMMENTED', author: null, commit: null },
     ],
+  },
+  latestOpinionatedReviews: {
+    nodes: [review('APPROVED', 'ada', 'older'), review('CHANGES_REQUESTED', 'linus', 'older'), review('APPROVED', 'margaret', null)],
   },
   reviewRequests: {
     nodes: [
@@ -124,7 +130,7 @@ describe('GitHubStrategy.pullRequestDetail', () => {
         updatedAt: Date.parse('2026-12-12T15:30:00Z'),
         involvement: 'other',
         body: '## Summary\n- Queue merges.\n\nFixes #6.',
-        reviewers: 4,
+        reviewers: 5,
         commentCount: 2,
         commitCount: 3,
         headSha: 'df52a2691ec8df8e545c0762920b09795c74d3d2',
@@ -142,15 +148,16 @@ describe('GitHubStrategy.pullRequestDetail', () => {
     }),
   )
 
-  it.effect('lists each reviewer once: a pending request over an older review, teams by organization/team, dismissed reviews left out', () =>
+  it.effect('lists each reviewer once: a request over an older review, a verdict over a later comment, no dismissed verdict, each with its commit', () =>
     Effect.gen(function* () {
       const { detail } = yield* detailWith(repositoryAnswer(detailNode()))
 
       expect(detail.reviewers).toEqual([
-        { login: 'linus', kind: 'person', state: 'pending-request' },
-        { login: 'octo-org/reviewers', kind: 'team', state: 'pending-request' },
-        { login: 'ada', kind: 'person', state: 'approved' },
-        { login: 'copilot-pull-request-reviewer', kind: 'person', state: 'commented' },
+        { login: 'linus', kind: 'person', state: 'pending-request', commitSha: null },
+        { login: 'octo-org/reviewers', kind: 'team', state: 'pending-request', commitSha: null },
+        { login: 'ada', kind: 'person', state: 'approved', commitSha: 'older' },
+        { login: 'margaret', kind: 'person', state: 'approved', commitSha: null },
+        { login: 'copilot-pull-request-reviewer', kind: 'person', state: 'commented', commitSha: 'older' },
       ])
     }),
   )
@@ -168,6 +175,7 @@ describe('GitHubStrategy.pullRequestDetail', () => {
             headRepositoryOwner: null,
             reviewDecision: null,
             latestReviews: { nodes: [] },
+            latestOpinionatedReviews: { nodes: [] },
             reviewRequests: { nodes: [] },
           }),
         ),

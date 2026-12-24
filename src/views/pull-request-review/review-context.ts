@@ -19,6 +19,8 @@ export interface ReviewContext {
   /** The pull request on its forge, where the person can check what arrived. */
   readonly pullRequestUrl: string
   readonly newCommits: ReviewFacts['newCommits']
+  /** The head commit last heard of, which a verdict must be on to be current. */
+  readonly newestHeadSha: string | null
   readonly permissions: ReviewPermissions
   readonly nowMillis: number
   /** The linked thread a finding can be handed to. */

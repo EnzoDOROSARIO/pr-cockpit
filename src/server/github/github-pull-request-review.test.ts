@@ -106,8 +106,9 @@ describe('GitHubStrategy.pullRequestActivity', () => {
           reviews: {
             pageInfo: lastPage,
             nodes: [
-              { ...remark('approval'), state: 'APPROVED', submittedAt: '2026-12-13T12:00:00Z' },
-              { ...remark('unsent'), state: 'PENDING', submittedAt: null },
+              { ...remark('approval'), state: 'APPROVED', submittedAt: '2026-12-13T12:00:00Z', commit: { oid: head } },
+              { ...remark('gone'), state: 'CHANGES_REQUESTED', submittedAt: '2026-12-13T12:00:00Z', commit: null },
+              { ...remark('unsent'), state: 'PENDING', submittedAt: null, commit: { oid: head } },
             ],
           },
           reviewThreads: {
@@ -129,7 +130,10 @@ describe('GitHubStrategy.pullRequestActivity', () => {
         ['own', false, true, 'grace'],
         ['hidden', true, false, null],
       ])
-      expect(activity.reviews.map(({ id, state }) => [id, state])).toEqual([['approval', 'approved']])
+      expect(activity.reviews.map(({ id, state, commitSha }) => [id, state, commitSha])).toEqual([
+        ['approval', 'approved', head],
+        ['gone', 'changes-requested', null],
+      ])
       expect(activity.threads).toMatchObject([
         { id: 't1', path: 'src/queue.ts', side: 'old', line: 12, startLine: 10, isResolved: true, viewerCanToggleResolved: false },
       ])

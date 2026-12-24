@@ -8,12 +8,14 @@ import { parseUnifiedPatch } from '../../domain/unified-patch.ts'
 import { quotedLinesAt } from '../../domain/diff-placement.ts'
 import type { PullRequestFilesOutput } from '../../contracts/pull-request-files-contract.ts'
 import type { PullRequestActivity } from '../../domain/pull-request-activity.ts'
+import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import type { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import { pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import { ThreadId } from '../../domain/thread-pull-request-link.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
 import {
+  FIXTURE_HEAD_SHA,
   makePullRequestActivity,
   makePullRequestComment,
   makePullRequestDetail,
@@ -55,7 +57,7 @@ import type { ReviewDrafts } from './pull-request-review-message.ts'
 import { reviewing } from './review-context.ts'
 
 const target = makePullRequestTarget(7)
-const seenHead = 'df52a2691ec8df8e545c0762920b09795c74d3d2'
+const seenHead = FIXTURE_HEAD_SHA
 const pushedHead = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567'
 const detail = makePullRequestDetail({ number: 7, title: 'Add the merge queue', headSha: seenHead })
 const queueMerges: LinkedThread = { threadId: ThreadId.make('t1'), title: 'Queue merges', linkedAt: DateTime.makeUnsafe('2026-12-13T09:00:00Z') }
@@ -77,14 +79,23 @@ const searchFor = (query: string) => FindPullRequestReviewers.make({ pullRequest
 const accepted = (write: PullRequestReviewWrite) => reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } }))
 const focused = [HtmlCommand.Focus, { found: true }] as const
 
-const panelScene = (threads: ReadonlyArray<LinkedThread> = []) =>
+const panelSceneOf = (shown: PullRequestDetail, threads: ReadonlyArray<LinkedThread> = []) =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(PullRequestDetailPanel, {})
     s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
-    return settleDetailReads(s, { detail: makeFoundDetailPage(detail), linkedThreads: threads })
+    return settleDetailReads(s, { detail: makeFoundDetailPage(shown), linkedThreads: threads })
   })
 
+const panelScene = (threads: ReadonlyArray<LinkedThread> = []) => panelSceneOf(detail, threads)
+
 type PanelScene = Effect.Success<ReturnType<typeof panelScene>>
+
+/** Each submitted review as it is read out, with where its verdict stands against the head commit. */
+const verdictsOf = (s: PanelScene) => {
+  const verdict = Locator.attr('data-pr-verdict')
+  const said = s.all(Locator.inside(verdict, Locator.tag('article'))).map(node => node.attrs?.['aria-label'])
+  return s.all(verdict).map((node, index) => [said[index], node.attrs?.['data-pr-verdict-freshness']])
+}
 
 const conversationScene = (activity: PullRequestActivity, threads: ReadonlyArray<LinkedThread> = []) =>
   Effect.map(panelScene(threads), s => settleDraftsRestored(settleActivityRead(s.click(button('Conversation')), activity)))
@@ -112,6 +123,7 @@ const settleConversationAgain = (s: PanelScene, activity: PullRequestActivity) =
   settleActivityRead(settleDetailReads(s, { detail: makeFoundDetailPage(detail) }), activity)
 
 const pushedDetail = { ...detail, headSha: pushedHead }
+const pushedActivity = makePullRequestActivity({ headSha: pushedHead })
 const pushedFile = makePullRequestFile({ patch: '@@ -1,2 +1,2 @@\n const size = 1\n-const open = false\n+const open = null' })
 const approval = { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: seenHead } as const
 const newCommitsNotice = Locator.attr('data-pr-new-commits')
@@ -132,14 +144,17 @@ const settleDetailTimer = (s: PanelScene, page: PullRequestDetailPage) =>
 
 /** Everything read again in the Files changed view, on the commits pushed since the diff on screen. */
 const settlePushRead = (s: PanelScene) =>
-  settleActivityRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail) })).resolve(ReadPullRequestFiles, filesReadAt(pushedHead, [pushedFile]))
+  settleActivityRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail) }), pushedActivity).resolve(
+    ReadPullRequestFiles,
+    filesReadAt(pushedHead, [pushedFile]),
+  )
 
 /** Presses Load new commits, wherever `pressed` finds it, and answers its reads with `file`'s diff. */
 const loadNewCommits = (s: PanelScene, pressed: Locator.Locator, file: PullRequestFile = pushedFile) => {
   s.click(pressed)
     .expectExact(RefreshPullRequest.make({ pullRequest: target }))
     .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
-  return settleFilesRead(settleActivityRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail) })), [file], pushedHead)
+  return settleFilesRead(settleActivityRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail) }), pushedActivity), [file], pushedHead)
 }
 
 const addedLine = { path: 'src/queue.ts', start: null, end: { side: 'new', line: 2 } } as const
@@ -184,6 +199,64 @@ describe('Pull request panel: conversation', () => {
         '2+const open = true',
       ])
       s.expect(HtmlLocator.role('region', { name: 'Thread on src/queue.ts, line 2' })).toExist()
+    }),
+  )
+
+  it.effect('says which verdicts were given before the latest commits, and draws them apart', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(
+        makePullRequestActivity({
+          reviews: [
+            makeSubmittedReview({ id: 'current', commitSha: seenHead }),
+            makeSubmittedReview({ id: 'older', state: 'changes-requested', commitSha: pushedHead }),
+            makeSubmittedReview({ id: 'gone', commitSha: null }),
+            makeSubmittedReview({ id: 'comment', state: 'commented', commitSha: pushedHead }),
+            makeSubmittedReview({ id: 'dismissed', state: 'dismissed', commitSha: pushedHead }),
+          ],
+        }),
+      )
+
+      expect(verdictsOf(s)).toEqual([
+        ['grace approved these changes', 'current'],
+        ['grace requested changes, before the latest commits', 'before-latest-commits'],
+        ['grace approved these changes, before the latest commits', 'before-latest-commits'],
+        ['grace reviewed', undefined],
+        ['grace left a review that was dismissed', undefined],
+      ])
+      s.expect(inRemark('older', Locator.text('requested changes, before the latest commits'))).toExist()
+    }),
+  )
+
+  it.effect('marks a verdict of the conversation on screen as older once any answer names a newer commit', () =>
+    Effect.gen(function* () {
+      const approved = makePullRequestActivity({ reviews: [makeSubmittedReview({ commitSha: seenHead })] })
+      const s = yield* conversationScene(approved)
+      const before = [['grace approved these changes, before the latest commits', 'before-latest-commits']]
+      expect(verdictsOf(s)).toEqual([['grace approved these changes', 'current']])
+
+      settleDetailTimer(s, makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000))
+      expect(verdictsOf(s)).toEqual(before)
+
+      // The conversation the server still held from before the push arrives last.
+      settleActivityRead(s, approved)
+      expect(verdictsOf(s)).toEqual(before)
+    }),
+  )
+
+  it.effect('knows the newer commit a conversation names before the pull request itself is read again', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity({ headSha: pushedHead, reviews: [makeSubmittedReview({ commitSha: pushedHead })] }))
+      expect(verdictsOf(s)).toEqual([['grace approved these changes', 'current']])
+    }),
+  )
+
+  it.effect('claims nothing of a verdict while the head commit is unknown', () =>
+    Effect.gen(function* () {
+      const s = yield* panelSceneOf({ ...detail, headSha: '' })
+      settleDraftsRestored(
+        settleActivityRead(s.click(button('Conversation')), makePullRequestActivity({ headSha: '', reviews: [makeSubmittedReview({ commitSha: seenHead })] })),
+      )
+      expect(verdictsOf(s)).toEqual([['grace approved these changes', 'unknown-head']])
     }),
   )
 
@@ -641,7 +714,7 @@ describe('Pull request panel: review of the diff', () => {
         .submit(submitForm)
         .expectExact(written({ ...write, expectedHeadSha: pushedHead }))
         .resolve(WritePullRequestReview, accepted(write))
-      settleFilesRead(settleActivityRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail) })), [pushedFile], pushedHead)
+      settleFilesRead(settleActivityRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail) }), pushedActivity), [pushedFile], pushedHead)
     }),
   )
 
@@ -649,7 +722,7 @@ describe('Pull request panel: review of the diff', () => {
     Effect.gen(function* () {
       const s = yield* filesScene()
       settleDetailTimer(s, makeDetailOutcomePage({ _tag: 'ForgeRequestFailed', host: target.host, forgeName: 'GitHub', message: 'answered 502' }))
-      settleActivityRead(settleDetailTimer(s, makeFoundDetailPage(pushedDetail)))
+      settleActivityRead(settleDetailTimer(s, makeFoundDetailPage(pushedDetail)), pushedActivity)
         .expect(newCommitsNotice)
         .toExist()
         .click(button('Submit review'))
@@ -692,7 +765,7 @@ describe('Pull request panel: review of the diff', () => {
         .type(textbox('Comment on line 4'), 'Why?')
         .click(button('Add to review'))
       s.expect(Locator.attr('data-pr-kept-comment')).toHaveAttribute('data-pr-kept-comment', 'placed')
-      settleActivityRead(settleDetailTimer(s, makeFoundDetailPage(pushedDetail)))
+      settleActivityRead(settleDetailTimer(s, makeFoundDetailPage(pushedDetail)), pushedActivity)
       loadNewCommits(s, button('Load new commits'), makePullRequestFile({ patch: before.replace('drain()', 'drop()') }))
         .expect(Locator.attr('data-pr-kept-comment'))
         .toHaveAttribute('data-pr-kept-comment', 'changed')

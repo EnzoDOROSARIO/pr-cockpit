@@ -4,6 +4,12 @@ import type { MergeStatus, PullRequestDetail, PullRequestReviewer, ReviewerState
 import { GitHubCommitRollupNode, GitHubSearchPullRequest, toPullRequestListEntry } from './github-pull-request-mapping.ts'
 import type { GitHubEntryContext } from './github-pull-request-mapping.ts'
 
+const REVIEWER_REVIEW_FIELDS = 'state author { login } commit { oid }'
+
+/**
+ * `latestReviews` is each person's last review, so a comment after an approval hides the approval;
+ * `latestOpinionatedReviews` is their last verdict, and leaves out people who only commented or whose verdict was dismissed.
+ */
 export const GITHUB_PULL_REQUEST_DETAIL_QUERY = `query PrCockpitPullRequestDetail($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod viewerPermission
@@ -17,7 +23,8 @@ export const GITHUB_PULL_REQUEST_DETAIL_QUERY = `query PrCockpitPullRequestDetai
       author { login avatarUrl }
       repository { name owner { login } }
       labels(first: 50) { nodes { name color } }
-      latestReviews(first: 50) { nodes { state author { login } } }
+      latestOpinionatedReviews(first: 50) { nodes { ${REVIEWER_REVIEW_FIELDS} } }
+      latestReviews(first: 50) { nodes { ${REVIEWER_REVIEW_FIELDS} } }
       reviewRequests(first: 50) {
         nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { slug organization { login } } } }
       }
@@ -36,6 +43,22 @@ const GitHubRequestedReviewer = Schema.Struct({
   organization: Schema.optionalKey(Schema.Struct({ login: Schema.String })),
 })
 
+const GitHubReviewerReviews = Schema.NullOr(
+  Schema.Struct({
+    nodes: Schema.NullOr(
+      Schema.Array(
+        Schema.NullOr(
+          Schema.Struct({
+            state: Schema.Literals(['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED', 'PENDING']),
+            author: Schema.NullOr(Schema.Struct({ login: Schema.String })),
+            commit: Schema.NullOr(Schema.Struct({ oid: Schema.String })),
+          }),
+        ),
+      ),
+    ),
+  }),
+)
+
 const GitHubDetailPullRequest = Schema.Struct({
   ...GitHubSearchPullRequest.fields,
   body: Schema.String,
@@ -48,20 +71,8 @@ const GitHubDetailPullRequest = Schema.Struct({
   viewerCanUpdate: Schema.Boolean,
   viewerCanClose: Schema.Boolean,
   viewerCanReopen: Schema.Boolean,
-  latestReviews: Schema.NullOr(
-    Schema.Struct({
-      nodes: Schema.NullOr(
-        Schema.Array(
-          Schema.NullOr(
-            Schema.Struct({
-              state: Schema.Literals(['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED', 'PENDING']),
-              author: Schema.NullOr(Schema.Struct({ login: Schema.String })),
-            }),
-          ),
-        ),
-      ),
-    }),
-  ),
+  latestOpinionatedReviews: GitHubReviewerReviews,
+  latestReviews: GitHubReviewerReviews,
   reviewRequests: Schema.NullOr(
     Schema.Struct({ nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Struct({ requestedReviewer: Schema.NullOr(GitHubRequestedReviewer) })))) }),
   ),
@@ -106,21 +117,27 @@ const reviewStates: Readonly<Record<string, ReviewerState>> = {
   COMMENTED: 'commented',
 }
 
+/** Each person once: asked for a review, else their last verdict, else their last comment. */
 const reviewersOf = (pullRequest: GitHubDetailPullRequest): ReadonlyArray<PullRequestReviewer> => {
   const requested = (pullRequest.reviewRequests?.nodes ?? []).flatMap((request): ReadonlyArray<PullRequestReviewer> => {
     const reviewer = request?.requestedReviewer ?? null
     if (reviewer?.login !== undefined) {
-      return [{ login: reviewer.login, kind: 'person', state: 'pending-request' }]
+      return [{ login: reviewer.login, kind: 'person', state: 'pending-request', commitSha: null }]
     }
     return reviewer?.slug !== undefined && reviewer.organization !== undefined
-      ? [{ login: `${reviewer.organization.login}/${reviewer.slug}`, kind: 'team', state: 'pending-request' }]
+      ? [{ login: `${reviewer.organization.login}/${reviewer.slug}`, kind: 'team', state: 'pending-request', commitSha: null }]
       : []
   })
-  const requestedLogins = new Set(requested.map(reviewer => reviewer.login.toLowerCase()))
-  const reviewed = (pullRequest.latestReviews?.nodes ?? []).flatMap((review): ReadonlyArray<PullRequestReviewer> => {
+  const listed = new Set(requested.map(reviewer => reviewer.login.toLowerCase()))
+  const reviews = [...(pullRequest.latestOpinionatedReviews?.nodes ?? []), ...(pullRequest.latestReviews?.nodes ?? [])]
+  const reviewed = reviews.flatMap((review): ReadonlyArray<PullRequestReviewer> => {
     const state = review === null ? undefined : reviewStates[review.state]
     const login = review?.author?.login
-    return state === undefined || login === undefined || requestedLogins.has(login.toLowerCase()) ? [] : [{ login, kind: 'person', state }]
+    if (state === undefined || login === undefined || listed.has(login.toLowerCase())) {
+      return []
+    }
+    listed.add(login.toLowerCase())
+    return [{ login, kind: 'person', state, commitSha: review?.commit?.oid ?? null }]
   })
   return [...requested, ...reviewed]
 }

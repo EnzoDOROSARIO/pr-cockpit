@@ -32,7 +32,7 @@ export const GITHUB_PULL_REQUEST_ACTIVITY_QUERY = `query PrCockpitPullRequestAct
       ${GITHUB_REVIEW_STANDING_FIELDS}
       reactionGroups { content viewerHasReacted reactors { totalCount } }
       comments(first: 100, after: $commentsAfter) @include(if: $withComments) { pageInfo { hasNextPage endCursor } nodes { ${COMMENT_FIELDS} } }
-      reviews(first: 100, after: $reviewsAfter) @include(if: $withReviews) { pageInfo { hasNextPage endCursor } nodes { ${REMARK_FIELDS} state submittedAt } }
+      reviews(first: 100, after: $reviewsAfter) @include(if: $withReviews) { pageInfo { hasNextPage endCursor } nodes { ${REMARK_FIELDS} state submittedAt commit { oid } } }
       reviewThreads(first: 50, after: $threadsAfter) @include(if: $withThreads) {
         pageInfo { hasNextPage endCursor }
         nodes {
@@ -119,6 +119,7 @@ const GitHubReview = Schema.Struct({
   ...GitHubRemark.fields,
   state: Schema.Literals(['PENDING', 'COMMENTED', 'APPROVED', 'CHANGES_REQUESTED', 'DISMISSED']),
   submittedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
+  commit: Schema.NullOr(Schema.Struct({ oid: Schema.String })),
 })
 
 const GitHubThreadComments = connectionOf(Schema.Struct({ ...GitHubComment.fields, state: Schema.Literals(['PENDING', 'SUBMITTED']) }))
@@ -284,7 +285,9 @@ const reviewStates = {
 } as const satisfies Record<string, SubmittedReviewState>
 
 const submittedReviewsOf = (review: typeof GitHubReview.Type): ReadonlyArray<SubmittedReview> =>
-  review.state === 'PENDING' ? [] : [{ ...remarkOf(review), createdAt: review.submittedAt ?? review.createdAt, state: reviewStates[review.state] }]
+  review.state === 'PENDING'
+    ? []
+    : [{ ...remarkOf(review), createdAt: review.submittedAt ?? review.createdAt, state: reviewStates[review.state], commitSha: review.commit?.oid ?? null }]
 
 const reviewThreadsOf = (thread: typeof GitHubReviewThread.Type): ReadonlyArray<ReviewThread> => {
   const page = threadCommentsPageOf(thread.comments)

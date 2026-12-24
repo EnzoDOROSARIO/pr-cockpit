@@ -27,7 +27,7 @@ import type { PullRequestActivityPage } from '../queries/get-pull-request-activi
 import type { PullRequestChecksPage, PullRequestChecksUnreadable } from '../queries/get-pull-request-checks.ts'
 import type { PullRequestDetailPage, PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import type { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request-linked-threads.ts'
-import { makePullRequestActivity } from '../../testing/pull-request-fixtures.ts'
+import { FIXTURE_HEAD_SHA, makePullRequestActivity } from '../../testing/pull-request-fixtures.ts'
 import { PAGE_RECEIVED_AT } from './pull-request-list-pages.ts'
 
 export const GITHUB_CAPABILITIES: ForgeCapabilities = { actions: ['merge', 'ready', 'close', 'reopen'], mergeMethods: ['merge', 'squash', 'rebase'] }
@@ -49,8 +49,12 @@ export const makeFoundDetailPage = (
 
 export const makeDetailOutcomePage = (answer: PullRequestDetailOutput): PullRequestDetailPage => ({ answer, receivedAtMillis: PAGE_RECEIVED_AT })
 
-export const makeFoundChecksPage = (checks: ReadonlyArray<PullRequestCheck>, headSha = 'f3c2a1b0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4'): PullRequestChecksPage => ({
-  answer: { _tag: 'Found', checks: makePullRequestChecks(headSha, checks), fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT) },
+export const makeFoundChecksPage = (
+  checks: ReadonlyArray<PullRequestCheck>,
+  headSha = FIXTURE_HEAD_SHA,
+  fetchedAtMillis: number = PAGE_RECEIVED_AT,
+): PullRequestChecksPage => ({
+  answer: { _tag: 'Found', checks: makePullRequestChecks(headSha, checks), fetchedAt: DateTime.makeUnsafe(fetchedAtMillis) },
   receivedAtMillis: PAGE_RECEIVED_AT,
 })
 
@@ -64,7 +68,9 @@ export interface DetailPanelReads {
 
 export const settleDetailReads = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(s: S, reads: DetailPanelReads): S => {
   const threads = reads.linkedThreads ?? []
-  const checks = reads.checks ?? makeFoundChecksPage([])
+  const { detail } = reads
+  const headSha = 'answer' in detail && detail.answer._tag === 'Found' ? detail.answer.detail.headSha : undefined
+  const checks = reads.checks ?? makeFoundChecksPage([], headSha)
   const withThreads =
     '_tag' in threads
       ? s.resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.FailedReadPullRequestLinkedThreads({ failure: threads }))
@@ -73,7 +79,6 @@ export const settleDetailReads = <S extends Steps.Steps<typeof PullRequestDetail
     '_tag' in checks
       ? withThreads.resolve(ReadPullRequestChecks, PullRequestDetailPanelMessage.FailedReadPullRequestChecks({ failure: checks }))
       : withThreads.resolve(ReadPullRequestChecks, PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page: checks }))
-  const { detail } = reads
   if ('_tag' in detail) {
     return withChecks.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.FailedReadPullRequestDetail({ failure: detail }))
   }
@@ -82,8 +87,8 @@ export const settleDetailReads = <S extends Steps.Steps<typeof PullRequestDetail
   return title === null || read.current.emitted.length === 0 ? read : read.emitted(IslandEvents.TitleChanged({ title }))
 }
 
-export const makeFoundActivityPage = (activity: PullRequestActivity): PullRequestActivityPage => ({
-  answer: { _tag: 'Found', activity, fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT) },
+export const makeFoundActivityPage = (activity: PullRequestActivity, fetchedAtMillis: number = PAGE_RECEIVED_AT): PullRequestActivityPage => ({
+  answer: { _tag: 'Found', activity, fetchedAt: DateTime.makeUnsafe(fetchedAtMillis) },
   receivedAtMillis: PAGE_RECEIVED_AT,
 })
 

@@ -131,7 +131,10 @@ export const applyInMemoryReviewWrite = (
     case 'SubmitReview': {
       const written = remark(write.body)
       return accepted({
-        reviews: [...activity.reviews, { ...written, url: `https://forge.example/reviews/${written.id}`, state: submittedStates[write.verdict] }],
+        reviews: [
+          ...activity.reviews,
+          { ...written, url: `https://forge.example/reviews/${written.id}`, state: submittedStates[write.verdict], commitSha: write.expectedHeadSha },
+        ],
         threads: [...activity.threads, ...write.comments.map(threadOf)],
       })
     }

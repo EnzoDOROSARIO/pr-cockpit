@@ -3,6 +3,7 @@ import { iconMasks } from '@notrecode/web-plugin/icons'
 import type { AggregatePullRequestState } from '../../domain/current-pull-request.ts'
 import type { CheckOutcome } from '../../domain/checks-rollup.ts'
 import type { ReviewerState } from '../../domain/pull-request-detail.ts'
+import type { VerdictFreshness } from '../../domain/verdict-freshness.ts'
 import type { ChecksState, PullRequestListEntry, ReviewDecision } from '../../domain/pull-request.ts'
 import { css } from '../design/css.ts'
 import { pullRequestGlyphs } from './pull-request-glyphs.ts'
@@ -176,12 +177,15 @@ const checkStatusGlyphs: Readonly<Record<CheckOutcome, { readonly glyph: string;
 export const CheckStatusIcon = <M>(h: Html.H<M>, status: CheckOutcome) =>
   LabelledGlyph(h, { ...checkStatusGlyphs[status], label: checkStatusLabel(status) }).attr('data-check-status', status)
 
-export const reviewerStateLabel = (state: ReviewerState): string => {
+/** Said after a verdict on commits that are no longer the last ones. */
+export const BEFORE_LATEST_COMMITS = ', before the latest commits'
+
+const reviewerStateName = (state: ReviewerState): string => {
   switch (state) {
     case 'approved':
       return 'Approved'
     case 'changes-requested':
-      return 'Requested changes'
+      return 'Changes requested'
     case 'commented':
       return 'Commented'
     case 'pending-request':
@@ -196,5 +200,17 @@ const reviewerStateGlyphs: Readonly<Record<ReviewerState, { readonly glyph: stri
   'pending-request': { glyph: pullRequestGlyphs.reviewRequired, tone: tones.reviewRequired },
 }
 
-export const ReviewerStateIcon = <M>(h: Html.H<M>, state: ReviewerState) =>
-  LabelledGlyph(h, { ...reviewerStateGlyphs[state], label: reviewerStateLabel(state) }).attr('data-reviewer-state', state)
+export const reviewerStateLabel = (state: ReviewerState, freshness: VerdictFreshness | null): string =>
+  freshness === 'before-latest-commits' ? `${reviewerStateName(state)}${BEFORE_LATEST_COMMITS}` : reviewerStateName(state)
+
+/** A verdict takes its colour only while it is about the latest commits. */
+export const ReviewerStateIcon = <M>(h: Html.H<M>, state: ReviewerState, freshness: VerdictFreshness | null) => {
+  const { glyph, tone } = reviewerStateGlyphs[state]
+  return LabelledGlyph(h, {
+    glyph,
+    tone: freshness === null || freshness === 'current' ? tone : tones.subtle,
+    label: reviewerStateLabel(state, freshness),
+  })
+    .attr('data-reviewer-state', state)
+    .attr('data-pr-verdict-freshness', freshness ?? undefined)
+}

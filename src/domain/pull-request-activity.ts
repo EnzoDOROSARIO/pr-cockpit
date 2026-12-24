@@ -36,7 +36,12 @@ export type PullRequestComment = typeof PullRequestComment.Type
 export const SubmittedReviewState = Schema.Literals(['approved', 'changes-requested', 'commented', 'dismissed'])
 export type SubmittedReviewState = typeof SubmittedReviewState.Type
 
-export const SubmittedReview = Schema.Struct({ ...Remark.fields, state: SubmittedReviewState })
+export const SubmittedReview = Schema.Struct({
+  ...Remark.fields,
+  state: SubmittedReviewState,
+  /** The commit it was submitted on; `null` when the forge no longer has it. */
+  commitSha: Schema.NullOr(Schema.String),
+})
 export type SubmittedReview = typeof SubmittedReview.Type
 
 /** The file a diff line belongs to: `old` numbers lines of the base, `new` lines of the head. */

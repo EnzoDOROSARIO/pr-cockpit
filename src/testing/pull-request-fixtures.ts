@@ -45,6 +45,9 @@ export const makePullRequestListEntry = (overrides: PullRequestListEntryOverride
   })
 }
 
+/** The head commit of a fixture that names none. */
+export const FIXTURE_HEAD_SHA = 'f3c2a1b0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4'
+
 export type PullRequestDetailOverrides = PullRequestListEntryOverrides &
   Partial<Omit<PullRequestDetail, keyof PullRequestListEntry | 'mergedAt' | 'closedAt'>> & {
     readonly mergedAt?: string | null
@@ -53,7 +56,7 @@ export type PullRequestDetailOverrides = PullRequestListEntryOverrides &
 
 export const makePullRequestDetail = (overrides: PullRequestDetailOverrides = {}): PullRequestDetail => {
   const { mergedAt = null, closedAt = null, body = '', reviewers = [], commentCount = 0, commitCount = 1, merge, ...entryOverrides } = overrides
-  const { headSha = 'f3c2a1b0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4', isCrossRepository = false, headRepositoryOwner, ...rest } = entryOverrides
+  const { headSha = FIXTURE_HEAD_SHA, isCrossRepository = false, headRepositoryOwner, ...rest } = entryOverrides
   const entry = makePullRequestListEntry(rest)
   return PullRequestDetail.make({
     ...entry,
@@ -130,7 +133,7 @@ export const makePullRequestComment = (overrides: RemarkOverrides<PullRequestCom
 
 export const makeSubmittedReview = (overrides: RemarkOverrides<SubmittedReview> = {}): SubmittedReview => {
   const { id = 'review-1', createdAt = '2026-12-13T11:00:00Z', editedAt = null, ...fields } = overrides
-  return SubmittedReview.make({ ...remarkFields(id, createdAt, editedAt), body: 'Looks good.', state: 'approved', ...fields })
+  return SubmittedReview.make({ ...remarkFields(id, createdAt, editedAt), body: 'Looks good.', state: 'approved', commitSha: FIXTURE_HEAD_SHA, ...fields })
 }
 
 /** On the added line of `makePullRequestFile`. */
@@ -153,7 +156,7 @@ export const makeReviewThread = (overrides: Partial<ReviewThread> = {}): ReviewT
 
 export const makePullRequestActivity = (overrides: Partial<PullRequestActivity> = {}): PullRequestActivity =>
   PullRequestActivity.make({
-    headSha: 'f3c2a1b0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4',
+    headSha: FIXTURE_HEAD_SHA,
     comments: [],
     reviews: [],
     threads: [],

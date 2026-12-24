@@ -34,6 +34,7 @@ import { pullRequestStatusLine } from '../components/pull-request-status-line.ts
 import type { PullRequestStatusLine } from '../components/pull-request-status-line.ts'
 import { RefreshButton } from '../components/refresh-button.ts'
 import { RelativeTime } from '../components/relative-time.ts'
+import { verdictFreshnessOf } from '../../domain/verdict-freshness.ts'
 import { css } from '../design/css.ts'
 import { handoffButtonText, pullRequestActionControlOf } from '../pull-request-actions/pull-request-action-state.ts'
 import type { HandoffThread, MergeDialogState, PullRequestActionControl, PullRequestActionState } from '../pull-request-actions/pull-request-action-state.ts'
@@ -238,8 +239,8 @@ const styles = {
   copyNote: css.class({ color: 'fg-muted', fontSize: 'sm' }),
   quiet: css.class({ margin: 0, color: 'fg-muted', fontSize: 'sm' }),
   reviewers: css.class({ display: 'flex', flexDirection: 'column', gap: 0.75, margin: 0, padding: 0, listStyle: 'none' }),
-  reviewer: css.class({ display: 'flex', alignItems: 'center', gap: 1, fontSize: 'sm', minWidth: 0 }),
-  reviewerState: css.class({ display: 'inline-flex', alignItems: 'center', gap: 0.5, marginInlineStart: 'auto', color: 'fg-muted', flex: 'none' }),
+  reviewer: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, fontSize: 'sm', minWidth: 0 }),
+  reviewerState: css.class({ display: 'inline-flex', alignItems: 'center', gap: 0.5, marginInlineStart: 'auto', color: 'fg-muted', minWidth: 0 }),
   rollup: css.class({ display: 'flex', alignItems: 'center', gap: 0.75, margin: 0, fontSize: 'sm' }),
   checks: css.class({ display: 'flex', flexDirection: 'column', margin: 0, padding: 0, listStyle: 'none' }),
   check: css.class({
@@ -351,17 +352,19 @@ const DescriptionSection = (h: H, detail: PullRequestDetail) =>
     ],
   })
 
-const ReviewerRow = (h: H, reviewer: PullRequestReviewer) =>
-  h.li
+const ReviewerRow = (h: H, reviewer: PullRequestReviewer, newestHeadSha: string | null) => {
+  const freshness = verdictFreshnessOf(reviewer, newestHeadSha)
+  return h.li
     .key(`${reviewer.kind}:${reviewer.login}`)
     .class(styles.reviewer)
     .attr('data-pr-reviewer', reviewer.login)
     .children(
       reviewer.kind === 'team' ? h.span.attr('data-pr-team', '').children(reviewer.login) : AuthorMark(h, { login: reviewer.login, avatarUrl: '' }),
-      h.span.class(styles.reviewerState).children(ReviewerStateIcon(h, reviewer.state), reviewerStateLabel(reviewer.state)),
+      h.span.class(styles.reviewerState).children(ReviewerStateIcon(h, reviewer.state, freshness), reviewerStateLabel(reviewer.state, freshness)),
     )
+}
 
-const ReviewersSection = (h: H, reviewers: ReadonlyArray<PullRequestReviewer>, canChoose: boolean) =>
+const ReviewersSection = (h: H, reviewers: ReadonlyArray<PullRequestReviewer>, newestHeadSha: string | null, canChoose: boolean) =>
   Section(h, {
     key: 'reviewers',
     title: 'Reviewers',
@@ -371,7 +374,7 @@ const ReviewersSection = (h: H, reviewers: ReadonlyArray<PullRequestReviewer>, c
         : h.ul
             .class(styles.reviewers)
             .attr('aria-label', 'Reviewers')
-            .children(reviewers.map(reviewer => ReviewerRow(h, reviewer))),
+            .children(reviewers.map(reviewer => ReviewerRow(h, reviewer, newestHeadSha))),
       canChoose &&
         h.div.children(
           h.button
@@ -480,6 +483,7 @@ export interface FoundPullRequestOptions {
   readonly activity: ActivityDisplay
   readonly review: PullRequestReviewState
   readonly reviewFacts: ReviewFacts
+  readonly newestHeadSha: string | null
   readonly linkedThreads: ReadonlyArray<LinkedThread>
   readonly refreshing: boolean
   readonly refreshFailure: string | null
@@ -523,13 +527,13 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
     case 'summary':
       return [
         DescriptionSection(h, detail),
-        ReviewersSection(h, detail.reviewers, false),
+        ReviewersSection(h, detail.reviewers, context.newestHeadSha, false),
         LabelsSection(h, detail),
         ChecksSection(h, options.checks),
         CommentsSection(h, detail),
       ]
     case 'conversation':
-      return [ReviewersSection(h, detail.reviewers, context.permissions.requestReviewers), Conversation(h, options.activity, context)]
+      return [ReviewersSection(h, detail.reviewers, context.newestHeadSha, context.permissions.requestReviewers), Conversation(h, options.activity, context)]
     case 'files':
       return [FilesChanged(h, { display: options.files, folds: options.fileFolds, tones: options.fileTones, activity: options.activity, context })]
   }
@@ -544,6 +548,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
     review,
     pullRequestUrl: detail.url,
     newCommits: options.reviewFacts.newCommits,
+    newestHeadSha: options.newestHeadSha,
     permissions: activity._tag === 'Found' ? activity.activity.permissions : noReviewPermissions,
     nowMillis: activity._tag === 'Found' ? activity.receivedAtMillis : options.found.receivedAtMillis,
     handoff: detail.state === 'open' ? facts.handoff : null,
