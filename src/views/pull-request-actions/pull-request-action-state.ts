@@ -1,5 +1,6 @@
 import { Schema } from 'effect'
 import type { PullRequestActionOutput } from '../../contracts/pull-request-action-contract.ts'
+import type { PullRequestReviewOutput } from '../../contracts/pull-request-review-contracts.ts'
 import { MergeMethod } from '../../domain/forge-capabilities.ts'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import type { MergeStatus } from '../../domain/pull-request-detail.ts'
@@ -70,7 +71,10 @@ export const startedPullRequestAction = (action: PullRequestAction): PullRequest
   lastAction: action,
 })
 
-export const writeFailureOf = (output: Exclude<PullRequestActionOutput, { readonly _tag: 'Done' }>): PullRequestWriteFailure => {
+/** Why the forge did not do it; the outputs that leave something on the forge are no failures. */
+export const writeFailureOf = (
+  output: Exclude<PullRequestActionOutput | PullRequestReviewOutput, { readonly _tag: 'Done' | 'HeldInPendingReview' | 'Unconfirmed' }>,
+): PullRequestWriteFailure => {
   switch (output._tag) {
     case 'HeadMoved':
       return { _tag: 'HeadMoved', headSha: output.headSha }

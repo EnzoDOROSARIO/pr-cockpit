@@ -133,7 +133,7 @@
     {
       "id": "pull-request-diffs",
       "title": "Read a pull request's diffs without leaving its panel",
-      "summary": "Files changed, beside Summary in the Pull request panel, shows every changed file's unified diff with its line numbers, status and counts, its lines coloured by NOTREcode's own syntax highlighter (a removed line in its old side's grammar, a language it has no grammar for left plain). Each file folds on its own or all at once; large files, and those past 1,500 changed lines, start folded. A file without text to show says why (binary, moved without changes, too large), and past 300 files the panel says it stopped. The diffs are read only once the view is opened, then again on Refresh and when new commits are pushed.",
+      "summary": "Files changed, beside Summary in the Pull request panel, shows every changed file's unified diff with its line numbers, status and counts, its lines coloured by NOTREcode's own syntax highlighter (a removed line in its old side's grammar, a language it has no grammar for left plain). Each file folds on its own or all at once; large files, and those past 1,500 changed lines, start folded. A file without text to show says why (binary, moved without changes, too large), and past 300 files the panel says it stopped. The diffs are read only once the view is opened, then again on Refresh. When new commits are pushed, the diff on screen stays until Load new commits is pressed.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.files"],
       "proof": [
@@ -160,7 +160,7 @@
         {
           "kind": "unit",
           "file": "src/views/pull-request-detail/pull-request-detail-panel.story.test.ts",
-          "test": "reads the diffs again when new commits are pushed or everything is read again, only while they show"
+          "test": "reads the conversation again when the pull request changed, and the diffs only when everything is read again, while they show"
         },
         {
           "kind": "unit",
@@ -402,7 +402,7 @@
     {
       "id": "pull-request-conversation",
       "title": "Read and answer a pull request's conversation",
-      "summary": "The Conversation view of the Pull request panel shows the comments, the submitted reviews with their verdict and the review threads, oldest first, each thread with the diff lines it is on and whether it is resolved or outdated; a long thread loads its next comments on demand. You can comment, reply to a thread, resolve or reopen it, edit your own comments and react, each only where the forge lets you. A refused write keeps what you typed and says why.",
+      "summary": "The Conversation view of the Pull request panel shows the comments, the submitted reviews with their verdict and the review threads, oldest first, each thread with the diff lines it is on and whether it is resolved or outdated; a long thread loads its next comments on demand. You can comment, reply to a thread, resolve or reopen it, edit your own comments and react, each only where the forge lets you. A refused write keeps what you typed and says why; one that got no answer is marked as maybe sent, and goes again only once you say it is not there. The conversation is read again when the pull request changed, without folding what you opened. A reply the forge holds in a review you have not submitted there, and one written to a thread that is gone, are pointed out.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.activity", "prCockpit.pullRequests.threadComments", "prCockpit.pullRequests.writeReview"],
       "proof": [
@@ -449,6 +449,31 @@
         {
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps a long thread open as far as it was read when the conversation is read again"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "reads the conversation again once the timer finds the pull request changed, without losing what is being written"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says what was sent without an answer may be on the forge, and sends it again only once the person says it is not"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says a reply waits in a review the person has not submitted on the forge, and keeps no draft of it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows the reply written to a thread that is gone, for as long as it is not discarded"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
           "test": "edits the viewer’s own comments only"
         },
         {
@@ -466,7 +491,7 @@
     {
       "id": "pull-request-review",
       "title": "Review a pull request's diff",
-      "summary": "In Files changed, review threads show under their lines, and pressing a line's numbers writes a comment on it; Shift-press on another line of the hunk makes it cover the range. Comments are kept in this browser until Submit review sends them together with a summary and a verdict: comment, approve or request changes. The review is pinned to the commits you read: when new ones were pushed nothing is sent, and Load new commits reads the diff again, keeps your comments and marks those whose line changed or left the diff. A comment on lines the diff no longer shows must be removed before the review can be sent.",
+      "summary": "In Files changed, review threads show under their lines, and pressing a line's numbers writes a comment on it; Shift-press on another line of the hunk makes it cover the range. Comments are kept in this browser, shared by every panel and window on the pull request, until Submit review sends them together with a summary and a verdict: comment, approve or request changes. The review is pinned to the commits of the diff on screen, which only Load new commits replaces: it keeps your comments and marks those whose lines, or the ones next to them, changed or left the diff. When new commits were pushed nothing is sent. A sentence beside Submit review says what keeps it from being sent, such as a comment on lines the diff no longer shows or a change to a comment you have not saved. The panel says when the browser refuses to store the drafts, and sets those it cannot read aside.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.activity", "prCockpit.pullRequests.files", "prCockpit.pullRequests.writeReview"],
       "proof": [
@@ -501,6 +526,21 @@
           "test": "gives back what was kept for a pull request, and nothing for another"
         },
         {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/review-drafts-storage.test.ts",
+          "test": "keeps what each of two panels adds, and brings back nothing the other one sent"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/review-drafts-storage.test.ts",
+          "test": "sets drafts nobody can read aside before anything is written, each under a key of its own"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says when the browser refuses to store the drafts, and when unreadable ones were set aside"
+        },
+        {
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
           "test": "shows each thread under its line, and an outdated one apart"
@@ -514,6 +554,31 @@
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
           "test": "refuses a review of commits that are no longer the head, and loads the new ones without losing the drafts"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps the review on the diff on screen when everything is read again after a push, until Load new commits is pressed"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "never aims the review at a commit newer than the diff on screen, whatever the reads in between answered"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "marks a comment whose range or neighbouring lines changed, though its last line reads the same"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "sends no review while a kept comment has a change not taken in, and leads to it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says beside Submit review what keeps it from being sent"
         },
         {
           "kind": "scene",

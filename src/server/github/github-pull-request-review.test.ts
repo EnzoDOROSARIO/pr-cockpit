@@ -167,25 +167,32 @@ describe('GitHubStrategy.pullRequestActivity', () => {
     }),
   )
 
-  it.effect('tells what the viewer may do: the author gives no verdict, a reader requests no reviewer, a locked conversation is closed to them', () =>
-    Effect.gen(function* () {
-      const all = ['comment', 'approve', 'request-changes']
+  it.effect(
+    'tells what the viewer may do: the author gives no verdict, a reader requests no reviewer, a locked conversation or an archived repository takes no review',
+    () =>
+      Effect.gen(function* () {
+        const all = ['comment', 'approve', 'request-changes']
 
-      expect(yield* permissionsOf({ viewerDidAuthor: true }, {})).toEqual({
-        comment: true,
-        verdicts: ['comment'],
-        requestReviewers: true,
-        approvalCounts: true,
-      })
-      expect(yield* permissionsOf({ locked: true }, { viewerPermission: 'READ' })).toEqual({
-        comment: false,
-        verdicts: all,
-        requestReviewers: false,
-        approvalCounts: false,
-      })
-      expect(yield* permissionsOf({}, { viewerPermission: 'TRIAGE' })).toEqual({ comment: true, verdicts: all, requestReviewers: true, approvalCounts: false })
-      expect(yield* permissionsOf({}, { isArchived: true })).toMatchObject({ comment: false, requestReviewers: false })
-    }),
+        expect(yield* permissionsOf({ viewerDidAuthor: true }, {})).toEqual({
+          comment: true,
+          verdicts: ['comment'],
+          requestReviewers: true,
+          approvalCounts: true,
+        })
+        expect(yield* permissionsOf({ locked: true }, { viewerPermission: 'READ' })).toEqual({
+          comment: false,
+          verdicts: [],
+          requestReviewers: false,
+          approvalCounts: false,
+        })
+        expect(yield* permissionsOf({}, { viewerPermission: 'TRIAGE' })).toEqual({
+          comment: true,
+          verdicts: all,
+          requestReviewers: true,
+          approvalCounts: false,
+        })
+        expect(yield* permissionsOf({}, { isArchived: true })).toMatchObject({ comment: false, verdicts: [], requestReviewers: false })
+      }),
   )
 })
 
@@ -244,6 +251,11 @@ describe('GitHubStrategy.reviewerCandidates', () => {
       expect(port.graphqlCalls()[0]?.variables).toMatchObject({ search: '' })
     }),
   )
+})
+
+const answeredIn = (state: string): GraphqlReplay => ({
+  _tag: 'Answer',
+  data: { addPullRequestReviewThreadReply: { comment: { id: 'c9', state } } },
 })
 
 describe('GitHubStrategy.runReviewWrite', () => {
@@ -355,9 +367,32 @@ describe('GitHubStrategy.runReviewWrite', () => {
     Effect.gen(function* () {
       const lost: GraphqlReplay = { _tag: 'Failure', error: new GitHubRequestFailed({ host, status: 502, message: 'bad gateway' }) }
       const { outcome, calls } = yield* runWrite({ _tag: 'Comment', body: 'Hello' }, [repositoryAnswer(standing()), lost])
-      expect(outcome).toMatchObject({ _tag: 'ForgeRequestFailed' })
+      expect(outcome).toMatchObject({ _tag: 'Unconfirmed' })
       expect('message' in outcome ? outcome.message : '').toContain('did not confirm your comment on octo-org/octo-repo#7, which may have happened')
       expect(calls).toHaveLength(2)
+    }),
+  )
+
+  it.effect('tells a reply GitHub put in the viewer’s unsubmitted review from one others can read', () =>
+    Effect.gen(function* () {
+      const reply: PullRequestReviewWrite = { _tag: 'Reply', threadId: 't1', body: 'Fixed.' }
+      const inThread = repositoryAnswer(standing(), {}, { node: { ofThread: { id: nodeId } } })
+
+      expect((yield* runWrite(reply, [inThread, answeredIn('PENDING')])).outcome).toEqual({ _tag: 'HeldInPendingReview' })
+      expect((yield* runWrite(reply, [inThread, answeredIn('SUBMITTED')])).outcome).toEqual({ _tag: 'Done' })
+    }),
+  )
+
+  it.effect('says what to do when GitHub takes no review because one is waiting there unsubmitted', () =>
+    Effect.gen(function* () {
+      const refusal = 'User can only have one pending review per pull request'
+      const { outcome } = yield* runWrite(review, [
+        repositoryAnswer(standing()),
+        { _tag: 'Answer', data: { addPullRequestReview: null }, errors: [{ type: 'UNPROCESSABLE', message: refusal }] },
+      ])
+      expect(outcome).toMatchObject({ _tag: 'Blocked' })
+      expect('message' in outcome ? outcome.message : '').toContain('Submit or discard it on GitHub')
+      expect('message' in outcome ? outcome.message : '').toContain(refusal)
     }),
   )
 

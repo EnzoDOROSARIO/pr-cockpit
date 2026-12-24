@@ -1,14 +1,17 @@
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
 import { conversationEntriesOf } from '../../domain/pull-request-activity.ts'
-import type { ConversationEntry, SubmittedReviewState } from '../../domain/pull-request-activity.ts'
+import type { ConversationEntry, PullRequestActivity, SubmittedReviewState } from '../../domain/pull-request-activity.ts'
 import { css } from '../design/css.ts'
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
+import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
 import type { ReviewField } from './pull-request-review-message.ts'
 import { fieldTextOf } from './pull-request-review-state.ts'
 import { ReactionBar, Remark } from './remark-view.ts'
+import { reviewing } from './review-context.ts'
 import type { ActivityDisplay, ReviewContext, ReviewH } from './review-context.ts'
 import { ReviewFieldForm } from './review-field-view.ts'
+import { DraftStorageNotices, MaybeSentNotice } from './review-notices.ts'
 import { ThreadCard } from './review-thread-view.ts'
 
 const styles = {
@@ -23,6 +26,19 @@ const styles = {
     '&[data-pr-verdict="approved"]': { borderColor: 'success' },
     '&[data-pr-verdict="changes-requested"]': { borderColor: 'danger' },
   }),
+  lost: css.class({
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 0.75,
+    padding: 1.25,
+    borderWidth: '1px',
+    borderStyle: 'dashed',
+    borderColor: 'border-strong',
+    borderRadius: 'md',
+    minWidth: 0,
+    fontSize: 'sm',
+  }),
+  lostText: css.class({ margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }),
   line: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, margin: 0, color: 'fg-muted', fontSize: 'sm' }),
 }
 
@@ -57,7 +73,7 @@ const Composer = (h: ReviewH, context: ReviewContext) =>
   context.permissions.comment
     ? ReviewFieldForm(h, {
         field: comment,
-        review: context.review,
+        context,
         text: fieldTextOf(context.review, comment) ?? '',
         label: 'Comment on the pull request',
         placeholder: 'Leave a comment',
@@ -65,7 +81,48 @@ const Composer = (h: ReviewH, context: ReviewContext) =>
         submitting: 'Commenting…',
         closes: false,
       })
-    : h.p.class(panelClasses.note).children('You cannot comment here: the conversation is locked, or the repository is archived.')
+    : [
+        h.p.class(panelClasses.note).children('You cannot comment here: the conversation is locked, or the repository is archived.'),
+        MaybeSentNotice(h, context, reviewFieldKey(comment)),
+      ]
+
+/** Replies written to threads the conversation does not have: without this, they would be kept and out of reach. */
+const LostReplies = (h: ReviewH, activity: PullRequestActivity, context: ReviewContext) => {
+  const { texts, unanswered } = context.review.drafts
+  const known = new Set(activity.threads.map(({ id }) => id))
+  const threadIds = new Set([
+    ...texts.flatMap(({ field }) => (field._tag === 'Reply' ? [field.threadId] : [])),
+    ...unanswered.flatMap(write => (write._tag === 'Reply' ? [write.threadId] : [])),
+  ])
+  return [...threadIds].flatMap(threadId => {
+    if (known.has(threadId)) {
+      return []
+    }
+    const field: ReviewField = { _tag: 'Reply', threadId }
+    return h.div
+      .key(`lost-reply:${threadId}`)
+      .class(styles.lost)
+      .attr('data-pr-lost-reply', threadId)
+      .children(
+        h.p
+          .class(panelClasses.note)
+          .children(
+            activity.truncated
+              ? 'You wrote this reply to a thread that is not among those read here:'
+              : 'You wrote this reply to a thread that is no longer in the pull request:',
+          ),
+        h.p.class(styles.lostText).children(fieldTextOf(context.review, field) ?? ''),
+        MaybeSentNotice(h, context, reviewFieldKey(field)),
+        h.div.children(
+          h.button
+            .attr('type', 'button')
+            .class(buttonClasses.secondarySm)
+            .on('click', reviewing(ReviewMessage.ClosedField({ field })))
+            .children('Discard'),
+        ),
+      )
+  })
+}
 
 const ToTheDiff = (h: ReviewH, keptComments: number) =>
   h.div.class(styles.line).children(
@@ -92,10 +149,12 @@ export const Conversation = (h: ReviewH, display: ActivityDisplay, context: Revi
   const entries = conversationEntriesOf(activity)
   return section.children(
     display.refetchFailure !== null && PanelParts.error(h, { message: `The conversation could not be read again: ${display.refetchFailure}` }),
+    DraftStorageNotices(h, context.review),
     ReactionBar(h, { subjectId: null, reactions: activity.reactions, context }),
     activity.truncated &&
       h.p.class(panelClasses.note).children('This conversation is longer than PR Cockpit reads. Open the pull request on its forge to see the rest.'),
     entries.length === 0 ? h.p.class(panelClasses.note).children('Nobody has commented yet.') : entries.map(entry => Entry(h, entry, context)),
+    LostReplies(h, activity, context),
     Composer(h, context),
     activity.permissions.verdicts.length > 0 && ToTheDiff(h, context.review.drafts.comments.length),
   )

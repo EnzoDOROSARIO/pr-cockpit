@@ -20,6 +20,7 @@ import type { PullRequestDetailPanel } from '../pull-request-detail/pull-request
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { tabTitleOf } from '../pull-request-detail/pull-request-detail-view.ts'
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
+import { noReviewDrafts } from '../pull-request-review/review-drafts-change.ts'
 import type { ReviewDrafts } from '../pull-request-review/pull-request-review-message.ts'
 import { reviewing } from '../pull-request-review/review-context.ts'
 import type { PullRequestActivityPage } from '../queries/get-pull-request-activity.ts'
@@ -90,5 +91,5 @@ export const settleActivityRead = <S extends Steps.Steps<typeof PullRequestDetai
   s.resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(activity) }))
 
 /** The drafts kept in the browser, which the panel reads the first time the review shows. */
-export const settleDraftsRestored = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(s: S, drafts: ReviewDrafts = { comments: [], texts: [] }): S =>
-  s.resolve(RestoreReviewDrafts, reviewing(ReviewMessage.RestoredDrafts({ drafts })))
+export const settleDraftsRestored = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(s: S, drafts: ReviewDrafts = noReviewDrafts): S =>
+  s.resolve(RestoreReviewDrafts, reviewing(ReviewMessage.RestoredDrafts({ drafts, setAsideAs: null })))

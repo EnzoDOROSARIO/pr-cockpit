@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
 import { makePullRequestFile } from '../testing/pull-request-fixtures.ts'
-import { anchorLabel, anchorReaching, anchorSpanIn, diffLineRefOf, draftStandingIn } from './diff-placement.ts'
+import { anchorLabel, anchorReaching, anchorSpanIn, diffLineRefOf, draftStandingIn, quotedLinesAt } from './diff-placement.ts'
 import type { DiffLineRef, ReviewAnchor } from './pull-request-review.ts'
 import { parseUnifiedPatch } from './unified-patch.ts'
 
@@ -57,7 +57,7 @@ describe('anchorReaching', () => {
 })
 
 describe('draftStandingIn', () => {
-  const draft = { anchor: at(added(2)), quote: 'const open = true' }
+  const draft = { anchor: at(added(2)), quote: { before: 'const open = false', lines: ['const open = true'], after: 'export { open }' } }
 
   it('tells a comment whose line is as it was from one whose line changed or left the diff', () => {
     expect(draftStandingIn([makePullRequestFile({ path, patch })], draft)).toBe('placed')
@@ -65,6 +65,22 @@ describe('draftStandingIn', () => {
     expect(draftStandingIn([makePullRequestFile({ path, patch: '@@ -40 +40 @@\n-let last\n+let end' })], draft)).toBe('missing')
     expect(draftStandingIn([makePullRequestFile({ path, patch: null })], draft)).toBe('missing')
     expect(draftStandingIn([], draft)).toBe('missing')
+  })
+
+  it('marks a comment when any line it covers, or one next to them, reads differently', () => {
+    const range = at(added(2), old(2))
+    const quote = quotedLinesAt(parseUnifiedPatch(patch), range)
+    expect(quote).toEqual({ before: 'const size = 1', lines: ['const open = false', 'const open = true'], after: 'export { open }' })
+    const standing = (from: string, to: string) =>
+      quote === null ? null : draftStandingIn([makePullRequestFile({ path, patch: patch.replace(from, to) })], { anchor: range, quote })
+    expect(standing('', '')).toBe('placed')
+    expect(standing('open = false', 'open = null')).toBe('changed')
+    expect(standing('size = 1', 'size = 2')).toBe('changed')
+    expect(standing('export { open }', 'export { size }')).toBe('changed')
+  })
+
+  it('vouches for no draft that kept its last line alone', () => {
+    expect(draftStandingIn([makePullRequestFile({ path, patch })], { anchor: at(added(2)), quote: 'const open = true' })).toBe('changed')
   })
 })
 

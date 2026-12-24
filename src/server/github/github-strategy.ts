@@ -9,10 +9,10 @@ import type { PullRequestActivity } from '../../domain/pull-request-activity.ts'
 import { makePullRequestChecks } from '../../domain/pull-request-checks.ts'
 import type { PullRequestCheck } from '../../domain/pull-request-checks.ts'
 import { withinPatchLimit } from '../../domain/pull-request-files.ts'
-import type { PullRequestFile, PullRequestFiles } from '../../domain/pull-request-files.ts'
+import type { PullRequestFiles } from '../../domain/pull-request-files.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import { pullRequestReviewWriteRefusal } from '../../domain/pull-request-review.ts'
-import type { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
+import type { PullRequestReviewResult, PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import { repositoryOfTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
@@ -63,6 +63,7 @@ import {
   GITHUB_FILES_PAGE_LIMIT,
   GITHUB_FILES_PAGE_SIZE,
   gitHubPullRequestFilesPath,
+  headShaOfFilesPage,
   GitHubPullRequestFilesPage,
   toPullRequestFile,
 } from './github-pull-request-files.ts'
@@ -74,6 +75,8 @@ import {
   GITHUB_REVIEW_TARGET_QUERY,
   gitHubReviewerRequestOf,
   gitHubReviewMutationOf,
+  isHeldInPendingReview,
+  reviewRefusalOf,
   subjectIdOf,
 } from './github-review-mutations.ts'
 import { batchRepositoriesForGitHubSearch, gitHubSearchQueryFor } from './github-search-query.ts'
@@ -129,6 +132,9 @@ interface PendingSearch {
   readonly repositories: ReadonlyArray<RepositoryRef>
   readonly after: string | null
 }
+
+const unconfirmedMessage = (pullRequest: PullRequestTarget, lost: string, error: GitHubPortError) =>
+  `GitHub did not confirm ${lost} ${pullRequest.repository}#${pullRequest.number}, which may have happened: ${error.message}. Read the pull request again before you retry.`
 
 export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort) {
   const { host } = port
@@ -302,28 +308,54 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     return makePullRequestChecks(headSha, checks)
   })
 
+  const readActionTarget = Effect.fnUntraced(function* (pullRequest: PullRequestTarget) {
+    const { owner, name } = repositoryOfTarget(pullRequest)
+    const response = yield* runReadQuery(GITHUB_PULL_REQUEST_ACTION_TARGET_QUERY, { owner, name, number: pullRequest.number })
+    const data = yield* decodeActionTargetData(response.data).pipe(Effect.mapError(error => unreadableAnswer('pull request', response, error.message)))
+    const found = data.repository?.pullRequest ?? null
+    return found === null ? yield* missingPullRequest(pullRequest, response) : found
+  })
+
+  const readFilesPage = Effect.fnUntraced(function* (pullRequest: PullRequestTarget, page: number) {
+    const response = yield* port.rest({ method: 'GET', path: gitHubPullRequestFilesPath(pullRequest, page) }).pipe(
+      Effect.retry({ times: 1, while: isGitHubTimeout }),
+      Effect.mapError(error =>
+        error._tag === 'GitHubRequestFailed' && error.status === 404
+          ? new ForgePullRequestNotFound({ pullRequest, message: `GitHub shows no pull request ${host}/${pullRequest.repository}#${pullRequest.number}` })
+          : toForgeError(error),
+      ),
+    )
+    return yield* decodeFilesPage(response.body).pipe(
+      Effect.mapError(error => new ForgeRequestFailed({ host, message: `GitHub changed files answer unreadable: ${error.message}` })),
+    )
+  })
+
+  /**
+   * The first page of files and a commit no newer than them. When no file names it, as when all are removed, the head is
+   * read and then the files again: a push in between has a review refused, rather than sent on commits nobody saw.
+   */
+  const readFirstFilesPage = Effect.fnUntraced(function* (pullRequest: PullRequestTarget) {
+    const files = yield* readFilesPage(pullRequest, 1)
+    const headSha = headShaOfFilesPage(files)
+    if (headSha !== null || files.length === 0) {
+      return { files, headSha }
+    }
+    const { headRefOid } = yield* readActionTarget(pullRequest)
+    const filesAgain = yield* readFilesPage(pullRequest, 1)
+    return { files: filesAgain, headSha: headShaOfFilesPage(filesAgain) ?? headRefOid }
+  })
+
   const pullRequestFiles = Effect.fn('GitHubStrategy.pullRequestFiles')(function* (pullRequest: PullRequestTarget) {
-    const files: Array<PullRequestFile> = []
-    let truncated = false
-    for (let page = 1; page <= GITHUB_FILES_PAGE_LIMIT; page += 1) {
-      const response = yield* port.rest({ method: 'GET', path: gitHubPullRequestFilesPath(pullRequest, page) }).pipe(
-        Effect.retry({ times: 1, while: isGitHubTimeout }),
-        Effect.mapError(error =>
-          error._tag === 'GitHubRequestFailed' && error.status === 404
-            ? new ForgePullRequestNotFound({ pullRequest, message: `GitHub shows no pull request ${host}/${pullRequest.repository}#${pullRequest.number}` })
-            : toForgeError(error),
-        ),
-      )
-      const read = yield* decodeFilesPage(response.body).pipe(
-        Effect.mapError(error => new ForgeRequestFailed({ host, message: `GitHub changed files answer unreadable: ${error.message}` })),
-      )
+    // The commit is the first page's: a review of diffs read across a push is then refused, rather than sent on commits half seen.
+    const { files: firstPage, headSha } = yield* readFirstFilesPage(pullRequest)
+    const files = firstPage.map(toPullRequestFile)
+    let truncated = firstPage.length === GITHUB_FILES_PAGE_SIZE
+    for (let page = 2; truncated && page <= GITHUB_FILES_PAGE_LIMIT; page += 1) {
+      const read = yield* readFilesPage(pullRequest, page)
       files.push(...read.map(toPullRequestFile))
       truncated = read.length === GITHUB_FILES_PAGE_SIZE
-      if (!truncated) {
-        break
-      }
     }
-    const found: PullRequestFiles = { files: withinPatchLimit(files), truncated }
+    const found: PullRequestFiles = { files: withinPatchLimit(files), truncated, headSha }
     return found
   })
 
@@ -348,42 +380,28 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     return answer
   })
 
-  const readActionTarget = Effect.fnUntraced(function* (pullRequest: PullRequestTarget) {
-    const { owner, name } = repositoryOfTarget(pullRequest)
-    const response = yield* runReadQuery(GITHUB_PULL_REQUEST_ACTION_TARGET_QUERY, { owner, name, number: pullRequest.number })
-    const data = yield* decodeActionTargetData(response.data).pipe(Effect.mapError(error => unreadableAnswer('pull request', response, error.message)))
-    const found = data.repository?.pullRequest ?? null
-    return found === null ? yield* missingPullRequest(pullRequest, response) : found
-  })
-
-  const unconfirmed = (pullRequest: PullRequestTarget, lost: string, error: GitHubPortError) =>
-    new ForgeRequestFailed({
-      host,
-      message: `GitHub did not confirm ${lost} ${pullRequest.repository}#${pullRequest.number}, which may have happened: ${error.message}. Read the pull request again before you retry.`,
-    })
-
-  const runMutation = Effect.fnUntraced(function* (
+  const sendMutation = Effect.fnUntraced(function* (
     pullRequest: PullRequestTarget,
     what: { readonly name: string; readonly lost: string },
     mutation: string,
     variables: GitHubGraphqlVariables,
     accepted: (data: unknown) => boolean,
   ) {
-    const response = yield* port
-      .graphql(mutation, variables)
-      .pipe(
-        Effect.mapError(error =>
-          error._tag === 'GitHubRequestFailed' && (error.status === null || error.status >= 500)
-            ? unconfirmed(pullRequest, what.lost, error)
-            : toForgeError(error),
-        ),
-      )
+    const sent = yield* Effect.result(port.graphql(mutation, variables))
+    if (sent._tag === 'Failure') {
+      const error = sent.failure
+      if (error._tag === 'GitHubRequestFailed' && (error.status === null || error.status >= 500)) {
+        return { _tag: 'Unconfirmed', message: unconfirmedMessage(pullRequest, what.lost, error) } as const
+      }
+      return yield* toForgeError(error)
+    }
+    const response = sent.success
     if (accepted(response.data)) {
-      return { _tag: 'Accepted' } as const
+      return { _tag: 'Accepted', data: response.data } as const
     }
     const refusal = gitHubActionRefusalOf(response.errors)
     if (refusal === null) {
-      return yield* new ForgeRequestFailed({ host, message: `GitHub ${what.name} answer unreadable: neither done nor refused` })
+      return { _tag: 'Unconfirmed', message: `GitHub ${what.name} answer unreadable: neither done nor refused` } as const
     }
     if (refusal._tag === 'NotFound') {
       return yield* new ForgePullRequestNotFound({
@@ -392,6 +410,11 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
       })
     }
     return refusal
+  })
+
+  const runMutation = Effect.fnUntraced(function* (...sending: Parameters<typeof sendMutation>) {
+    const outcome = yield* sendMutation(...sending)
+    return outcome._tag === 'Unconfirmed' ? yield* new ForgeRequestFailed({ host, message: outcome.message }) : outcome
   })
 
   const markReady = Effect.fnUntraced(function* (pullRequest: PullRequestTarget) {
@@ -543,7 +566,11 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
         if (error.status === 422) {
           return Effect.succeed({ _tag: 'Blocked', message })
         }
-        return Effect.fail(error.status === null || error.status >= 500 ? unconfirmed(pullRequest, 'the reviewers of', error) : toForgeError(error))
+        return Effect.fail(
+          error.status === null || error.status >= 500
+            ? new ForgeRequestFailed({ host, message: unconfirmedMessage(pullRequest, 'the reviewers of', error) })
+            : toForgeError(error),
+        )
       }),
     )
 
@@ -551,24 +578,32 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort)
     const target = yield* readReviewTarget(pullRequest, subjectIdOf(write))
     const refusal = pullRequestReviewWriteRefusal(write, { permissions: target.permissions, forgeName: GITHUB_FORGE_NAME, number: pullRequest.number })
     if (refusal !== null) {
-      return { _tag: 'NotPermitted', message: refusal } satisfies PullRequestActionResult
+      return { _tag: 'NotPermitted', message: refusal } satisfies PullRequestReviewResult
     }
     // GitHub takes a review of an older commit without a word.
     if (write._tag === 'SubmitReview' && write.expectedHeadSha !== target.headSha) {
-      return { _tag: 'HeadMoved', headSha: target.headSha } satisfies PullRequestActionResult
+      return { _tag: 'HeadMoved', headSha: target.headSha } satisfies PullRequestReviewResult
     }
     if (!target.holdsSubject) {
       return {
         _tag: 'Blocked',
         message: `GitHub no longer shows this on ${pullRequest.repository}#${pullRequest.number}: it was deleted.`,
-      } satisfies PullRequestActionResult
+      } satisfies PullRequestReviewResult
     }
     if (write._tag === 'SetReviewerRequested') {
       return yield* setReviewerRequested(pullRequest, write)
     }
     const { mutation, variables, lost } = gitHubReviewMutationOf(write, target.id)
-    const outcome = yield* runMutation(pullRequest, { name: mutation.field, lost }, mutation.document, variables, acceptedBy(mutation))
-    return outcome._tag === 'Accepted' ? ({ _tag: 'Done' } satisfies PullRequestActionResult) : resultOfGitHubRefusal(outcome)
+    const outcome = yield* sendMutation(pullRequest, { name: mutation.field, lost }, mutation.document, variables, acceptedBy(mutation))
+    switch (outcome._tag) {
+      case 'Accepted':
+        return { _tag: write._tag === 'Reply' && isHeldInPendingReview(outcome.data) ? 'HeldInPendingReview' : 'Done' } satisfies PullRequestReviewResult
+      case 'Unconfirmed':
+        return outcome
+      case 'Forbidden':
+      case 'Refused':
+        return write._tag === 'SubmitReview' ? reviewRefusalOf(outcome) : resultOfGitHubRefusal(outcome)
+    }
   })
 
   const strategy: ForgeStrategy = {

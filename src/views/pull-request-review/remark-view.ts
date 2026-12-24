@@ -9,10 +9,11 @@ import { RelativeTime } from '../components/relative-time.ts'
 import { css } from '../design/css.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
 import type { ReviewField } from './pull-request-review-message.ts'
-import { fieldTextOf, isTaskRunning, reactionTaskKey, taskOf } from './pull-request-review-state.ts'
+import { fieldTextOf, isTaskRunning, taskOf } from './pull-request-review-state.ts'
 import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
 import { ReviewFieldForm, TaskProblem } from './review-field-view.ts'
+import { reactionTaskKey } from './review-task-keys.ts'
 
 const styles = {
   remark: css.class({ display: 'flex', flexDirection: 'column', gap: 0.75, minWidth: 0, fontFamily: 'sans', fontSize: 'sm' }),
@@ -136,7 +137,7 @@ export const HandedOffNote = (h: ReviewH, subjectId: string, context: ReviewCont
         .class(styles.handedOff)
         .attr('role', 'status')
         .children(
-          `Prompt put in the message box of ${handedOff.threadTitle === null ? 'the thread' : `“${handedOff.threadTitle}”`}: review it there, then send it.`,
+          `Prompt put in the message box of ${handedOff.threadTitle === null ? 'the thread' : `“${handedOff.threadTitle}”`}: review it there, then send it.${handedOff.unread ? ' It says that later comments of this thread are not in it.' : ''}`,
         )
     : null
 }
@@ -195,7 +196,7 @@ export const Remark = (h: ReviewH, options: RemarkOptions) => {
       editing !== null
         ? ReviewFieldForm(h, {
             field: edit,
-            review: context.review,
+            context,
             text: editing,
             label: 'Edit your comment',
             placeholder: '',

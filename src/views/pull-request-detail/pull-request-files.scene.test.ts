@@ -26,7 +26,7 @@ const detail = makePullRequestDetail({ number: 7, changeSize: { additions: 120, 
 
 const foundFiles = (files: ReadonlyArray<PullRequestFile>, truncated = false): PullRequestFilesOutput => ({
   _tag: 'Found',
-  files: { files, truncated },
+  files: { headSha: detail.headSha, files, truncated },
   fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
 })
 

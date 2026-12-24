@@ -1,5 +1,5 @@
 import { iconMasks } from '@notrecode/web-plugin/icons'
-import { anchorLabel, anchorReaching, anchorSpanIn, diffLineRefOf, isDiffLineAt } from '../../domain/diff-placement.ts'
+import { anchorLabel, anchorReaching, anchorSpanIn, diffLineRefOf, quotedLinesAt } from '../../domain/diff-placement.ts'
 import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
 import type { PatchHunk, PatchLine } from '../../domain/unified-patch.ts'
 import { css } from '../design/css.ts'
@@ -30,8 +30,8 @@ const styles = {
 
 const stretchTo = (hunk: PatchHunk, field: LineField, ref: ReviewAnchor['end']): ReviewMessage | null => {
   const to = anchorReaching(hunk.lines, field.anchor, ref)
-  const last = to === null ? undefined : hunk.lines.find(line => isDiffLineAt(line, to.end.side, to.end.line))
-  return to === null || last === undefined ? null : ReviewMessage.StretchedLines({ from: field.anchor, to, quote: last.text })
+  const quote = to === null ? null : quotedLinesAt([hunk], to)
+  return to === null || quote === null ? null : ReviewMessage.StretchedLines({ from: field.anchor, to, quote })
 }
 
 /**
@@ -48,13 +48,20 @@ export const LineCommentButton = (
     return null
   }
   const anchor: ReviewAnchor = { path, start: null, end: ref }
-  const open = reviewing(ReviewMessage.OpenedField({ field: { _tag: 'Line', anchor, quote: line.text }, text: '' }))
   const near = options.writing.findLast(field => anchorSpanIn(hunk.lines, field.anchor) !== null)
-  const stretch = near === undefined ? null : stretchTo(hunk, near, ref)
+  // Read on the click: quoting each line of a long diff at every drawing would be slow.
+  const clicked = (shift: boolean) => {
+    const stretch = shift && near !== undefined ? stretchTo(hunk, near, ref) : null
+    const quote = quotedLinesAt([hunk], anchor)
+    return stretch !== null || quote === null ? stretch : ReviewMessage.OpenedField({ field: { _tag: 'Line', anchor, quote }, text: '' })
+  }
   return h.button
     .attr('type', 'button')
     .class(styles.button)
     .attr('aria-label', `Comment on ${anchorLabel(anchor)}`)
-    .on('click', ({ shift }) => (shift && stretch !== null ? reviewing(stretch) : open))
+    .on('click', ({ shift }) => {
+      const message = clicked(shift)
+      return message === null ? undefined : reviewing(message)
+    })
     .children(h.span.class(iconMasks.plus).attr('aria-hidden', 'true'))
 }

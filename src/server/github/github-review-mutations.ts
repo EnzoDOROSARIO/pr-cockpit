@@ -1,8 +1,10 @@
 import { Schema } from 'effect'
 import type { DiffSide, ReviewVerdict } from '../../domain/pull-request-activity.ts'
-import type { DraftReviewComment, PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
+import type { DraftReviewComment, PullRequestReviewResult, PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { GITHUB_REVIEW_STANDING_FIELDS, gitHubReactionContents } from './github-pull-request-activity.ts'
+import { resultOfGitHubRefusal } from './github-pull-request-actions.ts'
+import type { GitHubActionRefusal } from './github-pull-request-actions.ts'
 import type { GitHubGraphqlVariable, GitHubGraphqlVariables, GitHubRestRequest } from './github-port.ts'
 
 const STANDING = `repository(owner: $owner, name: $name) { viewerPermission isArchived pullRequest(number: $number) { ${GITHUB_REVIEW_STANDING_FIELDS} } }`
@@ -34,7 +36,7 @@ const GITHUB_ADD_COMMENT: GitHubReviewMutation = {
 }
 
 const GITHUB_REPLY_TO_THREAD: GitHubReviewMutation = {
-  document: `mutation PrCockpitReplyToThread($threadId: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $threadId, body: $body }) { comment { id } } }`,
+  document: `mutation PrCockpitReplyToThread($threadId: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $threadId, body: $body }) { comment { id state } } }`,
   field: 'addPullRequestReviewThreadReply',
 }
 
@@ -80,6 +82,22 @@ export const acceptedBy =
   (mutation: GitHubReviewMutation) =>
   (data: unknown): boolean =>
     isMutationAnswer(data) && data[mutation.field] !== null && data[mutation.field] !== undefined
+
+const isPendingReply = Schema.is(
+  Schema.Struct({ addPullRequestReviewThreadReply: Schema.Struct({ comment: Schema.Struct({ state: Schema.Literal('PENDING') }) }) }),
+)
+
+/** GitHub puts a reply into the viewer's review when they have one they did not submit, and says so only in its state. */
+export const isHeldInPendingReview = (data: unknown): boolean => isPendingReply(data)
+
+/** GitHub takes no second review while the viewer has one they did not submit, and does not say what to do about it. */
+export const reviewRefusalOf = (refusal: Exclude<GitHubActionRefusal, { readonly _tag: 'NotFound' }>): PullRequestReviewResult =>
+  /pending review/i.test(refusal.message)
+    ? {
+        _tag: 'Blocked',
+        message: `You have a review of this pull request on GitHub that you never submitted, and GitHub takes one at a time. Submit or discard it on GitHub, then submit this one. (${refusal.message})`,
+      }
+    : resultOfGitHubRefusal(refusal)
 
 const gitHubReviewEvents = {
   comment: 'COMMENT',

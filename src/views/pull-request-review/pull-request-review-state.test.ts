@@ -1,6 +1,8 @@
 import { describe, expect, it } from '@effect/vitest'
+import { COMMENT_MAX_LENGTH } from '../../domain/pull-request-review.ts'
 import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
-import { makePullRequestComment, makePullRequestFile, makeReviewThread } from '../../testing/pull-request-fixtures.ts'
+import { makePullRequestActivity, makePullRequestComment, makePullRequestFile, makeReviewThread } from '../../testing/pull-request-fixtures.ts'
+import { noReviewDrafts } from './review-drafts-change.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
 import type { KeptComment, ReviewField } from './pull-request-review-message.ts'
 import {
@@ -8,17 +10,23 @@ import {
   fieldTextOf,
   initialReviewState,
   reviewAfter,
-  submissionOf,
+  submissionStandingOf,
   taskOf,
   threadCommentsOf,
+  unansweredWriteOf,
   verdictInForce,
 } from './pull-request-review-state.ts'
 import type { PullRequestReviewState, ReviewAsk, ReviewFacts } from './pull-request-review-state.ts'
 
-const facts: ReviewFacts = { headSha: 'aaaa', verdicts: ['comment', 'approve', 'request-changes'], files: [makePullRequestFile()] }
+const facts: ReviewFacts = {
+  headSha: 'aaaa',
+  verdicts: ['comment', 'approve', 'request-changes'],
+  diff: { _tag: 'Read', files: [makePullRequestFile()] },
+  newCommits: 'none',
+}
 
 const anchor: ReviewAnchor = { path: 'src/queue.ts', start: null, end: { side: 'new', line: 2 } }
-const kept: KeptComment = { anchor, quote: 'const open = true', body: 'Why open?' }
+const kept: KeptComment = { anchor, quote: { before: 'const open = false', lines: ['const open = true'], after: null }, body: 'Why open?' }
 const line: ReviewField = { _tag: 'Line', anchor, quote: kept.quote }
 const summary: ReviewField = { _tag: 'Summary' }
 const comment: ReviewField = { _tag: 'Comment' }
@@ -52,6 +60,7 @@ describe('reviewAfter: comments on lines', () => {
     expect(after(edited.review, ReviewMessage.TypedText({ field: line, text: 'Why?' }), ReviewMessage.SubmittedField({ field: line })).review.drafts).toEqual({
       comments: [{ ...kept, body: 'Why?' }],
       texts: [],
+      unanswered: [],
     })
   })
 
@@ -97,12 +106,12 @@ describe('reviewAfter: what is sent', () => {
     expect(taskOf(refused.review, 'summary')?.failure).toEqual({ _tag: 'HeadMoved', headSha: 'bbbb' })
 
     const loaded = after(refused.review, ReviewMessage.ClickedLoadNewCommits())
-    expect(loaded.asks).toEqual([{ _tag: 'ReadAgain' }])
+    expect(loaded.asks).toEqual([{ _tag: 'LoadNewCommits' }])
     expect(taskOf(loaded.review, 'summary')).toBeNull()
   })
 
   it('clears only what the submitted review held', () => {
-    const later: KeptComment = { ...kept, anchor: { ...anchor, end: { side: 'old', line: 2 } }, quote: 'const open = false' }
+    const later: KeptComment = { ...kept, anchor: { ...anchor, end: { side: 'old', line: 2 } }, quote: kept.quote }
     const review = withDrafts({ comments: [kept], texts: [{ field: summary, text: 'Nearly' }] })
     const sent = after({ ...review, dialog: 'submit', verdict: 'approve' }, ReviewMessage.SubmittedField({ field: summary }))
     const write = {
@@ -120,20 +129,88 @@ describe('reviewAfter: what is sent', () => {
   })
 })
 
-describe('submissionOf', () => {
+describe('a write without an answer', () => {
+  const write = { _tag: 'Comment', body: 'Hello' } as const
+  const sent = after(initialReviewState, ReviewMessage.TypedText({ field: comment, text: 'Hello' }), ReviewMessage.SubmittedField({ field: comment })).review
+  /** What another opening of the panel finds in the browser's storage. */
+  const reopened = after(initialReviewState, ReviewMessage.RestoredDrafts({ drafts: sent.drafts, setAsideAs: null })).review
+
+  it('is marked before it leaves, and is not sent again by itself', () => {
+    expect(sent.drafts).toEqual({ comments: [], texts: [{ field: comment, text: 'Hello' }], unanswered: [write] })
+    expect(unansweredWriteOf(sent, 'comment')).toBeNull()
+    expect(unansweredWriteOf(reopened, 'comment')).toEqual(write)
+    expect(after(reopened, ReviewMessage.SubmittedField({ field: comment })).asks).toEqual([])
+  })
+
+  it('leaves once the person says it arrived, and can be sent again once they say it did not', () => {
+    const there = after(reopened, ReviewMessage.ToldWhetherSent({ taskKey: 'comment', sent: true }))
+    expect(there.asks).toEqual([{ _tag: 'ReadAgain' }])
+    expect(there.review.drafts).toEqual(noReviewDrafts)
+
+    const notThere = after(reopened, ReviewMessage.ToldWhetherSent({ taskKey: 'comment', sent: false }))
+    expect(notThere.review.drafts).toEqual({ ...noReviewDrafts, texts: [{ field: comment, text: 'Hello' }] })
+    expect(after(notThere.review, ReviewMessage.SubmittedField({ field: comment })).asks).toEqual([{ _tag: 'Write', write }])
+  })
+
+  it('stays marked when the answer is lost or unsure, and not when the forge refuses', () => {
+    const lost = after(sent, ReviewMessage.FailedWriteReview({ write, message: 'The connection closed' })).review
+    const unsure = after(sent, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })).review
+    expect([lost, unsure].map(review => unansweredWriteOf(review, 'comment'))).toEqual([write, write])
+
+    const refused = after(sent, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Blocked', message: 'No' } })).review
+    expect(refused.drafts).toEqual({ ...noReviewDrafts, texts: [{ field: comment, text: 'Hello' }] })
+  })
+
+  it('still waits for its answer when its field is put away meanwhile, and comes back if refused', () => {
+    const reply: ReviewField = { _tag: 'Reply', threadId: 'thread-1' }
+    const away = after(
+      initialReviewState,
+      ReviewMessage.OpenedField({ field: reply, text: 'Because' }),
+      ReviewMessage.SubmittedField({ field: reply }),
+      ReviewMessage.ClosedField({ field: reply }),
+    ).review
+    const reply1 = { _tag: 'Reply', threadId: 'thread-1', body: 'Because' } as const
+    expect(away.drafts).toEqual({ ...noReviewDrafts, unanswered: [reply1] })
+    const refused = after(away, ReviewMessage.SucceededWriteReview({ write: reply1, output: { _tag: 'Blocked', message: 'No' } })).review
+    expect(refused.drafts).toEqual({ ...noReviewDrafts, texts: [{ field: reply, text: 'Because' }] })
+  })
+})
+
+const submissionOf = (state: PullRequestReviewState, now: ReviewFacts) => {
+  const standing = submissionStandingOf(state, now)
+  return standing._tag === 'Ready' ? standing.submission : standing.block._tag
+}
+
+describe('submissionStandingOf', () => {
   const review = withDrafts({ comments: [kept] })
 
   it('sends a review with comments alone, but changes are requested in words', () => {
     expect(submissionOf(review, facts)).toMatchObject({ verdict: 'comment', body: '', expectedHeadSha: 'aaaa' })
-    expect(submissionOf({ ...review, verdict: 'request-changes' }, facts)).toBeNull()
-    expect(submissionOf(initialReviewState, facts)).toBeNull()
+    expect(submissionOf({ ...review, verdict: 'request-changes' }, facts)).toBe('SummaryMissing')
+    expect(submissionOf(initialReviewState, facts)).toBe('SummaryMissing')
     expect(submissionOf({ ...initialReviewState, verdict: 'approve' }, facts)).toMatchObject({ verdict: 'approve', comments: [] })
   })
 
   it('sends nothing on a diff that is not read, or that no longer shows a commented line', () => {
-    expect(submissionOf(review, { ...facts, files: null })).toBeNull()
-    expect(submissionOf(review, { ...facts, headSha: null })).toBeNull()
-    expect(submissionOf(review, { ...facts, files: [] })).toBeNull()
+    expect(submissionOf(review, { ...facts, diff: { _tag: 'Reading' } })).toBe('DiffReading')
+    expect(submissionOf(review, { ...facts, diff: { _tag: 'Unreadable' } })).toBe('DiffUnreadable')
+    expect(submissionOf(review, { ...facts, headSha: null })).toBe('CommitUnknown')
+    expect(submissionOf(review, { ...facts, diff: { _tag: 'Read', files: [] } })).toBe('LinesMissing')
+  })
+
+  it('says a summary the forge would refuse is too long, and that nobody may review a locked pull request', () => {
+    const long = withDrafts({ texts: [{ field: summary, text: 'x'.repeat(COMMENT_MAX_LENGTH + 1) }] })
+    expect(submissionOf(long, facts)).toBe('SummaryTooLong')
+    expect(submissionOf(review, { ...facts, verdicts: [] })).toBe('NoVerdict')
+  })
+
+  it('is kept back by a change to a kept comment, but not by one that reads the same nor by a new comment', () => {
+    const editing = (text: string) => ({ ...review, drafts: { ...review.drafts, texts: [{ field: line, text }] } })
+    expect(submissionOf(editing('Why open now?'), facts)).toBe('UnsavedEdit')
+    expect(submissionOf(editing(''), facts)).toBe('UnsavedEdit')
+    expect(submissionOf(editing(kept.body), facts)).toMatchObject({ comments: [{ body: kept.body }] })
+    const elsewhere = { ...line, anchor: { ...anchor, end: { side: 'new', line: 1 } } } as const
+    expect(submissionOf({ ...review, drafts: { ...review.drafts, texts: [{ field: elsewhere, text: 'New' }] } }, facts)).toMatchObject({ verdict: 'comment' })
   })
 
   it('falls back to a plain comment when the picked verdict is no longer offered', () => {
@@ -151,16 +228,19 @@ describe('restored drafts', () => {
         { field: comment, text: 'old' },
         { field: summary, text: 'Nearly' },
       ],
+      unanswered: [],
     }
-    expect(after(typed, ReviewMessage.RestoredDrafts({ drafts })).review).toEqual({
+    expect(after(typed, ReviewMessage.RestoredDrafts({ drafts, setAsideAs: null })).review).toEqual({
       ...initialReviewState,
       restored: true,
+      kept: drafts,
       drafts: {
         comments: [kept],
         texts: [
           { field: summary, text: 'Nearly' },
           { field: comment, text: 'new' },
         ],
+        unanswered: [],
       },
     })
   })
@@ -172,6 +252,7 @@ describe('the rest of a long thread', () => {
   const more = ReviewMessage.ClickedMoreThreadComments({ threadId: thread.id, cursor: 'c1' })
   const read = ReviewMessage.SucceededReadThreadComments({
     threadId: thread.id,
+    cursor: 'c1',
     output: { _tag: 'Found', page: { comments: [later], nextCommentsCursor: null } },
   })
 
@@ -180,7 +261,16 @@ describe('the rest of a long thread', () => {
   })
 
   it('drops a page that lands after the conversation was read again', () => {
-    const reread = afterActivityRead(after(initialReviewState, more).review)
-    expect(after(reread, read).review).toEqual(initialReviewState)
+    const moved = makePullRequestActivity({ threads: [{ ...thread, nextCommentsCursor: 'c2' }] })
+    const reread = afterActivityRead(after(initialReviewState, more).review, moved)
+    expect(reread.asks).toEqual([{ _tag: 'ReadThreadComments', threadId: thread.id, cursor: 'c2' }])
+    expect(after(reread.review, read)).toEqual({ review: reread.review, asks: [] })
+  })
+
+  it('goes with its thread, and once the first page holds it all', () => {
+    const opened = after(initialReviewState, more, read).review
+    expect(afterActivityRead(opened, makePullRequestActivity({ threads: [] }))).toEqual({ review: initialReviewState, asks: [] })
+    const whole = makePullRequestActivity({ threads: [{ ...thread, nextCommentsCursor: null }] })
+    expect(afterActivityRead(opened, whole)).toEqual({ review: initialReviewState, asks: [] })
   })
 })

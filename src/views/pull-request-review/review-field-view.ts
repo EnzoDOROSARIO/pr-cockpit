@@ -4,10 +4,14 @@ import { COMMENT_MAX_LENGTH, isCommentBody } from '../../domain/pull-request-rev
 import { css } from '../design/css.ts'
 import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
 import type { ReviewField } from './pull-request-review-message.ts'
-import { isTaskRunning, taskOf } from './pull-request-review-state.ts'
-import type { PullRequestReviewState, ReviewTask } from './pull-request-review-state.ts'
+import { isTaskRunning, taskOf, unansweredWriteOf } from './pull-request-review-state.ts'
+import type { ReviewTask } from './pull-request-review-state.ts'
 import { reviewing } from './review-context.ts'
-import type { ReviewH } from './review-context.ts'
+import type { ReviewContext, ReviewH } from './review-context.ts'
+import { MaybeSentNotice } from './review-notices.ts'
+
+/** The submit dialog's own id, which `@effect/ui-kit` also looks for in `data-final-focus`. */
+export const SUBMIT_REVIEW_DIALOG_ID = 'pull-request-submit-review'
 
 /** Each review field's textarea, by its field's key. */
 export const ReviewFieldRef = Html.ref('ReviewField', 'textarea')
@@ -53,32 +57,43 @@ export const TaskProblem = (h: ReviewH, task: ReviewTask | null) => {
 /** The textarea of a field: Cmd or Ctrl+Enter sends it, Escape closes one that `closes` while nothing is typed in it. */
 export const ReviewTextArea = (
   h: ReviewH,
-  options: { readonly field: ReviewField; readonly text: string; readonly label: string; readonly placeholder: string; readonly closes: boolean },
+  options: {
+    readonly field: ReviewField
+    readonly text: string
+    readonly label: string
+    readonly placeholder: string
+    readonly closes: boolean
+    readonly context: ReviewContext
+  },
 ) => {
   const { field, text } = options
-  return h.textarea
-    .class(styles.textarea)
-    .ref(ReviewFieldRef.at(reviewFieldKey(field)))
-    .attr('aria-label', options.label)
-    .attr('placeholder', options.placeholder)
-    .attr('rows', '3')
-    .attr('maxlength', String(COMMENT_MAX_LENGTH))
-    .value(text)
-    .on('input', ({ value }) => reviewing(ReviewMessage.TypedText({ field, text: value })))
-    .on('keydown', ({ key, ctrl, meta, composing, repeat }) => {
-      if (composing || repeat) {
-        return undefined
-      }
-      if (key === 'Enter' && (ctrl || meta)) {
-        return reviewing(ReviewMessage.SubmittedField({ field }))
-      }
-      return key === 'Escape' && options.closes && text.trim() === '' ? reviewing(ReviewMessage.ClosedField({ field })) : undefined
-    })
+  return (
+    h.textarea
+      .class(styles.textarea)
+      .ref(ReviewFieldRef.at(reviewFieldKey(field)))
+      .attr('aria-label', options.label)
+      // The dialog's own way to name what takes the focus once it is gone: without it, its trigger would.
+      .attr('data-final-focus', options.context.review.ledTo === reviewFieldKey(field) ? SUBMIT_REVIEW_DIALOG_ID : undefined)
+      .attr('placeholder', options.placeholder)
+      .attr('rows', '3')
+      .attr('maxlength', String(COMMENT_MAX_LENGTH))
+      .value(text)
+      .on('input', ({ value }) => reviewing(ReviewMessage.TypedText({ field, text: value })))
+      .on('keydown', ({ key, ctrl, meta, composing, repeat }) => {
+        if (composing || repeat) {
+          return undefined
+        }
+        if (key === 'Enter' && (ctrl || meta)) {
+          return reviewing(ReviewMessage.SubmittedField({ field }))
+        }
+        return key === 'Escape' && options.closes && text.trim() === '' ? reviewing(ReviewMessage.ClosedField({ field })) : undefined
+      })
+  )
 }
 
 export interface ReviewFieldFormOptions {
   readonly field: ReviewField
-  readonly review: PullRequestReviewState
+  readonly context: ReviewContext
   readonly text: string
   readonly label: string
   readonly placeholder: string
@@ -93,7 +108,8 @@ export interface ReviewFieldFormOptions {
 export const ReviewFieldForm = (h: ReviewH, options: ReviewFieldFormOptions) => {
   const { field, text } = options
   const key = reviewFieldKey(field)
-  const task = taskOf(options.review, key)
+  const { context } = options
+  const task = taskOf(context.review, key)
   const running = isTaskRunning(task)
   return h.form
     .class(styles.form)
@@ -103,12 +119,13 @@ export const ReviewFieldForm = (h: ReviewH, options: ReviewFieldFormOptions) => 
     .children(
       ReviewTextArea(h, options),
       TaskProblem(h, task),
+      MaybeSentNotice(h, context, key),
       h.div.class(styles.actions).children(
         h.button
           .attr('type', 'submit')
           .class(buttonClasses.primarySm)
           .attr('aria-busy', String(running))
-          .disabled(running || !isCommentBody(text))
+          .disabled(running || !isCommentBody(text) || unansweredWriteOf(context.review, key) !== null)
           .children(running ? options.submitting : options.submit),
         options.closes &&
           h.button

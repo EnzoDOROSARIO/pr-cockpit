@@ -4,10 +4,13 @@ import { Locator } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
 import { IslandEvents } from '@notrecode/web-plugin'
 import { DateTime, Effect } from 'effect'
+import { parseUnifiedPatch } from '../../domain/unified-patch.ts'
+import { quotedLinesAt } from '../../domain/diff-placement.ts'
 import type { PullRequestFilesOutput } from '../../contracts/pull-request-files-contract.ts'
 import type { PullRequestActivity } from '../../domain/pull-request-activity.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import type { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
+import { pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import { ThreadId } from '../../domain/thread-pull-request-link.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
 import {
@@ -25,17 +28,28 @@ import {
   HighlightPullRequestFiles,
   PullRequestDetailPanel,
   ReadPullRequestActivity,
+  ReadPullRequestDetail,
   ReadPullRequestFiles,
   ReadPullRequestPanelParams,
   ReadReviewThreadComments,
+  RefreshPullRequest,
   RestoreReviewDrafts,
   WritePullRequestReview,
 } from '../pull-request-detail/pull-request-detail-panel.ts'
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
 import { PullRequestActivityUnreadable } from '../queries/get-pull-request-activity.ts'
-import { makeFoundDetailPage, settleActivityRead, settleDetailReads, settleDraftsRestored } from '../testing/pull-request-detail-pages.ts'
+import { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts'
+import type { PullRequestDetailPage } from '../queries/get-pull-request-detail.ts'
+import {
+  makeDetailOutcomePage,
+  makeFoundDetailPage,
+  settleActivityRead,
+  settleDetailReads,
+  settleDraftsRestored,
+} from '../testing/pull-request-detail-pages.ts'
 import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
+import { noReviewDrafts } from './review-drafts-change.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
 import type { ReviewDrafts } from './pull-request-review-message.ts'
 import { reviewing } from './review-context.ts'
@@ -75,12 +89,16 @@ type PanelScene = Effect.Success<ReturnType<typeof panelScene>>
 const conversationScene = (activity: PullRequestActivity, threads: ReadonlyArray<LinkedThread> = []) =>
   Effect.map(panelScene(threads), s => settleDraftsRestored(settleActivityRead(s.click(button('Conversation')), activity)))
 
-const settleFilesRead = (s: PanelScene, files: ReadonlyArray<PullRequestFile> = [makePullRequestFile()]) => {
-  const output: PullRequestFilesOutput = { _tag: 'Found', files: { files, truncated: false }, fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT) }
-  return s
-    .resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output }))
-    .resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: {} }))
+const filesReadAt = (headSha: string, files: ReadonlyArray<PullRequestFile>) => {
+  const output: PullRequestFilesOutput = { _tag: 'Found', files: { headSha, files, truncated: false }, fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT) }
+  return PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output })
 }
+
+/** Answers the read of the diff with one that the panel shows, and colours. */
+const settleFilesRead = (s: PanelScene, files: ReadonlyArray<PullRequestFile> = [makePullRequestFile()], headSha = seenHead) =>
+  s
+    .resolve(ReadPullRequestFiles, filesReadAt(headSha, files))
+    .resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: {} }))
 
 const filesScene = (
   options: { readonly activity?: PullRequestActivity; readonly drafts?: ReviewDrafts; readonly files?: ReadonlyArray<PullRequestFile> } = {},
@@ -93,8 +111,51 @@ const filesScene = (
 const settleConversationAgain = (s: PanelScene, activity: PullRequestActivity) =>
   settleActivityRead(settleDetailReads(s, { detail: makeFoundDetailPage(detail) }), activity)
 
+const pushedDetail = { ...detail, headSha: pushedHead }
+const pushedFile = makePullRequestFile({ patch: '@@ -1,2 +1,2 @@\n const size = 1\n-const open = false\n+const open = null' })
+const approval = { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: seenHead } as const
+const newCommitsNotice = Locator.attr('data-pr-new-commits')
+
+/** The subscription that keeps the drafts as they are now: its key holds them. */
+const keepDrafts = (s: PanelScene) => s.current.subscriptions().find(key => key.startsWith('keep-review-drafts:')) ?? ''
+
+/** Another window's write, or this server's, has every panel on the pull request read it again. */
+const signalled = (s: PanelScene) =>
+  s.subscription('refetch-signals', PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target }))
+
+const detailTimer = `pull-request-detail-timer:${JSON.stringify(pullRequestTargetKey(target))}`
+/** The timer's read of the detail alone. */
+const settleDetailTimer = (s: PanelScene, page: PullRequestDetailPage) =>
+  s
+    .subscription(detailTimer, PullRequestDetailPanelMessage.TickedDetailTimer())
+    .resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page }))
+
+/** Everything read again in the Files changed view, on the commits pushed since the diff on screen. */
+const settlePushRead = (s: PanelScene) =>
+  settleActivityRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail) })).resolve(ReadPullRequestFiles, filesReadAt(pushedHead, [pushedFile]))
+
+/** Presses Load new commits, wherever `pressed` finds it, and answers its reads with `file`'s diff. */
+const loadNewCommits = (s: PanelScene, pressed: Locator.Locator, file: PullRequestFile = pushedFile) => {
+  s.click(pressed)
+    .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+    .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+  return settleFilesRead(settleActivityRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail) })), [file], pushedHead)
+}
+
 const addedLine = { path: 'src/queue.ts', start: null, end: { side: 'new', line: 2 } } as const
-const keptOnAddedLine: ReviewDrafts = { comments: [{ anchor: addedLine, quote: 'const open = true', body: 'Why open?' }], texts: [] }
+const addedLineQuote = quotedLinesAt(parseUnifiedPatch(makePullRequestFile().patch ?? ''), addedLine) ?? ''
+const keptOnAddedLine: ReviewDrafts = { ...noReviewDrafts, comments: [{ anchor: addedLine, quote: addedLineQuote, body: 'Why open?' }] }
+
+const threadPageRead = (cursor: string, ids: ReadonlyArray<string>, nextCommentsCursor: string | null) =>
+  reviewing(
+    ReviewMessage.SucceededReadThreadComments({
+      threadId: 'thread-1',
+      cursor,
+      output: { _tag: 'Found', page: { comments: ids.map(id => makePullRequestComment({ id })), nextCommentsCursor } },
+    }),
+  )
+
+const threadPageAt = (cursor: string) => ReadReviewThreadComments.make({ pullRequest: target, threadId: 'thread-1', cursor })
 
 describe('Pull request panel: conversation', () => {
   it.effect('shows comments, reviews and threads oldest first, with the lines each thread is on', () =>
@@ -183,6 +244,81 @@ describe('Pull request panel: conversation', () => {
     }),
   )
 
+  it.effect('says what was sent without an answer may be on the forge, and sends it again only once the person says it is not', () =>
+    Effect.gen(function* () {
+      const write = { _tag: 'Comment', body: 'Nice queue.' } as const
+      const unanswered: ReviewDrafts = { comments: [], texts: [{ field: { _tag: 'Comment' }, text: 'Nice queue.' }], unanswered: [write] }
+      const box = textbox('Comment on the pull request')
+      const notice = Locator.attr('data-pr-maybe-sent', 'comment')
+      const s = settleDraftsRestored(settleActivityRead((yield* panelScene()).click(button('Conversation'))), unanswered)
+      s.expect(notice)
+        .toHaveText(/it may already be on the forge/u)
+        .expect(HtmlLocator.role('link', { name: 'Open on the forge' }))
+        .toHaveAttribute('href', detail.url)
+        .expect(box)
+        .toHaveValue('Nice queue.')
+        .submit(Locator.attr('data-pr-review-form', 'Comment'))
+        .expectNone()
+        .click(button('It is not there'))
+        .expect(notice)
+        .toBeAbsent()
+        .submit(Locator.attr('data-pr-review-form', 'Comment'))
+        .expectExact(written(write))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.FailedWriteReview({ write, message: 'The connection closed' })))
+        .expect(notice)
+        .toExist()
+        .click(button('It is there'))
+      settleConversationAgain(s, makePullRequestActivity()).expect(notice).toBeAbsent().expect(box).toHaveValue('')
+    }),
+  )
+
+  it.effect('says a reply waits in a review the person has not submitted on the forge, and keeps no draft of it', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({ threads: [makeReviewThread()] })
+      const s = yield* conversationScene(activity)
+      const reply = { _tag: 'Reply', threadId: 'thread-1', body: 'Because.' } as const
+      s.click(button('Reply'))
+        .resolve(...focused)
+        .type(textbox('Reply to the thread on src/queue.ts, line 2'), 'Because.')
+        .submit(Locator.attr('data-pr-review-form', 'Reply'))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: reply, output: { _tag: 'HeldInPendingReview' } })))
+      settleConversationAgain(s, activity)
+        .expect(Locator.attr('data-pr-held-reply', 'thread-1'))
+        .toHaveText(/waits in a review you have not submitted/u)
+        .expect(textbox('Reply to the thread on src/queue.ts, line 2'))
+        .toBeAbsent()
+      expect(keepDrafts(s)).not.toContain('Because.')
+    }),
+  )
+
+  it.effect('says when the browser refuses to store the drafts, and when unreadable ones were set aside', () =>
+    Effect.gen(function* () {
+      const s = settleActivityRead((yield* panelScene()).click(button('Conversation')))
+      s.resolve(RestoreReviewDrafts, reviewing(ReviewMessage.RestoredDrafts({ drafts: noReviewDrafts, setAsideAs: 'drafts:unreadable:1' })))
+        .expect(Locator.attr('data-pr-drafts-set-aside'))
+        .toHaveText(/drafts:unreadable:1/u)
+        .expect(Locator.attr('data-pr-drafts-not-kept'))
+        .toBeAbsent()
+        .type(textbox('Comment on the pull request'), 'Nice')
+        .subscription(keepDrafts(s), reviewing(ReviewMessage.FailedKeepDrafts()))
+        .expect(Locator.attr('data-pr-drafts-not-kept'))
+        .toHaveText(/refused to store your drafts/u)
+    }),
+  )
+
+  it.effect('shows at once what another panel on the pull request wrote', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity())
+      const theirs: ReviewDrafts = { ...noReviewDrafts, texts: [{ field: { _tag: 'Comment' }, text: 'From the other panel' }] }
+      s.subscription(
+        `review-drafts-changes:${JSON.stringify(pullRequestTargetKey(target))}`,
+        reviewing(ReviewMessage.ChangedKeptDrafts({ change: { before: noReviewDrafts, after: theirs } })),
+      )
+        .expect(textbox('Comment on the pull request'))
+        .toHaveValue('From the other panel')
+    }),
+  )
+
   it.effect('replies to a thread and resolves it, which folds it', () =>
     Effect.gen(function* () {
       const s = yield* conversationScene(makePullRequestActivity({ threads: [makeReviewThread()] }))
@@ -211,13 +347,65 @@ describe('Pull request panel: conversation', () => {
     }),
   )
 
+  it.effect('reads the conversation again once the timer finds the pull request changed, without losing what is being written', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity())
+      const box = textbox('Comment on the pull request')
+      settleDetailTimer(s.type(box, 'Nice'), makeFoundDetailPage(detail)).expectNone()
+      const changed = { ...detail, updatedAt: DateTime.add(detail.updatedAt, { minutes: 1 }) }
+      settleDetailTimer(s, makeFoundDetailPage(changed)).expectExact(ReadPullRequestActivity.make({ pullRequest: target }))
+      settleActivityRead(s, makePullRequestActivity({ comments: [makePullRequestComment()] }))
+        .expect(Locator.attr('data-pr-remark', 'comment-1'))
+        .toExist()
+        .expect(box)
+        .toHaveValue('Nice')
+    }),
+  )
+
+  it.effect('keeps a long thread open as far as it was read when the conversation is read again', () =>
+    Effect.gen(function* () {
+      const long = makeReviewThread({ nextCommentsCursor: 'c1' })
+      const s = yield* conversationScene(makePullRequestActivity({ threads: [long] }))
+      const shown = () => s.all(inThread('thread-1', Locator.attr('data-pr-remark'))).map(node => node.attrs?.['data-pr-remark'])
+      s.click(button('Load more comments')).resolve(ReadReviewThreadComments, threadPageRead('c1', ['second', 'third'], 'c2'))
+      s.click(button('Load more comments')).resolve(ReadReviewThreadComments, threadPageRead('c2', ['fourth'], null))
+      expect(shown()).toEqual(['thread-comment-1', 'second', 'third', 'fourth'])
+
+      settleConversationAgain(signalled(s), makePullRequestActivity({ threads: [long] }))
+      expect(shown()).toEqual(['thread-comment-1', 'second', 'third', 'fourth'])
+      s.expectExact(threadPageAt('c1'))
+        .resolve(ReadReviewThreadComments, threadPageRead('c1', ['third', 'fourth'], 'c3'))
+        .expectExact(threadPageAt('c3'))
+        .resolve(ReadReviewThreadComments, threadPageRead('c3', ['fifth'], null))
+        .expectNone()
+      expect(shown()).toEqual(['thread-comment-1', 'third', 'fourth', 'fifth'])
+    }),
+  )
+
+  it.effect('shows the reply written to a thread that is gone, for as long as it is not discarded', () =>
+    Effect.gen(function* () {
+      const s = yield* panelScene()
+      const drafts: ReviewDrafts = { comments: [], texts: [{ field: { _tag: 'Reply', threadId: 'gone' }, text: 'So that it drains.' }], unanswered: [] }
+      const lost = Locator.attr('data-pr-lost-reply', 'gone')
+      settleDraftsRestored(settleActivityRead(s.click(button('Conversation')), makePullRequestActivity({ threads: [makeReviewThread()] })), drafts)
+        .expect(lost)
+        .toHaveText(/So that it drains\./u)
+        .click(Locator.inside(lost, button('Discard')))
+        .expect(lost)
+        .toBeAbsent()
+    }),
+  )
+
   it.effect('loads the rest of a long thread', () =>
     Effect.gen(function* () {
       const s = yield* conversationScene(makePullRequestActivity({ threads: [makeReviewThread({ nextCommentsCursor: 'c1' })] }))
       const page = { comments: [makePullRequestComment({ id: 'later', body: 'It drains hourly.' })], nextCommentsCursor: null }
       s.click(button('Load more comments'))
         .expectExact(ReadReviewThreadComments.make({ pullRequest: target, threadId: 'thread-1', cursor: 'c1' }))
-        .resolve(ReadReviewThreadComments, reviewing(ReviewMessage.SucceededReadThreadComments({ threadId: 'thread-1', output: { _tag: 'Found', page } })))
+        .resolve(
+          ReadReviewThreadComments,
+          reviewing(ReviewMessage.SucceededReadThreadComments({ threadId: 'thread-1', cursor: 'c1', output: { _tag: 'Found', page } })),
+        )
         .expect(inThread('thread-1', Locator.attr('data-pr-remark', 'later')))
         .toExist()
         .expect(button('Load more comments'))
@@ -292,6 +480,7 @@ describe('Pull request panel: conversation', () => {
         place: 'src/queue.ts, line 2',
         diffHunk: thread.diffHunk,
         comments: thread.comments,
+        unread: false,
       })
       s.click(button('Fix in thread'))
         .emitted(
@@ -301,6 +490,21 @@ describe('Pull request panel: conversation', () => {
         .expect(inThread('thread-1', HtmlLocator.role('status')))
         .toHaveText('Prompt put in the message box of “Queue merges”: review it there, then send it.')
         .expectNone()
+    }),
+  )
+
+  it.effect('says when the prompt leaves later comments of the thread out', () =>
+    Effect.gen(function* () {
+      const thread = makeReviewThread({ nextCommentsCursor: 'c1' })
+      const s = yield* conversationScene(makePullRequestActivity({ threads: [thread] }), [queueMerges])
+      const quoted = { url: thread.comments[0]?.url ?? null, place: 'src/queue.ts, line 2', diffHunk: thread.diffHunk, comments: thread.comments }
+      s.click(button('Fix in thread'))
+        .emitted(
+          IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't1', title: 'Queue merges' } }),
+          IslandEvents.RunCommand({ command: 'composer.type', input: { text: fixFindingPrompt(detail, { ...quoted, unread: true }) } }),
+        )
+        .expect(inThread('thread-1', HtmlLocator.role('status')))
+        .toHaveText(/later comments/u)
     }),
   )
 
@@ -385,7 +589,6 @@ describe('Pull request panel: review of the diff', () => {
   it.effect('refuses a review of commits that are no longer the head, and loads the new ones without losing the drafts', () =>
     Effect.gen(function* () {
       const s = yield* filesScene({ drafts: keptOnAddedLine })
-      const submit = inSubmitDialog('button', 'Submit review')
       const write = {
         _tag: 'SubmitReview',
         verdict: 'comment',
@@ -399,19 +602,156 @@ describe('Pull request panel: review of the diff', () => {
         .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
         .expect(Locator.attr('data-pr-review-problem'))
         .toHaveText('New commits were pushed since you read this diff.')
-        .click(inSubmitDialog('button', 'Load new commits'))
-        .expect(submit)
-        .toHaveAttribute('disabled', '')
 
-      const pushed = makePullRequestFile({ patch: '@@ -1,2 +1,2 @@\n const size = 1\n-const open = false\n+const open = null' })
-      // The detail tells the push, which reads the diff again: the first answer to land is the one that is dropped.
-      settleDetailReads(s, { detail: makeFoundDetailPage({ ...detail, headSha: pushedHead }) })
-      settleFilesRead(settleActivityRead(s), [pushed])
+      loadNewCommits(s, inSubmitDialog('button', 'Load new commits'))
         .expect(Locator.inside(Locator.attr('data-pr-submit-review'), Locator.attr('data-pr-kept-comment')))
         .toHaveAttribute('data-pr-kept-comment', 'changed')
         .submit(submitForm)
         .expectExact(written({ ...write, expectedHeadSha: pushedHead }))
         .resolve(WritePullRequestReview, reviewing(ReviewMessage.FailedWriteReview({ write, message: 'NOTREcode is not reachable' })))
+    }),
+  )
+
+  it.effect('keeps the review on the diff on screen when everything is read again after a push, until Load new commits is pressed', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene({ drafts: keptOnAddedLine })
+      s.click(button('Submit review')).expect(newCommitsNotice).toBeAbsent()
+      settlePushRead(signalled(s))
+        .expect(Locator.attr('data-diff-line', 'added'))
+        .toHaveText(/open = true$/u)
+        .expect(Locator.inside(Locator.attr('data-pr-submit-review'), newCommitsNotice))
+        .toHaveText(/New commits were pushed/u)
+        .change(Locator.attr('value', 'approve'), { checked: true })
+      const write = { ...approval, comments: [{ anchor: addedLine, body: 'Why open?' }] }
+      s.submit(submitForm)
+        .expectExact(written(write))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
+      // The refusal has the server signal the panel, which still changes nothing on screen.
+      settlePushRead(signalled(s))
+        .expect(Locator.attr('data-diff-line', 'added'))
+        .toHaveText(/open = true$/u)
+
+      loadNewCommits(s, inSubmitDialog('button', 'Load new commits'))
+        .expect(Locator.attr('data-diff-line', 'added'))
+        .toHaveText(/open = null$/u)
+        .expect(newCommitsNotice)
+        .toBeAbsent()
+        .expect(Locator.inside(Locator.attr('data-pr-submit-review'), Locator.attr('data-pr-kept-comment')))
+        .toHaveAttribute('data-pr-kept-comment', 'changed')
+        .submit(submitForm)
+        .expectExact(written({ ...write, expectedHeadSha: pushedHead }))
+        .resolve(WritePullRequestReview, accepted(write))
+      settleFilesRead(settleActivityRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail) })), [pushedFile], pushedHead)
+    }),
+  )
+
+  it.effect('never aims the review at a commit newer than the diff on screen, whatever the reads in between answered', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene()
+      settleDetailTimer(s, makeDetailOutcomePage({ _tag: 'ForgeRequestFailed', host: target.host, forgeName: 'GitHub', message: 'answered 502' }))
+      settleActivityRead(settleDetailTimer(s, makeFoundDetailPage(pushedDetail)))
+        .expect(newCommitsNotice)
+        .toExist()
+        .click(button('Submit review'))
+        .change(Locator.attr('value', 'approve'), { checked: true })
+        .submit(submitForm)
+        .expectExact(written(approval))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: approval, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
+    }),
+  )
+
+  it.effect('keeps the diff and its commit when the diff cannot be read again', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene()
+      settleActivityRead(settleDetailReads(signalled(s), { detail: makeFoundDetailPage(detail) }))
+        .resolve(
+          ReadPullRequestFiles,
+          PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({
+            output: { _tag: 'ForgeRequestFailed', host: target.host, forgeName: 'GitHub', message: 'answered 502' },
+          }),
+        )
+        .expect(HtmlLocator.role('alert'))
+        .toHaveText('The changed files could not be read again: GitHub could not be read: answered 502')
+        .expect(Locator.attr('data-diff-line', 'added'))
+        .toHaveText(/open = true$/u)
+        .click(button('Submit review'))
+        .change(Locator.attr('value', 'approve'), { checked: true })
+        .submit(submitForm)
+        .expectExact(written(approval))
+        .resolve(WritePullRequestReview, accepted(approval))
+      settleFilesRead(settleConversationAgain(s, makePullRequestActivity()))
+    }),
+  )
+
+  it.effect('marks a comment whose range or neighbouring lines changed, though its last line reads the same', () =>
+    Effect.gen(function* () {
+      const before = '@@ -1,2 +1,4 @@\n const size = 1\n+if (open) {\n+  drain()\n+}'
+      const s = yield* filesScene({ files: [makePullRequestFile({ patch: before })] })
+      s.click(button('Comment on line 4'))
+        .resolve(...focused)
+        .type(textbox('Comment on line 4'), 'Why?')
+        .click(button('Add to review'))
+      s.expect(Locator.attr('data-pr-kept-comment')).toHaveAttribute('data-pr-kept-comment', 'placed')
+      settleActivityRead(settleDetailTimer(s, makeFoundDetailPage(pushedDetail)))
+      loadNewCommits(s, button('Load new commits'), makePullRequestFile({ patch: before.replace('drain()', 'drop()') }))
+        .expect(Locator.attr('data-pr-kept-comment'))
+        .toHaveAttribute('data-pr-kept-comment', 'changed')
+    }),
+  )
+
+  it.effect('sends no review while a kept comment has a change not taken in, and leads to it', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene({ drafts: keptOnAddedLine })
+      const submit = inSubmitDialog('button', 'Submit review')
+      const box = textbox('Comment on line 2')
+      s.click(button('Edit')).resolve(...focused)
+      s.click(button('Submit review')).expect(submit).toBeDisabled(false)
+      s.click(inSubmitDialog('button', 'Cancel')).type(box, 'Why open by default?').click(button('Collapse all')).click(button('Submit review'))
+      s.expect(submit)
+        .toBeDisabled()
+        .expect(Locator.attr('data-pr-submit-blocked'))
+        .toHaveText(/^You changed your comment on src\/queue\.ts, line 2/u)
+        .submit(submitForm)
+        .expectNone()
+        .click(inSubmitDialog('button', 'Go to the comment'))
+        .resolve(...focused)
+        .expect(Locator.attr('data-pr-submit-review'))
+        .toBeAbsent()
+        .expect(box)
+        .toHaveValue('Why open by default?')
+        .click(button('Update comment'))
+        .click(button('Submit review'))
+        .expect(submit)
+        .toBeDisabled(false)
+    }),
+  )
+
+  it.effect('says beside Submit review what keeps it from being sent', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene()
+      const blocked = Locator.attr('data-pr-submit-blocked')
+      s.click(button('Submit review'))
+        .expect(blocked)
+        .toHaveText(/^Write a summary, or comment on a line/u)
+        .change(Locator.attr('value', 'request-changes'), { checked: true })
+        .expect(blocked)
+        .toHaveText(/^Write a summary that says what must change/u)
+        .change(Locator.attr('value', 'approve'), { checked: true })
+        .expect(blocked)
+        .toBeAbsent()
+
+      const unread = yield* panelScene()
+      settleDraftsRestored(settleActivityRead(unread.click(button(/^Files changed/u))))
+        .click(button('Submit review'))
+        .change(Locator.attr('value', 'approve'), { checked: true })
+        .expect(blocked)
+        .toHaveText(/^The diff is still being read/u)
+        .resolve(
+          ReadPullRequestFiles,
+          PullRequestDetailPanelMessage.FailedReadPullRequestFiles({ failure: new PullRequestFilesUnreadable({ message: 'NOTREcode is not reachable' }) }),
+        )
+        .expect(blocked)
+        .toHaveText(/^The diff could not be read/u)
     }),
   )
 

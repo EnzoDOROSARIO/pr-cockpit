@@ -6,13 +6,15 @@ import { anchorLabel } from '../../domain/diff-placement.ts'
 import { parseUnifiedPatch } from '../../domain/unified-patch.ts'
 import { css } from '../design/css.ts'
 import { DiffRow } from '../pull-request-detail/diff-row.ts'
-import { ReviewMessage } from './pull-request-review-message.ts'
+import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
 import type { ReviewField } from './pull-request-review-message.ts'
-import { fieldTextOf, isTaskRunning, resolveTaskKey, taskOf, threadCommentsOf, threadCommentsTaskKey } from './pull-request-review-state.ts'
+import { fieldTextOf, isTaskRunning, taskOf, threadCommentsOf } from './pull-request-review-state.ts'
 import { FixFindingButton, HandedOffNote, Remark } from './remark-view.ts'
 import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
 import { ReviewFieldForm, TaskProblem } from './review-field-view.ts'
+import { HeldReplyNotice, MaybeSentNotice } from './review-notices.ts'
+import { resolveTaskKey, threadCommentsTaskKey } from './review-task-keys.ts'
 
 const styles = {
   thread: css.class({
@@ -120,7 +122,7 @@ export const ThreadCard = (h: ReviewH, options: { readonly thread: ReviewThread;
           replying !== null &&
             ReviewFieldForm(h, {
               field: reply,
-              review,
+              context,
               text: replying,
               label: `Reply to the thread on ${place}`,
               placeholder: 'Write a reply',
@@ -128,6 +130,8 @@ export const ThreadCard = (h: ReviewH, options: { readonly thread: ReviewThread;
               submitting: 'Replying…',
               closes: true,
             }),
+          replying === null && MaybeSentNotice(h, context, reviewFieldKey(reply)),
+          HeldReplyNotice(h, context, thread.id),
           h.div.class(styles.actions).children(
             thread.viewerCanReply &&
               replying === null &&

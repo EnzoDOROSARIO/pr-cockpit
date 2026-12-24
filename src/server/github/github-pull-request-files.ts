@@ -18,9 +18,19 @@ const GitHubPullRequestFile = Schema.Struct({
   additions: Schema.Int,
   deletions: Schema.Int,
   patch: Schema.optionalKey(Schema.String),
+  contents_url: Schema.optionalKey(Schema.String),
 })
 
 export const GitHubPullRequestFilesPage = Schema.Array(GitHubPullRequestFile)
+
+/**
+ * The head commit GitHub read this page at: its files name it in the address of their contents, and nowhere else. A
+ * removed file is not in that commit, and its address names another one.
+ */
+export const headShaOfFilesPage = (page: typeof GitHubPullRequestFilesPage.Type): string | null => {
+  const address = page.find(file => file.status !== 'removed' && file.contents_url !== undefined)?.contents_url
+  return address === undefined || !URL.canParse(address) ? null : new URL(address).searchParams.get('ref')
+}
 
 /** `changed` is a change of the file's mode or type. */
 const fileStatuses = {

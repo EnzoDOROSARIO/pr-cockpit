@@ -7,6 +7,7 @@ import type {
   ReviewPermissions,
   ReviewThread,
   ReviewThreadCommentsPage,
+  ReviewVerdict,
   SubmittedReview,
   SubmittedReviewState,
 } from '../../domain/pull-request-activity.ts'
@@ -226,15 +227,17 @@ export const GitHubReviewerCandidatesData = Schema.Struct({
 
 const WRITERS: ReadonlySet<string | null> = new Set(['ADMIN', 'MAINTAIN', 'WRITE'])
 
-/** GitHub refuses an author's verdict on their own pull request, and anyone but a writer on a locked conversation. */
+/** GitHub refuses an author's verdict on their own pull request, anyone but a writer on a locked conversation, and everyone in an archived repository. */
 export const gitHubReviewPermissionsOf = (
   repository: typeof GitHubReviewStandingRepository.Type,
   pullRequest: typeof GitHubReviewStandingPullRequest.Type,
 ): ReviewPermissions => {
   const isWriter = WRITERS.has(repository.viewerPermission)
+  const comment = !repository.isArchived && (!pullRequest.locked || isWriter)
+  const verdicts: ReadonlyArray<ReviewVerdict> = pullRequest.viewerDidAuthor ? ['comment'] : ['comment', 'approve', 'request-changes']
   return {
-    comment: !repository.isArchived && (!pullRequest.locked || isWriter),
-    verdicts: pullRequest.viewerDidAuthor ? ['comment'] : ['comment', 'approve', 'request-changes'],
+    comment,
+    verdicts: comment ? verdicts : [],
     requestReviewers: !repository.isArchived && (isWriter || repository.viewerPermission === 'TRIAGE'),
     approvalCounts: isWriter,
   }

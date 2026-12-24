@@ -1,6 +1,6 @@
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { panelClasses } from '@notrecode/web-plugin/panel'
-import { anchorLabel, anchorSpanIn, isDiffLineAt } from '../../domain/diff-placement.ts'
+import { anchorInHunks, anchorLabel, draftStandingAmong, isDiffLineAt } from '../../domain/diff-placement.ts'
 import type { DraftStanding } from '../../domain/diff-placement.ts'
 import type { ReviewThread } from '../../domain/pull-request-activity.ts'
 import { reviewAnchorKey } from '../../domain/pull-request-review.ts'
@@ -78,13 +78,8 @@ const lineFieldsOf = ({ review }: ReviewContext) => review.drafts.texts.flatMap(
 
 /** The line a comment on `anchor` stands under, with every line it covers. */
 const linesOf = (hunks: ReadonlyArray<PatchHunk>, anchor: ReviewAnchor): ReadonlyArray<PatchLine> => {
-  for (const { lines } of hunks) {
-    const span = anchorSpanIn(lines, anchor)
-    if (span !== null) {
-      return lines.slice(span.first, span.last + 1)
-    }
-  }
-  return []
+  const found = anchorInHunks(hunks, anchor)
+  return found === null ? [] : found.lines.slice(found.first, found.last + 1)
 }
 
 export const fileReviewOf = (options: {
@@ -115,9 +110,7 @@ export const fileReviewOf = (options: {
   const kept = context.review.drafts.comments.filter(comment => comment.anchor.path === path)
   for (const comment of kept) {
     if (!openKeys.has(reviewAnchorKey(comment.anchor))) {
-      const line = linesOf(hunks, comment.anchor).at(-1)
-      const standing = line === undefined ? 'missing' : line.text === comment.quote ? 'placed' : 'changed'
-      put(line, { ...nothing, kept: [{ comment, standing }] })
+      put(linesOf(hunks, comment.anchor).at(-1), { ...nothing, kept: [{ comment, standing: draftStandingAmong(hunks, comment) }] })
     }
   }
   for (const entry of writing) {
@@ -142,7 +135,7 @@ const isEmptySpot = (spot: ReviewSpot) => spot.threads.length === 0 && spot.kept
 
 const standingNotes: Readonly<Record<DraftStanding, string | null>> = {
   placed: null,
-  changed: 'This line changed since you wrote this.',
+  changed: 'These lines or the ones next to them may have changed since you wrote this.',
   missing: 'The diff no longer shows these lines, so this cannot be sent: copy what you need, then remove it.',
 }
 
@@ -181,7 +174,7 @@ const LineCommentForm = (h: ReviewH, context: ReviewContext, field: LineField, t
   const isKept = context.review.drafts.comments.some(({ anchor }) => reviewAnchorKey(anchor) === key)
   return ReviewFieldForm(h, {
     field,
-    review: context.review,
+    context,
     text,
     label: `Comment on ${anchorLabel(field.anchor)}`,
     placeholder: isKept ? '' : 'Write a comment. Shift-click another line number to cover several lines.',

@@ -1,7 +1,11 @@
 import { Context, Effect, Layer, Option } from 'effect'
-import type { PullRequestActionOutput } from '../../contracts/pull-request-action-contract.ts'
 import type { ReviewThreadCommentsInput, ReviewThreadCommentsOutput } from '../../contracts/pull-request-activity-contract.ts'
-import type { ReviewerCandidatesInput, ReviewerCandidatesOutput, WritePullRequestReviewInput } from '../../contracts/pull-request-review-contracts.ts'
+import type {
+  PullRequestReviewOutput,
+  ReviewerCandidatesInput,
+  ReviewerCandidatesOutput,
+  WritePullRequestReviewInput,
+} from '../../contracts/pull-request-review-contracts.ts'
 import { ForgeRegistry } from '../forge/forge-registry.ts'
 import type { ThreadPullRequests } from '../thread-links/thread-pull-requests.ts'
 import { pullRequestReadFailureOf, unsupportedHost } from './pull-request-details.ts'
@@ -10,7 +14,7 @@ import type { PullRequestList } from './pull-request-list.ts'
 import { makePullRequestWriteAnnouncement } from './pull-request-write-announcement.ts'
 
 export interface PullRequestReviewsShape {
-  readonly write: (input: WritePullRequestReviewInput) => Effect.Effect<PullRequestActionOutput>
+  readonly write: (input: WritePullRequestReviewInput) => Effect.Effect<PullRequestReviewOutput>
   readonly threadComments: (input: ReviewThreadCommentsInput) => Effect.Effect<ReviewThreadCommentsOutput>
   readonly reviewerCandidates: (input: ReviewerCandidatesInput) => Effect.Effect<ReviewerCandidatesOutput>
 }
@@ -31,7 +35,7 @@ export const makePullRequestReviews: Effect.Effect<PullRequestReviewsShape, neve
       const result = yield* Effect.result(strategy.value.runReviewWrite(pullRequest, input.write))
       // After a refusal or a lost answer too: what the views show led to it, or may be out of date.
       yield* announceWrite(pullRequest)
-      const output: PullRequestActionOutput = result._tag === 'Failure' ? pullRequestReadFailureOf(strategy.value, result.failure) : result.success
+      const output: PullRequestReviewOutput = result._tag === 'Failure' ? pullRequestReadFailureOf(strategy.value, result.failure) : result.success
       return output
     })
 

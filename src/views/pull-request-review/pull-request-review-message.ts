@@ -1,18 +1,18 @@
 import { UiSchema } from '@effect/ui'
-import { Schema } from 'effect'
-import { PullRequestActionOutput } from '../../contracts/pull-request-action-contract.ts'
+import { Effect, Schema } from 'effect'
 import { ReviewThreadCommentsOutput } from '../../contracts/pull-request-activity-contract.ts'
-import { ReviewerCandidatesOutput } from '../../contracts/pull-request-review-contracts.ts'
+import { PullRequestReviewOutput, ReviewerCandidatesOutput } from '../../contracts/pull-request-review-contracts.ts'
+import { QuotedLines } from '../../domain/diff-placement.ts'
 import { ReactionContent, ReviewVerdict } from '../../domain/pull-request-activity.ts'
 import { DraftReviewComment, PullRequestReviewWrite, ReviewAnchor, reviewAnchorKey, ReviewerRef } from '../../domain/pull-request-review.ts'
 
-/** A place the person writes in. `quote` is the text of the last line commented on: it tells whether the diff moved since. */
+/** A place the person writes in. `quote` is what the diff said where the comment was written: it tells whether that changed since. */
 export const ReviewField = Schema.TaggedUnion({
   Comment: {},
   Summary: {},
   Reply: { threadId: Schema.NonEmptyString },
   Edit: { commentId: Schema.NonEmptyString, place: Schema.Literals(['conversation', 'thread']) },
-  Line: { anchor: ReviewAnchor, quote: Schema.String },
+  Line: { anchor: ReviewAnchor, quote: QuotedLines },
 })
 export type ReviewField = typeof ReviewField.Type
 export type LineField = Extract<ReviewField, { readonly _tag: 'Line' }>
@@ -36,12 +36,21 @@ export const FieldText = Schema.Struct({ field: ReviewField, text: Schema.String
 export type FieldText = typeof FieldText.Type
 
 /** An inline comment waiting for the review it will be sent with. */
-export const KeptComment = Schema.Struct({ ...DraftReviewComment.fields, quote: Schema.String })
+export const KeptComment = Schema.Struct({ ...DraftReviewComment.fields, quote: QuotedLines })
 export type KeptComment = typeof KeptComment.Type
 
 /** What the person wrote and has not sent. */
-export const ReviewDrafts = Schema.Struct({ comments: Schema.Array(KeptComment), texts: Schema.Array(FieldText) })
+export const ReviewDrafts = Schema.Struct({
+  comments: Schema.Array(KeptComment),
+  texts: Schema.Array(FieldText),
+  /** Sent, and never answered: the forge may have taken them. Each stays until an answer comes or the person decides. */
+  unanswered: Schema.Array(PullRequestReviewWrite).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+})
 export type ReviewDrafts = typeof ReviewDrafts.Type
+
+/** What someone did to the drafts, from one state to the next. */
+export const ReviewDraftsChange = Schema.Struct({ before: ReviewDrafts, after: ReviewDrafts })
+export type ReviewDraftsChange = typeof ReviewDraftsChange.Type
 
 export const ReviewDialog = Schema.Literals(['submit', 'reviewers'])
 export type ReviewDialog = typeof ReviewDialog.Type
@@ -53,7 +62,7 @@ export const ReviewMessage = UiSchema.TaggedEnum({
   OpenedField: { field: ReviewField, text: Schema.String },
   ClosedField: { field: ReviewField },
   SubmittedField: { field: ReviewField },
-  StretchedLines: { from: ReviewAnchor, to: ReviewAnchor, quote: Schema.String },
+  StretchedLines: { from: ReviewAnchor, to: ReviewAnchor, quote: QuotedLines },
   RemovedKeptComment: { anchor: ReviewAnchor },
   ToggledThread: { threadId: Schema.String, open: Schema.Boolean },
   ToggledReactionPicker: { subjectId: Schema.NullOr(Schema.String), open: Schema.Boolean },
@@ -67,11 +76,18 @@ export const ReviewMessage = UiSchema.TaggedEnum({
   ClickedSetReviewerRequested: { reviewer: ReviewerRef, requested: Schema.Boolean },
   ClickedLoadNewCommits: {},
   ClickedFixFinding: { subjectId: Schema.String },
-  RestoredDrafts: { drafts: ReviewDrafts },
-  SucceededWriteReview: { write: PullRequestReviewWrite, output: PullRequestActionOutput },
+  /** Opens the comment being written there, wherever it is folded. */
+  ClickedGoToComment: { anchor: ReviewAnchor },
+  /** The person checked on the forge whether an unanswered write arrived. */
+  ToldWhetherSent: { taskKey: Schema.String, sent: Schema.Boolean },
+  RestoredDrafts: { drafts: ReviewDrafts, setAsideAs: Schema.NullOr(Schema.String) },
+  SucceededKeepDrafts: { change: ReviewDraftsChange, setAsideAs: Schema.NullOr(Schema.String) },
+  FailedKeepDrafts: {},
+  ChangedKeptDrafts: { change: ReviewDraftsChange },
+  SucceededWriteReview: { write: PullRequestReviewWrite, output: PullRequestReviewOutput },
   FailedWriteReview: { write: PullRequestReviewWrite, message: Schema.String },
-  SucceededReadThreadComments: { threadId: Schema.String, output: ReviewThreadCommentsOutput },
-  FailedReadThreadComments: { threadId: Schema.String, message: Schema.String },
+  SucceededReadThreadComments: { threadId: Schema.String, cursor: Schema.String, output: ReviewThreadCommentsOutput },
+  FailedReadThreadComments: { threadId: Schema.String, cursor: Schema.String, message: Schema.String },
   SucceededFindReviewers: { output: ReviewerCandidatesOutput },
   FailedFindReviewers: { message: Schema.String },
   CompletedFocusField: {},

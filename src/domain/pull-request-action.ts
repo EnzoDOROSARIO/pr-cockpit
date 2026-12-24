@@ -14,12 +14,15 @@ export type PullRequestAction = typeof PullRequestAction.Type
 
 export const forgeActionOfPullRequestAction = (action: PullRequestAction): ForgeAction => action._tag
 
-export const PullRequestActionResult = Schema.TaggedUnion({
+/** What any write to a pull request can come to. */
+export const pullRequestWriteResults = {
   Done: {},
   HeadMoved: { headSha: Schema.String },
   NotPermitted: { message: Schema.String },
   Blocked: { message: Schema.String },
-})
+}
+
+export const PullRequestActionResult = Schema.TaggedUnion(pullRequestWriteResults)
 export type PullRequestActionResult = typeof PullRequestActionResult.Type
 
 const actionVerbs: Readonly<Record<PullRequestAction['_tag'], { readonly any: string; readonly one: (number: number) => string }>> = {

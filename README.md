@@ -13,8 +13,8 @@ conflicts**, which put a prepared prompt into a linked thread's message box for 
 
 The **Pull request** panel is also where you review: read and answer the conversation, resolve threads, request reviewers,
 comment on lines of the diff, then submit those comments together with a verdict (comment, approve or request changes),
-pinned to the commits you read. Comments not submitted yet stay in this browser. Everything you send goes to the forge
-under your `gh` login.
+pinned to the commits of the diff on screen: when new ones are pushed, that diff stays until you press **Load new
+commits**. Comments not submitted yet stay in this browser. Everything you send goes to the forge under your `gh` login.
 
 ![The Pull requests panel in NOTREcode: pull requests of three repositories grouped by involvement, with filters, state, size and age](docs/pull-requests-panel.png)
 

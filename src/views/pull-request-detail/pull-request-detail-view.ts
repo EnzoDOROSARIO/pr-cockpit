@@ -542,6 +542,8 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
   const { activity, review } = options
   const context: ReviewContext = {
     review,
+    pullRequestUrl: detail.url,
+    newCommits: options.reviewFacts.newCommits,
     permissions: activity._tag === 'Found' ? activity.activity.permissions : noReviewPermissions,
     nowMillis: activity._tag === 'Found' ? activity.receivedAtMillis : options.found.receivedAtMillis,
     handoff: detail.state === 'open' ? facts.handoff : null,

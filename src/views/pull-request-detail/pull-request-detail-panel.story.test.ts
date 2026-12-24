@@ -261,7 +261,7 @@ describe('PullRequestDetailPanel story', () => {
     }),
   )
 
-  it.effect('reads the diffs again when new commits are pushed or everything is read again, only while they show', () =>
+  it.effect('reads the conversation again when the pull request changed, and the diffs only when everything is read again, while they show', () =>
     Effect.gen(function* () {
       const s = yield* loadedStory()
       const readDetailAt = (headSha: string) => {
@@ -272,7 +272,11 @@ describe('PullRequestDetailPanel story', () => {
         )
       }
       const files = PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({
-        output: { _tag: 'Found', files: { files: [makePullRequestFile()], truncated: false }, fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT) },
+        output: {
+          _tag: 'Found',
+          files: { files: [makePullRequestFile()], headSha: 'aaaa', truncated: false },
+          fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
+        },
       })
       const readFiles = ReadPullRequestFiles.make({ pullRequest: target })
       const readActivity = ReadPullRequestActivity.make({ pullRequest: target })
@@ -290,9 +294,7 @@ describe('PullRequestDetailPanel story', () => {
       s.resolve(ReadPullRequestFiles, files).expectExact(highlight)
       s.resolve(HighlightPullRequestFiles, toned)
       readDetailAt('aaaa').expectNone()
-      settleActivityRead(readDetailAt('bbbb').expectExact(readActivity, readFiles))
-      s.resolve(ReadPullRequestFiles, files).expectExact(highlight)
-      s.resolve(HighlightPullRequestFiles, toned)
+      settleActivityRead(readDetailAt('bbbb').expectExact(readActivity))
 
       s.send(PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target })).expectExact(...reads, readActivity, readFiles)
       settleActivityRead(s)

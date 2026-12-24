@@ -11,7 +11,7 @@ import type { PullRequestChecks } from '../../domain/pull-request-checks.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import type { PullRequestFiles } from '../../domain/pull-request-files.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
-import type { PullRequestReviewWrite, ReviewerCandidates } from '../../domain/pull-request-review.ts'
+import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidates } from '../../domain/pull-request-review.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
 
@@ -103,5 +103,5 @@ export interface ForgeStrategy {
   readonly runReviewWrite: (
     pullRequest: PullRequestTarget,
     write: PullRequestReviewWrite,
-  ) => Effect.Effect<PullRequestActionResult, ForgeError | ForgePullRequestNotFound>
+  ) => Effect.Effect<PullRequestReviewResult, ForgeError | ForgePullRequestNotFound>
 }

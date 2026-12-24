@@ -12,7 +12,7 @@ import type { PullRequestDetail } from '../domain/pull-request-detail.ts'
 import type { PullRequestFile } from '../domain/pull-request-files.ts'
 import { matchesPullRequestFilters } from '../domain/pull-request-filters.ts'
 import { pullRequestReviewWriteRefusal } from '../domain/pull-request-review.ts'
-import type { PullRequestReviewWrite, ReviewerCandidate } from '../domain/pull-request-review.ts'
+import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidate } from '../domain/pull-request-review.ts'
 import { PullRequestTarget as PullRequestTargetSchema, pullRequestTargetKey, pullRequestTargetOf } from '../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../domain/pull-request.ts'
@@ -72,7 +72,7 @@ export interface InMemoryForgeStrategy {
   readonly answerNextAction: (answer: PullRequestActionResult | ForgeError) => void
   readonly activityReads: () => ReadonlyArray<PullRequestTarget>
   readonly reviewWrites: () => ReadonlyArray<InMemoryReviewWrite>
-  readonly answerNextReviewWrite: (answer: PullRequestActionResult | ForgeError) => void
+  readonly answerNextReviewWrite: (answer: PullRequestReviewResult | ForgeError) => void
 }
 
 const decodeOffsetCursor = Schema.decodeOption(Schema.FiniteFromString)
@@ -157,7 +157,11 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
   const pullRequestFiles = (pullRequest: PullRequestTarget) =>
     Effect.suspend(() => {
       filesReads.push(pullRequest)
-      return Effect.map(findDetail(pullRequest), () => ({ files: files.get(pullRequestTargetKey(pullRequest)) ?? [], truncated: false }))
+      return Effect.map(findDetail(pullRequest), detail => ({
+        files: files.get(pullRequestTargetKey(pullRequest)) ?? [],
+        truncated: false,
+        headSha: detail.headSha,
+      }))
     })
 
   const branchLookups: Array<BranchPullRequestRequest> = []
@@ -250,7 +254,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
   const activities = new Map((options.activities ?? []).map(entry => [pullRequestTargetKey(entry.pullRequest), entry.activity]))
   const activityReads: Array<PullRequestTarget> = []
   const reviewWrites: Array<InMemoryReviewWrite> = []
-  let nextReviewWriteAnswer: PullRequestActionResult | ForgeError | undefined
+  let nextReviewWriteAnswer: PullRequestReviewResult | ForgeError | undefined
   let candidates = options.reviewerCandidates ?? []
   let writtenRemarks = 0
 

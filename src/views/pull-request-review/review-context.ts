@@ -6,7 +6,7 @@ import type { PullRequestActivityPage, PullRequestActivityUnreadable } from '../
 import { readFailureMessage } from '../queries/read-failure-message.ts'
 import type { RemoteAnswer } from '../queries/remote-answer.ts'
 import type { ReviewMessage } from './pull-request-review-message.ts'
-import type { PullRequestReviewState } from './pull-request-review-state.ts'
+import type { PullRequestReviewState, ReviewFacts } from './pull-request-review-state.ts'
 
 /** The review is drawn inside the Pull request panel, which hands every review message on to `reviewAfter`. */
 export type ReviewH = Html.H<PullRequestDetailPanelMessage>
@@ -16,6 +16,9 @@ export const reviewing = (message: ReviewMessage) => PullRequestDetailPanelMessa
 /** What every part of the review draws with. */
 export interface ReviewContext {
   readonly review: PullRequestReviewState
+  /** The pull request on its forge, where the person can check what arrived. */
+  readonly pullRequestUrl: string
+  readonly newCommits: ReviewFacts['newCommits']
   readonly permissions: ReviewPermissions
   readonly nowMillis: number
   /** The linked thread a finding can be handed to. */
