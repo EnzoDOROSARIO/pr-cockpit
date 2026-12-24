@@ -47,13 +47,12 @@ const serverWith = (options: { readonly forge: InMemoryForgeStrategy; readonly t
 const forgeWith = (details = [sevenOf()]) =>
   makeInMemoryForgeStrategy({ viewer: 'ada', forgeName: 'GitHub', details, forkParents: [{ fork, parent: upstream }] })
 
-const settle = Effect.repeat(Effect.yieldNow, { times: 100 })
+const settle = Effect.repeat(Effect.yieldNow, { times: 7 })
 
 const advance = (seconds: number) =>
   Effect.gen(function* () {
     for (let elapsed = 0; elapsed < seconds; elapsed += 30) {
       yield* TestClock.adjust('30 seconds')
-      yield* settle
     }
   })
 
