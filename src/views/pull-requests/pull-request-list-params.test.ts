@@ -3,22 +3,26 @@ import {
   defaultPullRequestListParams,
   hasNonDefaultFilters,
   labelsOfParams,
+  projectsOfParams,
   pullRequestListArgsKey,
   pullRequestListArgsOf,
   readPullRequestListParams,
   writeLabelsParam,
+  writeProjectsParam,
   writePullRequestListParams,
 } from './pull-request-list-params.ts'
 
 const keyOf = (author: string, label: string) =>
   pullRequestListArgsKey(pullRequestListArgsOf({ ...defaultPullRequestListParams, author, labels: writeLabelsParam([label]) }))
 
+const keyOfProjects = (projects: string) => pullRequestListArgsKey(pullRequestListArgsOf(readPullRequestListParams({ projects })))
+
 describe('pull request list panel params', () => {
   it('reads a panel opened with no params as open pull requests in merge-readiness order, unsearched', () => {
     expect(readPullRequestListParams({})).toEqual({
       state: 'open',
       involvement: 'all',
-      project: '',
+      projects: '',
       draft: 'any',
       review: 'any',
       checks: 'any',
@@ -33,7 +37,7 @@ describe('pull request list panel params', () => {
     const params = {
       state: 'merged',
       involvement: 'reviewing',
-      project: '/work/octo-repo',
+      projects: '["/work/octo-repo","/work/octo-tools"]',
       draft: 'hide',
       review: 'changes-requested',
       checks: 'failing',
@@ -49,7 +53,7 @@ describe('pull request list panel params', () => {
     expect(writePullRequestListParams(defaultPullRequestListParams)).toEqual({
       state: 'open',
       involvement: 'all',
-      project: '',
+      projects: '',
       draft: 'any',
       review: 'any',
       checks: 'any',
@@ -76,7 +80,9 @@ describe('pull request list panel params', () => {
       checks: 'any',
       search: 'login',
     })
-    expect(pullRequestListArgsOf({ ...defaultPullRequestListParams, project: '/work/octo-repo' })).toMatchObject({ project: '/work/octo-repo' })
+    expect(pullRequestListArgsOf({ ...defaultPullRequestListParams, projects: writeProjectsParam(['/work/octo-repo']) })).toMatchObject({
+      projects: ['/work/octo-repo'],
+    })
   })
 
   it('keeps labels as one text, the same whatever their order, that gives back any name', () => {
@@ -86,6 +92,33 @@ describe('pull request list panel params', () => {
     expect(labelsOfParams(readPullRequestListParams({ labels }))).toEqual(['a,b', 'area: core', 'say "hi"', 'été'])
     expect(readPullRequestListParams({ labels: JSON.stringify(names) }).labels).toBe(labels)
     expect(writeLabelsParam([])).toBe('')
+  })
+
+  it('keeps projects as one text, the same whatever their order and repeats', () => {
+    const projects = writeProjectsParam(['/work/octo-tools', '/work/octo-repo', '/work/octo-tools'])
+    expect(projects).toBe('["/work/octo-repo","/work/octo-tools"]')
+    expect(readPullRequestListParams({ projects: '["/work/octo-tools","/work/octo-repo"]' }).projects).toBe(projects)
+    expect(projectsOfParams(readPullRequestListParams({ projects }))).toEqual(['/work/octo-repo', '/work/octo-tools'])
+    expect(writeProjectsParam([])).toBe('')
+  })
+
+  it('reads the one project an older layout kept as a list of one, and writes it back as projects only', () => {
+    const params = readPullRequestListParams({ project: '/work/octo-repo' })
+    expect(projectsOfParams(params)).toEqual(['/work/octo-repo'])
+    expect(writePullRequestListParams(params)).toMatchObject({ projects: '["/work/octo-repo"]' })
+    expect(writePullRequestListParams(params)).not.toHaveProperty('project')
+    expect(readPullRequestListParams({ project: '' })).toEqual(defaultPullRequestListParams)
+  })
+
+  it('never brings back the older project beside projects, even empty or unreadable', () => {
+    expect(readPullRequestListParams({ project: '/work/octo-repo', projects: '' })).toEqual(defaultPullRequestListParams)
+    expect(readPullRequestListParams({ project: '/work/octo-repo', projects: '/work/octo-tools' })).toEqual(defaultPullRequestListParams)
+    expect(projectsOfParams(readPullRequestListParams({ project: '/work/octo-repo', projects: '["/work/octo-tools"]' }))).toEqual(['/work/octo-tools'])
+  })
+
+  it('takes the same projects in another order for the same question', () => {
+    expect(keyOfProjects('["/b","/a"]')).toBe(keyOfProjects('["/a","/b"]'))
+    expect(keyOfProjects('["/a","/b"]')).not.toBe(keyOfProjects('["/a"]'))
   })
 
   it('reads an author or labels it cannot understand as no filter', () => {
@@ -103,7 +136,7 @@ describe('pull request list panel params', () => {
   it('tells filters set away from their defaults, whatever the sort and the search', () => {
     expect(hasNonDefaultFilters({ ...defaultPullRequestListParams, sort: 'newest', search: 'x' })).toBe(false)
     expect(hasNonDefaultFilters({ ...defaultPullRequestListParams, state: 'all' })).toBe(true)
-    expect(hasNonDefaultFilters({ ...defaultPullRequestListParams, project: '/work/octo-repo' })).toBe(true)
+    expect(hasNonDefaultFilters({ ...defaultPullRequestListParams, projects: writeProjectsParam(['/work/octo-repo']) })).toBe(true)
     expect(hasNonDefaultFilters({ ...defaultPullRequestListParams, author: '@me' })).toBe(true)
     expect(hasNonDefaultFilters({ ...defaultPullRequestListParams, labels: writeLabelsParam(['bug']) })).toBe(true)
   })

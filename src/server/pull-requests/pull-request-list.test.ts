@@ -176,11 +176,66 @@ describe('PullRequestList.list', () => {
     }),
   )
 
-  it.effect('covers only the repositories of one project when asked', () =>
+  it.effect('covers only the repositories of the projects asked for, and every project when none is', () =>
+    Effect.gen(function* () {
+      const docsRepo = makeRepositoryRef({ name: 'octo-docs' })
+      const projectDocs: ProjectRef = { path: '/work/octo-docs', name: 'octo-docs' }
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        pullRequests: [
+          makePullRequestListEntry({ number: 1 }),
+          makePullRequestListEntry({ number: 2, repository: toolsRepo }),
+          makePullRequestListEntry({ number: 3, repository: docsRepo }),
+        ],
+      })
+      const harness = yield* makeHarness({
+        projects: [projectA, projectTools, projectDocs],
+        origins: { [projectA.path]: octoRepo, [projectTools.path]: toolsRepo, [projectDocs.path]: docsRepo },
+        forges: [forge],
+      })
+      const numbersIn = (projects: ReadonlyArray<string>) =>
+        Effect.map(harness.list({ projects }), output => numbersOf(output).toSorted((left, right) => left - right))
+
+      expect(yield* numbersIn([projectTools.path])).toEqual([2])
+      expect(yield* numbersIn([projectTools.path, projectDocs.path])).toEqual([2, 3])
+      expect(yield* numbersIn([projectTools.path, '/work/gone'])).toEqual([2])
+      expect(yield* numbersIn(['/work/gone'])).toEqual([])
+      expect(yield* numbersIn([])).toEqual([1, 2, 3])
+    }),
+  )
+
+  it.effect('lists a pull request once when the projects asked for share its repository, as clones or as a fork and its parent', () =>
+    Effect.gen(function* () {
+      const fork = makeRepositoryRef({ owner: 'ada' })
+      const projectFork: ProjectRef = { path: '/work/ada-octo-repo', name: 'ada-octo-repo' }
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        forkParents: [{ fork, parent: octoRepo }],
+        pullRequests: [makePullRequestListEntry({ number: 1 }), makePullRequestListEntry({ number: 2, repository: toolsRepo })],
+      })
+      const harness = yield* makeHarness({
+        projects: [projectA, projectB, projectFork, projectTools],
+        origins: { [projectA.path]: octoRepo, [projectB.path]: octoRepo, [projectFork.path]: fork, [projectTools.path]: toolsRepo },
+        forges: [forge],
+      })
+
+      const output = listed(yield* harness.list({ projects: [projectA.path, projectB.path, projectFork.path] }))
+
+      expect(numbersOf(output)).toEqual([1])
+      expect(output.totalCount).toBe(1)
+      expect(forge.searches()[0]?.repositories).toEqual([octoRepo, fork])
+    }),
+  )
+
+  it.effect('continues from the cursor in the repositories of the same projects, given in any order', () =>
     Effect.gen(function* () {
       const forge = makeInMemoryForgeStrategy({
         viewer: 'ada',
-        pullRequests: [makePullRequestListEntry({ number: 1 }), makePullRequestListEntry({ number: 2, repository: toolsRepo })],
+        pullRequests: [
+          makePullRequestListEntry({ number: 1, updatedAt: '2026-12-13T09:00:00Z' }),
+          makePullRequestListEntry({ number: 2, repository: toolsRepo, updatedAt: '2026-12-13T08:00:00Z' }),
+          makePullRequestListEntry({ number: 3, updatedAt: '2026-12-13T07:00:00Z' }),
+        ],
       })
       const harness = yield* makeHarness({
         projects: [projectA, projectTools],
@@ -188,7 +243,18 @@ describe('PullRequestList.list', () => {
         forges: [forge],
       })
 
-      expect(numbersOf(yield* harness.list({ project: projectTools.path }))).toEqual([2])
+      const first = listed(yield* harness.list({ projects: [projectA.path, projectTools.path], limit: 2 }))
+      const shared = listed(yield* harness.list({ projects: [projectTools.path, projectA.path, projectTools.path], limit: 2 }))
+      expect(shared).toEqual(first)
+      expect(forge.searches()).toHaveLength(1)
+      const second = listed(
+        yield* harness.list({ projects: [projectTools.path, projectA.path], limit: 2, ...(first.cursor === null ? null : { cursor: first.cursor }) }),
+      )
+
+      expect(numbersOf(first).toSorted((left, right) => left - right)).toEqual([1, 2])
+      expect(numbersOf(second)).toEqual([3])
+      expect(second.hasMore).toBe(false)
+      expect(forge.searches()[1]?.repositories).toEqual([octoRepo, toolsRepo])
     }),
   )
 

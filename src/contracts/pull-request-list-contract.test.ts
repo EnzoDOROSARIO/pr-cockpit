@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { DateTime, Schema } from 'effect'
+import { DateTime, Result, Schema } from 'effect'
 import { ForgeHost } from '../domain/forge-repository.ts'
 import { makePullRequestListEntry, makeRepositoryRef } from '../testing/pull-request-fixtures.ts'
 import { PullRequestListInput, PullRequestListOutput } from './pull-request-list-contract.ts'
@@ -55,5 +55,11 @@ describe('prCockpit.pullRequests.list contract', () => {
     expect(decodeInput({ cursor: '{"github.com":"opaque"}' })).toEqual({ cursor: { 'github.com': 'opaque' } })
     expect(() => decodeInput({ cursor: 'not json' })).toThrow()
     expect(() => decodeInput({ limit: 501 })).toThrow()
+  })
+
+  it('refuses the former `project` by name, rather than answering for every project', () => {
+    const read = Schema.decodeUnknownResult(inputJson)
+    expect(read({ projects: ['/work/octo-repo'] })).toMatchObject({ _tag: 'Success', success: { projects: ['/work/octo-repo'] } })
+    expect(String(Result.getOrThrow(Result.flip(read({ project: '/work/octo-repo' }))))).toContain('`project` is now `projects`')
   })
 })

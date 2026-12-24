@@ -12,6 +12,8 @@ import type { ReviewRequestCountOutput } from '../../contracts/review-request-co
 import type { ForgeSignIn } from '../../domain/forge-sign-in.ts'
 import { mergePullRequestReads } from '../../domain/involvement-groups.ts'
 import { sortPullRequests } from '../../domain/merge-readiness.ts'
+import { normalizeProjectFilter, projectsInFilter } from '../../domain/project-filter.ts'
+import type { ProjectFilter } from '../../domain/project-filter.ts'
 import { AUTHOR_FILTER_ME, matchesPullRequestFilters, normalizeLabelFilter } from '../../domain/pull-request-filters.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
@@ -28,7 +30,7 @@ type ReadInitiator = 'user' | 'background'
 const LIST_ANSWER_TIME_TO_LIVE = Duration.seconds(30)
 
 interface PullRequestListRead extends PullRequestFilters {
-  readonly project: string | null
+  readonly projects: ProjectFilter
   readonly limit: number
   readonly cursor: PullRequestListCursor | null
   /** Only ever true for a first page of every involvement, so that asking for it elsewhere still shares the plain answer. */
@@ -46,7 +48,7 @@ const toListRead = (input: PullRequestListInput, initiator: ReadInitiator): Pull
   author: (input.author ?? '').toLowerCase(),
   labels: normalizeLabelFilter((input.labels ?? []).map(name => name.toLowerCase())),
   search: (input.search ?? '').trim(),
-  project: input.project ?? null,
+  projects: normalizeProjectFilter(input.projects ?? []),
   limit: input.limit ?? PULL_REQUEST_LIST_LIMIT_DEFAULT,
   cursor: input.cursor ?? null,
   completeGroups: input.completeGroups === true && (input.involvement ?? 'all') === 'all' && input.cursor === undefined,
@@ -157,9 +159,9 @@ export const makePullRequestList: Effect.Effect<PullRequestListShape, never, Rep
     })
 
     const readList = Effect.fn('PullRequestList.read')(function* (read: PullRequestListRead) {
-      const { initiator: _initiator, project, limit: _limit, cursor, completeGroups: _completeGroups, ...filters } = read
+      const { initiator: _initiator, projects: projectFilter, limit: _limit, cursor, completeGroups: _completeGroups, ...filters } = read
       const projects = yield* (yield* ProjectDirectory).listProjects
-      const scope = yield* resolveRepositoryScope(project === null ? projects : projects.filter(each => each.path === project), repositories, registry)
+      const scope = yield* resolveRepositoryScope(projectsInFilter(projects, projectFilter), repositories, registry)
       const searches = cursor === null ? scope.searches : scope.searches.filter(search => Object.hasOwn(cursor, search.strategy.host))
       const forgeLists = yield* Effect.forEach(searches, search => readForgeList(search, read, filters), { concurrency: 'unbounded' })
       const outcomes = forgeLists.map(({ main }) => main)

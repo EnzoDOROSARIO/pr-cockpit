@@ -3,6 +3,7 @@ import { Schema } from 'effect'
 import { ForgeRateLimit } from '../domain/forge-rate-limit.ts'
 import { ForgeHost, ProjectRef, RepositoryRef, RepositoryUnreadableReason } from '../domain/forge-repository.ts'
 import { ForgeSignIn, ForgeSignInReason } from '../domain/forge-sign-in.ts'
+import { ProjectFilter } from '../domain/project-filter.ts'
 import {
   AuthorFilter,
   ChecksFilter,
@@ -20,12 +21,21 @@ export const PULL_REQUEST_LIST_LIMIT_DEFAULT = 100
 export const PullRequestListCursor = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String))
 export type PullRequestListCursor = typeof PullRequestListCursor.Type
 
+export const ProjectsInput = Schema.optionalKey(ProjectFilter).annotate({
+  description: 'Absolute paths of NOTREcode projects: only their repositories. Every project when absent or empty; a path no project has adds nothing.',
+})
+
+export const RenamedProjectInput = Schema.optionalKey(
+  Schema.Never.annotate({ description: 'Refused: use `projects`, a list of paths.', message: '`project` is now `projects`, a list of absolute paths' }),
+)
+
 export const PullRequestListInput = Schema.Struct({
   state: Schema.optionalKey(PullRequestStateFilter).annotate({ description: 'open (default), closed, merged or all.' }),
   involvement: Schema.optionalKey(InvolvementFilter).annotate({
     description: 'all (default), authored (the viewer opened it) or reviewing (the viewer’s review is requested).',
   }),
-  project: Schema.optionalKey(Schema.String).annotate({ description: 'Absolute path of one NOTREcode project: only its repositories.' }),
+  projects: ProjectsInput,
+  project: RenamedProjectInput,
   draft: Schema.optionalKey(DraftFilter).annotate({ description: 'any (default), only or hide.' }),
   review: Schema.optionalKey(ReviewFilter).annotate({ description: 'any (default), approved, changes-requested, review-required or none.' }),
   checks: Schema.optionalKey(ChecksFilter).annotate({ description: 'any (default), passing, failing, pending or none.' }),
@@ -90,7 +100,7 @@ export const prCockpitPullRequestsList = defineOperation({
   id: 'prCockpit.pullRequests.list',
   kind: 'query',
   description:
-    'The PR Cockpit list: pull requests in the repositories of every NOTREcode project (each origin remote, and the parent of a fork), filtered by state, involvement, project, draft, review, checks, author, labels and free text, with per-repository problems and a sign-in state when the forge CLI has no login. Answers are shared for 30 seconds. Read-only.',
+    'The PR Cockpit list: pull requests in the repositories of every NOTREcode project (each origin remote, and the parent of a fork), filtered by state, involvement, projects, draft, review, checks, author, labels and free text, with per-repository problems and a sign-in state when the forge CLI has no login. Answers are shared for 30 seconds. Read-only.',
   input: PullRequestListInput,
   output: PullRequestListOutput,
   error: PrCockpitProjectsUnavailable,

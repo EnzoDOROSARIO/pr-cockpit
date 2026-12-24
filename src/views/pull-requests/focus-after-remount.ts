@@ -3,7 +3,7 @@ import { Effect, Schema } from 'effect'
 
 /** The layout mounts the panel's body again on new params (`IslandEvents.ParamsChanged`): the focused control is replaced. */
 
-export const PanelFocusTarget = Schema.Literals(['search', 'state', 'involvement', 'project', 'draft', 'review', 'checks', 'author', 'labels', 'sort'])
+export const PanelFocusTarget = Schema.Literals(['search', 'state', 'involvement', 'projects', 'draft', 'review', 'checks', 'author', 'labels', 'sort'])
 export type PanelFocusTarget = typeof PanelFocusTarget.Type
 
 let focusAfterRemount: PanelFocusTarget | null = null

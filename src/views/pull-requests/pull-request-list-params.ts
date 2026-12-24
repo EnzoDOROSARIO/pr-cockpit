@@ -2,6 +2,7 @@ import { Option, Schema } from 'effect'
 import { PULL_REQUESTS_PANEL_PARAMS } from '../../contracts/pr-cockpit-panels.ts'
 import type { PullRequestsPanelParam } from '../../contracts/pr-cockpit-panels.ts'
 import { PullRequestSort } from '../../domain/merge-readiness.ts'
+import { normalizeProjectFilter, ProjectFilter } from '../../domain/project-filter.ts'
 import {
   AuthorFilter,
   ChecksFilter,
@@ -18,7 +19,7 @@ import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 const pullRequestListParamFields = {
   state: PullRequestStateFilter,
   involvement: InvolvementFilter,
-  project: Schema.String,
+  projects: Schema.String,
   draft: DraftFilter,
   review: ReviewFilter,
   checks: ChecksFilter,
@@ -35,7 +36,7 @@ export type PullRequestListParams = typeof PullRequestListParams.Type
 export const defaultPullRequestListParams: PullRequestListParams = {
   state: defaultPullRequestFilters.state,
   involvement: defaultPullRequestFilters.involvement,
-  project: '',
+  projects: '',
   draft: defaultPullRequestFilters.draft,
   review: defaultPullRequestFilters.review,
   checks: defaultPullRequestFilters.checks,
@@ -52,6 +53,7 @@ const readReviewParam = Schema.decodeUnknownOption(ReviewFilter)
 const readChecksParam = Schema.decodeUnknownOption(ChecksFilter)
 const readAuthorParam = Schema.decodeUnknownOption(AuthorFilter)
 const readLabelsParam = Schema.decodeUnknownOption(Schema.fromJsonString(LabelFilter))
+const readProjectsParam = Schema.decodeUnknownOption(Schema.fromJsonString(ProjectFilter))
 const readSortParam = Schema.decodeUnknownOption(PullRequestSort)
 
 export const writeLabelsParam = (names: ReadonlyArray<string>): string => {
@@ -61,12 +63,22 @@ export const writeLabelsParam = (names: ReadonlyArray<string>): string => {
 
 export const labelsOfParams = (params: PullRequestListParams): LabelFilter => Option.getOrElse(readLabelsParam(params.labels), () => [])
 
+export const writeProjectsParam = (paths: ReadonlyArray<string>): string => {
+  const projects = normalizeProjectFilter(paths)
+  return projects.length === 0 ? '' : JSON.stringify(projects)
+}
+
+export const projectsOfParams = (params: PullRequestListParams): ProjectFilter => Option.getOrElse(readProjectsParam(params.projects), () => [])
+
+const readProjectFilter = (text: Readonly<Record<string, string>>): ProjectFilter =>
+  text['projects'] === undefined ? [text['project'] ?? ''] : Option.getOrElse(readProjectsParam(text['projects']), () => [])
+
 export const pullRequestFiltersOf = (params: PullRequestListParams): PullRequestFilters => ({ ...params, labels: labelsOfParams(params) })
 
 export const readPullRequestListParams = (text: Readonly<Record<string, string>>): PullRequestListParams => ({
   state: Option.getOrElse(readStateParam(text['state']), () => defaultPullRequestListParams.state),
   involvement: Option.getOrElse(readInvolvementParam(text['involvement']), () => defaultPullRequestListParams.involvement),
-  project: text['project'] ?? defaultPullRequestListParams.project,
+  projects: writeProjectsParam(readProjectFilter(text)),
   draft: Option.getOrElse(readDraftParam(text['draft']), () => defaultPullRequestListParams.draft),
   review: Option.getOrElse(readReviewParam(text['review']), () => defaultPullRequestListParams.review),
   checks: Option.getOrElse(readChecksParam(text['checks']), () => defaultPullRequestListParams.checks),
@@ -79,7 +91,7 @@ export const readPullRequestListParams = (text: Readonly<Record<string, string>>
 export const writePullRequestListParams = (params: PullRequestListParams): Readonly<Record<string, string>> => ({
   state: params.state,
   involvement: params.involvement,
-  project: params.project,
+  projects: params.projects,
   draft: params.draft,
   review: params.review,
   checks: params.checks,
@@ -95,7 +107,7 @@ export const samePullRequestListParams = (left: PullRequestListParams, right: Pu
 export const ListPullRequestsArgs = Schema.Struct({
   state: PullRequestStateFilter,
   involvement: InvolvementFilter,
-  project: Schema.optionalKey(Schema.String),
+  projects: Schema.optionalKey(ProjectFilter),
   draft: DraftFilter,
   review: ReviewFilter,
   checks: ChecksFilter,
@@ -107,6 +119,7 @@ export type ListPullRequestsArgs = typeof ListPullRequestsArgs.Type
 
 export const pullRequestListArgsOf = (params: PullRequestListParams): ListPullRequestsArgs => {
   const labels = labelsOfParams(params)
+  const projects = projectsOfParams(params)
   return {
     state: params.state,
     involvement: params.involvement,
@@ -114,7 +127,7 @@ export const pullRequestListArgsOf = (params: PullRequestListParams): ListPullRe
     review: params.review,
     checks: params.checks,
     search: params.search.trim(),
-    ...(params.project === '' ? null : { project: params.project }),
+    ...(projects.length === 0 ? null : { projects }),
     ...(params.author === '' ? null : { author: params.author }),
     ...(labels.length === 0 ? null : { labels }),
   }
@@ -125,7 +138,7 @@ export const pullRequestListArgsKey = (args: ListPullRequestsArgs): string =>
   JSON.stringify([
     args.state,
     args.involvement,
-    args.project ?? '',
+    args.projects ?? [],
     args.draft,
     args.review,
     args.checks,
@@ -137,7 +150,7 @@ export const pullRequestListArgsKey = (args: ListPullRequestsArgs): string =>
 export const hasNonDefaultFilters = (params: PullRequestListParams): boolean =>
   params.state !== defaultPullRequestListParams.state ||
   params.involvement !== defaultPullRequestListParams.involvement ||
-  params.project !== defaultPullRequestListParams.project ||
+  params.projects !== defaultPullRequestListParams.projects ||
   params.draft !== defaultPullRequestListParams.draft ||
   params.review !== defaultPullRequestListParams.review ||
   params.checks !== defaultPullRequestListParams.checks ||

@@ -56,12 +56,26 @@ const offering = () =>
   })
 
 describe('PullRequestFilterChoices.options', () => {
-  it.effect("offers the labels or the people of every project's repository, or of one project", () =>
+  it.effect("offers the labels or the people of every project's repository, or of the projects asked for", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness([offering()])
       expect(yield* harness.options({ kind: 'labels' })).toEqual({ authors: [], labels: [bug, docs], truncated: false, problems: [] })
       expect((yield* harness.options({ kind: 'authors' })).authors).toEqual([{ login: 'grace', avatarUrl: '' }])
-      expect((yield* harness.options({ kind: 'labels', project: '/work/octo-tools' })).labels).toEqual([bug])
+      expect((yield* harness.options({ kind: 'labels', projects: ['/work/octo-tools'] })).labels).toEqual([bug])
+      const both = { kind: 'labels', projects: ['/work/octo-tools', '/work/octo-repo'] } as const
+      expect((yield* harness.options(both)).labels).toEqual([bug, docs])
+      expect((yield* harness.options({ ...both, projects: ['/work/gone', '/work/octo-tools'] })).labels).toEqual([bug])
+      expect((yield* harness.options({ ...both, projects: ['/work/gone'] })).labels).toEqual([])
+    }),
+  )
+
+  it.effect('shares the answer between the same projects in another order', () =>
+    Effect.gen(function* () {
+      const forge = offering()
+      const harness = yield* makeHarness([forge])
+      yield* harness.options({ kind: 'labels', projects: ['/work/octo-repo', '/work/octo-tools'] })
+      yield* harness.options({ kind: 'labels', projects: ['/work/octo-tools', '/work/octo-repo', '/work/octo-tools'] })
+      expect(forge.filterOptionReads()).toHaveLength(1)
     }),
   )
 

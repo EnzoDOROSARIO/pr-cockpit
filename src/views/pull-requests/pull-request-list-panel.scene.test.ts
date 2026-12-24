@@ -10,6 +10,7 @@ import type { PullRequestListProblem } from '../../contracts/pull-request-list-c
 import { ForgeHost } from '../../domain/forge-repository.ts'
 import { makePullRequestListEntry, makeRepositoryRef } from '../../testing/pull-request-fixtures.ts'
 import type { FilterOptionsArgs } from '../queries/list-filter-options.ts'
+import { ProjectListUnreadable } from '../queries/list-projects.ts'
 import { PullRequestListUnreadable } from '../queries/list-pull-requests.ts'
 import type { PullRequestListPage } from '../queries/list-pull-requests.ts'
 import { makeListedPage, makeSignInRequiredPage, octoRepoInScope } from '../testing/pull-request-list-pages.ts'
@@ -27,9 +28,16 @@ import {
   RememberFocusForRemount,
 } from './pull-request-list-panel.ts'
 import { PullRequestListPanelMessage } from './pull-request-list-panel-message.ts'
-import { pullRequestListArgsOf, writeLabelsParam, writePullRequestListParams, readPullRequestListParams } from './pull-request-list-params.ts'
+import {
+  pullRequestListArgsOf,
+  writeLabelsParam,
+  writeProjectsParam,
+  writePullRequestListParams,
+  readPullRequestListParams,
+} from './pull-request-list-params.ts'
 
 const projects = [{ path: '/work/octo-repo', name: 'octo-repo' }]
+const octoRepoOnly = writeProjectsParam(['/work/octo-repo'])
 
 const listed = (page: PullRequestListPage, params: Readonly<Record<string, string>> = {}) =>
   PullRequestListPanelMessage.SucceededReadPullRequestList({ args: pullRequestListArgsOf(readPullRequestListParams(params)), page })
@@ -335,7 +343,7 @@ describe('PullRequestListPanel scene', () => {
           ],
         },
       )
-      s.resolve(ReadPanelParams, PullRequestListPanelMessage.CompletedReadPanelParams({ params: { project: '/work/octo-repo' } }))
+      s.resolve(ReadPanelParams, PullRequestListPanelMessage.CompletedReadPanelParams({ params: { projects: octoRepoOnly } }))
         .expectMount(RestoreFocusAfterRemount({}))
         .resolve(
           RecallPullRequestList,
@@ -346,7 +354,7 @@ describe('PullRequestListPanel scene', () => {
         )
         .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects }))
       expect(namesOf(s, HtmlLocator.role('link'))).toEqual(['#12 Ship the login fix', '#40 Fix it upstream'])
-      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady]), { project: '/work/octo-repo' }))
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady]), { projects: octoRepoOnly }))
     }),
   )
 
@@ -632,7 +640,7 @@ describe('PullRequestListPanel scene', () => {
             params: {
               state: 'open',
               involvement: 'all',
-              project: '',
+              projects: '',
               draft: 'any',
               review: 'any',
               checks: 'any',
@@ -753,7 +761,7 @@ describe('PullRequestListPanel scene', () => {
             params: {
               state: 'open',
               involvement: 'all',
-              project: '',
+              projects: '',
               draft: 'any',
               review: 'any',
               checks: 'any',
@@ -792,7 +800,7 @@ describe('PullRequestListPanel scene', () => {
             params: {
               state: 'open',
               involvement: 'all',
-              project: '',
+              projects: '',
               draft: 'any',
               review: 'any',
               checks: 'any',
@@ -830,7 +838,7 @@ describe('PullRequestListPanel scene', () => {
             params: {
               state: 'open',
               involvement: 'all',
-              project: '',
+              projects: '',
               draft: 'any',
               review: 'any',
               checks: 'any',
@@ -842,6 +850,131 @@ describe('PullRequestListPanel scene', () => {
           }),
         )
         .resolve(ReadPullRequestList, listed(makeListedPage([authoredReady]), { labels: writeLabelsParam(['bug', 'auth']) }))
+    }),
+  )
+
+  it.effect('ticks projects in the picker without asking the forge, and lists the pull requests of all of them once applied', () =>
+    Effect.gen(function* () {
+      const known = [...projects, { path: '/work/octo-tools', name: 'octo-tools' }, { path: '/clients/octo-tools', name: 'octo-tools' }]
+      const both = writeProjectsParam(['/work/octo-repo', '/clients/octo-tools'])
+      const s = yield* restoredScene()
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady])))
+        .click(HtmlLocator.role('button', { name: 'Projects: Every project' }))
+        .expectExact(ReadProjects)
+        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects: known }))
+        .expect(inFilterPicker('button', 'Clear'))
+        .toBeAbsent()
+        .click(inFilterPicker('checkbox', /^octo-repo/u))
+        .type(inFilterPicker('searchbox', 'Search projects'), 'clients')
+        .click(inFilterPicker('checkbox', /clients/u))
+        .expectNone()
+        .expect(inFilterPicker('checkbox', /^octo-repo/u))
+        .toBeChecked()
+        .click(inFilterPicker('button', 'Apply'))
+        .expectExact(ReadPullRequestList, RememberFocusForRemount.make({ focus: 'projects' }))
+        .expect(HtmlLocator.role('button', { name: 'Projects: octo-tools (/clients/octo-tools), octo-repo' }))
+        .toHaveText('2 projects')
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(paramsKept({ projects: both }))
+        .resolve(ReadPullRequestList, listed(makeListedPage([authoredReady]), { projects: both }))
+    }),
+  )
+
+  it.effect('unticks every project at once, a ticked one that left NOTREcode included', () =>
+    Effect.gen(function* () {
+      const ticked = writeProjectsParam(['/work/octo-repo', '/work/gone'])
+      const s = yield* restoredScene({ projects: ticked })
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady]), { projects: ticked }))
+        .click(HtmlLocator.role('button', { name: 'Projects: gone, octo-repo' }))
+        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects }))
+        .expect(inFilterPicker('checkbox', /^gone.*No longer in NOTREcode/u))
+        .toBeChecked()
+        .click(inFilterPicker('button', 'Clear'))
+        .expect(inFilterPicker('button', 'Clear'))
+        .toBeAbsent()
+        .click(inFilterPicker('button', 'Apply'))
+        .expect(HtmlLocator.role('button', { name: 'Projects: Every project' }))
+        .toHaveText('Every project')
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(paramsKept({}))
+        .resolve(ReadPullRequestList, listed(makeListedPage([authoredReady])))
+    }),
+  )
+
+  it.effect('says why the projects could not be read, and marks none of them as gone', () =>
+    Effect.gen(function* () {
+      const s = yield* mainAreaScene
+      s.resolve(ReadPanelParams, PullRequestListPanelMessage.CompletedReadPanelParams({ params: { projects: octoRepoOnly } }))
+        .expectMount(RestoreFocusAfterRemount({}))
+        .resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: null, stale: true }))
+        .resolve(ReadPullRequestList, listed(makeListedPage([authoredReady]), { projects: octoRepoOnly }))
+        .click(HtmlLocator.role('button', { name: 'Projects: octo-repo' }))
+        .resolve(ReadProjects, PullRequestListPanelMessage.FailedReadProjects({ failure: new ProjectListUnreadable({ message: 'server away' }) }))
+        .expect(Locator.attr('data-pr-filter-picker'))
+        .toHaveText(/The projects could not be read: server away/u)
+        .expect(inFilterPicker('checkbox', /No longer/u))
+        .toBeAbsent()
+        .expect(inFilterPicker('checkbox', /^octo-repo/u))
+        .toBeChecked()
+    }),
+  )
+
+  it.effect('names the projects that left NOTREcode when none of those ticked remains, and gets out of it', () =>
+    Effect.gen(function* () {
+      const nothing = makeListedPage([], { repositories: [] })
+      const one = writeProjectsParam(['/work/gone'])
+      const alone = yield* restoredScene({ projects: one })
+      alone
+        .resolve(ReadPullRequestList, listed(nothing, { projects: one }))
+        .expect(emptyList)
+        .toHaveText(/^This project is no longer in NOTREcode.*\/work\/gone/u)
+
+      const several = writeProjectsParam(['/work/gone', '/work/left'])
+      const s = yield* restoredScene({ projects: several, search: 'login' })
+      s.resolve(ReadPullRequestList, listed(nothing, { projects: several, search: 'login' }))
+        .expect(emptyList)
+        .toHaveText(/^These projects are no longer in NOTREcode.*\/work\/gone, \/work\/left/u)
+        .click(HtmlLocator.role('button', { name: 'Show every project' }))
+        .expectExact(ReadPullRequestList, RememberFocusForRemount.make({ focus: 'projects' }))
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(paramsKept({ search: 'login' }))
+        .resolve(ReadPullRequestList, listed(makeListedPage([authoredReady]), { search: 'login' }))
+        .expect(emptyList)
+        .toBeAbsent()
+    }),
+  )
+
+  it.effect('lists the projects that remain when a ticked one left NOTREcode, and says so once nothing is listed', () =>
+    Effect.gen(function* () {
+      const ticked = writeProjectsParam(['/work/gone', '/work/octo-repo'])
+      const s = yield* restoredScene({ projects: ticked })
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady]), { projects: ticked }))
+        .expect(HtmlLocator.role('link', { name: '#12 Ship the login fix' }))
+        .toExist()
+        .click(HtmlLocator.role('button', { name: 'Refresh' }))
+        .resolve(RefreshPullRequestList, PullRequestListPanelMessage.SucceededRefreshPullRequestList())
+        .resolve(ReadPullRequestList, listed(makeListedPage([]), { projects: ticked }))
+        .expect(emptyList)
+        .toHaveText(/^Nothing under these filters.*No longer in NOTREcode: \/work\/gone\./u)
+
+      const searched = yield* restoredScene({ projects: ticked, search: 'zebra' })
+      searched
+        .resolve(ReadPullRequestList, listed(makeListedPage([]), { projects: ticked, search: 'zebra' }))
+        .expect(emptyList)
+        .toHaveText(/^Nothing matches “zebra”.*No longer in NOTREcode: \/work\/gone\./u)
+    }),
+  )
+
+  it.effect('loads more pull requests of the ticked projects', () =>
+    Effect.gen(function* () {
+      const ticked = writeProjectsParam(['/work/octo-repo', '/work/octo-tools'])
+      const args = pullRequestListArgsOf(readPullRequestListParams({ projects: ticked }))
+      const s = yield* restoredScene({ projects: ticked })
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady], { hasMore: true }), { projects: ticked }))
+        .click(HtmlLocator.role('button', { name: 'Load more pull requests' }))
+        .expectExact(ReadMorePullRequests.make({ args: { ...args, projects: ['/work/octo-repo', '/work/octo-tools'] }, cursor: { 'github.com': '1' } }))
+        .resolve(ReadMorePullRequests, PullRequestListPanelMessage.SucceededReadMorePullRequests({ args, page: makeListedPage([authoredFailing]) }))
+      expect(namesOf(s, rowLinks('Authored'))).toEqual(['#12 Ship the login fix', '#11 Retry flaky uploads'])
     }),
   )
 
@@ -863,9 +996,9 @@ describe('PullRequestListPanel scene', () => {
 
   it.effect('searches the forge once typing stops, and keeps the loaded choices when it cannot answer', () =>
     Effect.gen(function* () {
-      const s = yield* restoredScene({ project: '/work/octo-repo' })
-      const args = { kind: 'authors', project: '/work/octo-repo', search: 'gr' } as const
-      s.resolve(ReadPullRequestList, listed(makeListedPage([reviewRequested, someoneElses]), { project: '/work/octo-repo' }))
+      const s = yield* restoredScene({ projects: octoRepoOnly })
+      const args = { kind: 'authors', projects: ['/work/octo-repo'], search: 'gr' } as const
+      s.resolve(ReadPullRequestList, listed(makeListedPage([reviewRequested, someoneElses]), { projects: octoRepoOnly }))
         .click(HtmlLocator.role('button', { name: 'Author: Any author' }))
         .resolve(ReadFilterOptions, foundOptions({ ...args, search: '' }, {}))
         .type(inFilterPicker('searchbox', 'Search authors'), 'Gr')
@@ -908,7 +1041,7 @@ describe('PullRequestListPanel scene', () => {
             params: {
               state: 'merged',
               involvement: 'all',
-              project: '',
+              projects: '',
               draft: 'any',
               review: 'any',
               checks: 'any',

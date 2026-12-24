@@ -1,6 +1,6 @@
 export const PULL_REQUESTS_PANEL_KIND = 'pr-cockpit.pull-requests'
 
-export const PULL_REQUESTS_PANEL_PARAMS = ['state', 'involvement', 'project', 'draft', 'review', 'checks', 'author', 'labels', 'sort', 'search'] as const
+export const PULL_REQUESTS_PANEL_PARAMS = ['state', 'involvement', 'projects', 'draft', 'review', 'checks', 'author', 'labels', 'sort', 'search'] as const
 export type PullRequestsPanelParam = (typeof PULL_REQUESTS_PANEL_PARAMS)[number]
 
 export const PULL_REQUEST_PANEL_KIND = 'pr-cockpit.pull-request'

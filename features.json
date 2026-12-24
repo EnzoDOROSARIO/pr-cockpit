@@ -4,7 +4,7 @@
     {
       "id": "pull-requests-list",
       "title": "Every pull request in your projects' repositories, in one list",
-      "summary": "The Pull requests panel lists the pull requests of every NOTREcode project's repository, and of each fork's parent, read with your `gh` login. It opens in the main area from a button in the left rail, whose pill counts the open pull requests awaiting your review, or from the palette (Open pull requests). Rows are grouped as Authored, Review requested and Others, where yours and those awaiting your review (or your team's) are read beside the list, however old, and sorted by merge readiness (or blocked on me, recently updated, newest, oldest, largest or smallest, among the rows loaded), filtered by state, involvement, project, drafts, review, checks, author and labels (all of those picked), and searched as you type; authors and labels are picked in a dialog that offers those of the loaded rows first, then those the forge finds; the filters, sort and search are kept with the layout. A row shows the state, checks, review, size, author, repository, branches (`main ← owner:branch` for a fork's, which the search finds too), labels and age; what could not be listed (an unsupported host, an unreadable repository, a rate limit) shows under the rows, and a missing sign-in says what to run. The list is read again on a timer while the page shows, on window focus, on Refresh and whenever a pull request is seen to change.",
+      "summary": "The Pull requests panel lists the pull requests of every NOTREcode project's repository, and of each fork's parent, read with your `gh` login. It opens in the main area from a button in the left rail, whose pill counts the open pull requests awaiting your review, or from the palette (Open pull requests). Rows are grouped as Authored, Review requested and Others, where yours and those awaiting your review (or your team's) are read beside the list, however old, and sorted by merge readiness (or blocked on me, recently updated, newest, oldest, largest or smallest, among the rows loaded), filtered by state, involvement, projects (any of those ticked), drafts, review, checks, author and labels (all of those picked), and searched as you type; authors and labels are picked in a dialog that offers those of the loaded rows first, then those the forge finds, and projects are ticked in the same dialog, where one that left NOTREcode is marked; the filters, sort and search are kept with the layout. A row shows the state, checks, review, size, author, repository, branches (`main ← owner:branch` for a fork's, which the search finds too), labels and age; what could not be listed (an unsupported host, an unreadable repository, a rate limit) shows under the rows, and a missing sign-in says what to run. The list is read again on a timer while the page shows, on window focus, on Refresh and whenever a pull request is seen to change.",
       "surfaces": ["web"],
       "operations": [
         "prCockpit.pullRequests.list",
@@ -158,7 +158,7 @@
         {
           "kind": "unit",
           "file": "src/server/pull-requests/pull-request-filter-choices.test.ts",
-          "test": "offers the labels or the people of every project's repository, or of one project"
+          "test": "offers the labels or the people of every project's repository, or of the projects asked for"
         },
         {
           "kind": "scene",
@@ -189,6 +189,41 @@
           "kind": "unit",
           "file": "src/server/github/github-strategy.test.ts",
           "test": "asks where the head branch lives, and maps a branch of the repository, of a fork and of a deleted account"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
+          "test": "ticks projects in the picker without asking the forge, and lists the pull requests of all of them once applied"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
+          "test": "names the projects that left NOTREcode when none of those ticked remains, and gets out of it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
+          "test": "lists the projects that remain when a ticked one left NOTREcode, and says so once nothing is listed"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-list.test.ts",
+          "test": "covers only the repositories of the projects asked for, and every project when none is"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-list.test.ts",
+          "test": "lists a pull request once when the projects asked for share its repository, as clones or as a fork and its parent"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-list.test.ts",
+          "test": "continues from the cursor in the repositories of the same projects, given in any order"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/pull-request-list-params.test.ts",
+          "test": "reads the one project an older layout kept as a list of one, and writes it back as projects only"
         }
       ]
     },

@@ -14,7 +14,7 @@ import { css } from '../design/css.ts'
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
 import type { PullRequestFilterOptionKind } from '../../domain/pull-request-filter-options.ts'
 import { FilterOptionsArgs, readFilterOptions } from '../queries/list-filter-options.ts'
-import { readProjects } from '../queries/list-projects.ts'
+import { ProjectListUnreadable, readProjects } from '../queries/list-projects.ts'
 import {
   nextPullRequestListCursorOf,
   pullRequestListItemsOf,
@@ -25,7 +25,9 @@ import {
 import { readAgainEvery } from '../queries/read-again-every.ts'
 import { answeredWith, failedWith, latestValueOf, notAskedAnswer, readingAnswer, RemoteAnswer } from '../queries/remote-answer.ts'
 import { PanelFocusTarget, rememberFocusAfterRemount } from './focus-after-remount.ts'
-import { FilterPickerDialog, FilterPickerState, toggleLabel } from './filter-picker-dialog.ts'
+import { FilterPickerDialog } from './filter-picker-dialog.ts'
+import { FilterPickerState, toggleLabel, toggleProject } from './filter-picker-state.ts'
+import type { ForgeOptionsPicker } from './filter-picker-state.ts'
 import { LocatePanel } from './locate-panel.ts'
 import { keepPullRequestListPage, recallPullRequestListPage } from './pull-request-list-memo.ts'
 import { PullRequestListPanelMessage } from './pull-request-list-panel-message.ts'
@@ -33,12 +35,14 @@ import {
   defaultPullRequestListParams,
   labelsOfParams,
   ListPullRequestsArgs,
+  projectsOfParams,
   PullRequestListParams,
   pullRequestListArgsKey,
   pullRequestListArgsOf,
   readPullRequestListParams,
   samePullRequestListParams,
   writeLabelsParam,
+  writeProjectsParam,
   writePullRequestListParams,
 } from './pull-request-list-params.ts'
 import {
@@ -237,7 +241,7 @@ export const PullRequestListPanelModel = Schema.Struct({
   refreshFailure: Schema.NullOr(Schema.String),
   list: RemoteAnswer(PullRequestListPages, PullRequestListUnreadable),
   more: PullRequestListMoreState,
-  projects: Schema.Array(ProjectRef),
+  projects: RemoteAnswer(Schema.Array(ProjectRef), ProjectListUnreadable),
   filterPicker: Schema.NullOr(FilterPickerState),
 })
 export type PullRequestListPanelModel = typeof PullRequestListPanelModel.Type
@@ -251,7 +255,7 @@ const PullRequestListPanelDef = Html.component({
 
 const readParamsCompleted = PullRequestListPanelDef.update('CompletedReadPanelParams', ($, { params }) => {
   const read = readPullRequestListParams(params)
-  return $.evolve({ restored: true, params: read, persisted: read, list: readingAnswer }).run(
+  return $.evolve({ restored: true, params: read, persisted: read, list: readingAnswer, projects: readingAnswer }).run(
     RecallPullRequestList.make({ args: pullRequestListArgsOf(read) }),
     ReadProjects.make(),
   )
@@ -335,28 +339,33 @@ const changedParams = ($: PullRequestListPanelUpdate, next: PullRequestListParam
 const filterOptionsArgsOf = (params: PullRequestListParams, kind: PullRequestFilterOptionKind, search: string): FilterOptionsArgs => ({
   kind,
   search: search.trim().toLowerCase(),
-  ...(params.project === '' ? null : { project: params.project }),
+  ...(params.projects === '' ? null : { projects: projectsOfParams(params) }),
 })
 
 const openedFilterPicker = PullRequestListPanelDef.update('OpenedFilterPicker', ($, { kind }) =>
-  $.evolve({ filterPicker: { kind, search: '', ticked: labelsOfParams($.model.params), options: readingAnswer(notAskedAnswer) } }).run(
-    ReadFilterOptions.make({ args: filterOptionsArgsOf($.model.params, kind, ''), delayMillis: 0 }),
-  ),
+  kind === 'projects'
+    ? $.evolve({ filterPicker: { kind, search: '', ticked: projectsOfParams($.model.params) }, projects: readingAnswer }).run(ReadProjects.make())
+    : $.evolve({ filterPicker: { kind, search: '', ticked: labelsOfParams($.model.params), options: readingAnswer(notAskedAnswer) } }).run(
+        ReadFilterOptions.make({ args: filterOptionsArgsOf($.model.params, kind, ''), delayMillis: 0 }),
+      ),
 )
 
 const typedFilterPickerSearch = PullRequestListPanelDef.update('TypedFilterPickerSearch', ($, { search }) => {
   const picker = $.model.filterPicker
-  return picker === null
-    ? $.model
+  if (picker === null) {
+    return $.model
+  }
+  return picker.kind === 'projects'
+    ? $.evolve({ filterPicker: { ...picker, search } })
     : $.evolve({ filterPicker: { ...picker, search, options: readingAnswer(picker.options) } }).run(
         ReadFilterOptions.make({ args: filterOptionsArgsOf($.model.params, picker.kind, search), delayMillis: SEARCH_SETTLE_MILLIS }),
       )
 })
 
 /** The open picker, when it still waits for this answer. */
-const pickerAwaiting = ($: PullRequestListPanelUpdate, args: FilterOptionsArgs): FilterPickerState | null => {
+const pickerAwaiting = ($: PullRequestListPanelUpdate, args: FilterOptionsArgs): ForgeOptionsPicker | null => {
   const picker = $.model.filterPicker
-  return picker !== null && picker.kind === args.kind && picker.search.trim().toLowerCase() === args.search ? picker : null
+  return picker !== null && picker.kind !== 'projects' && picker.kind === args.kind && picker.search.trim().toLowerCase() === args.search ? picker : null
 }
 
 const readFilterOptionsSucceeded = PullRequestListPanelDef.update('SucceededReadFilterOptions', ($, { found }) => {
@@ -378,6 +387,16 @@ const appliedPicked = ($: PullRequestListPanelUpdate, next: PullRequestListParam
   samePullRequestListParams(next, $.model.params)
     ? $.evolve({ filterPicker: null })
     : withParams($, next, 0).evolve({ filterPicker: null }).run(RememberFocusForRemount.make({ focus }))
+
+const clickedApplyTicks = PullRequestListPanelDef.update('ClickedApplyTicks', $ => {
+  const { filterPicker: picker, params } = $.model
+  if (picker === null) {
+    return $.model
+  }
+  return picker.kind === 'projects'
+    ? appliedPicked($, { ...params, projects: writeProjectsParam(picker.ticked) }, 'projects')
+    : appliedPicked($, { ...params, labels: writeLabelsParam(picker.ticked) }, 'labels')
+})
 
 const windowFocused = PullRequestListPanelDef.update('FocusedWindow', $ => {
   const list = $.model.list
@@ -418,7 +437,7 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
       refreshFailure: null,
       list: notAskedAnswer,
       more: { _tag: 'Idle' },
-      projects: [],
+      projects: notAskedAnswer,
       filterPicker: null,
     }).run(ReadPanelParams.make()),
   subscriptions: $ =>
@@ -436,7 +455,6 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
     CompletedReadPanelParams: readParamsCompleted,
     ClickedStateFilter: ($, { state }) => changedParams($, { ...$.model.params, state }, 'state'),
     ClickedInvolvementFilter: ($, { involvement }) => changedParams($, { ...$.model.params, involvement }, 'involvement'),
-    ChangedProjectFilter: ($, { project }) => changedParams($, { ...$.model.params, project }, 'project'),
     ChangedDraftFilter: ($, { draft }) => changedParams($, { ...$.model.params, draft }, 'draft'),
     ChangedReviewFilter: ($, { review }) => changedParams($, { ...$.model.params, review }, 'review'),
     ChangedChecksFilter: ($, { checks }) => changedParams($, { ...$.model.params, checks }, 'checks'),
@@ -444,9 +462,9 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
     TypedFilterPickerSearch: typedFilterPickerSearch,
     PickedAuthor: ($, { author }) => appliedPicked($, { ...$.model.params, author }, 'author'),
     ToggledLabel: ($, { name }) => withTicked($, ticked => toggleLabel(ticked, name)),
-    ClickedClearLabels: $ => withTicked($, () => []),
-    ClickedApplyLabels: $ =>
-      appliedPicked($, { ...$.model.params, labels: writeLabelsParam($.model.filterPicker?.ticked ?? labelsOfParams($.model.params)) }, 'labels'),
+    ToggledProject: ($, { path }) => withTicked($, ticked => toggleProject(ticked, path)),
+    ClickedClearTicks: $ => withTicked($, () => []),
+    ClickedApplyTicks: clickedApplyTicks,
     ClosedFilterPicker: $ => $.evolve({ filterPicker: null }),
     SucceededReadFilterOptions: readFilterOptionsSucceeded,
     FailedReadFilterOptions: readFilterOptionsFailed,
@@ -455,6 +473,7 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
     SubmittedSearch: $ => (samePullRequestListParams($.model.params, $.model.persisted) ? $.model : $.run(RememberFocusForRemount.make({ focus: 'search' }))),
     ClickedClearSearch: $ => changedParams($, { ...$.model.params, search: '' }, 'search'),
     ClickedResetFilters: $ => changedParams($, { ...defaultPullRequestListParams, sort: $.model.params.sort, search: $.model.params.search }, 'state'),
+    ClickedShowEveryProject: $ => changedParams($, { ...$.model.params, projects: '' }, 'projects'),
     ClickedRefresh: refreshRequested,
     ClickedRetry: refreshRequested,
     SucceededRefreshPullRequestList: $ => readList($).evolve({ refreshing: false }),
@@ -465,8 +484,8 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
     ClickedLoadMore: clickedLoadMore,
     SucceededReadMorePullRequests: readMoreSucceeded,
     FailedReadMorePullRequests: readMoreFailed,
-    SucceededReadProjects: ($, { projects }) => $.evolve({ projects }),
-    FailedReadProjects: $ => $.model,
+    SucceededReadProjects: ($, { projects }) => $.evolve({ projects: answeredWith(projects) }),
+    FailedReadProjects: ($, { failure }) => $.evolve({ projects: answer => failedWith(answer, failure) }),
     TickedListTimer: readListUnlessBusy,
     CompletedLocatePanel: ($, { inSidebar }) =>
       inSidebar ? $.emit(IslandEvents.RunCommand({ command: 'panel.open', input: { ...OPEN_PULL_REQUESTS_IN_MAIN } })) : $.model,
@@ -490,7 +509,7 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
           ...headerSummaryOf(display, model.params),
           actions: [RefreshButton(h, { refreshing: model.refreshing, onPress: PullRequestListPanelMessage.ClickedRefresh() })],
         }),
-        model.restored && PullRequestListToolbar(h, { params: model.params, projects: model.projects }),
+        model.restored && PullRequestListToolbar(h, { params: model.params, knownProjects: latestValueOf(model.projects) ?? [] }),
         model.refreshFailure !== null && PanelParts.error(h, { message: `Refresh failed: ${model.refreshFailure}` }),
         model.restored ? PullRequestListContent(h, { display, params: model.params }) : LoadingRows(h),
         model.filterPicker !== null &&
@@ -499,6 +518,8 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
             loaded: pullRequestListItemsOf(latestValueOf(model.list)?.pages ?? []),
             author: model.params.author,
             labels: labelsOfParams(model.params),
+            projects: projectsOfParams(model.params),
+            projectList: model.projects,
           }),
       )
   },

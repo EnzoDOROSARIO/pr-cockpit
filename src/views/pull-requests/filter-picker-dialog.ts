@@ -4,17 +4,21 @@ import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { closeButton, dialogClasses } from '@notrecode/web-plugin/dialog-chrome'
 import { iconMasks } from '@notrecode/web-plugin/icons'
 import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
-import { Schema } from 'effect'
-import { authorChoicesOf, labelChoicesOf, PullRequestFilterOptionKind } from '../../domain/pull-request-filter-options.ts'
+import type { ProjectRef } from '../../domain/forge-repository.ts'
+import { projectChoicesOf } from '../../domain/project-filter.ts'
+import type { ProjectChoice, ProjectFilter } from '../../domain/project-filter.ts'
+import { authorChoicesOf, labelChoicesOf } from '../../domain/pull-request-filter-options.ts'
 import type { PullRequestFilterChoice, PullRequestFilterChoicesRequest } from '../../domain/pull-request-filter-options.ts'
-import { AUTHOR_FILTER_ME, authorFilterOf, LABEL_FILTER_MAX, LabelFilter, sameAuthorFilter, sameLabelName } from '../../domain/pull-request-filters.ts'
-import type { AuthorFilter } from '../../domain/pull-request-filters.ts'
+import { AUTHOR_FILTER_ME, authorFilterOf, LABEL_FILTER_MAX, sameAuthorFilter } from '../../domain/pull-request-filters.ts'
+import type { AuthorFilter, LabelFilter } from '../../domain/pull-request-filters.ts'
 import type { PullRequestLabel, PullRequestListEntry } from '../../domain/pull-request.ts'
 import { AuthorMark, LabelDot } from '../components/pull-request-meta.ts'
 import { css } from '../design/css.ts'
-import { FoundFilterOptions } from '../queries/list-filter-options.ts'
-import { PullRequestListUnreadable } from '../queries/list-pull-requests.ts'
-import { latestValueOf, RemoteAnswer } from '../queries/remote-answer.ts'
+import type { ProjectListUnreadable } from '../queries/list-projects.ts'
+import { latestValueOf } from '../queries/remote-answer.ts'
+import type { RemoteAnswer } from '../queries/remote-answer.ts'
+import { isLabelTicked } from './filter-picker-state.ts'
+import type { FilterPickerKind, FilterPickerState, ForgeOptionsPicker } from './filter-picker-state.ts'
 import { PullRequestListPanelMessage } from './pull-request-list-panel-message.ts'
 import { describePullRequestListProblem } from './pull-request-list-problems.ts'
 
@@ -22,30 +26,12 @@ type H = Html.H<PullRequestListPanelMessage>
 
 const FILTER_SEARCH_MAX_LENGTH = 100
 
-export const FilterPickerState = Schema.Struct({
-  kind: PullRequestFilterOptionKind,
-  search: Schema.String,
-  /** The labels to filter by once applied; an author applies as soon as it is picked. */
-  ticked: LabelFilter,
-  options: RemoteAnswer(FoundFilterOptions, PullRequestListUnreadable),
-})
-export type FilterPickerState = typeof FilterPickerState.Type
-
-const isTicked = (ticked: LabelFilter, name: string): boolean => ticked.some(each => sameLabelName(each, name))
-
-export const toggleLabel = (ticked: LabelFilter, name: string): LabelFilter => {
-  if (isTicked(ticked, name)) {
-    return ticked.filter(each => !sameLabelName(each, name))
-  }
-  return ticked.length >= LABEL_FILTER_MAX ? ticked : [...ticked, name]
-}
-
 interface PickerWords {
   readonly title: string
   readonly search: string
   readonly list: string
   readonly none: string
-  readonly truncated: string
+  readonly truncated: string | null
 }
 
 const words = {
@@ -56,8 +42,9 @@ const words = {
     none: 'No author matches.',
     truncated: 'More people match: narrow the search.',
   },
+  projects: { title: 'Filter by project', search: 'Search projects', list: 'Projects', none: 'No project matches.', truncated: null },
   labels: { title: 'Filter by labels', search: 'Search labels', list: 'Labels', none: 'No label matches.', truncated: 'More labels match: narrow the search.' },
-} as const satisfies Record<PullRequestFilterOptionKind, PickerWords>
+} as const satisfies Record<FilterPickerKind, PickerWords>
 
 const styles = {
   list: css.class({
@@ -95,6 +82,8 @@ const styles = {
     phone: { minHeight: '44px' },
   }),
   name: css.class({ flex: '1 1 0', minWidth: 0, overflowWrap: 'anywhere' }),
+  path: css.class({ display: 'block', color: 'fg-muted', fontSize: 'xs' }),
+  gone: css.class({ flex: 'none', color: 'warning-ink', fontSize: 'xs' }),
   count: css.class({ flex: 'none', color: 'fg-muted', fontSize: 'xs', fontVariantNumeric: 'tabular-nums' }),
   picked: css.class({ flex: 'none', color: 'fg-muted' }),
 }
@@ -126,7 +115,7 @@ const AuthorButton = (
 }
 
 const LabelCheckbox = (h: H, choice: PullRequestFilterChoice<PullRequestLabel>, ticked: LabelFilter) => {
-  const checked = isTicked(ticked, choice.option.name)
+  const checked = isLabelTicked(ticked, choice.option.name)
   return h.li.key(choice.key).children(
     h.label.class(styles.choice).children(
       h.input
@@ -141,13 +130,25 @@ const LabelCheckbox = (h: H, choice: PullRequestFilterChoice<PullRequestLabel>, 
   )
 }
 
-const LabelActions = (h: H, ticked: LabelFilter, close: PullRequestListPanelMessage) =>
+const ProjectCheckbox = (h: H, { project, isGone }: ProjectChoice, ticked: ProjectFilter) =>
+  h.li.key(project.path).children(
+    h.label.class(styles.choice).children(
+      h.input
+        .attr('type', 'checkbox')
+        .checked(ticked.includes(project.path))
+        .on('change', () => PullRequestListPanelMessage.ToggledProject({ path: project.path })),
+      h.span.class(styles.name).children(project.name, h.span.class(styles.path).children(project.path)),
+      isGone && h.span.class(styles.gone).children('No longer in NOTREcode'),
+    ),
+  )
+
+const TickActions = (h: H, ticked: ReadonlyArray<string>, close: PullRequestListPanelMessage) =>
   h.div.class(dialogClasses.actions).children(
     ticked.length > 0 &&
       h.button
         .attr('type', 'button')
         .class(buttonClasses.ghostSm)
-        .on('click', () => PullRequestListPanelMessage.ClickedClearLabels())
+        .on('click', () => PullRequestListPanelMessage.ClickedClearTicks())
         .children('Clear'),
     h.button
       .attr('type', 'button')
@@ -157,7 +158,7 @@ const LabelActions = (h: H, ticked: LabelFilter, close: PullRequestListPanelMess
     h.button
       .attr('type', 'button')
       .class(buttonClasses.primarySm)
-      .on('click', () => PullRequestListPanelMessage.ClickedApplyLabels())
+      .on('click', () => PullRequestListPanelMessage.ClickedApplyTicks())
       .children('Apply'),
   )
 
@@ -166,9 +167,16 @@ interface FilterPickerOptions {
   readonly loaded: ReadonlyArray<PullRequestListEntry>
   readonly author: AuthorFilter
   readonly labels: LabelFilter
+  readonly projects: ProjectFilter
+  readonly projectList: RemoteAnswer<ReadonlyArray<ProjectRef>, ProjectListUnreadable>
 }
 
-const choiceRowsOf = (h: H, { picker, loaded, author, labels }: FilterPickerOptions) => {
+const choiceRowsOf = (h: H, { picker, loaded, author, labels, projects, projectList }: FilterPickerOptions) => {
+  if (picker.kind === 'projects') {
+    return projectChoicesOf({ known: latestValueOf(projectList), applied: projects, ticked: picker.ticked, search: picker.search }).map(choice =>
+      ProjectCheckbox(h, choice, picker.ticked),
+    )
+  }
   const found = latestValueOf(picker.options)
   const request: PullRequestFilterChoicesRequest = { loaded, offered: found?.answer ?? null, offeredFor: found?.args.search ?? null, search: picker.search }
   return picker.kind === 'authors'
@@ -179,7 +187,7 @@ const choiceRowsOf = (h: H, { picker, loaded, author, labels }: FilterPickerOpti
 }
 
 /** What the forge could not add; the choices of the loaded pull requests stay usable. */
-const ReadProblems = (h: H, { options, kind }: FilterPickerState) => {
+const ReadProblems = (h: H, { options, kind }: ForgeOptionsPicker) => {
   if (options._tag === 'Failure') {
     return PanelParts.error(h, {
       message: `More ${kind} could not be read: ${options.failure.message}`,
@@ -194,9 +202,23 @@ const ReadProblems = (h: H, { options, kind }: FilterPickerState) => {
     : false
 }
 
+const PickerProblems = (h: H, { picker, projectList }: FilterPickerOptions) => {
+  if (picker.kind !== 'projects') {
+    return ReadProblems(h, picker)
+  }
+  return projectList._tag === 'Failure' && PanelParts.error(h, { message: `The projects could not be read: ${projectList.failure.message}` })
+}
+
+const tickNotes = {
+  projects: 'With nothing ticked, the pull requests of every project show.',
+  labels: `A pull request must carry every label ticked, at most ${LABEL_FILTER_MAX}.`,
+} as const
+
 export const FilterPickerDialog = (h: H, options: FilterPickerOptions) => {
   const { picker, author } = options
   const { kind, ticked } = picker
+  const isWaiting = picker.kind === 'projects' ? options.projectList.waiting : picker.options.waiting
+  const isTruncated = picker.kind !== 'projects' && latestValueOf(picker.options)?.answer.truncated === true
   const close = PullRequestListPanelMessage.ClosedFilterPicker()
   const rows = choiceRowsOf(h, options)
   return Dialog(h, {
@@ -226,7 +248,7 @@ export const FilterPickerDialog = (h: H, options: FilterPickerOptions) => {
                 h.ul
                   .class(styles.list)
                   .attr('aria-label', words[kind].list)
-                  .attr('aria-busy', String(picker.options.waiting))
+                  .attr('aria-busy', String(isWaiting))
                   .children(
                     kind === 'authors' && [
                       AuthorButton(h, { value: '', picked: author, name: 'Anyone', loadedCount: 0 }),
@@ -235,13 +257,13 @@ export const FilterPickerDialog = (h: H, options: FilterPickerOptions) => {
                     rows,
                   ),
               rows.length === 0 &&
-                (picker.options.waiting
+                (isWaiting
                   ? PanelParts.loading(h, { label: `Loading the ${kind}`, rows: 4, marker: 'data-pr-filter-options-loading' })
                   : h.p.class(panelClasses.note).children(words[kind].none)),
-              ReadProblems(h, picker),
-              latestValueOf(picker.options)?.answer.truncated === true && h.p.class(panelClasses.note).children(words[kind].truncated),
-              kind === 'labels' && h.p.class(panelClasses.note).children(`A pull request must carry every label ticked, at most ${LABEL_FILTER_MAX}.`),
-              kind === 'labels' && LabelActions(h, ticked, close),
+              PickerProblems(h, options),
+              isTruncated && h.p.class(panelClasses.note).children(words[kind].truncated),
+              kind !== 'authors' && h.p.class(panelClasses.note).children(tickNotes[kind]),
+              kind !== 'authors' && TickActions(h, ticked, close),
             ),
           ),
         ),

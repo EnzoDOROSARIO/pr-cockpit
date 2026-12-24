@@ -1,13 +1,14 @@
 import { defineOperation } from '@notrecode/kernel/operation'
 import { Schema } from 'effect'
 import { PullRequestFilterOptionKind, PullRequestFilterOptions } from '../domain/pull-request-filter-options.ts'
-import { PrCockpitProjectsUnavailable, PullRequestListProblem } from './pull-request-list-contract.ts'
+import { PrCockpitProjectsUnavailable, ProjectsInput, PullRequestListProblem, RenamedProjectInput } from './pull-request-list-contract.ts'
 
 export const PULL_REQUEST_FILTER_OPTIONS_LIMIT = 100
 
 export const PullRequestFilterOptionsInput = Schema.Struct({
   kind: PullRequestFilterOptionKind.annotate({ description: 'authors or labels.' }),
-  project: Schema.optionalKey(Schema.String).annotate({ description: 'Absolute path of one NOTREcode project: only its repositories.' }),
+  projects: ProjectsInput,
+  project: RenamedProjectInput,
   search: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(100))).annotate({ description: 'Words from the login or label to look for.' }),
 })
 export type PullRequestFilterOptionsInput = typeof PullRequestFilterOptionsInput.Type
@@ -21,7 +22,7 @@ export type PullRequestFilterOptionsOutput = typeof PullRequestFilterOptionsOutp
 export const prCockpitPullRequestsFilterOptions = defineOperation({
   id: 'prCockpit.pullRequests.filterOptions',
   kind: 'query',
-  description: `The authors or labels that can filter prCockpit.pullRequests.list, read from the repositories of every NOTREcode project: at most ${PULL_REQUEST_FILTER_OPTIONS_LIMIT}, with truncated when more match, and the forges that could not be read. The list of the other kind is empty. GitHub lists people only: apps such as app/dependabot are missing. Answers are shared for a minute. Read-only.`,
+  description: `The authors or labels that can filter prCockpit.pullRequests.list, read from the repositories of every NOTREcode project, or of the projects given: at most ${PULL_REQUEST_FILTER_OPTIONS_LIMIT}, with truncated when more match, and the forges that could not be read. The list of the other kind is empty. GitHub lists people only: apps such as app/dependabot are missing. Answers are shared for a minute. Read-only.`,
   input: PullRequestFilterOptionsInput,
   output: PullRequestFilterOptionsOutput,
   error: PrCockpitProjectsUnavailable,

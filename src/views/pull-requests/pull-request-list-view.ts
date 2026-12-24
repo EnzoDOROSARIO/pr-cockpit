@@ -8,6 +8,8 @@ import { PullRequestListProblem } from '../../contracts/pull-request-list-contra
 import type { RepositoryInScope } from '../../contracts/pull-request-list-contract.ts'
 import { repositoryKey } from '../../domain/forge-repository.ts'
 import type { ProjectRef } from '../../domain/forge-repository.ts'
+import { projectNamesOf, projectsInFilter } from '../../domain/project-filter.ts'
+import type { ProjectFilter } from '../../domain/project-filter.ts'
 import type { ForgeSignIn } from '../../domain/forge-sign-in.ts'
 import { groupPullRequestsByInvolvement } from '../../domain/involvement-groups.ts'
 import { PullRequestSort, sortPullRequests } from '../../domain/merge-readiness.ts'
@@ -32,7 +34,7 @@ import { latestValueOf } from '../queries/remote-answer.ts'
 import type { RemoteAnswer } from '../queries/remote-answer.ts'
 import { RestoreFocusAfterRemount } from './focus-after-remount.ts'
 import { PullRequestListPanelMessage } from './pull-request-list-panel-message.ts'
-import { hasNonDefaultFilters, labelsOfParams, pullRequestFiltersOf, pullRequestListArgsKey } from './pull-request-list-params.ts'
+import { hasNonDefaultFilters, labelsOfParams, projectsOfParams, pullRequestFiltersOf, pullRequestListArgsKey } from './pull-request-list-params.ts'
 import type { ListPullRequestsArgs, PullRequestListParams } from './pull-request-list-params.ts'
 import { describePullRequestListProblem } from './pull-request-list-problems.ts'
 
@@ -128,13 +130,6 @@ const decodeReview = Schema.decodeUnknownOption(ReviewFilter)
 const decodeChecks = Schema.decodeUnknownOption(ChecksFilter)
 const decodeSort = Schema.decodeUnknownOption(PullRequestSort)
 
-const EVERY_PROJECT = 'Every project'
-
-const projectChoices = (projects: ReadonlyArray<ProjectRef>, picked: string) => {
-  const known = picked === '' || projects.some(project => project.path === picked) ? projects : [...projects, { path: picked, name: picked }]
-  return [{ value: '', label: EVERY_PROJECT }, ...known.map(project => ({ value: project.path, label: project.name }))]
-}
-
 const ToolbarSelect = (
   h: H,
   options: {
@@ -142,8 +137,6 @@ const ToolbarSelect = (
     readonly label: string
     readonly value: string
     readonly choices: ReadonlyArray<{ readonly value: string; readonly label: string }>
-    /** What the trigger says while the value is `''`: the page's select shows its placeholder then, not the option's label. */
-    readonly placeholder?: string
     readonly onChange: (value: string) => PullRequestListPanelMessage | undefined
   },
 ) =>
@@ -155,7 +148,6 @@ const ToolbarSelect = (
         label: options.label,
         value: options.value,
         options: options.choices,
-        ...(options.placeholder === undefined ? null : { placeholder: options.placeholder }),
       },
       onEmit: { Changed: ({ value }) => options.onChange(value) },
     }),
@@ -169,11 +161,16 @@ const labelChoiceLabel = (labels: LabelFilter): string => {
   return first === undefined ? 'Any label' : labels.length === 1 ? first : `${labels.length} labels`
 }
 
+const projectChoiceLabel = (names: ReadonlyArray<string>): string => {
+  const [first] = names
+  return first === undefined ? 'Every project' : names.length === 1 ? first : `${names.length} projects`
+}
+
 /** Looks like the selects beside it, and opens a dialog: these choices need a search. */
 const PickerButton = (
   h: H,
   options: {
-    readonly key: 'author' | 'labels'
+    readonly key: 'projects' | 'author' | 'labels'
     readonly label: string
     readonly text: string
     readonly names: string
@@ -197,9 +194,10 @@ const PickerButton = (
         ),
     )
 
-export const PullRequestListToolbar = (h: H, options: { readonly params: PullRequestListParams; readonly projects: ReadonlyArray<ProjectRef> }) => {
+export const PullRequestListToolbar = (h: H, options: { readonly params: PullRequestListParams; readonly knownProjects: ReadonlyArray<ProjectRef> }) => {
   const { params } = options
   const labels = labelsOfParams(params)
+  const projectNames = projectNamesOf(projectsOfParams(params), options.knownProjects)
   return h.div
     .class(panelClasses.toolbar)
     .attr('data-pr-toolbar', '')
@@ -235,13 +233,12 @@ export const PullRequestListToolbar = (h: H, options: { readonly params: PullReq
         }).attr('data-pr-focus', 'involvement'),
       ),
       h.div.class(styles.filters).children(
-        ToolbarSelect(h, {
-          key: 'project',
-          label: 'Project',
-          value: params.project,
-          choices: projectChoices(options.projects, params.project),
-          placeholder: EVERY_PROJECT,
-          onChange: project => PullRequestListPanelMessage.ChangedProjectFilter({ project }),
+        PickerButton(h, {
+          key: 'projects',
+          label: 'Projects',
+          text: projectChoiceLabel(projectNames),
+          names: projectNames.length === 0 ? projectChoiceLabel(projectNames) : projectNames.join(', '),
+          open: PullRequestListPanelMessage.OpenedFilterPicker({ kind: 'projects' }),
         }),
         ToolbarSelect(h, {
           key: 'draft',
@@ -374,16 +371,17 @@ export const visiblePullRequests = (listed: ListedPullRequests, params: PullRequ
 /** An entry does not name its projects, so the project filter is matched through the repositories the answer covered. */
 const visibleFromOtherFilters = (listed: ListedPullRequests, params: PullRequestListParams): ReadonlyArray<PullRequestListEntry> => {
   const visible = visiblePullRequests(listed, params)
-  if (params.project === '') {
+  const ticked = projectsOfParams(params)
+  if (ticked.length === 0) {
     return visible
   }
-  const inProject = new Set(
+  const inProjects = new Set(
     listed.repositories
-      .filter(({ projects }) => projects.some(project => project.path === params.project))
+      .filter(({ projects }) => projectsInFilter(projects, ticked).length > 0)
       .flatMap(({ repository, forkParent }) => [repository, ...(forkParent === null ? [] : [forkParent])])
       .map(repositoryKey),
   )
-  return visible.filter(entry => inProject.has(repositoryKey(entry.repository)))
+  return visible.filter(entry => inProjects.has(repositoryKey(entry.repository)))
 }
 
 interface RowGroup {
@@ -434,9 +432,40 @@ const RowGroups = (h: H, groups: ReadonlyArray<RowGroup>, nowMillis: number, cou
       ),
     )
 
+const projectsOfProblem = (problem: PullRequestListProblem): ReadonlyArray<ProjectRef> => {
+  switch (problem._tag) {
+    case 'RepositoryUnreadable':
+      return [problem.project]
+    case 'UnsupportedHost':
+    case 'RepositoryNotFound':
+      return problem.projects
+    case 'SignInRequired':
+    case 'ForgeRequestFailed':
+    case 'RateLimited':
+      return []
+  }
+}
+
+const goneProjectsOf = (listed: ListedPullRequests, ticked: ProjectFilter): ProjectFilter => {
+  const answered = new Set([...listed.repositories.flatMap(({ projects }) => projects), ...listed.problems.flatMap(projectsOfProblem)].map(({ path }) => path))
+  return ticked.filter(path => !answered.has(path))
+}
+
 const EmptyList = (h: H, listed: ListedPullRequests, params: PullRequestListParams) => {
   const search = params.search.trim()
-  if (listed.repositories.length === 0 && listed.problems.length === 0 && params.project === '') {
+  const ticked = projectsOfParams(params)
+  const gone = goneProjectsOf(listed, ticked)
+  if (gone.length > 0 && gone.length === ticked.length) {
+    return PanelParts.empty(h, {
+      icon: panelIcons.box,
+      title: gone.length === 1 ? 'This project is no longer in NOTREcode' : 'These projects are no longer in NOTREcode',
+      text: gone.join(', '),
+      action: { label: 'Show every project', onPress: PullRequestListPanelMessage.ClickedShowEveryProject() },
+      marker: 'data-pr-empty',
+    })
+  }
+  const goneText = gone.length === 0 ? null : `No longer in NOTREcode: ${gone.join(', ')}.`
+  if (listed.repositories.length === 0 && listed.problems.length === 0) {
     return PanelParts.empty(h, {
       icon: panelIcons.box,
       title: 'No projects',
@@ -448,7 +477,7 @@ const EmptyList = (h: H, listed: ListedPullRequests, params: PullRequestListPara
     return PanelParts.empty(h, {
       icon: panelIcons.search,
       title: `Nothing matches “${search}”`,
-      text: 'Try other words: a number, a title, a repository, a branch or an author.',
+      text: ['Try other words: a number, a title, a repository, a branch or an author.', ...(goneText === null ? [] : [goneText])].join(' '),
       action: { label: 'Clear search', onPress: PullRequestListPanelMessage.ClickedClearSearch() },
       marker: 'data-pr-empty',
     })
@@ -457,6 +486,7 @@ const EmptyList = (h: H, listed: ListedPullRequests, params: PullRequestListPara
     return PanelParts.empty(h, {
       icon: panelIcons.list,
       title: 'Nothing under these filters',
+      ...(goneText === null ? null : { text: goneText }),
       action: { label: 'Reset filters', onPress: PullRequestListPanelMessage.ClickedResetFilters() },
       marker: 'data-pr-empty',
     })

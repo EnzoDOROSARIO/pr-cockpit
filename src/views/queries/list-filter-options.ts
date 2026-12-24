@@ -3,11 +3,12 @@ import { explainError } from '@notrecode/web-plugin/errors'
 import { Effect, Schema } from 'effect'
 import { prCockpitPullRequestsFilterOptions, PullRequestFilterOptionsOutput } from '../../contracts/pull-request-filter-options-contract.ts'
 import { PullRequestFilterOptionKind } from '../../domain/pull-request-filter-options.ts'
+import { ProjectFilter } from '../../domain/project-filter.ts'
 import { PullRequestListUnreadable } from './list-pull-requests.ts'
 
 export const FilterOptionsArgs = Schema.Struct({
   kind: PullRequestFilterOptionKind,
-  project: Schema.optionalKey(Schema.String),
+  projects: Schema.optionalKey(ProjectFilter),
   search: Schema.String,
 })
 export type FilterOptionsArgs = typeof FilterOptionsArgs.Type

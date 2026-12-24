@@ -6,6 +6,7 @@ import { makePullRequestListEntry, makePullRequestTarget } from '../../testing/p
 import { ProjectListUnreadable } from '../queries/list-projects.ts'
 import { PullRequestListUnreadable } from '../queries/list-pull-requests.ts'
 import type { PullRequestListPage } from '../queries/list-pull-requests.ts'
+import { latestValueOf } from '../queries/remote-answer.ts'
 import { makeListedPage, PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
 import {
   CheckPullRequestListAge,
@@ -30,7 +31,7 @@ const argsOf = (params: Readonly<Record<string, string>>) => pullRequestListArgs
 const pendingArgs = (s: { readonly pending: ReadonlyArray<{ readonly command: { readonly args?: unknown } }> }) => s.pending.map(entry => entry.command.args)
 
 const timerKey = (args: ListPullRequestsArgs) =>
-  `pull-request-list-timer:${JSON.stringify(JSON.stringify([args.state, args.involvement, args.project ?? '', args.draft, args.review, args.checks, args.author ?? '', args.labels ?? [], args.search]))}`
+  `pull-request-list-timer:${JSON.stringify(JSON.stringify([args.state, args.involvement, args.projects ?? [], args.draft, args.review, args.checks, args.author ?? '', args.labels ?? [], args.search]))}`
 
 const restoredStory = (params: Readonly<Record<string, string>> = {}) =>
   Effect.gen(function* () {
@@ -64,16 +65,16 @@ describe('PullRequestListPanel story', () => {
       expect(s.model.list).toEqual({ _tag: 'Initial', waiting: false })
       expect(s.subscriptions).toEqual([])
 
-      const params = { state: 'merged', sort: 'newest', search: 'login', project: '/work/octo-repo' }
+      const params = { state: 'merged', sort: 'newest', search: 'login', projects: '["/work/octo-repo"]' }
       s.resolve(ReadPanelParams, PullRequestListPanelMessage.CompletedReadPanelParams({ params })).expectExact(RecallPullRequestList, ReadProjects)
-      expect(pendingArgs(s)[0]).toEqual({ args: { ...openArgs, state: 'merged', search: 'login', project: '/work/octo-repo' } })
+      expect(pendingArgs(s)[0]).toEqual({ args: { ...openArgs, state: 'merged', search: 'login', projects: ['/work/octo-repo'] } })
       expect(s.model.params.sort).toBe('newest')
       expect(s.model.list.waiting).toBe(true)
       expect(s.subscriptions).toEqual(['refetch-signals', timerKey(argsOf(params)), '@effect/ui/html/window:"focus"', '@effect/ui/html/window:"blur"'])
       s.resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: null, stale: true }))
         .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects: [{ path: '/work/octo-repo', name: 'octo-repo' }] }))
         .resolve(ReadPullRequestList, PullRequestListPanelMessage.SucceededReadPullRequestList({ args: argsOf(params), page: makeListedPage([]) }))
-      expect(s.model.projects).toEqual([{ path: '/work/octo-repo', name: 'octo-repo' }])
+      expect(latestValueOf(s.model.projects)).toEqual([{ path: '/work/octo-repo', name: 'octo-repo' }])
       expect(s.model.list).toMatchObject({ _tag: 'Success', waiting: false })
     }),
   )
@@ -86,7 +87,7 @@ describe('PullRequestListPanel story', () => {
         .expectExact(ReadProjects)
         .resolve(ReadProjects, PullRequestListPanelMessage.FailedReadProjects({ failure: new ProjectListUnreadable({ message: 'threads plugin off' }) }))
       expect(s.model.list).toEqual({ _tag: 'Success', value: { args: openArgs, pages: [page] }, waiting: false })
-      expect(s.model.projects).toEqual([])
+      expect(s.model.projects).toMatchObject({ _tag: 'Failure', previous: null, waiting: false })
     }),
   )
 
@@ -123,9 +124,9 @@ describe('PullRequestListPanel story', () => {
       const s = yield* listedStory()
       s.send(PullRequestListPanelMessage.OpenedFilterPicker({ kind: 'labels' })).resolve(ReadFilterOptions, foundLabels(''))
       s.send(PullRequestListPanelMessage.TypedFilterPickerSearch({ search: 'bug' })).send(foundLabels('bu'))
-      expect(s.model.filterPicker?.options.waiting).toBe(true)
+      expect(s.model.filterPicker).toMatchObject({ options: { waiting: true } })
       s.resolve(ReadFilterOptions, foundLabels('bug'))
-      expect(s.model.filterPicker?.options).toMatchObject({ _tag: 'Success', waiting: false })
+      expect(s.model.filterPicker).toMatchObject({ options: { _tag: 'Success', waiting: false } })
       s.send(PullRequestListPanelMessage.ClosedFilterPicker()).send(foundLabels('bug'))
       expect(s.model.filterPicker).toBe(null)
     }),
@@ -139,7 +140,7 @@ describe('PullRequestListPanel story', () => {
         .resolve(ReadFilterOptions, foundLabels(''))
         .send(PullRequestListPanelMessage.ToggledLabel({ name: 'bug' }))
       expect(s.model.filterPicker?.ticked).toEqual(names)
-      s.send(PullRequestListPanelMessage.ClickedApplyLabels()).expectNone()
+      s.send(PullRequestListPanelMessage.ClickedApplyTicks()).expectNone()
       expect(s.model.filterPicker).toBe(null)
     }),
   )
@@ -149,9 +150,9 @@ describe('PullRequestListPanel story', () => {
       const s = yield* listedStory({ labels: '["bug"]' })
       s.send(PullRequestListPanelMessage.OpenedFilterPicker({ kind: 'labels' }))
         .resolve(ReadFilterOptions, foundLabels(''))
-        .send(PullRequestListPanelMessage.ClickedClearLabels())
+        .send(PullRequestListPanelMessage.ClickedClearTicks())
       expect(s.model.params.labels).toBe('["bug"]')
-      s.send(PullRequestListPanelMessage.ClickedApplyLabels())
+      s.send(PullRequestListPanelMessage.ClickedApplyTicks())
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(IslandEvents.ParamsChanged({ params: writePullRequestListParams(s.model.params) }))
         .resolve(ReadPullRequestList, PullRequestListPanelMessage.SucceededReadPullRequestList({ args: openArgs, page: makeListedPage([]) }))
@@ -194,7 +195,7 @@ describe('PullRequestListPanel story', () => {
           params: {
             state: 'closed',
             involvement: 'all',
-            project: '',
+            projects: '',
             draft: 'any',
             review: 'any',
             checks: 'any',
@@ -228,7 +229,7 @@ describe('PullRequestListPanel story', () => {
           params: {
             state: 'open',
             involvement: 'all',
-            project: '',
+            projects: '',
             draft: 'any',
             review: 'any',
             checks: 'any',
@@ -328,7 +329,7 @@ describe('PullRequestListPanel story', () => {
           params: {
             state: 'open',
             involvement: 'all',
-            project: '',
+            projects: '',
             draft: 'any',
             review: 'any',
             checks: 'any',
@@ -356,7 +357,7 @@ describe('PullRequestListPanel story', () => {
           params: {
             state: 'open',
             involvement: 'all',
-            project: '',
+            projects: '',
             draft: 'any',
             review: 'any',
             checks: 'any',
@@ -444,7 +445,7 @@ describe('PullRequestListPanel story', () => {
             params: {
               state: 'merged',
               involvement: 'all',
-              project: '',
+              projects: '',
               draft: 'any',
               review: 'any',
               checks: 'any',

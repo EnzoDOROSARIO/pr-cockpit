@@ -3,7 +3,7 @@
 A [NOTREcode](https://github.com/astahmer/NOTREcode) plugin: a PR dashboard for the repositories of your NOTREcode
 projects, with [Effect UI](https://github.com/Effect-TS/ui) views styled with [YumCSS](https://github.com/astahmer/yumcss).
 It adds three panels: **Pull requests**, every pull request in your projects' repositories, grouped by involvement,
-filtered (by author and labels among others), searchable and sorted by merge readiness, by what is blocked on you, by
+filtered (by projects, author and labels among others), searchable and sorted by merge readiness, by what is blocked on you, by
 date or by size, opened from a left-rail button whose pill counts the pull requests awaiting your review;
 **Pull request**, one pull request in full, with the diff of every file it changes, opened beside the list; and **Linked pull requests**,
 the pull requests of one NOTREcode thread (found from its branch or linked by you), opened from every thread header. A
