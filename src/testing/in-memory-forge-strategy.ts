@@ -156,7 +156,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       const inScope = new Set(request.repositories.map(repositoryKey))
       const sought = request.search.toLowerCase()
       const reads = (options.filterOptions ?? [])
-        .filter(offer => inScope.has(repositoryKey(offer.repository)))
+        .filter(offer => inScope.has(repositoryKey(offer.repository)) && !hidden.has(repositoryKey(offer.repository)))
         .map(offer => ({
           authors: request.kind === 'authors' ? (offer.authors ?? []).filter(author => author.login.toLowerCase().includes(sought)) : [],
           labels: request.kind === 'labels' ? (offer.labels ?? []).filter(label => label.name.toLowerCase().includes(sought)) : [],

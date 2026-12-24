@@ -10,6 +10,7 @@ import {
   makePullRequestComment,
   makePullRequestDetail,
   makePullRequestTarget,
+  makeRepositoryRef,
   makeReviewThread,
 } from '../../testing/pull-request-fixtures.ts'
 import { makeReplayingGitHubPort } from '../../testing/replaying-github-port.ts'
@@ -227,4 +228,105 @@ describe('the in-memory forge answers review writes as the GitHub strategy does'
       }),
     )
   }
+
+  it.effect('answers the write refusal before the moved head, and writes nothing, when both apply', () =>
+    Effect.gen(function* () {
+      const write = reviewWrites.SubmitReview
+      const id = 'PR_kwDOAbCdEf5xYz12'
+      const gitHubPort = makeReplayingGitHubPort({
+        viewer: 'ada',
+        answer: ({ operationName }) =>
+          operationName === 'PrCockpitReviewTarget' || operationName === 'PrCockpitReviewSubject'
+            ? {
+                _tag: 'Answer',
+                data: {
+                  repository: {
+                    viewerPermission: 'WRITE',
+                    isArchived: false,
+                    pullRequest: { id, headRefOid: pushedHead, locked: false, viewerDidAuthor: true },
+                  },
+                  node: null,
+                },
+              }
+            : { _tag: 'Answer', data: { addPullRequestReview: { any: true } } },
+        answerRest: () => ({ _tag: 'Answer', body: {} }),
+      })
+      const gitHubOutcome = yield* Effect.result((yield* makeGitHubStrategy(gitHubPort.port)).runReviewWrite(target, write))
+
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        details: [makePullRequestDetail({ number: 7, headSha: pushedHead })],
+        activities: [
+          {
+            pullRequest: target,
+            activity: makePullRequestActivity({
+              comments: [makePullRequestComment({ viewerCanEdit: true })],
+              threads: [makeReviewThread()],
+              permissions: { comment: true, verdicts: ['comment'], requestReviewers: true, approvalCounts: true },
+            }),
+          },
+        ],
+      })
+      const activityBefore = yield* forge.strategy.pullRequestActivity(target)
+      const inMemoryOutcome = yield* Effect.result(forge.strategy.runReviewWrite(target, write))
+      const activityAfter = yield* forge.strategy.pullRequestActivity(target)
+
+      expect({
+        outcome: gitHubOutcome._tag === 'Success' ? gitHubOutcome.success : { _tag: 'Failed' as const, failure: gitHubOutcome.failure },
+        graphqlCalls: gitHubPort.graphqlCalls().map(call => call.operationName),
+        restCalls: gitHubPort.restCalls(),
+      }).toEqual({
+        outcome: { _tag: 'NotPermitted', message: 'GitHub lets nobody approve their own pull request.' },
+        graphqlCalls: ['PrCockpitReviewTarget'],
+        restCalls: [],
+      })
+      expect({
+        outcome: inMemoryOutcome._tag === 'Success' ? inMemoryOutcome.success : { _tag: 'Failed' as const, failure: inMemoryOutcome.failure },
+        activity: activityAfter,
+      }).toEqual({
+        outcome: { _tag: 'NotPermitted', message: 'In-memory forge lets nobody approve their own pull request.' },
+        activity: activityBefore,
+      })
+    }),
+  )
+})
+
+describe('the in-memory forge answers filter options as the GitHub strategy does', () => {
+  const visibleRepo = makeRepositoryRef()
+  const hiddenRepo = makeRepositoryRef({ name: 'octo-hidden' })
+  const bug = { name: 'bug', color: 'd73a4a' }
+  const secret = { name: 'secret', color: '000000' }
+
+  it.effect('a repository the forge does not show adds no filter option, and the options of the other repositories still come', () =>
+    Effect.gen(function* () {
+      const gitHubPort = makeReplayingGitHubPort({
+        viewer: 'ada',
+        answer: ({ operationName }) =>
+          operationName === 'PrCockpitLabelOptions'
+            ? {
+                _tag: 'Answer',
+                data: {
+                  repository0: { options: { pageInfo: { hasNextPage: false }, nodes: [bug] } },
+                  repository1: null,
+                },
+                errors: [{ type: 'NOT_FOUND', message: 'Could not resolve to a Repository' }],
+              }
+            : { _tag: 'Failure', error: new GitHubRequestFailed({ host: target.host, status: null, message: `Unexpected query ${operationName}` }) },
+      })
+      const request = { kind: 'labels' as const, repositories: [visibleRepo, hiddenRepo], search: '', limit: 100 }
+      const gitHub = yield* (yield* makeGitHubStrategy(gitHubPort.port)).pullRequestFilterOptions(request)
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        hiddenRepositories: [hiddenRepo],
+        filterOptions: [
+          { repository: visibleRepo, labels: [bug] },
+          { repository: hiddenRepo, labels: [secret] },
+        ],
+      })
+      const inMemory = yield* forge.strategy.pullRequestFilterOptions(request)
+
+      expect(gitHub.options).toEqual({ authors: [], labels: [bug], truncated: false })
+      expect(inMemory.options).toEqual({ authors: [], labels: [bug], truncated: false })
+    }),
+  )
 })

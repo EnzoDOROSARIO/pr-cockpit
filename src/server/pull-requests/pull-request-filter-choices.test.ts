@@ -2,6 +2,7 @@ import { describe, expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { TestClock } from 'effect/testing'
 import type { PullRequestFilterOptionsInput } from '../../contracts/pull-request-filter-options-contract.ts'
+import type { PullRequestListInput } from '../../contracts/pull-request-list-contract.ts'
 import { ForgeHost } from '../../domain/forge-repository.ts'
 import { makeInMemoryForgeStrategy } from '../../testing/in-memory-forge-strategy.ts'
 import type { InMemoryForgeStrategy } from '../../testing/in-memory-forge-strategy.ts'
@@ -12,6 +13,8 @@ import { ForgeRequestFailed, ForgeSignInRequired } from '../forge/forge-strategy
 import { ProjectDirectory } from '../projects/project-directory.ts'
 import { Repositories, RepositoryUnreadable } from '../repositories/repositories.ts'
 import { makePullRequestFilterChoices } from './pull-request-filter-choices.ts'
+import { makePullRequestList } from './pull-request-list.ts'
+import { makeRefetchSignals, RefetchSignals } from './refetch-signals.ts'
 
 const octoRepo = makeRepositoryRef()
 const toolsRepo = makeRepositoryRef({ name: 'octo-tools' })
@@ -27,20 +30,26 @@ const docs = { name: 'docs', color: '0e8a16' }
 
 const makeHarness = (forges: ReadonlyArray<InMemoryForgeStrategy>, projectPaths: ReadonlyArray<string> = ['/work/octo-repo', '/work/octo-tools']) =>
   Effect.gen(function* () {
+    const repositories = Repositories.of({
+      originOf: projectPath => {
+        const origin = origins.get(projectPath)
+        return origin === undefined
+          ? Effect.fail(new RepositoryUnreadable({ projectPath, reason: 'not-a-repository', message: `Not a git repository: ${projectPath}` }))
+          : Effect.succeed(origin)
+      },
+    })
+    const registry = makeForgeRegistry(forges.map(forge => forge.strategy))
+    const rateLimits = yield* makeForgeRateLimits
     const service = yield* makePullRequestFilterChoices.pipe(
-      Effect.provideService(
-        Repositories,
-        Repositories.of({
-          originOf: projectPath => {
-            const origin = origins.get(projectPath)
-            return origin === undefined
-              ? Effect.fail(new RepositoryUnreadable({ projectPath, reason: 'not-a-repository', message: `Not a git repository: ${projectPath}` }))
-              : Effect.succeed(origin)
-          },
-        }),
-      ),
-      Effect.provideService(ForgeRegistry, makeForgeRegistry(forges.map(forge => forge.strategy))),
-      Effect.provideService(ForgeRateLimits, yield* makeForgeRateLimits),
+      Effect.provideService(Repositories, repositories),
+      Effect.provideService(ForgeRegistry, registry),
+      Effect.provideService(ForgeRateLimits, rateLimits),
+    )
+    const listService = yield* makePullRequestList.pipe(
+      Effect.provideService(Repositories, repositories),
+      Effect.provideService(ForgeRegistry, registry),
+      Effect.provideService(RefetchSignals, yield* makeRefetchSignals),
+      Effect.provideService(ForgeRateLimits, rateLimits),
     )
     const directory = ProjectDirectory.of({
       listProjects: Effect.succeed({
@@ -48,7 +57,10 @@ const makeHarness = (forges: ReadonlyArray<InMemoryForgeStrategy>, projectPaths:
         workingFolders: [{ path: '/threads/thread-tools', project: '/work/octo-tools' }],
       }),
     })
-    return { options: (input: PullRequestFilterOptionsInput) => service.options(input).pipe(Effect.provideService(ProjectDirectory, directory)) }
+    return {
+      options: (input: PullRequestFilterOptionsInput) => service.options(input).pipe(Effect.provideService(ProjectDirectory, directory)),
+      list: (input: PullRequestListInput = {}) => listService.list(input).pipe(Effect.provideService(ProjectDirectory, directory)),
+    }
   })
 
 const offering = () =>
@@ -133,6 +145,23 @@ describe('PullRequestFilterChoices.options', () => {
       expect(yield* harness.options({ kind: 'authors' })).toMatchObject({
         authors: [],
         problems: [{ _tag: 'ForgeRequestFailed', message: 'API rate limit exceeded' }],
+      })
+    }),
+  )
+
+  it.effect('leaves out the repository problems of the projects, which the pull request list reports', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness([offering()], ['/work/octo-repo', '/work/gone', '/work/enterprise'])
+
+      expect(yield* harness.options({ kind: 'labels' })).toEqual({ authors: [], labels: [bug, docs], truncated: false, problems: [] })
+
+      const listed = yield* harness.list()
+      expect(listed).toMatchObject({
+        _tag: 'Listed',
+        problems: [
+          { _tag: 'RepositoryUnreadable', project: { path: '/work/gone' } },
+          { _tag: 'UnsupportedHost', repository: enterpriseRepo, projects: [{ path: '/work/enterprise' }] },
+        ],
       })
     }),
   )
