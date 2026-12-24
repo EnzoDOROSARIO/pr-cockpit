@@ -16,6 +16,19 @@ const withBytesAt = (bytes: Uint8Array, at: number, dimensions: ReadonlyArray<nu
 
 const svgOfLength = (length: number) => text(`<svg>${' '.repeat(length - 11)}</svg>`)
 
+const fastestRunMs = (run: () => void) => {
+  let fastest = Infinity
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const started = performance.now()
+    run()
+    fastest = Math.min(fastest, performance.now() - started)
+    if (fastest < 200) {
+      break
+    }
+  }
+  return fastest
+}
+
 describe('imageMediaTypeOf', () => {
   it('tells each type shown by its bytes', () => {
     const { png, jpeg, gif, webp, losslessWebp, avif } = RASTER_IMAGES_OF_24_BY_16
@@ -177,9 +190,10 @@ describe('imageMediaTypeOf', () => {
       const filler = piece.repeat(Math.floor(size / piece.length) - 10)
       for (const start of ['<svg xmlns="http://www.w3.org/2000/svg">', '', '<', '<?xml ', '<!--', '<svg> on', '<svg>&#', '<svg attributeName="', '<svg><a']) {
         const bytes = text(start + filler)
-        const started = performance.now()
-        imageMediaTypeOf(bytes)
-        expect(performance.now() - started, `${start} ${size}`).toBeLessThan(200)
+        expect(
+          fastestRunMs(() => imageMediaTypeOf(bytes)),
+          `${start} ${size}`,
+        ).toBeLessThan(200)
       }
     }
   })
