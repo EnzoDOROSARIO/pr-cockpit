@@ -1,9 +1,9 @@
 import { UiSchema } from '@effect/ui'
 import { Schema } from 'effect'
-import { ProjectRef } from '../../domain/forge-repository.ts'
 import { PullRequestSort } from '../../domain/merge-readiness.ts'
 import { AuthorFilter, ChecksFilter, DraftFilter, InvolvementFilter, PullRequestStateFilter, ReviewFilter } from '../../domain/pull-request-filters.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
+import { RealProjects } from '../../domain/real-projects.ts'
 import { FilterOptionsArgs, FoundFilterOptions } from '../queries/list-filter-options.ts'
 import { ProjectListUnreadable } from '../queries/list-projects.ts'
 import { PullRequestListPage, PullRequestListUnreadable } from '../queries/list-pull-requests.ts'
@@ -72,7 +72,7 @@ export const PullRequestListPanelMessage = UiSchema.TaggedEnum({
   FailedReadPullRequestList: { args: ListPullRequestsArgs, failure: PullRequestListUnreadable },
   SucceededReadMorePullRequests: { args: ListPullRequestsArgs, page: PullRequestListPage },
   FailedReadMorePullRequests: { args: ListPullRequestsArgs, failure: PullRequestListUnreadable },
-  SucceededReadProjects: { projects: Schema.Array(ProjectRef) },
+  SucceededReadProjects: { found: RealProjects },
   FailedReadProjects: { failure: ProjectListUnreadable },
   TickedListTimer: {},
   CompletedLocatePanel: { inSidebar: Schema.Boolean },

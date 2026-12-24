@@ -5,9 +5,10 @@ import { whenLoaded } from '@notrecode/kernel/when-loaded'
 import { exposeTools } from '@notrecode/runtime-contracts/exposure'
 import { contributeUi } from '@notrecode/runtime-contracts/ui'
 import { serveUiFolder } from '@notrecode/runtime-contracts/ui-host'
-import { Context, Effect, Layer, Option, Schema } from 'effect'
+import { Context, Effect, FileSystem, Layer, Option, Schema } from 'effect'
 import { prCockpitForgesList } from './contracts/forges-list-contract.ts'
 import { prCockpitOperations } from './contracts/pr-cockpit-operations.ts'
+import { prCockpitProjectsList } from './contracts/projects-list-contract.ts'
 import { prCockpitPullRequestsRunAction } from './contracts/pull-request-action-contract.ts'
 import { prCockpitPullRequestsActivity, prCockpitPullRequestsThreadComments } from './contracts/pull-request-activity-contract.ts'
 import { prCockpitPullRequestsChecks } from './contracts/pull-request-checks-contract.ts'
@@ -31,6 +32,7 @@ import { ForgeRegistry } from './server/forge/forge-registry.ts'
 import { listForgeSummaries } from './server/forge/forge-summaries.ts'
 import { layerPrCockpitServer } from './server/pr-cockpit-server.ts'
 import { makeKernelProjectDirectory, ProjectDirectory } from './server/projects/project-directory.ts'
+import type { DiskFolders } from './server/projects/project-directory.ts'
 import { PullRequestActions } from './server/pull-requests/pull-request-actions.ts'
 import { PullRequestDetails } from './server/pull-requests/pull-request-details.ts'
 import { PullRequestFilterChoices } from './server/pull-requests/pull-request-filter-choices.ts'
@@ -45,10 +47,10 @@ import { makeKernelThreadWorkspaces, ThreadWorkspaces } from './server/workspace
 import { prCockpitViewExposures } from './exposures.ts'
 import { prCockpitUiContributions } from './ui-metadata.ts'
 
-const withCallerProjects = <A, E>(read: Effect.Effect<A, E, ProjectDirectory>): Effect.Effect<A, E, Kernel> =>
+const withCallerProjects = <A, E>(disk: DiskFolders, read: Effect.Effect<A, E, ProjectDirectory>): Effect.Effect<A, E, Kernel> =>
   Effect.gen(function* () {
     const kernel = yield* Kernel
-    return yield* Effect.provideService(read, ProjectDirectory, makeKernelProjectDirectory(kernel))
+    return yield* Effect.provideService(read, ProjectDirectory, makeKernelProjectDirectory(kernel, disk))
   })
 
 const withCallerThreads = <A, E>(read: Effect.Effect<A, E, ThreadDirectory>): Effect.Effect<A, E, Kernel> =>
@@ -57,11 +59,14 @@ const withCallerThreads = <A, E>(read: Effect.Effect<A, E, ThreadDirectory>): Ef
     return yield* Effect.provideService(read, ThreadDirectory, makeKernelThreadDirectory(kernel))
   })
 
-const withCallerWorkspaces = <A, E>(run: Effect.Effect<A, E, ProjectDirectory | ThreadDirectory | ThreadWorkspaces>): Effect.Effect<A, E, Kernel> =>
+const withCallerWorkspaces = <A, E>(
+  disk: DiskFolders,
+  run: Effect.Effect<A, E, ProjectDirectory | ThreadDirectory | ThreadWorkspaces>,
+): Effect.Effect<A, E, Kernel> =>
   Effect.gen(function* () {
     const kernel = yield* Kernel
     return yield* run.pipe(
-      Effect.provideService(ProjectDirectory, makeKernelProjectDirectory(kernel)),
+      Effect.provideService(ProjectDirectory, makeKernelProjectDirectory(kernel, disk)),
       Effect.provideService(ThreadDirectory, makeKernelThreadDirectory(kernel)),
       Effect.provideService(ThreadWorkspaces, makeKernelThreadWorkspaces(kernel)),
     )
@@ -76,6 +81,7 @@ export default definePlugin({
   operations: prCockpitOperations,
   setup: Effect.gen(function* () {
     const kernelHandle = yield* KernelHandle
+    const disk = yield* FileSystem.FileSystem
     const pluginThreads = makeKernelThreadDirectory({
       invokeEncoded: (operationId, input) => Effect.flatMap(kernelHandle.ready, kernel => kernel.invokeEncoded(operationId, input)),
     })
@@ -99,12 +105,12 @@ export default definePlugin({
     )
 
     return [
-      contribute(prCockpitPullRequestsList).impl({ name: 'pr-cockpit', run: input => withCallerProjects(pullRequestList.list(input)) }),
+      contribute(prCockpitPullRequestsList).impl({ name: 'pr-cockpit', run: input => withCallerProjects(disk, pullRequestList.list(input)) }),
       contribute(prCockpitPullRequestsFilterOptions).impl({
         name: 'pr-cockpit',
-        run: input => withCallerProjects(pullRequestFilterChoices.options(input)),
+        run: input => withCallerProjects(disk, pullRequestFilterChoices.options(input)),
       }),
-      contribute(prCockpitReviewRequestCount).impl({ name: 'pr-cockpit', run: () => withCallerProjects(pullRequestList.reviewRequestCount) }),
+      contribute(prCockpitReviewRequestCount).impl({ name: 'pr-cockpit', run: () => withCallerProjects(disk, pullRequestList.reviewRequestCount) }),
       contribute(prCockpitPullRequestsDetail).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.detail(input) }),
       contribute(prCockpitPullRequestsChecks).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.checks(input) }),
       contribute(prCockpitPullRequestsFiles).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.files(input) }),
@@ -119,9 +125,17 @@ export default definePlugin({
       }),
       contribute(prCockpitPullRequestsStartThread).impl({
         name: 'pr-cockpit',
-        run: input => withCallerWorkspaces(pullRequestThreadStart.start(input.pullRequest)),
+        run: input => withCallerWorkspaces(disk, pullRequestThreadStart.start(input.pullRequest)),
       }),
       contribute(prCockpitForgesList).impl({ name: 'pr-cockpit', run: () => listForgeSummaries(registry) }),
+      contribute(prCockpitProjectsList).impl({
+        name: 'pr-cockpit',
+        run: () =>
+          withCallerProjects(
+            disk,
+            Effect.flatMap(ProjectDirectory, directory => directory.listProjects),
+          ),
+      }),
       contribute(prCockpitPullRequestsInvalidate).impl({
         name: 'pr-cockpit',
         run: input => pullRequestDetails.invalidate(Option.fromUndefinedOr(input.pullRequest)),

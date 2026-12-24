@@ -7,6 +7,7 @@
   "capabilities": {
     "operations": [
       "prCockpit.pullRequests.list",
+      "prCockpit.pullRequests.filterOptions",
       "prCockpit.pullRequests.reviewRequestCount",
       "prCockpit.pullRequests.detail",
       "prCockpit.pullRequests.checks",
@@ -16,8 +17,10 @@
       "prCockpit.pullRequests.reviewerCandidates",
       "prCockpit.pullRequests.writeReview",
       "prCockpit.pullRequests.runAction",
+      "prCockpit.pullRequests.startThread",
       "prCockpit.pullRequests.linkedThreads",
       "prCockpit.forges.list",
+      "prCockpit.projects.list",
       "prCockpit.pullRequests.invalidate",
       "prCockpit.pullRequests.refetchSignals",
       "prCockpit.threads.pullRequests",

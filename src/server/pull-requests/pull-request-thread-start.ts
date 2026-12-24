@@ -113,7 +113,7 @@ export const makePullRequestThreadStart: Effect.Effect<
       if (projects._tag === 'Failure') {
         return startFailed(`${projects.failure.message}. ${projects.failure.hint}`)
       }
-      const project = yield* projectHoldingHead(detail, projects.success)
+      const project = yield* projectHoldingHead(detail, projects.success.projects)
       if (Option.isNone(project)) {
         return noCheckout(missingCloneMessage(detail))
       }

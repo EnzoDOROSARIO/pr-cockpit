@@ -6,6 +6,7 @@ import { describe, expect, it } from '@effect/vitest'
 import { IslandEvents } from '@notrecode/web-plugin'
 import { SelectField, SelectFieldEvents } from '@notrecode/web-plugin/select-field'
 import { Effect } from 'effect'
+import type { RealProjects } from '../../domain/real-projects.ts'
 import { makeListedPage } from '../testing/pull-request-list-pages.ts'
 import { RestoreFocusAfterRemount } from './focus-after-remount.ts'
 import { LocatePanel } from './locate-panel.ts'
@@ -39,11 +40,14 @@ const merged: SavedView = {
 }
 const mine: SavedView = { id: 'mine', name: 'Mine', params: { ...defaultPullRequestListParams, involvement: 'authored' } }
 
+const withProject = (path: string): SavedView['params'] => ({ ...defaultPullRequestListParams, projects: writeProjectsParam([path]) })
+
 interface Opened {
   readonly params?: Partial<SavedView['params']>
   readonly views?: ReadonlyArray<SavedView>
   readonly pickedViewId?: string
   readonly setAsideAs?: string
+  readonly found?: RealProjects
 }
 
 const listed = (params: SavedView['params'], repositories?: []) =>
@@ -52,7 +56,7 @@ const listed = (params: SavedView['params'], repositories?: []) =>
     page: makeListedPage([], repositories === undefined ? {} : { repositories }),
   })
 
-const openedPanel = ({ params = {}, views = [], pickedViewId, setAsideAs }: Opened = {}) =>
+const openedPanel = ({ params = {}, views = [], pickedViewId, setAsideAs, found = { projects: [], workingFolders: [] } }: Opened = {}) =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(PullRequestListPanel, {})
     const all = { ...defaultPullRequestListParams, ...params }
@@ -68,7 +72,7 @@ const openedPanel = ({ params = {}, views = [], pickedViewId, setAsideAs }: Open
       )
       .expectMount(RestoreFocusAfterRemount({}))
       .resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: null, stale: true }))
-      .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects: [] }))
+      .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ found }))
       .resolve(ReadPullRequestList, listed(readPullRequestListParams(writePullRequestListParams(all))))
   })
 
@@ -129,6 +133,22 @@ describe('saved views of the pull request list', () => {
         .toBeAbsent()
         .expect(modifiedMark)
         .toBeAbsent()
+    }),
+  )
+
+  it.effect('selects a view that holds a working folder as unmodified, whichever of the two paths the settings hold', () =>
+    Effect.gen(function* () {
+      const views = [{ id: 'old', name: 'Old view', params: withProject('/threads/thread-1') }]
+      const found = { projects: [{ path: '/work/app', name: 'app' }], workingFolders: [{ path: '/threads/thread-1', project: '/work/app' }] }
+      for (const path of ['/threads/thread-1', '/work/app']) {
+        const s = yield* openedPanel({ views, pickedViewId: 'old', params: withProject(path), found })
+        s.expect(viewsButton)
+          .toHaveAttribute('aria-label', 'Saved views: Old view')
+          .expect(modifiedMark)
+          .toBeAbsent()
+          .expect(HtmlLocator.role('button', { name: 'Projects: app' }))
+          .toHaveText('app')
+      }
     }),
   )
 

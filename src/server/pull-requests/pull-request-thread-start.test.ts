@@ -7,7 +7,8 @@ import type { InMemoryThreadWorkspacesOptions } from '../../testing/in-memory-th
 import { makePullRequestDetail, makePullRequestTarget, makeRepositoryRef } from '../../testing/pull-request-fixtures.ts'
 import { makeThreadLinksTestServer } from '../../testing/thread-links-test-server.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
-import { ProjectDirectory } from '../projects/project-directory.ts'
+import { makeKernelProjectDirectory, ProjectDirectory } from '../projects/project-directory.ts'
+import type { ProjectDirectoryShape } from '../projects/project-directory.ts'
 import { ThreadWorkspaces } from '../workspaces/thread-workspaces.ts'
 
 const upstream = makeRepositoryRef({ owner: 'octo-org', name: 'octo-repo' })
@@ -34,6 +35,7 @@ const startWith = (
   detail: PullRequestDetail,
   options: {
     readonly projects?: ReadonlyArray<ProjectRef>
+    readonly directory?: ProjectDirectoryShape
     readonly vcs?: InMemoryThreadWorkspacesOptions['vcs']
     readonly startFailure?: string
   } = {},
@@ -41,7 +43,7 @@ const startWith = (
   Effect.gen(function* () {
     const server = yield* makeThreadLinksTestServer({
       threads: [],
-      origins: { [notesProject.path]: unrelated, [upstreamProject.path]: upstream, [forkProject.path]: fork },
+      origins: { '/threads/thread-parent': upstream, [notesProject.path]: unrelated, [upstreamProject.path]: upstream, [forkProject.path]: fork },
       forges: [
         makeInMemoryForgeStrategy({
           viewer: 'ada',
@@ -58,15 +60,16 @@ const startWith = (
     })
     const target = makePullRequestTarget(detail.number)
     const output = yield* server.provideDirectory(
-      server.threadStart
-        .start(target)
-        .pipe(
-          Effect.provideService(
-            ProjectDirectory,
-            ProjectDirectory.of({ listProjects: Effect.succeed(options.projects ?? [notesProject, upstreamProject, forkProject]) }),
-          ),
-          Effect.provideService(ThreadWorkspaces, workspaces.workspaces),
+      server.threadStart.start(target).pipe(
+        Effect.provideService(
+          ProjectDirectory,
+          options.directory ??
+            ProjectDirectory.of({
+              listProjects: Effect.succeed({ projects: options.projects ?? [notesProject, upstreamProject, forkProject], workingFolders: [] }),
+            }),
         ),
+        Effect.provideService(ThreadWorkspaces, workspaces.workspaces),
+      ),
     )
     const linked = yield* server.provideDirectory(server.threadPullRequests.linkedThreads(target))
     return { output, calls: workspaces.calls(), linked: linked.threads }
@@ -93,6 +96,31 @@ describe('PullRequestThreadStart.start', () => {
         linkFailure: null,
       })
       expect(linked.map(thread => thread.threadId)).toEqual(['started-1'])
+    }),
+  )
+
+  it.effect('starts in the real project, not in the working folder another thread has of it', () =>
+    Effect.gen(function* () {
+      const directory = makeKernelProjectDirectory(
+        {
+          invokeEncoded: operationId =>
+            Effect.succeed(
+              operationId === 'projects.list'
+                ? {
+                    projects: [
+                      { path: '/threads/thread-parent', name: 'thread-parent', addedAt: null },
+                      { ...upstreamProject, addedAt: 5 },
+                    ],
+                  }
+                : [{ path: '/threads/thread-parent', project: upstreamProject.path }],
+            ),
+        },
+        { exists: () => Effect.succeed(true) },
+      )
+
+      const { output } = yield* startWith(sameRepository, { directory })
+
+      expect(output).toMatchObject({ _tag: 'Started', project: upstreamProject.path })
     }),
   )
 

@@ -751,27 +751,3 @@ declare module '@notrecode/web-plugin/select-field' {
   /** The select's own classes, for a control that draws the same field another way (`selectFieldClasses`). */
   export const selectFieldClasses: Readonly<Record<'trigger' | 'value' | 'chevron', string>>
 }
-
-declare module '@notrecode/threads/projects' {
-  import type { OperationDef } from '@notrecode/kernel/operation'
-
-  /** A folder threads run in (`KnownProject` in plugins/threads/src/projects-contracts.ts). */
-  export interface KnownProject {
-    readonly path: string
-    readonly name: string
-    readonly addedAt: number | null
-    readonly lastUsedAt: number
-    readonly threads: number
-    readonly position: number | null
-  }
-
-  /** The threads plugin could not read or write its store (`ThreadsStorageFailure` in plugins/threads/src/contracts.ts). */
-  export interface ThreadsStorageFailure {
-    readonly _tag: 'ThreadsStorageFailure'
-    readonly message: string
-    readonly hint: string
-  }
-
-  /** `projects.list`: the folders threads run in, newest use first. */
-  export const projectsList: OperationDef<Readonly<Record<string, never>>, { readonly projects: ReadonlyArray<KnownProject> }, ThreadsStorageFailure, 'query'>
-}

@@ -3,6 +3,8 @@ import { PULL_REQUESTS_PANEL_PARAMS } from '../../contracts/pr-cockpit-panels.ts
 import type { PullRequestsPanelParam } from '../../contracts/pr-cockpit-panels.ts'
 import { PullRequestSort } from '../../domain/merge-readiness.ts'
 import { normalizeProjectFilter, ProjectFilter } from '../../domain/project-filter.ts'
+import { realProjectFilter } from '../../domain/real-projects.ts'
+import type { WorkingFolder } from '../../domain/real-projects.ts'
 import {
   AuthorFilter,
   ChecksFilter,
@@ -69,6 +71,11 @@ export const writeProjectsParam = (paths: ReadonlyArray<string>): string => {
 }
 
 export const projectsOfParams = (params: PullRequestListParams): ProjectFilter => Option.getOrElse(readProjectsParam(params.projects), () => [])
+
+export const paramsOnRealProjects = (params: PullRequestListParams, workingFolders: ReadonlyArray<WorkingFolder>): PullRequestListParams => ({
+  ...params,
+  projects: writeProjectsParam(realProjectFilter(projectsOfParams(params), workingFolders)),
+})
 
 const readProjectFilter = (text: Readonly<Record<string, string>>): ProjectFilter =>
   text['projects'] === undefined ? [text['project'] ?? ''] : Option.getOrElse(readProjectsParam(text['projects']), () => [])

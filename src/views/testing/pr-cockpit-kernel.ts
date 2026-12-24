@@ -1,5 +1,5 @@
-import { projectsList } from '@notrecode/threads/projects'
 import { Effect, Option } from 'effect'
+import { prCockpitProjectsList } from '../../contracts/projects-list-contract.ts'
 import { prCockpitPullRequestsChecks } from '../../contracts/pull-request-checks-contract.ts'
 import { prCockpitPullRequestsDetail } from '../../contracts/pull-request-detail-contract.ts'
 import { prCockpitPullRequestsFiles } from '../../contracts/pull-request-files-contract.ts'
@@ -7,6 +7,7 @@ import { prCockpitPullRequestsFilterOptions } from '../../contracts/pull-request
 import { prCockpitPullRequestsList } from '../../contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from '../../contracts/pull-request-refresh-contracts.ts'
 import type { ProjectRef, RepositoryRef } from '../../domain/forge-repository.ts'
+import type { WorkingFolder } from '../../domain/real-projects.ts'
 import { ForgeRateLimits, makeForgeRateLimits } from '../../server/forge/forge-rate-limits.ts'
 import { ForgeRegistry, makeForgeRegistry } from '../../server/forge/forge-registry.ts'
 import { ProjectDirectory } from '../../server/projects/project-directory.ts'
@@ -21,6 +22,7 @@ import type { FakeKernelClient } from './fake-kernel-client.ts'
 
 export interface PrCockpitKernelOptions {
   readonly projects: ReadonlyArray<ProjectRef>
+  readonly workingFolders?: ReadonlyArray<WorkingFolder>
   readonly origins: Readonly<Record<string, RepositoryRef>>
   readonly forges: ReadonlyArray<InMemoryForgeStrategy>
 }
@@ -56,7 +58,7 @@ export const makePrCockpitKernel = (options: PrCockpitKernelOptions): Effect.Eff
       Effect.provideService(RefetchSignals, refetchSignals),
       Effect.provideService(PullRequestList, pullRequestList),
     )
-    const projectDirectory = ProjectDirectory.of({ listProjects: Effect.succeed(options.projects) })
+    const projectDirectory = ProjectDirectory.of({ listProjects: Effect.succeed({ projects: options.projects, workingFolders: options.workingFolders ?? [] }) })
     return makeFakeKernelClient([
       answerOperation(prCockpitPullRequestsList, input => pullRequestList.list(input).pipe(Effect.provideService(ProjectDirectory, projectDirectory))),
       answerOperation(prCockpitPullRequestsFilterOptions, input =>
@@ -66,11 +68,7 @@ export const makePrCockpitKernel = (options: PrCockpitKernelOptions): Effect.Eff
       answerOperation(prCockpitPullRequestsChecks, input => pullRequestDetails.checks(input)),
       answerOperation(prCockpitPullRequestsFiles, input => pullRequestDetails.files(input)),
       answerOperation(prCockpitPullRequestsInvalidate, input => pullRequestDetails.invalidate(Option.fromUndefinedOr(input.pullRequest))),
-      answerOperation(projectsList, () =>
-        Effect.succeed({
-          projects: options.projects.map((project, index) => ({ ...project, addedAt: null, lastUsedAt: index, threads: 0, position: null })),
-        }),
-      ),
+      answerOperation(prCockpitProjectsList, () => projectDirectory.listProjects),
       streamOperation(prCockpitPullRequestsRefetchSignals, () => refetchSignals.signals),
     ])
   })

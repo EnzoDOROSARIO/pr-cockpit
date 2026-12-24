@@ -5,6 +5,7 @@ import type { PullRequestListInput, PullRequestListOutput } from '../../contract
 import { ForgeRateLimit } from '../../domain/forge-rate-limit.ts'
 import { ForgeHost, repositoryKey } from '../../domain/forge-repository.ts'
 import type { ProjectRef, RepositoryRef } from '../../domain/forge-repository.ts'
+import type { WorkingFolder } from '../../domain/real-projects.ts'
 import { makeInMemoryForgeStrategy } from '../../testing/in-memory-forge-strategy.ts'
 import type { InMemoryForgeStrategy } from '../../testing/in-memory-forge-strategy.ts'
 import { makePullRequestListEntry, makeRepositoryRef } from '../../testing/pull-request-fixtures.ts'
@@ -26,6 +27,7 @@ const projectTools: ProjectRef = { path: '/work/octo-tools', name: 'octo-tools' 
 
 interface HarnessOptions {
   readonly projects: ReadonlyArray<ProjectRef>
+  readonly workingFolders?: ReadonlyArray<WorkingFolder>
   readonly origins: Readonly<Record<string, RepositoryRef>>
   readonly forges: ReadonlyArray<InMemoryForgeStrategy>
 }
@@ -49,7 +51,7 @@ const makeHarness = (options: HarnessOptions) =>
       Effect.provideService(RefetchSignals, refetchSignals),
       Effect.provideService(ForgeRateLimits, yield* makeForgeRateLimits),
     )
-    const projectDirectory = ProjectDirectory.of({ listProjects: Effect.succeed(options.projects) })
+    const projectDirectory = ProjectDirectory.of({ listProjects: Effect.succeed({ projects: options.projects, workingFolders: options.workingFolders ?? [] }) })
     return {
       service,
       refetchSignals,
@@ -201,6 +203,48 @@ describe('PullRequestList.list', () => {
       expect(yield* numbersIn([projectTools.path, '/work/gone'])).toEqual([2])
       expect(yield* numbersIn(['/work/gone'])).toEqual([])
       expect(yield* numbersIn([])).toEqual([1, 2, 3])
+    }),
+  )
+
+  it.effect('lists and counts the pull requests of the real project for a filter that holds a working folder of it', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        pullRequests: [
+          makePullRequestListEntry({ number: 1, involvement: 'review-requested' }),
+          makePullRequestListEntry({ number: 2, repository: toolsRepo, involvement: 'review-requested' }),
+        ],
+      })
+      const harness = yield* makeHarness({
+        projects: [projectA, projectTools],
+        workingFolders: [{ path: '/threads/thread-1', project: projectA.path }],
+        origins: { [projectA.path]: octoRepo, [projectTools.path]: toolsRepo },
+        forges: [forge],
+      })
+
+      const output = listed(yield* harness.list({ projects: ['/threads/thread-1'] }))
+
+      expect(numbersOf(output)).toEqual([1])
+      expect(output.repositories).toEqual([{ repository: octoRepo, projects: [projectA], forkParent: null }])
+      expect(output.problems).toEqual([])
+      expect((yield* harness.reviewRequestCount()).count).toBe(2)
+    }),
+  )
+
+  it.effect('loses no pull request, only a problem, without a folder that is no longer on the disk', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({ viewer: 'ada', pullRequests: [makePullRequestListEntry({ number: 1 })] })
+      const origins = { [projectA.path]: octoRepo }
+      const withRemoved = yield* makeHarness({ projects: [{ path: '/threads/thread-1', name: 'thread-1' }, projectA], origins, forges: [forge] })
+      const without = yield* makeHarness({ projects: [projectA], origins, forges: [forge] })
+
+      const before = listed(yield* withRemoved.list())
+      const after = listed(yield* without.list())
+
+      expect(after.entries).toEqual(before.entries)
+      expect(after.repositories).toEqual(before.repositories)
+      expect(before.problems.map(problem => problem._tag)).toEqual(['RepositoryUnreadable'])
+      expect(after.problems).toEqual([])
     }),
   )
 

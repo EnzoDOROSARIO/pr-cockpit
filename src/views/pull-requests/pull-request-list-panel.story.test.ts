@@ -52,7 +52,7 @@ const listedStory = (params: Readonly<Record<string, string>> = {}, page: PullRe
     const args = argsOf(params)
     s.resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: null, stale: true }))
       .expectExact(ReadProjects, ReadPullRequestList)
-      .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects: [] }))
+      .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ found: { projects: [], workingFolders: [] } }))
     expect(pendingArgs(s)).toEqual([{ args, delayMillis: 0 }])
     s.resolve(ReadPullRequestList, PullRequestListPanelMessage.SucceededReadPullRequestList({ args, page })).expectNone()
     return s
@@ -86,9 +86,12 @@ describe('PullRequestListPanel story', () => {
         '@effect/ui/html/window:"blur"',
       ])
       s.resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: null, stale: true }))
-        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects: [{ path: '/work/octo-repo', name: 'octo-repo' }] }))
+        .resolve(
+          ReadProjects,
+          PullRequestListPanelMessage.SucceededReadProjects({ found: { projects: [{ path: '/work/octo-repo', name: 'octo-repo' }], workingFolders: [] } }),
+        )
         .resolve(ReadPullRequestList, PullRequestListPanelMessage.SucceededReadPullRequestList({ args: argsOf(params), page: makeListedPage([]) }))
-      expect(latestValueOf(s.model.projects)).toEqual([{ path: '/work/octo-repo', name: 'octo-repo' }])
+      expect(latestValueOf(s.model.projects)?.projects).toEqual([{ path: '/work/octo-repo', name: 'octo-repo' }])
       expect(s.model.list).toMatchObject({ _tag: 'Success', waiting: false })
     }),
   )
@@ -147,7 +150,7 @@ describe('PullRequestListPanel story', () => {
       expect(stale.model.list).toEqual({ _tag: 'Success', value: { args: openArgs, pages: [page] }, waiting: true })
       expect(pendingArgs(stale)[1]).toEqual({ args: openArgs, delayMillis: 0 })
       stale
-        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects: [] }))
+        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ found: { projects: [], workingFolders: [] } }))
         .resolve(ReadPullRequestList, PullRequestListPanelMessage.SucceededReadPullRequestList({ args: openArgs, page }))
 
       const other = yield* restoredStory({ state: 'merged' })
@@ -159,7 +162,7 @@ describe('PullRequestListPanel story', () => {
       expect(pendingArgs(other)[1]).toEqual({ args: mergedArgs, delayMillis: 0 })
       const merged = makeListedPage([makePullRequestListEntry({ number: 4, state: 'merged' })])
       other
-        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects: [] }))
+        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ found: { projects: [], workingFolders: [] } }))
         .resolve(ReadPullRequestList, PullRequestListPanelMessage.SucceededReadPullRequestList({ args: mergedArgs, page: merged }))
       expect(other.model.list).toEqual({ _tag: 'Success', value: { args: mergedArgs, pages: [merged] }, waiting: false })
     }),
@@ -347,7 +350,7 @@ describe('PullRequestListPanel story', () => {
       const s = yield* restoredStory()
       const mergedArgs = argsOf({ state: 'merged' })
       const merged = makeListedPage([makePullRequestListEntry({ number: 4, state: 'merged' })])
-      s.resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects: [] }))
+      s.resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ found: { projects: [], workingFolders: [] } }))
         .send(PullRequestListPanelMessage.ClickedStateFilter({ state: 'merged' }))
         .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())

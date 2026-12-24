@@ -1,8 +1,7 @@
-import { projectsList } from '@notrecode/threads/projects'
 import { KernelClient } from '@notrecode/web-plugin/client'
 import { explainError } from '@notrecode/web-plugin/errors'
 import { Effect, Schema } from 'effect'
-import type { ProjectRef } from '../../domain/forge-repository.ts'
+import { prCockpitProjectsList } from '../../contracts/projects-list-contract.ts'
 
 export class ProjectListUnreadable extends Schema.TaggedError<ProjectListUnreadable, { readonly brand: unique symbol }>()('ProjectListUnreadable', {
   message: Schema.String,
@@ -10,6 +9,12 @@ export class ProjectListUnreadable extends Schema.TaggedError<ProjectListUnreada
 
 export const readProjects = Effect.fn('readProjects')(function* () {
   const client = yield* KernelClient
-  const { projects } = yield* client.invoke(projectsList, {}).pipe(Effect.mapError(error => new ProjectListUnreadable({ message: explainError(error).text })))
-  return projects.map((project): ProjectRef => ({ path: project.path, name: project.name }))
+  return yield* client
+    .invoke(prCockpitProjectsList, {})
+    .pipe(
+      Effect.mapError(
+        error =>
+          new ProjectListUnreadable({ message: error._tag === 'PrCockpitProjectsUnavailable' ? `${error.message}. ${error.hint}` : explainError(error).text }),
+      ),
+    )
 })

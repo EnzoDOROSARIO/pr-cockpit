@@ -63,7 +63,12 @@ describe('PullRequestActions.run', () => {
 
       const listPullRequests = server.pullRequestList
         .list({})
-        .pipe(Effect.provideService(ProjectDirectory, ProjectDirectory.of({ listProjects: Effect.succeed([{ path: '/work/octo-repo', name: 'octo-repo' }]) })))
+        .pipe(
+          Effect.provideService(
+            ProjectDirectory,
+            ProjectDirectory.of({ listProjects: Effect.succeed({ projects: [{ path: '/work/octo-repo', name: 'octo-repo' }], workingFolders: [] }) }),
+          ),
+        )
       yield* listPullRequests
       const searchesBefore = forge.searches().length
 

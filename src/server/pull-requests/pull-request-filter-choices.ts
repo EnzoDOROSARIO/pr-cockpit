@@ -3,8 +3,9 @@ import { PULL_REQUEST_FILTER_OPTIONS_LIMIT } from '../../contracts/pull-request-
 import type { PullRequestFilterOptionsInput, PullRequestFilterOptionsOutput } from '../../contracts/pull-request-filter-options-contract.ts'
 import type { PrCockpitProjectsUnavailable, PullRequestListProblem } from '../../contracts/pull-request-list-contract.ts'
 import { mergePullRequestFilterOptions } from '../../domain/pull-request-filter-options.ts'
-import { normalizeProjectFilter, projectsInFilter } from '../../domain/project-filter.ts'
+import { normalizeProjectFilter } from '../../domain/project-filter.ts'
 import type { ProjectFilter } from '../../domain/project-filter.ts'
+import { realProjectsInFilter } from '../../domain/real-projects.ts'
 import type { PullRequestFilterOptionKind } from '../../domain/pull-request-filter-options.ts'
 import { ForgeRateLimits } from '../forge/forge-rate-limits.ts'
 import { ForgeRegistry } from '../forge/forge-registry.ts'
@@ -56,7 +57,7 @@ export const makePullRequestFilterChoices: Effect.Effect<PullRequestFilterChoice
     /** The problems of the scope itself are the list's to say. */
     const readOptions = Effect.fn('PullRequestFilterChoices.read')(function* (read: FilterOptionsRead) {
       const projects = yield* (yield* ProjectDirectory).listProjects
-      const scope = yield* resolveRepositoryScope(projectsInFilter(projects, read.projects), repositories, registry)
+      const scope = yield* resolveRepositoryScope(realProjectsInFilter(projects, read.projects), repositories, registry)
       const reads = yield* Effect.forEach(scope.searches, search => readForge(search, read), { concurrency: 'unbounded' })
       const output: PullRequestFilterOptionsOutput = {
         ...mergePullRequestFilterOptions(

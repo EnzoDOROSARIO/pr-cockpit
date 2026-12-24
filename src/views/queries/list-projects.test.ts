@@ -5,21 +5,24 @@ import { makePrCockpitKernel } from '../testing/pr-cockpit-kernel.ts'
 import { ProjectListUnreadable, readProjects } from './list-projects.ts'
 
 describe('readProjects', () => {
-  it.effect('reads the NOTREcode projects as the options of the project filter, in the order NOTREcode lists them', () =>
+  it.effect('reads the projects of the filter in the order NOTREcode lists them, and the project each working folder counts as', () =>
     Effect.gen(function* () {
       const kernel = yield* makePrCockpitKernel({
         projects: [
           { path: '/work/notes', name: 'notes' },
           { path: '/work/octo-repo', name: 'octo-repo' },
         ],
+        workingFolders: [{ path: '/threads/thread-1', project: '/work/octo-repo' }],
         origins: {},
         forges: [],
       })
-      const projects = yield* readProjects().pipe(Effect.provide(kernel.layer))
-      expect(projects).toEqual([
-        { path: '/work/notes', name: 'notes' },
-        { path: '/work/octo-repo', name: 'octo-repo' },
-      ])
+      expect(yield* readProjects().pipe(Effect.provide(kernel.layer))).toEqual({
+        projects: [
+          { path: '/work/notes', name: 'notes' },
+          { path: '/work/octo-repo', name: 'octo-repo' },
+        ],
+        workingFolders: [{ path: '/threads/thread-1', project: '/work/octo-repo' }],
+      })
     }),
   )
 
@@ -27,7 +30,7 @@ describe('readProjects', () => {
     Effect.gen(function* () {
       const error = yield* Effect.flip(readProjects().pipe(Effect.provide(makeFakeKernelClient([]).layer)))
       expect(error).toBeInstanceOf(ProjectListUnreadable)
-      expect(error.message).toMatch(/^Fake kernel client answers no projects\.list/u)
+      expect(error.message).toMatch(/^Fake kernel client answers no prCockpit\.projects\.list/u)
     }),
   )
 })

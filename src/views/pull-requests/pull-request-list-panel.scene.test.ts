@@ -57,7 +57,7 @@ const restoredScene = (params: Readonly<Record<string, string>> = {}) =>
       .resolve(ReadPanelParams, paramsRead(params))
       .expectMount(RestoreFocusAfterRemount({}))
       .resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: null, stale: true }))
-      .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects }))
+      .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ found: { projects, workingFolders: [] } }))
       .expectExact(ReadPullRequestList)
   })
 
@@ -165,7 +165,7 @@ describe('PullRequestListPanel scene', () => {
         .resolve(ReadPanelParams, paramsRead({}))
         .expectMount(RestoreFocusAfterRemount({}))
         .resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: null, stale: true }))
-        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects }))
+        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ found: { projects, workingFolders: [] } }))
         .resolve(ReadPullRequestList, listed(makeListedPage([someoneElses])))
     }),
   )
@@ -193,7 +193,7 @@ describe('PullRequestListPanel scene', () => {
         .expect(HtmlLocator.role('searchbox', { name: 'Search pull requests' }))
         .toExist()
         .resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: null, stale: true }))
-        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects }))
+        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ found: { projects, workingFolders: [] } }))
         .expect(HtmlLocator.role('status', { name: 'Loading pull requests' }))
         .toExist()
         .resolve(ReadPullRequestList, listed(makeListedPage([someoneElses])))
@@ -214,7 +214,7 @@ describe('PullRequestListPanel scene', () => {
       s.resolve(ReadPanelParams, paramsRead({ search: 'login' }))
         .expectMount(RestoreFocusAfterRemount({}))
         .resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: kept, stale: true }))
-        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects }))
+        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ found: { projects, workingFolders: [] } }))
         .expect(HtmlLocator.role('link', { name: '#12 Ship the login fix' }))
         .toExist()
         .expect(HtmlLocator.role('link', { name: '#30 Draft the new docs' }))
@@ -309,7 +309,7 @@ describe('PullRequestListPanel scene', () => {
       s.resolve(ReadPanelParams, paramsRead({}))
         .expectMount(RestoreFocusAfterRemount({}))
         .resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: null, stale: true }))
-        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects }))
+        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ found: { projects, workingFolders: [] } }))
       expectLine('Loading pull requests…', 1)
       s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady])))
       expectLine('Across 1 repository of your projects', 0)
@@ -363,7 +363,7 @@ describe('PullRequestListPanel scene', () => {
             stale: true,
           }),
         )
-        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects }))
+        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ found: { projects, workingFolders: [] } }))
       expect(namesOf(s, HtmlLocator.role('link'))).toEqual(['#12 Ship the login fix', '#40 Fix it upstream'])
       s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady]), { projects: octoRepoOnly }))
     }),
@@ -884,7 +884,7 @@ describe('PullRequestListPanel scene', () => {
       s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady])))
         .click(HtmlLocator.role('button', { name: 'Projects: Every project' }))
         .expectExact(ReadProjects)
-        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects: known }))
+        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ found: { projects: known, workingFolders: [] } }))
         .expect(inFilterPicker('button', 'Clear'))
         .toBeAbsent()
         .click(inFilterPicker('checkbox', /^octo-repo/u))
@@ -904,13 +904,62 @@ describe('PullRequestListPanel scene', () => {
     }),
   )
 
+  it.effect('shows the real project for settings that hold a working folder of it, in the button, the rows and the ticks', () =>
+    Effect.gen(function* () {
+      const held = writeProjectsParam(['/threads/thread-1', '/work/octo-repo'])
+      const found = { projects, workingFolders: [{ path: '/threads/thread-1', project: '/work/octo-repo' }] }
+      const s = yield* mainAreaScene
+      s.resolve(ReadPanelParams, paramsRead({ projects: held }))
+        .expectMount(RestoreFocusAfterRemount({}))
+        .resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: null, stale: true }))
+        .resolve(ReadPullRequestList, listed(makeListedPage([authoredReady]), { projects: held }))
+        .click(HtmlLocator.role('button', { name: 'Projects: thread-1, octo-repo' }))
+        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ found }))
+        .expectNone()
+        .expect(HtmlLocator.role('button', { name: 'Projects: octo-repo' }))
+        .toHaveText('octo-repo')
+        .expect(emptyList)
+        .toBeAbsent()
+        .expect(inFilterPicker('checkbox', /thread-1|No longer/u))
+        .toBeAbsent()
+        .expect(inFilterPicker('checkbox', /^octo-repo/u))
+        .toBeChecked()
+        .click(inFilterPicker('button', 'Apply'))
+        .expect(HtmlLocator.role('button', { name: 'Projects: octo-repo' }))
+        .toHaveText('octo-repo')
+        .resolve(KeepLastSettings, Component.noop)
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(paramsKept({ projects: octoRepoOnly }))
+        .resolve(ReadPullRequestList, listed(makeListedPage([authoredReady]), { projects: octoRepoOnly }))
+    }),
+  )
+
+  it.effect('says nothing matches, not that the project is gone, for a working folder of a project without pull requests', () =>
+    Effect.gen(function* () {
+      const held = { project: '/threads/thread-1' }
+      const s = yield* mainAreaScene
+      s.resolve(ReadPanelParams, paramsRead(held))
+        .expectMount(RestoreFocusAfterRemount({}))
+        .resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: null, stale: true }))
+        .resolve(
+          ReadProjects,
+          PullRequestListPanelMessage.SucceededReadProjects({
+            found: { projects, workingFolders: [{ path: '/threads/thread-1', project: '/work/octo-repo' }] },
+          }),
+        )
+        .resolve(ReadPullRequestList, listed(makeListedPage([]), held))
+        .expect(emptyList)
+        .toHaveText(/^Nothing under these filters/u)
+    }),
+  )
+
   it.effect('unticks every project at once, a ticked one that left NOTREcode included', () =>
     Effect.gen(function* () {
       const ticked = writeProjectsParam(['/work/octo-repo', '/work/gone'])
       const s = yield* restoredScene({ projects: ticked })
       s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady]), { projects: ticked }))
         .click(HtmlLocator.role('button', { name: 'Projects: gone, octo-repo' }))
-        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects }))
+        .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ found: { projects, workingFolders: [] } }))
         .expect(inFilterPicker('checkbox', /^gone.*No longer in NOTREcode/u))
         .toBeChecked()
         .click(inFilterPicker('button', 'Clear'))

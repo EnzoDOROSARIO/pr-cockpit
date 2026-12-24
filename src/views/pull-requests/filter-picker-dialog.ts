@@ -4,9 +4,9 @@ import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { closeButton, dialogClasses } from '@notrecode/web-plugin/dialog-chrome'
 import { iconMasks } from '@notrecode/web-plugin/icons'
 import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
-import type { ProjectRef } from '../../domain/forge-repository.ts'
 import { projectChoicesOf } from '../../domain/project-filter.ts'
 import type { ProjectChoice, ProjectFilter } from '../../domain/project-filter.ts'
+import type { RealProjects } from '../../domain/real-projects.ts'
 import { authorChoicesOf, labelChoicesOf } from '../../domain/pull-request-filter-options.ts'
 import type { PullRequestFilterChoice, PullRequestFilterChoicesRequest } from '../../domain/pull-request-filter-options.ts'
 import { AUTHOR_FILTER_ME, authorFilterOf, LABEL_FILTER_MAX, sameAuthorFilter } from '../../domain/pull-request-filters.ts'
@@ -133,13 +133,13 @@ interface FilterPickerOptions {
   readonly author: AuthorFilter
   readonly labels: LabelFilter
   readonly projects: ProjectFilter
-  readonly projectList: RemoteAnswer<ReadonlyArray<ProjectRef>, ProjectListUnreadable>
+  readonly projectList: RemoteAnswer<RealProjects, ProjectListUnreadable>
 }
 
 const choiceRowsOf = (h: H, { picker, loaded, author, labels, projects, projectList }: FilterPickerOptions) => {
   if (picker.kind === 'projects') {
-    return projectChoicesOf({ known: latestValueOf(projectList), applied: projects, ticked: picker.ticked, search: picker.search }).map(choice =>
-      ProjectCheckbox(h, choice, picker.ticked),
+    return projectChoicesOf({ known: latestValueOf(projectList)?.projects ?? null, applied: projects, ticked: picker.ticked, search: picker.search }).map(
+      choice => ProjectCheckbox(h, choice, picker.ticked),
     )
   }
   const found = latestValueOf(picker.options)

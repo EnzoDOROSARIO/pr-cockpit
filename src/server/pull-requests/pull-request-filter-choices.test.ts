@@ -42,7 +42,12 @@ const makeHarness = (forges: ReadonlyArray<InMemoryForgeStrategy>, projectPaths:
       Effect.provideService(ForgeRegistry, makeForgeRegistry(forges.map(forge => forge.strategy))),
       Effect.provideService(ForgeRateLimits, yield* makeForgeRateLimits),
     )
-    const directory = ProjectDirectory.of({ listProjects: Effect.succeed(projectPaths.map(path => ({ path, name: path }))) })
+    const directory = ProjectDirectory.of({
+      listProjects: Effect.succeed({
+        projects: projectPaths.map(path => ({ path, name: path })),
+        workingFolders: [{ path: '/threads/thread-tools', project: '/work/octo-tools' }],
+      }),
+    })
     return { options: (input: PullRequestFilterOptionsInput) => service.options(input).pipe(Effect.provideService(ProjectDirectory, directory)) }
   })
 
@@ -64,6 +69,7 @@ describe('PullRequestFilterChoices.options', () => {
       expect((yield* harness.options({ kind: 'labels', projects: ['/work/octo-tools'] })).labels).toEqual([bug])
       const both = { kind: 'labels', projects: ['/work/octo-tools', '/work/octo-repo'] } as const
       expect((yield* harness.options(both)).labels).toEqual([bug, docs])
+      expect((yield* harness.options({ kind: 'labels', projects: ['/threads/thread-tools'] })).labels).toEqual([bug])
       expect((yield* harness.options({ ...both, projects: ['/work/gone', '/work/octo-tools'] })).labels).toEqual([bug])
       expect((yield* harness.options({ ...both, projects: ['/work/gone'] })).labels).toEqual([])
     }),

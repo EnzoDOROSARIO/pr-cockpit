@@ -49,7 +49,9 @@ const makeHarness = (forges: ReadonlyArray<InMemoryForgeStrategy>) =>
         yield* Effect.yieldNow
         return follower
       })
-    const list = pullRequestList.list({}).pipe(Effect.provideService(ProjectDirectory, ProjectDirectory.of({ listProjects: Effect.succeed([project]) })))
+    const list = pullRequestList
+      .list({})
+      .pipe(Effect.provideService(ProjectDirectory, ProjectDirectory.of({ listProjects: Effect.succeed({ projects: [project], workingFolders: [] }) })))
     return { service, nextSignals, list }
   })
 

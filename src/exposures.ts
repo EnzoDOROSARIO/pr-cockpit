@@ -1,5 +1,6 @@
 import type { ViewExposure } from '@notrecode/runtime-contracts/exposure'
 import { prCockpitForgesList } from './contracts/forges-list-contract.ts'
+import { prCockpitProjectsList } from './contracts/projects-list-contract.ts'
 import { prCockpitPullRequestsRunAction } from './contracts/pull-request-action-contract.ts'
 import { prCockpitPullRequestsActivity, prCockpitPullRequestsThreadComments } from './contracts/pull-request-activity-contract.ts'
 import { prCockpitPullRequestsChecks } from './contracts/pull-request-checks-contract.ts'
@@ -54,6 +55,7 @@ export const prCockpitViewExposures: ReadonlyArray<ViewExposure> = [
     reason: 'The PR Cockpit Pull request panel’s Start thread button, pressed by a person; agents start threads with workspaces.startThread.',
   },
   { _tag: 'View', operation: prCockpitForgesList.id, reason: 'PR Cockpit views gate their controls and their sign-in state on it.' },
+  { _tag: 'View', operation: prCockpitProjectsList.id, reason: 'The PR Cockpit list view’s project picker lists them.' },
   { _tag: 'View', operation: prCockpitPullRequestsInvalidate.id, reason: 'The PR Cockpit refresh buttons.' },
   { _tag: 'View', operation: prCockpitPullRequestsRefetchSignals.id, reason: 'Open PR Cockpit views follow it to read the list again.' },
   { _tag: 'View', operation: prCockpitThreadsPullRequests.id, reason: 'The PR Cockpit Linked pull requests panel lists a thread’s links.' },

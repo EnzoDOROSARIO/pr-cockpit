@@ -61,6 +61,11 @@ export default defineConfig({
       rules: { 'effecttsgo/unstable-api-usage': 'off' },
     },
     {
+      // NOTREcode hands the plugin its `FileSystem`, which Effect marks unstable.
+      files: ['src/pr-cockpit.plugin.ts'],
+      rules: { 'effecttsgo/unstable-api-usage': 'off' },
+    },
+    {
       // `effect/sql` is the database API NOTREcode hands a plugin (`SqlClient` on its one SQLite database, plugin-author
       // guide), and Effect marks the whole module unstable. Only the link store, and the test SQL client and storage
       // stand-in that run it, use it.

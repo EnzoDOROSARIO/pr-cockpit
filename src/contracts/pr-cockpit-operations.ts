@@ -1,4 +1,5 @@
 import { prCockpitForgesList } from './forges-list-contract.ts'
+import { prCockpitProjectsList } from './projects-list-contract.ts'
 import { prCockpitPullRequestsRunAction } from './pull-request-action-contract.ts'
 import { prCockpitPullRequestsActivity, prCockpitPullRequestsThreadComments } from './pull-request-activity-contract.ts'
 import { prCockpitPullRequestsChecks } from './pull-request-checks-contract.ts'
@@ -30,6 +31,7 @@ export const prCockpitOperations = [
   prCockpitPullRequestsReviewerCandidates,
   prCockpitPullRequestsWriteReview,
   prCockpitForgesList,
+  prCockpitProjectsList,
   prCockpitPullRequestsInvalidate,
   prCockpitPullRequestsRefetchSignals,
   prCockpitPullRequestsRunAction,

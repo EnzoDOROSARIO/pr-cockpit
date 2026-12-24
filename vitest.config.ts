@@ -22,7 +22,6 @@ const EFFECT_MODULES = /^(?:effect(?:\/.+)?|@effect\/platform-node\/NodeSocket)$
 const HOST_MODULE_STAND_INS: Readonly<Record<string, string>> = {
   '@notrecode/kernel/operation': `${root}test/notrecode-host/kernel-operation.ts`,
   '@notrecode/storage': `${root}test/notrecode-host/storage.ts`,
-  '@notrecode/threads/projects': `${root}test/notrecode-host/threads-projects.ts`,
   '@notrecode/web-plugin': `${root}test/notrecode-host/web-plugin.ts`,
   '@notrecode/web-plugin/button-classes': `${root}test/notrecode-host/web-plugin-button-classes.ts`,
   '@notrecode/web-plugin/client': `${root}test/notrecode-host/web-plugin-client.ts`,

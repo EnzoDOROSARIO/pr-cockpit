@@ -12,8 +12,9 @@ import type { ReviewRequestCountOutput } from '../../contracts/review-request-co
 import type { ForgeSignIn } from '../../domain/forge-sign-in.ts'
 import { mergePullRequestReads } from '../../domain/involvement-groups.ts'
 import { sortPullRequests } from '../../domain/merge-readiness.ts'
-import { normalizeProjectFilter, projectsInFilter } from '../../domain/project-filter.ts'
+import { normalizeProjectFilter } from '../../domain/project-filter.ts'
 import type { ProjectFilter } from '../../domain/project-filter.ts'
+import { realProjectsInFilter } from '../../domain/real-projects.ts'
 import { AUTHOR_FILTER_ME, matchesPullRequestFilters, normalizeLabelFilter } from '../../domain/pull-request-filters.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
@@ -161,7 +162,7 @@ export const makePullRequestList: Effect.Effect<PullRequestListShape, never, Rep
     const readList = Effect.fn('PullRequestList.read')(function* (read: PullRequestListRead) {
       const { initiator: _initiator, projects: projectFilter, limit: _limit, cursor, completeGroups: _completeGroups, ...filters } = read
       const projects = yield* (yield* ProjectDirectory).listProjects
-      const scope = yield* resolveRepositoryScope(projectsInFilter(projects, projectFilter), repositories, registry)
+      const scope = yield* resolveRepositoryScope(realProjectsInFilter(projects, projectFilter), repositories, registry)
       const searches = cursor === null ? scope.searches : scope.searches.filter(search => Object.hasOwn(cursor, search.strategy.host))
       const forgeLists = yield* Effect.forEach(searches, search => readForgeList(search, read, filters), { concurrency: 'unbounded' })
       const outcomes = forgeLists.map(({ main }) => main)

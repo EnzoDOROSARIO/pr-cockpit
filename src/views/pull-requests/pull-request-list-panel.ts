@@ -8,11 +8,11 @@ import { PanelParts } from '@notrecode/web-plugin/panel'
 import { Duration, Effect, Option, Schema, Stream } from 'effect'
 import { OPEN_PULL_REQUESTS_IN_MAIN, PULL_REQUEST_PANEL_KIND } from '../../contracts/pr-cockpit-panels.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from '../../contracts/pull-request-refresh-contracts.ts'
-import { ProjectRef } from '../../domain/forge-repository.ts'
 import { RefreshButton } from '../components/refresh-button.ts'
 import { css } from '../design/css.ts'
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
 import type { PullRequestFilterOptionKind } from '../../domain/pull-request-filter-options.ts'
+import { realProjectFilter, RealProjects } from '../../domain/real-projects.ts'
 import { FilterOptionsArgs, readFilterOptions } from '../queries/list-filter-options.ts'
 import { ProjectListUnreadable, readProjects } from '../queries/list-projects.ts'
 import {
@@ -38,6 +38,7 @@ import {
   hasPullRequestListParams,
   labelsOfParams,
   ListPullRequestsArgs,
+  paramsOnRealProjects,
   projectsOfParams,
   PullRequestListParams,
   pullRequestListArgsKey,
@@ -167,7 +168,7 @@ export class ReadProjects extends Command.Service<ReadProjects>()('pr-cockpit/Re
       return () =>
         readProjects().pipe(
           Effect.match({
-            onSuccess: projects => PullRequestListPanelMessage.SucceededReadProjects({ projects }),
+            onSuccess: found => PullRequestListPanelMessage.SucceededReadProjects({ found }),
             onFailure: failure => PullRequestListPanelMessage.FailedReadProjects({ failure }),
           }),
           Effect.provideService(KernelClient, client),
@@ -315,7 +316,7 @@ export const PullRequestListPanelModel = Schema.Struct({
   refreshFailure: Schema.NullOr(Schema.String),
   list: RemoteAnswer(PullRequestListPages, PullRequestListUnreadable),
   more: PullRequestListMoreState,
-  projects: RemoteAnswer(Schema.Array(ProjectRef), ProjectListUnreadable),
+  projects: RemoteAnswer(RealProjects, ProjectListUnreadable),
   filterPicker: Schema.NullOr(FilterPickerState),
   savedViews: SavedViewsState,
 })
@@ -429,12 +430,24 @@ const filterOptionsArgsOf = (params: PullRequestListParams, kind: PullRequestFil
   ...(params.projects === '' ? null : { projects: projectsOfParams(params) }),
 })
 
+const workingFoldersOf = ({ projects }: PullRequestListPanelModel) => latestValueOf(projects)?.workingFolders ?? []
+
 const openedFilterPicker = PullRequestListPanelDef.update('OpenedFilterPicker', ($, { kind }) =>
   kind === 'projects'
-    ? $.evolve({ filterPicker: { kind, search: '', ticked: projectsOfParams($.model.params) }, projects: readingAnswer }).run(ReadProjects.make())
+    ? $.evolve({
+        filterPicker: { kind, search: '', ticked: realProjectFilter(projectsOfParams($.model.params), workingFoldersOf($.model)) },
+        projects: readingAnswer,
+      }).run(ReadProjects.make())
     : $.evolve({ filterPicker: { kind, search: '', ticked: labelsOfParams($.model.params), options: readingAnswer(notAskedAnswer) } }).run(
         ReadFilterOptions.make({ args: filterOptionsArgsOf($.model.params, kind, ''), delayMillis: 0 }),
       ),
+)
+
+const readProjectsSucceeded = PullRequestListPanelDef.update('SucceededReadProjects', ($, { found }) =>
+  $.evolve({
+    projects: answeredWith(found),
+    filterPicker: picker => (picker?.kind === 'projects' ? { ...picker, ticked: realProjectFilter(picker.ticked, found.workingFolders) } : picker),
+  }),
 )
 
 const typedFilterPickerSearch = PullRequestListPanelDef.update('TypedFilterPickerSearch', ($, { search }) => {
@@ -635,7 +648,7 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
     ClickedLoadMore: clickedLoadMore,
     SucceededReadMorePullRequests: readMoreSucceeded,
     FailedReadMorePullRequests: readMoreFailed,
-    SucceededReadProjects: ($, { projects }) => $.evolve({ projects: answeredWith(projects) }),
+    SucceededReadProjects: readProjectsSucceeded,
     FailedReadProjects: ($, { failure }) => $.evolve({ projects: answer => failedWith(answer, failure) }),
     TickedListTimer: readListUnlessBusy,
     CompletedLocatePanel: ($, { inSidebar }) =>
@@ -650,6 +663,12 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
   },
   view: (h, model) => {
     const display = displayPullRequestList(model.refreshing ? readingAnswer(model.list) : model.list, model.more, pullRequestListArgsOf(model.params))
+    const workingFolders = workingFoldersOf(model)
+    const params = paramsOnRealProjects(model.params, workingFolders)
+    const savedViews = {
+      ...model.savedViews,
+      views: model.savedViews.views.map(view => ({ ...view, params: paramsOnRealProjects(view.params, workingFolders) })),
+    }
     return h.main
       .class(styles.page)
       .attr('data-pr-cockpit', 'pull-requests')
@@ -657,19 +676,19 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
       .children(
         PanelParts.header(h, {
           title: 'Pull requests',
-          ...headerSummaryOf(display, model.params),
+          ...headerSummaryOf(display, params),
           actions: [RefreshButton(h, { refreshing: model.refreshing, onPress: PullRequestListPanelMessage.ClickedRefresh() })],
         }),
-        model.restored && PullRequestListToolbar(h, { params: model.params, knownProjects: latestValueOf(model.projects) ?? [], savedViews: model.savedViews }),
+        model.restored && PullRequestListToolbar(h, { params, knownProjects: latestValueOf(model.projects)?.projects ?? [], savedViews }),
         model.refreshFailure !== null && PanelParts.error(h, { message: `Refresh failed: ${model.refreshFailure}` }),
-        model.restored ? PullRequestListContent(h, { display, params: model.params }) : LoadingRows(h),
+        model.restored ? PullRequestListContent(h, { display, params }) : LoadingRows(h),
         model.filterPicker !== null &&
           FilterPickerDialog(h, {
             picker: model.filterPicker,
             loaded: pullRequestListItemsOf(latestValueOf(model.list)?.pages ?? []),
             author: model.params.author,
             labels: labelsOfParams(model.params),
-            projects: projectsOfParams(model.params),
+            projects: projectsOfParams(params),
             projectList: model.projects,
           }),
         model.savedViews.nameDialog !== null && ViewNameDialog(h, { dialog: model.savedViews.nameDialog, views: model.savedViews.views }),

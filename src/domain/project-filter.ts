@@ -9,7 +9,7 @@ export const normalizeProjectFilter = (paths: ReadonlyArray<string>): ProjectFil
 export const projectsInFilter = (projects: ReadonlyArray<ProjectRef>, filter: ProjectFilter): ReadonlyArray<ProjectRef> =>
   filter.length === 0 ? projects : projects.filter(project => filter.includes(project.path))
 
-const lastSegmentOf = (path: string): string => path.split('/').findLast(segment => segment !== '') ?? path
+export const lastSegmentOf = (path: string): string => path.split('/').findLast(segment => segment !== '') ?? path
 
 const projectAt = (path: string, known: ReadonlyArray<ProjectRef>): ProjectRef =>
   known.find(project => project.path === path) ?? { path, name: lastSegmentOf(path) }
