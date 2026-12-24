@@ -16,6 +16,7 @@ const UPDATED_CHARACTERS = 6
 const styles = {
   row: css.class({
     position: 'relative',
+    isolation: 'isolate',
     boxSizing: 'border-box',
     display: 'flex',
     flexDirection: 'column',
