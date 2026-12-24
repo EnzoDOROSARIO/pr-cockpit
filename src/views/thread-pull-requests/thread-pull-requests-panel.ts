@@ -427,7 +427,7 @@ export const ThreadPullRequestsPanelNoDeps = ThreadPullRequestsPanelDef.make({
   update: {
     CompletedReadThreadPanelParams: readParamsCompleted,
     ClickedPullRequest: ($, { pullRequest }) =>
-      $.emit(IslandEvents.OpenPanel({ kind: PULL_REQUEST_PANEL_KIND, params: writePullRequestPanelParams(pullRequest), beside: true })),
+      $.emit(IslandEvents.OpenPanel({ kind: PULL_REQUEST_PANEL_KIND, params: writePullRequestPanelParams(pullRequest), beside: true, besideSameKind: true })),
     ToggledRowMenu: ($, { key }) => $.evolve({ openMenu: $.model.openMenu === key ? null : key, linkCopied: null }),
     PressedEscapeInRowMenu: $ => $.evolve({ openMenu: null }),
     ClickedCopyLink: ($, { key, url }) => $.evolve({ linkCopied: null, actionFailure: null }).run(CopyThreadPullRequestLink.make({ key, url })),

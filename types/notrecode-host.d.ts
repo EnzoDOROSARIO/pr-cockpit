@@ -408,6 +408,7 @@ declare module '@notrecode/web-plugin' {
         readonly kind: typeof Schema.String
         readonly params: Schema.$Record<typeof Schema.String, typeof Schema.Json>
         readonly beside: Schema.optionalKey<typeof Schema.Boolean>
+        readonly besideSameKind: Schema.optionalKey<typeof Schema.Boolean>
         readonly replace: Schema.optionalKey<typeof Schema.Boolean>
       }
     >

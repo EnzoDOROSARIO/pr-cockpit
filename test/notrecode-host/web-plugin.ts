@@ -15,6 +15,7 @@ export const IslandEvents = UiSchema.TaggedEnum({
     kind: Schema.String,
     params: Schema.Record(Schema.String, Schema.Json),
     beside: Schema.optionalKey(Schema.Boolean),
+    besideSameKind: Schema.optionalKey(Schema.Boolean),
     replace: Schema.optionalKey(Schema.Boolean),
   },
   TitleChanged: { title: Schema.String },

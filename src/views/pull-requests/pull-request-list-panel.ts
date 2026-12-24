@@ -662,7 +662,7 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
     CompletedLocatePanel: ($, { inSidebar }) =>
       inSidebar ? $.emit(IslandEvents.RunCommand({ command: 'panel.open', input: { ...OPEN_PULL_REQUESTS_IN_MAIN } })) : $.model,
     ClickedPullRequest: ($, { pullRequest }) =>
-      $.emit(IslandEvents.OpenPanel({ kind: PULL_REQUEST_PANEL_KIND, params: writePullRequestPanelParams(pullRequest), beside: true })),
+      $.emit(IslandEvents.OpenPanel({ kind: PULL_REQUEST_PANEL_KIND, params: writePullRequestPanelParams(pullRequest), beside: true, besideSameKind: true })),
     SignalledRefetch: readListUnlessBusy,
     FocusedWindow: windowFocused,
     BlurredWindow: windowBlurred,

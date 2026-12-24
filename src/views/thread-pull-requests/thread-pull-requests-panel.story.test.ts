@@ -69,6 +69,7 @@ describe('ThreadPullRequestsPanel story', () => {
           kind: 'pr-cockpit.pull-request',
           params: { pullRequest: key, host: 'github.com', repository: 'octo-org/octo-repo', number: '7' },
           beside: true,
+          besideSameKind: true,
         }),
       )
     }),

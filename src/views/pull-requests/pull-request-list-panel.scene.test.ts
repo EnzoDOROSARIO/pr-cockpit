@@ -1450,6 +1450,7 @@ describe('PullRequestListPanel scene', () => {
             kind: 'pr-cockpit.pull-request',
             params: { pullRequest: 'github.com/octo-org/octo-repo#12', host: 'github.com', repository: 'octo-org/octo-repo', number: '12' },
             beside: true,
+            besideSameKind: true,
           }),
         )
       expect(s.defaultPrevented).toBe(true)
@@ -1556,6 +1557,7 @@ describe('PullRequestListPanel branches of each row', () => {
           kind: 'pr-cockpit.pull-request',
           params: { pullRequest: 'github.com/octo-org/octo-repo#7', host: 'github.com', repository: 'octo-org/octo-repo', number: '7' },
           beside: true,
+          besideSameKind: true,
         }),
       )
     }),
