@@ -10,6 +10,7 @@ import { makeReplayingGitHubPort } from '../../testing/replaying-github-port.ts'
 import type { GraphqlReplay, ReplayedGraphqlCall } from '../../testing/replaying-github-port.ts'
 import type { PullRequestFilterOptionsRequest } from '../forge/forge-strategy.ts'
 import { GitHubAuthUnavailable, GitHubRequestFailed } from './github-port.ts'
+import { GITHUB_PULL_REQUEST_SEARCH_QUERY } from './github-pull-request-mapping.ts'
 import { makeGitHubStrategy } from './github-strategy.ts'
 
 const host = ForgeHost.make('github.com')
@@ -28,6 +29,8 @@ const searchNode = (overrides: Readonly<Record<string, Schema.Json>> = {}) => ({
   changedFiles: 5,
   headRefName: 'merge-queue',
   baseRefName: 'main',
+  isCrossRepository: false,
+  headRepositoryOwner: { login: 'octo-org' },
   mergeable: 'MERGEABLE',
   reviewDecision: 'APPROVED',
   author: { login: 'grace', avatarUrl: 'https://avatars.example/grace' },
@@ -97,6 +100,8 @@ describe('GitHubStrategy.listPullRequests', () => {
         author: { login: 'grace', avatarUrl: 'https://avatars.example/grace' },
         headBranch: 'merge-queue',
         baseBranch: 'main',
+        isCrossRepository: false,
+        headRepositoryOwner: 'octo-org',
         labels: [{ name: 'feature', color: 'a2eeef' }],
         checksState: 'passing',
         reviewDecision: 'approved',
@@ -108,6 +113,26 @@ describe('GitHubStrategy.listPullRequests', () => {
       })
       expect(page.totalCount).toBe(1)
       expect(Option.isNone(page.cursor)).toBe(true)
+    }),
+  )
+
+  it.effect('asks where the head branch lives, and maps a branch of the repository, of a fork and of a deleted account', () =>
+    Effect.gen(function* () {
+      expect(GITHUB_PULL_REQUEST_SEARCH_QUERY).toMatch(/\bisCrossRepository\b/u)
+      expect(GITHUB_PULL_REQUEST_SEARCH_QUERY).toMatch(/\bheadRepositoryOwner \{ login \}/u)
+
+      const { page } = yield* listWith(() =>
+        searchAnswer([
+          searchNode({ number: 1 }),
+          searchNode({ number: 2, isCrossRepository: true, headRepositoryOwner: { login: 'grace' } }),
+          searchNode({ number: 3, isCrossRepository: true, headRepositoryOwner: null }),
+        ]),
+      )
+      expect(page.entries.map(entry => [entry.number, entry.isCrossRepository, entry.headRepositoryOwner])).toEqual([
+        [1, false, 'octo-org'],
+        [2, true, 'grace'],
+        [3, true, null],
+      ])
     }),
   )
 

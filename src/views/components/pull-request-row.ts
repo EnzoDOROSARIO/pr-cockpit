@@ -3,6 +3,7 @@ import { repositorySlug } from '../../domain/forge-repository.ts'
 import { pullRequestTargetKey, pullRequestTargetOf } from '../../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
 import { css } from '../design/css.ts'
+import { PullRequestBranches } from './pull-request-branches.ts'
 import { AuthorMark, ChangeSize, LabelChips } from './pull-request-meta.ts'
 import { ChecksStateIcon, PullRequestStateIcon, ReviewDecisionIcon } from './pull-request-status-icons.ts'
 import { RelativeTime } from './relative-time.ts'
@@ -71,6 +72,7 @@ export const isPlainPrimaryClick = (click: Pick<Html.PointerPayload, 'button' | 
 
 export const PullRequestRow = <M>(h: Html.H<M>, options: PullRequestRowOptions<M>) => {
   const { entry, onOpen } = options
+  const branches = PullRequestBranches(h, { pullRequest: entry, form: 'shortened', clickable: onOpen !== undefined })
   const link = h.a.class(styles.link).attr('href', entry.url).attr('target', '_blank').attr('rel', 'noreferrer')
   return h.li
     .class(styles.row)
@@ -94,6 +96,7 @@ export const PullRequestRow = <M>(h: Html.H<M>, options: PullRequestRowOptions<M
         .children(
           AuthorMark(h, entry.author),
           h.span.class(styles.repository).attr('data-pull-request-repository', repositorySlug(entry.repository)).children(repositorySlug(entry.repository)),
+          branches !== false && (onOpen === undefined ? branches : branches.on('click', click => (isPlainPrimaryClick(click) ? onOpen : undefined))),
           h.span.class(styles.raised).children(LabelChips(h, entry.labels)),
           h.span
             .class(styles.updated)

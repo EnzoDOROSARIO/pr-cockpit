@@ -6,6 +6,7 @@ import { ForgeHost } from '../../domain/forge-repository.ts'
 import { makeRepositoryRef } from '../../testing/pull-request-fixtures.ts'
 import { makeReplayingGitHubPort } from '../../testing/replaying-github-port.ts'
 import type { GraphqlReplay, ReplayedGraphqlCall } from '../../testing/replaying-github-port.ts'
+import { GITHUB_BRANCH_PULL_REQUESTS_QUERY } from './github-branch-pull-request.ts'
 import { makeGitHubStrategy } from './github-strategy.ts'
 
 const host = ForgeHost.make('github.com')
@@ -26,6 +27,8 @@ const branchNode = (overrides: Readonly<Record<string, Schema.Json>> = {}) => ({
   changedFiles: 5,
   headRefName: 'merge-queue',
   baseRefName: 'main',
+  isCrossRepository: true,
+  headRepositoryOwner: { login: 'grace' },
   mergeable: 'MERGEABLE',
   reviewDecision: 'REVIEW_REQUIRED',
   author: { login: 'grace', avatarUrl: 'https://avatars.example/grace' },
@@ -69,12 +72,16 @@ describe('GitHubStrategy.pullRequestForBranch', () => {
         number: 7,
         state: 'open',
         headBranch: 'merge-queue',
+        isCrossRepository: true,
+        headRepositoryOwner: 'grace',
         checksState: 'passing',
         reviewDecision: 'review-required',
         involvement: 'review-requested',
         changeSize: { additions: 120, deletions: 8, changedFiles: 5 },
       })
       expect(found.pullRequest?.closedAt).toBeNull()
+      expect(GITHUB_BRANCH_PULL_REQUESTS_QUERY).toMatch(/\bisCrossRepository\b/u)
+      expect(GITHUB_BRANCH_PULL_REQUESTS_QUERY).toMatch(/\bheadRepositoryOwner \{ login \}/u)
     }),
   )
 

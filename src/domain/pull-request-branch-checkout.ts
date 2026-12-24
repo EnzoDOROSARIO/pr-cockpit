@@ -2,6 +2,7 @@ import { Schema } from 'effect'
 import { repositoryKey } from './forge-repository.ts'
 import type { RepositoryRef } from './forge-repository.ts'
 import type { PullRequestDetail } from './pull-request-detail.ts'
+import type { PullRequestListEntry } from './pull-request.ts'
 
 export const BRANCH_REMOTE = 'origin'
 
@@ -24,8 +25,10 @@ export const originHeadMatchOf = (detail: PullRequestDetail, origin: RepositoryR
 
 export const sameRepository = (left: RepositoryRef, right: RepositoryRef): boolean => repositoryKey(left) === repositoryKey(right)
 
-export const headBranchLabelOf = (detail: PullRequestDetail): string =>
-  detail.isCrossRepository && detail.headRepositoryOwner !== null ? `${detail.headRepositoryOwner}:${detail.headBranch}` : detail.headBranch
+export type PullRequestHead = Pick<PullRequestListEntry, 'headBranch' | 'isCrossRepository' | 'headRepositoryOwner'>
+
+export const headBranchLabelOf = (head: PullRequestHead): string =>
+  head.isCrossRepository && head.headRepositoryOwner !== null ? `${head.headRepositoryOwner}:${head.headBranch}` : head.headBranch
 
 export const remoteBranchBaseOf = (vcs: CheckoutVcs, branch: string): string => (vcs === 'jj' ? `${branch}@${BRANCH_REMOTE}` : `${BRANCH_REMOTE}/${branch}`)
 

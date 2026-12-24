@@ -519,6 +519,7 @@ describe('PullRequestListPanel scene', () => {
         'All checks have passed',
         'Approved',
         '12 additions, 3 deletions',
+        'Merging feature-12 into main',
         '1 more label: backport',
       ])
       expect(namesOf(s, Locator.inside(row(20), HtmlLocator.role('img')))).toEqual([
@@ -526,8 +527,9 @@ describe('PullRequestListPanel scene', () => {
         'Conflicts with main',
         "Some checks haven't completed yet",
         'Awaiting review',
+        'Merging feature-20 into main',
       ])
-      expect(namesOf(s, Locator.inside(row(30), HtmlLocator.role('img')))).toEqual(['Draft', 'Changes requested'])
+      expect(namesOf(s, Locator.inside(row(30), HtmlLocator.role('img')))).toEqual(['Draft', 'Changes requested', 'Merging feature-30 into main'])
       expect(s.all(Locator.inside(row(12), Locator.attr('data-pull-request-label'))).map(node => node.attrs?.['data-pull-request-label'])).toEqual([
         'bug',
         'auth',
@@ -994,6 +996,82 @@ describe('PullRequestListPanel scene', () => {
         expect(s.defaultPrevented).toBe(false)
       }
       s.expect(HtmlLocator.role('link', { name: '#12 Ship the login fix' })).toHaveAttribute('href', 'https://github.com/octo-org/octo-repo/pull/12')
+    }),
+  )
+})
+
+const rowBranches = Locator.inside(row(7), Locator.attr('data-pr-branches'))
+
+const sceneListingRow = (overrides: Parameters<typeof makePullRequestListEntry>[0]) =>
+  Effect.map(restoredScene(), s =>
+    s.resolve(ReadPullRequestList, listed(makeListedPage([makePullRequestListEntry({ number: 7, title: 'Add the merge queue', ...overrides })]))),
+  )
+
+describe('PullRequestListPanel branches of each row', () => {
+  it.effect('shows the base and the head of a branch of the repository, of a fork and of a deleted account', () =>
+    Effect.gen(function* () {
+      const cases = [
+        { head: {}, text: 'main ← merge-queue', name: 'Merging merge-queue into main' },
+        {
+          head: { isCrossRepository: true, headRepositoryOwner: 'grace' },
+          text: 'main ← grace:merge-queue',
+          name: 'Merging grace:merge-queue into main',
+        },
+        {
+          head: { isCrossRepository: true, headRepositoryOwner: null },
+          text: 'main ← merge-queue',
+          name: 'Merging merge-queue from a deleted account into main',
+        },
+      ]
+      for (const { head, text, name } of cases) {
+        const s = yield* sceneListingRow({ headBranch: 'merge-queue', ...head })
+        s.expect(rowBranches)
+          .toHaveText(text)
+          .expect(rowBranches)
+          .toHaveAttribute('data-tip', text)
+          .expect(Locator.inside(row(7), HtmlLocator.role('img', { name })))
+          .toExist()
+      }
+    }),
+  )
+
+  it.effect('draws no branches when the base or the head has no name', () =>
+    Effect.gen(function* () {
+      for (const missing of [{ headBranch: '' }, { baseBranch: '' }]) {
+        const s = yield* sceneListingRow(missing)
+        s.expect(row(7)).toExist().expect(rowBranches).toBeAbsent()
+      }
+    }),
+  )
+
+  it.effect('keeps both long names apart, and whole in the tooltip and the accessible name', () =>
+    Effect.gen(function* () {
+      const baseBranch = `release/${'b'.repeat(120)}`
+      const headBranch = `feat/${'h'.repeat(120)}`
+      const s = yield* sceneListingRow({ baseBranch, headBranch, isCrossRepository: true, headRepositoryOwner: 'grace' })
+      s.expect(Locator.inside(rowBranches, Locator.attr('data-pr-base-branch')))
+        .toHaveText(baseBranch)
+        .expect(Locator.inside(rowBranches, Locator.attr('data-pr-head-branch')))
+        .toHaveText(`grace:${headBranch}`)
+        .expect(rowBranches)
+        .toHaveAttribute('data-tip', `${baseBranch} ← grace:${headBranch}`)
+        .expect(rowBranches)
+        .toHaveAttribute('aria-label', `Merging grace:${headBranch} into ${baseBranch}`)
+    }),
+  )
+
+  it.effect('opens the pull request on a plain click on its branches, and not on a modifier click', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneListingRow({})
+      const plain = { button: 0, x: 0, y: 0, shift: false, ctrl: false, alt: false, meta: false, pointerType: 'mouse' }
+      s.fire(rowBranches, 'click', { ...plain, meta: true }).expectIgnored()
+      s.fire(rowBranches, 'click', plain).emitted(
+        IslandEvents.OpenPanel({
+          kind: 'pr-cockpit.pull-request',
+          params: { pullRequest: 'github.com/octo-org/octo-repo#7', host: 'github.com', repository: 'octo-org/octo-repo', number: '7' },
+          beside: true,
+        }),
+      )
     }),
   )
 })

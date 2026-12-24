@@ -101,6 +101,8 @@ describe('PullRequestDetailPanel scene', () => {
         .toHaveAttribute('aria-label', 'Updated 2 hours ago')
         .expect(Locator.attr('data-pr-branches'))
         .toHaveText('main ← grace:merge-queue')
+        .expect(HtmlLocator.role('img', { name: 'Merging grace:merge-queue into main' }))
+        .toExist()
         .expect(Locator.attr('data-pr-files-changed'))
         .toHaveText('5 files changed')
         .expect(HtmlLocator.role('img', { name: '120 additions, 8 deletions' }))

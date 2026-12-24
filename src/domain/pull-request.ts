@@ -49,6 +49,8 @@ export const PullRequestListEntry = Schema.Struct({
   author: Schema.NullOr(PullRequestAuthor),
   headBranch: Schema.String,
   baseBranch: Schema.String,
+  isCrossRepository: Schema.Boolean,
+  headRepositoryOwner: Schema.NullOr(Schema.String),
   labels: Schema.Array(PullRequestLabel),
   checksState: ChecksState,
   reviewDecision: ReviewDecision,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
-import { makePullRequestDetail, makeRepositoryRef } from '../testing/pull-request-fixtures.ts'
-import { originHeadMatchOf, pullRequestThreadTitleOf, remoteBranchBaseOf } from './pull-request-branch-checkout.ts'
+import { makePullRequestDetail, makePullRequestListEntry, makeRepositoryRef } from '../testing/pull-request-fixtures.ts'
+import { headBranchLabelOf, originHeadMatchOf, pullRequestThreadTitleOf, remoteBranchBaseOf } from './pull-request-branch-checkout.ts'
 
 const upstream = makeRepositoryRef({ owner: 'octo-org', name: 'octo-repo' })
 
@@ -14,6 +14,15 @@ describe('originHeadMatchOf', () => {
     expect(originHeadMatchOf(fromFork, makeRepositoryRef({ owner: 'grace', name: 'octo-repo-fork' }))).toBe('holds-head-if-fork')
     expect(originHeadMatchOf(fromFork, upstream)).toBe('misses-head')
     expect(originHeadMatchOf(makePullRequestDetail({ repository: upstream, isCrossRepository: true, headRepositoryOwner: null }), upstream)).toBe('misses-head')
+  })
+})
+
+describe('headBranchLabelOf', () => {
+  it('names the owner of a fork’s branch only, while the account exists', () => {
+    const headBranch = 'merge-queue'
+    expect(headBranchLabelOf(makePullRequestListEntry({ headBranch }))).toBe('merge-queue')
+    expect(headBranchLabelOf(makePullRequestListEntry({ headBranch, isCrossRepository: true, headRepositoryOwner: 'grace' }))).toBe('grace:merge-queue')
+    expect(headBranchLabelOf(makePullRequestDetail({ headBranch, isCrossRepository: true, headRepositoryOwner: null }))).toBe('merge-queue')
   })
 })
 

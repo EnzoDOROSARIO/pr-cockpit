@@ -1,5 +1,6 @@
 import { Schema } from 'effect'
 import { repositorySlug } from './forge-repository.ts'
+import { headBranchLabelOf } from './pull-request-branch-checkout.ts'
 import { ChecksState, ReviewDecision } from './pull-request.ts'
 import type { PullRequestAuthor, PullRequestListEntry } from './pull-request.ts'
 
@@ -88,7 +89,7 @@ const searchableTextOf = (entry: PullRequestListEntry): ReadonlyArray<string> =>
     entry.title,
     `#${entry.number}`,
     entry.author?.login ?? '',
-    entry.headBranch,
+    headBranchLabelOf(entry),
     entry.baseBranch,
     repositorySlug(entry.repository),
     ...entry.labels.map(label => label.name),

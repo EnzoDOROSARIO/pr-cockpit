@@ -34,8 +34,6 @@ export const PullRequestDetail = Schema.Struct({
   commentCount: Schema.Int,
   commitCount: Schema.Int,
   headSha: Schema.String,
-  isCrossRepository: Schema.Boolean,
-  headRepositoryOwner: Schema.NullOr(Schema.String),
   mergedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   closedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   merge: PullRequestMergeFacts,

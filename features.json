@@ -4,7 +4,7 @@
     {
       "id": "pull-requests-list",
       "title": "Every pull request in your projects' repositories, in one list",
-      "summary": "The Pull requests panel lists the pull requests of every NOTREcode project's repository, and of each fork's parent, read with your `gh` login. It opens in the main area from a button in the left rail, whose pill counts the open pull requests awaiting your review, or from the palette (Open pull requests). Rows are grouped as Authored, Review requested and Others, where yours and those awaiting your review (or your team's) are read beside the list, however old, and sorted by merge readiness (or blocked on me, recently updated, newest, oldest, largest or smallest, among the rows loaded), filtered by state, involvement, project, drafts, review, checks, author and labels (all of those picked), and searched as you type; authors and labels are picked in a dialog that offers those of the loaded rows first, then those the forge finds; the filters, sort and search are kept with the layout. A row shows the state, checks, review, size, author, repository, labels and age; what could not be listed (an unsupported host, an unreadable repository, a rate limit) shows under the rows, and a missing sign-in says what to run. The list is read again on a timer while the page shows, on window focus, on Refresh and whenever a pull request is seen to change.",
+      "summary": "The Pull requests panel lists the pull requests of every NOTREcode project's repository, and of each fork's parent, read with your `gh` login. It opens in the main area from a button in the left rail, whose pill counts the open pull requests awaiting your review, or from the palette (Open pull requests). Rows are grouped as Authored, Review requested and Others, where yours and those awaiting your review (or your team's) are read beside the list, however old, and sorted by merge readiness (or blocked on me, recently updated, newest, oldest, largest or smallest, among the rows loaded), filtered by state, involvement, project, drafts, review, checks, author and labels (all of those picked), and searched as you type; authors and labels are picked in a dialog that offers those of the loaded rows first, then those the forge finds; the filters, sort and search are kept with the layout. A row shows the state, checks, review, size, author, repository, branches (`main ← owner:branch` for a fork's, which the search finds too), labels and age; what could not be listed (an unsupported host, an unreadable repository, a rate limit) shows under the rows, and a missing sign-in says what to run. The list is read again on a timer while the page shows, on window focus, on Refresh and whenever a pull request is seen to change.",
       "surfaces": ["web"],
       "operations": [
         "prCockpit.pullRequests.list",
@@ -169,6 +169,26 @@
           "kind": "scene",
           "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
           "test": "ticks labels in the picker, and filters by all of them only once applied"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
+          "test": "shows the base and the head of a branch of the repository, of a fork and of a deleted account"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/pull-request-list-panel.scene.test.ts",
+          "test": "opens the pull request on a plain click on its branches, and not on a modifier click"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/pull-request-filters.test.ts",
+          "test": "finds a fork’s branch as it is shown, with its owner, and by its name alone"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-strategy.test.ts",
+          "test": "asks where the head branch lives, and maps a branch of the repository, of a fork and of a deleted account"
         }
       ]
     },

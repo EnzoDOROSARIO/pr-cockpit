@@ -33,6 +33,8 @@ export const makePullRequestListEntry = (overrides: PullRequestListEntryOverride
     author: { login: 'someone-else', avatarUrl: 'https://avatars.example/someone-else' },
     headBranch: `feature-${number}`,
     baseBranch: 'main',
+    isCrossRepository: false,
+    headRepositoryOwner: repository.owner,
     labels: [],
     checksState: 'none',
     reviewDecision: 'none',
@@ -54,18 +56,24 @@ export type PullRequestDetailOverrides = PullRequestListEntryOverrides &
   }
 
 export const makePullRequestDetail = (overrides: PullRequestDetailOverrides = {}): PullRequestDetail => {
-  const { mergedAt = null, closedAt = null, body = '', reviewers = [], commentCount = 0, commitCount = 1, merge, ...entryOverrides } = overrides
-  const { headSha = FIXTURE_HEAD_SHA, isCrossRepository = false, headRepositoryOwner, ...rest } = entryOverrides
-  const entry = makePullRequestListEntry(rest)
+  const {
+    mergedAt = null,
+    closedAt = null,
+    body = '',
+    reviewers = [],
+    commentCount = 0,
+    commitCount = 1,
+    headSha = FIXTURE_HEAD_SHA,
+    merge,
+    ...entryOverrides
+  } = overrides
   return PullRequestDetail.make({
-    ...entry,
+    ...makePullRequestListEntry(entryOverrides),
     body,
     reviewers,
     commentCount,
     commitCount,
     headSha,
-    isCrossRepository,
-    headRepositoryOwner: headRepositoryOwner === undefined ? entry.repository.owner : headRepositoryOwner,
     mergedAt: mergedAt === null ? null : DateTime.makeUnsafe(mergedAt),
     closedAt: closedAt === null ? null : DateTime.makeUnsafe(closedAt),
     merge: merge ?? {

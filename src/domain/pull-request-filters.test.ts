@@ -86,6 +86,14 @@ describe('matchesPullRequestFilters', () => {
     expect(matches({ search: 'login logout' }, entry)).toBe(false)
     expect(matches({ search: '   ' }, entry)).toBe(true)
   })
+
+  it('finds a fork’s branch as it is shown, with its owner, and by its name alone', () => {
+    const fromFork = makePullRequestListEntry({ headBranch: 'merge-queue', isCrossRepository: true, headRepositoryOwner: 'grace' })
+    expect(matches({ search: 'Grace:merge-queue' }, fromFork)).toBe(true)
+    expect(matches({ search: 'merge-queue' }, fromFork)).toBe(true)
+    expect(matches({ search: 'linus:merge-queue' }, fromFork)).toBe(false)
+    expect(matches({ search: 'octo-org:merge-queue' }, makePullRequestListEntry({ headBranch: 'merge-queue' }))).toBe(false)
+  })
 })
 
 describe('normalizeLabelFilter', () => {

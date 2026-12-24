@@ -13,7 +13,8 @@ export const GITHUB_BRANCH_PULL_REQUESTS_QUERY = `query PrCockpitBranchPullReque
       nodes {
         number title url state isDraft createdAt updatedAt closedAt
         additions deletions changedFiles
-        headRefName baseRefName mergeable reviewDecision
+        headRefName baseRefName isCrossRepository mergeable reviewDecision
+        headRepositoryOwner { login }
         author { login avatarUrl }
         repository { name owner { login } }
         headRepository { name owner { login } }

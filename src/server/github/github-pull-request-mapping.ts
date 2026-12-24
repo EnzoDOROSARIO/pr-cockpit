@@ -13,7 +13,8 @@ export const GITHUB_PULL_REQUEST_SEARCH_QUERY = `query PrCockpitPullRequestSearc
       ... on PullRequest {
         number title url state isDraft createdAt updatedAt
         additions deletions changedFiles
-        headRefName baseRefName mergeable reviewDecision
+        headRefName baseRefName isCrossRepository mergeable reviewDecision
+        headRepositoryOwner { login }
         author { __typename login avatarUrl }
         repository { name owner { login } }
         labels(first: 100) { nodes { name color } }
@@ -45,6 +46,8 @@ export const GitHubSearchPullRequest = Schema.Struct({
   changedFiles: Schema.NullOr(Schema.Int),
   headRefName: Schema.String,
   baseRefName: Schema.String,
+  isCrossRepository: Schema.Boolean,
+  headRepositoryOwner: Schema.NullOr(Schema.Struct({ login: Schema.String })),
   mergeable: Schema.Literals(['MERGEABLE', 'CONFLICTING', 'UNKNOWN']),
   reviewDecision: Schema.NullOr(Schema.Literals(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED'])),
   author: Schema.NullOr(Schema.Struct({ __typename: Schema.optionalKey(Schema.String), login: Schema.String, avatarUrl: Schema.String })),
@@ -113,6 +116,8 @@ export const toPullRequestListEntry = (pullRequest: GitHubSearchPullRequest, con
     author: toAuthor(pullRequest.author),
     headBranch: pullRequest.headRefName,
     baseBranch: pullRequest.baseRefName,
+    isCrossRepository: pullRequest.isCrossRepository,
+    headRepositoryOwner: pullRequest.headRepositoryOwner?.login ?? null,
     labels: (pullRequest.labels?.nodes ?? []).flatMap(label => (label === null ? [] : [label])),
     checksState: rollupChecksState(rollup === null ? [] : [checkOutcomes[rollup.state]]),
     reviewDecision: pullRequest.reviewDecision === null ? 'none' : reviewDecisions[pullRequest.reviewDecision],

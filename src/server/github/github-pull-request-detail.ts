@@ -65,8 +65,6 @@ const GitHubDetailPullRequest = Schema.Struct({
   mergedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   closedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   headRefOid: Schema.String,
-  isCrossRepository: Schema.Boolean,
-  headRepositoryOwner: Schema.NullOr(Schema.Struct({ login: Schema.String })),
   mergeStateStatus: Schema.Literals(['BEHIND', 'BLOCKED', 'CLEAN', 'DIRTY', 'DRAFT', 'HAS_HOOKS', 'UNKNOWN', 'UNSTABLE']),
   viewerCanUpdate: Schema.Boolean,
   viewerCanClose: Schema.Boolean,
@@ -174,8 +172,6 @@ export const toPullRequestDetail = (
   commentCount: pullRequest.comments.totalCount,
   commitCount: pullRequest.commits.totalCount,
   headSha: pullRequest.headRefOid,
-  isCrossRepository: pullRequest.isCrossRepository,
-  headRepositoryOwner: pullRequest.headRepositoryOwner?.login ?? null,
   mergedAt: pullRequest.mergedAt,
   closedAt: pullRequest.closedAt,
   merge: {

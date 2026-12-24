@@ -18,6 +18,7 @@ import type { ChecksState } from '../../domain/pull-request.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
 import { ForgeSignInState } from '../components/forge-sign-in-state.ts'
 import { Markdown, parseMarkdown } from '../components/markdown.ts'
+import { PullRequestBranches } from '../components/pull-request-branches.ts'
 import { AuthorMark, ChangeSize, LabelChips } from '../components/pull-request-meta.ts'
 import {
   CheckStatusIcon,
@@ -220,7 +221,6 @@ const styles = {
   }),
   number: css.class({ fontFamily: 'mono', fontVariantNumeric: 'tabular-nums', fontWeight: 'medium' }),
   stateLabel: css.class({ fontWeight: 'medium' }),
-  branches: css.class({ fontFamily: 'mono', fontSize: 'xs', overflowWrap: 'anywhere' }),
   conflict: css.class({
     display: 'flex',
     alignItems: 'center',
@@ -281,18 +281,16 @@ const HeaderFacts = (h: H, found: FoundPullRequest) => {
         AuthorMark(h, detail.author),
         RelativeTime(h, { atMillis: detail.updatedAt.epochMilliseconds, nowMillis: found.receivedAtMillis, verb: 'Updated' }),
       ),
-    h.p.class(styles.facts).children(
-      h.span
-        .class(styles.branches)
-        .attr('aria-label', `Merging ${detail.headBranch} into ${detail.baseBranch}`)
-        .attr('data-pr-branches', '')
-        .children(`${detail.baseBranch} ← ${headBranchLabelOf(detail)}`),
-      detail.changeSize !== null &&
-        h.span
-          .attr('data-pr-files-changed', String(detail.changeSize.changedFiles))
-          .children(`${detail.changeSize.changedFiles} ${detail.changeSize.changedFiles === 1 ? 'file' : 'files'} changed`),
-      ChangeSize(h, detail.changeSize),
-    ),
+    h.p
+      .class(styles.facts)
+      .children(
+        PullRequestBranches(h, { pullRequest: detail, form: 'full' }),
+        detail.changeSize !== null &&
+          h.span
+            .attr('data-pr-files-changed', String(detail.changeSize.changedFiles))
+            .children(`${detail.changeSize.changedFiles} ${detail.changeSize.changedFiles === 1 ? 'file' : 'files'} changed`),
+        ChangeSize(h, detail.changeSize),
+      ),
   )
 }
 
