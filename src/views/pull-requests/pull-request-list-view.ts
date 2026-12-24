@@ -98,10 +98,15 @@ const checksChoices: ReadonlyArray<{ readonly value: ChecksFilter; readonly labe
   { value: 'pending', label: 'Checks pending' },
   { value: 'none', label: 'No checks' },
 ]
+/** “shown”: a sort ranks the pull requests loaded so far, and older or larger ones may still wait behind “Load more”. */
 const sortChoices: ReadonlyArray<{ readonly value: PullRequestSort; readonly label: string }> = [
   { value: 'merge-readiness', label: 'Merge readiness' },
+  { value: 'blocked-on-me', label: 'Blocked on me' },
   { value: 'recently-updated', label: 'Recently updated' },
-  { value: 'newest', label: 'Newest' },
+  { value: 'newest', label: 'Newest shown' },
+  { value: 'oldest', label: 'Oldest shown' },
+  { value: 'largest', label: 'Largest shown' },
+  { value: 'smallest', label: 'Smallest shown' },
 ]
 
 const decodeDraft = Schema.decodeUnknownOption(DraftFilter)

@@ -49,7 +49,7 @@ describe('pull request list panel params', () => {
   })
 
   it('falls back to the default of each param a stored layout holds an unknown value for, keeping the others', () => {
-    expect(readPullRequestListParams({ state: 'archived', sort: 'oldest', checks: 'passing' })).toEqual({
+    expect(readPullRequestListParams({ state: 'archived', sort: 'alphabetical', checks: 'passing' })).toEqual({
       ...defaultPullRequestListParams,
       checks: 'passing',
     })

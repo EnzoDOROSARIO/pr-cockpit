@@ -399,6 +399,15 @@ describe('PullRequestListPanel scene', () => {
     }),
   )
 
+  it.effect('puts what blocks the viewer’s own pull requests first when sorted by Blocked on me', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene({ sort: 'blocked-on-me' })
+      s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady, reviewRequested, authoredFailing]), { sort: 'blocked-on-me' }))
+      expect(namesOf(s, rowLinks('Authored'))).toEqual(['#11 Retry flaky uploads', '#12 Ship the login fix'])
+      expect(namesOf(s, rowLinks('Review requested'))).toEqual(['#20 Speed up search'])
+    }),
+  )
+
   it.effect('asks for another state from its segment, keeping the rows it holds in place until the answer arrives', () =>
     Effect.gen(function* () {
       const s = yield* restoredScene()
