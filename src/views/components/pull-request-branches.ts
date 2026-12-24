@@ -12,7 +12,6 @@ const styles = {
     display: 'inline-grid',
     gridTemplateColumns: 'minmax(0, max-content) max-content minmax(0, max-content)',
     minWidth: 0,
-    maxWidth: 'min(100% - 6ch, 48ch)',
     fontFamily: 'mono',
     fontSize: 'xs',
   }),
@@ -30,24 +29,27 @@ export interface PullRequestBranchesOptions {
 const accessibleHeadOf = (head: PullRequestHead): string =>
   head.isCrossRepository && head.headRepositoryOwner === null ? `${head.headBranch} from a deleted account` : headBranchLabelOf(head)
 
+export const branchesLabelOf = (pullRequest: PullRequestBranchesOptions['pullRequest']): string =>
+  `${pullRequest.baseBranch} ← ${headBranchLabelOf(pullRequest)}`
+
 export const PullRequestBranches = <M>(h: Html.H<M>, { pullRequest, form, clickable = false }: PullRequestBranchesOptions) => {
   const { baseBranch, headBranch } = pullRequest
   if (baseBranch === '' || headBranch === '') {
     return false
   }
-  const head = headBranchLabelOf(pullRequest)
+  const label = branchesLabelOf(pullRequest)
   const branches = h.span
     .attr('role', 'img')
     .attr('aria-label', `Merging ${accessibleHeadOf(pullRequest)} into ${baseBranch}`)
     .attr('data-pr-branches', '')
   return form === 'full'
-    ? branches.class(styles.full, clickable && styles.clickable).children(`${baseBranch} ← ${head}`)
+    ? branches.class(styles.full, clickable && styles.clickable).children(label)
     : branches
         .class(styles.shortened, clickable && styles.clickable)
-        .attr('data-tip', `${baseBranch} ← ${head}`)
+        .attr('data-tip', label)
         .children(
           h.span.class(styles.shortenedBranch).attr('data-pr-base-branch', '').children(baseBranch),
           h.span.class(styles.shortenedArrow).children(' ← '),
-          h.span.class(styles.shortenedBranch).attr('data-pr-head-branch', '').children(head),
+          h.span.class(styles.shortenedBranch).attr('data-pr-head-branch', '').children(headBranchLabelOf(pullRequest)),
         )
 }

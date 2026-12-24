@@ -3,12 +3,15 @@ import { repositorySlug } from '../../domain/forge-repository.ts'
 import { pullRequestTargetKey, pullRequestTargetOf } from '../../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
 import { css } from '../design/css.ts'
-import { PullRequestBranches } from './pull-request-branches.ts'
+import { branchesLabelOf, PullRequestBranches } from './pull-request-branches.ts'
 import { AuthorMark, ChangeSize, LabelChips } from './pull-request-meta.ts'
 import { ChecksStateIcon, PullRequestStateIcon, ReviewDecisionIcon } from './pull-request-status-icons.ts'
 import { RelativeTime } from './relative-time.ts'
 
 export const pullRequestRowKey = (entry: Pick<PullRequestListEntry, 'repository' | 'number'>): string => pullRequestTargetKey(pullRequestTargetOf(entry))
+
+const BRANCHES_CUT_BEFORE_OWN_LINE = 32
+const UPDATED_CHARACTERS = 6
 
 const styles = {
   row: css.class({
@@ -54,7 +57,9 @@ const styles = {
   title: css.class({ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 'md', fontWeight: 'medium' }),
   raised: css.class({ position: 'relative', zIndex: 1, display: 'inline-flex', alignItems: 'center', gap: 1, flex: 'none' }),
   repository: css.class({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
-  updated: css.class({ position: 'relative', zIndex: 1, marginInlineStart: 'auto', color: 'fg-subtle', fontVariantNumeric: 'tabular-nums' }),
+  labels: css.class({ position: 'relative', zIndex: 1, minWidth: 0 }),
+  branchesAndUpdated: css.class({ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 1, flexGrow: 1, minWidth: 0 }),
+  updated: css.class({ position: 'relative', zIndex: 1, flex: 'none', color: 'fg-subtle', fontVariantNumeric: 'tabular-nums' }),
 }
 
 export interface PullRequestRowOptions<M> {
@@ -91,16 +96,19 @@ export const PullRequestRow = <M>(h: Html.H<M>, options: PullRequestRowOptions<M
             .class(styles.raised)
             .children(ChecksStateIcon(h, entry.checksState), ReviewDecisionIcon(h, entry.reviewDecision), ChangeSize(h, entry.changeSize)),
         ),
-      h.div
-        .class(styles.meta)
-        .children(
-          AuthorMark(h, entry.author),
-          h.span.class(styles.repository).attr('data-pull-request-repository', repositorySlug(entry.repository)).children(repositorySlug(entry.repository)),
-          branches !== false && (onOpen === undefined ? branches : branches.on('click', click => (isPlainPrimaryClick(click) ? onOpen : undefined))),
-          h.span.class(styles.raised).children(LabelChips(h, entry.labels)),
-          h.span
-            .class(styles.updated)
-            .children(RelativeTime(h, { atMillis: entry.updatedAt.epochMilliseconds, nowMillis: options.nowMillis, verb: 'Updated' })),
-        ),
+      h.div.class(styles.meta).children(
+        AuthorMark(h, entry.author),
+        h.span.class(styles.repository).attr('data-pull-request-repository', repositorySlug(entry.repository)).children(repositorySlug(entry.repository)),
+        entry.labels.length > 0 && h.span.class(styles.labels).children(LabelChips(h, entry.labels)),
+        h.span
+          .class(styles.branchesAndUpdated)
+          .style({ flexBasis: branches === false ? 'auto' : `${Math.min(branchesLabelOf(entry).length, BRANCHES_CUT_BEFORE_OWN_LINE) + UPDATED_CHARACTERS}ch` })
+          .children(
+            branches !== false && (onOpen === undefined ? branches : branches.on('click', click => (isPlainPrimaryClick(click) ? onOpen : undefined))),
+            h.span
+              .class(styles.updated)
+              .children(RelativeTime(h, { atMillis: entry.updatedAt.epochMilliseconds, nowMillis: options.nowMillis, verb: 'Updated' })),
+          ),
+      ),
     )
 }

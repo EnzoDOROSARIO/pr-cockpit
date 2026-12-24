@@ -546,8 +546,8 @@ describe('PullRequestListPanel scene', () => {
         'All checks have passed',
         'Approved',
         '12 additions, 3 deletions',
-        'Merging feature-12 into main',
         '1 more label: backport',
+        'Merging feature-12 into main',
       ])
       expect(namesOf(s, Locator.inside(row(20), HtmlLocator.role('img')))).toEqual([
         'Open',
@@ -1193,6 +1193,13 @@ describe('PullRequestListPanel branches of each row', () => {
           .expect(Locator.inside(row(7), HtmlLocator.role('img', { name })))
           .toExist()
       }
+    }),
+  )
+
+  it.effect('ends each row with its branches, then its time, after the labels', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneListingRow({ headBranch: 'merge-queue', labels: [{ name: 'feature', color: 'a2eeef' }], updatedAt: '2026-12-13T10:00:00Z' })
+      s.expect(row(7)).toHaveText(/octo-org\/octo-repofeaturemain ← merge-queue2h$/u)
     }),
   )
 
