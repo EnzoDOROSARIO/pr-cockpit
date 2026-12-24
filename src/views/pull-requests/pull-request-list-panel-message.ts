@@ -8,7 +8,7 @@ import { FilterOptionsArgs, FoundFilterOptions } from '../queries/list-filter-op
 import { ProjectListUnreadable } from '../queries/list-projects.ts'
 import { PullRequestListPage, PullRequestListUnreadable } from '../queries/list-pull-requests.ts'
 import { FilterPickerKind } from './filter-picker-state.ts'
-import { ListPullRequestsArgs } from './pull-request-list-params.ts'
+import { ListPullRequestsArgs, PullRequestListParams } from './pull-request-list-params.ts'
 import { SavedViewsChange, SavedViewsOutcome } from './saved-views.ts'
 import { StoredSavedViews } from './saved-views-storage.ts'
 
@@ -18,6 +18,7 @@ export const PullRequestListPanelMessage = UiSchema.TaggedEnum({
     savedViews: StoredSavedViews,
     pickedViewId: Schema.NullOr(Schema.String),
   },
+  OpenedWithoutSettings: { lastSettings: PullRequestListParams },
   ClickedStateFilter: { state: PullRequestStateFilter },
   ClickedInvolvementFilter: { involvement: InvolvementFilter },
   ChangedDraftFilter: { draft: DraftFilter },

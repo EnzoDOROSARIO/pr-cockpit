@@ -101,6 +101,9 @@ export const writePullRequestListParams = (params: PullRequestListParams): Reado
   search: params.search,
 })
 
+export const hasPullRequestListParams = (text: Readonly<Record<string, string>>): boolean =>
+  [...PULL_REQUESTS_PANEL_PARAMS, 'project'].some(name => text[name] !== undefined)
+
 export const samePullRequestListParams = (left: PullRequestListParams, right: PullRequestListParams): boolean =>
   PULL_REQUESTS_PANEL_PARAMS.every(name => left[name] === right[name])
 

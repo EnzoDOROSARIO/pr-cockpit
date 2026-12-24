@@ -29,11 +29,13 @@ import { PanelFocusTarget, rememberFocusAfterRemount } from './focus-after-remou
 import { FilterPickerDialog } from './filter-picker-dialog.ts'
 import { FilterPickerState, toggleLabel, toggleProject } from './filter-picker-state.ts'
 import type { ForgeOptionsPicker } from './filter-picker-state.ts'
+import { tryToKeepLastSettings, readLastSettingsOrDefaults } from './last-settings-storage.ts'
 import { LocatePanel } from './locate-panel.ts'
 import { keepPullRequestListPage, recallPullRequestListPage } from './pull-request-list-memo.ts'
 import { PullRequestListPanelMessage } from './pull-request-list-panel-message.ts'
 import {
   defaultPullRequestListParams,
+  hasPullRequestListParams,
   labelsOfParams,
   ListPullRequestsArgs,
   projectsOfParams,
@@ -75,12 +77,14 @@ export class ReadPanelParams extends Command.Service<ReadPanelParams>()('pr-cock
     Effect.gen(function* () {
       const params = yield* IslandParams
       return () =>
-        readSavedViews.pipe(
-          Effect.orElseSucceed(() => ({ views: [], setAsideAs: null })),
-          Effect.map(savedViews =>
-            PullRequestListPanelMessage.CompletedReadPanelParams({ params, savedViews, pickedViewId: recallPickedView(readPullRequestListParams(params)) }),
-          ),
-        )
+        hasPullRequestListParams(params)
+          ? readSavedViews.pipe(
+              Effect.orElseSucceed(() => ({ views: [], setAsideAs: null })),
+              Effect.map(savedViews =>
+                PullRequestListPanelMessage.CompletedReadPanelParams({ params, savedViews, pickedViewId: recallPickedView(readPullRequestListParams(params)) }),
+              ),
+            )
+          : Effect.map(readLastSettingsOrDefaults, settings => PullRequestListPanelMessage.OpenedWithoutSettings({ lastSettings: settings }))
     }),
   )
 }
@@ -259,6 +263,14 @@ export class RememberPickedView extends Command.Service<RememberPickedView>()('p
   )
 }
 
+export class KeepLastSettings extends Command.Service<KeepLastSettings>()('pr-cockpit/KeepLastSettings', {
+  args: { params: PullRequestListParams },
+  success: Component.Noop,
+  mode: 'queue',
+}) {
+  static readonly layer = this.toLayer(({ params }) => Effect.as(tryToKeepLastSettings(params), Component.noop))
+}
+
 const changeSavedViewsAndReport = (change: SavedViewsChange) =>
   changeSavedViews(change).pipe(
     Effect.match({
@@ -400,10 +412,13 @@ const refreshRequested = PullRequestListPanelDef.update($ =>
   $.model.refreshing ? $.model : $.evolve({ refreshing: true, refreshFailure: null }).run(RefreshPullRequestList.make()),
 )
 
-const withParams = ($: PullRequestListPanelUpdate, next: PullRequestListParams, delayMillis: number) =>
-  pullRequestListArgsKey(pullRequestListArgsOf(next)) === pullRequestListArgsKey(pullRequestListArgsOf($.model.params))
-    ? $.evolve({ params: next })
-    : readListFor($, next, delayMillis)
+const withParams = ($: PullRequestListPanelUpdate, next: PullRequestListParams, delayMillis: number) => {
+  const changed =
+    pullRequestListArgsKey(pullRequestListArgsOf(next)) === pullRequestListArgsKey(pullRequestListArgsOf($.model.params))
+      ? $.evolve({ params: next })
+      : readListFor($, next, delayMillis)
+  return changed.run(KeepLastSettings.make({ params: next }))
+}
 
 const changedParams = ($: PullRequestListPanelUpdate, next: PullRequestListParams, focus: PanelFocusTarget) =>
   samePullRequestListParams(next, $.model.params) ? $.model : withParams($, next, 0).run(rememberForRemount(next, $.model.savedViews.pickedId, focus))
@@ -573,6 +588,8 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
       : [],
   update: {
     CompletedReadPanelParams: readParamsCompleted,
+    // The layout mounts the body again on them. The panel then has settings of its own, which no other panel's change reaches, even after a reload.
+    OpenedWithoutSettings: ($, { lastSettings }) => $.emit(IslandEvents.ParamsChanged({ params: writePullRequestListParams(lastSettings) })),
     ClickedStateFilter: ($, { state }) => changedParams($, { ...$.model.params, state }, 'state'),
     ClickedInvolvementFilter: ($, { involvement }) => changedParams($, { ...$.model.params, involvement }, 'involvement'),
     ChangedDraftFilter: ($, { draft }) => changedParams($, { ...$.model.params, draft }, 'draft'),
@@ -673,6 +690,7 @@ export const PullRequestListPanel = PullRequestListPanelNoDeps.pipe(
       CheckPullRequestListAge.layer,
       RememberFocusForRemount.layer,
       RememberPickedView.layer,
+      KeepLastSettings.layer,
       ChangeSavedViews.layer,
       SaveNewView.layer,
     ],

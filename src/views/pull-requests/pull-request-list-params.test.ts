@@ -2,6 +2,7 @@ import { describe, expect, it } from '@effect/vitest'
 import {
   defaultPullRequestListParams,
   hasNonDefaultFilters,
+  hasPullRequestListParams,
   labelsOfParams,
   projectsOfParams,
   pullRequestListArgsKey,
@@ -131,6 +132,14 @@ describe('pull request list panel params', () => {
     expect(keyOf('Ada', 'Bug')).toBe(keyOf('ada', 'bug'))
     expect(keyOf('ada', 'bug')).not.toBe(keyOf('grace', 'bug'))
     expect(keyOf('ada', 'bug')).not.toBe(keyOf('ada', 'docs'))
+  })
+
+  it('tells a panel opened with settings from one opened without any', () => {
+    expect(hasPullRequestListParams({})).toBe(false)
+    expect(hasPullRequestListParams({ unknown: 'x' })).toBe(false)
+    expect(hasPullRequestListParams({ sort: 'newest' })).toBe(true)
+    expect(hasPullRequestListParams({ project: '/work/app' })).toBe(true)
+    expect(hasPullRequestListParams(writePullRequestListParams(defaultPullRequestListParams))).toBe(true)
   })
 
   it('tells filters set away from their defaults, whatever the sort and the search', () => {

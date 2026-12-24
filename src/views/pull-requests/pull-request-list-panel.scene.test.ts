@@ -1,3 +1,4 @@
+import { Component } from '@effect/ui'
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Locator } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
@@ -17,6 +18,7 @@ import { makeListedPage, makeSignInRequiredPage, octoRepoInScope } from '../test
 import { RestoreFocusAfterRemount } from './focus-after-remount.ts'
 import { LocatePanel } from './locate-panel.ts'
 import {
+  KeepLastSettings,
   PullRequestListPanel,
   ReadFilterOptions,
   ReadMorePullRequests,
@@ -252,6 +254,7 @@ describe('PullRequestListPanel scene', () => {
         .toExist()
         .expect(listCount)
         .toBeAbsent()
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(paramsKept({ state: 'merged' }))
         .resolve(ReadPullRequestList, listed(makeListedPage([]), { state: 'merged' }))
@@ -270,6 +273,7 @@ describe('PullRequestListPanel scene', () => {
         .toBeAbsent()
         .expect(loadingRows)
         .toExist()
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(ReadPullRequestList, listed(makeListedPage([]), { search: 'zebra' }))
         .expect(emptyList)
         .toHaveText(/^Nothing matches “zebra”/u)
@@ -283,6 +287,7 @@ describe('PullRequestListPanel scene', () => {
           .toBeAbsent()
           .expect(loadingRows)
           .toExist()
+          .resolve(KeepLastSettings, Component.noop)
           .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
           .emitted(paramsKept({}))
           .resolve(ReadPullRequestList, listed(makeListedPage([], { repositories })))
@@ -309,12 +314,14 @@ describe('PullRequestListPanel scene', () => {
       s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady])))
       expectLine('Across 1 repository of your projects', 0)
       s.click(stateButton('All'))
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(paramsKept({ state: 'all' }))
         .expect(loadingNote)
         .toExist()
       expectLine('Loading pull requests…', 1)
       s.click(stateButton('Merged'))
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(paramsKept({ state: 'merged' }))
         .expect(loadingRows)
@@ -394,17 +401,20 @@ describe('PullRequestListPanel scene', () => {
       const s = yield* restoredScene()
       s.resolve(ReadPullRequestList, listed(makeListedPage([authoredFailing, authoredReady])))
       s.childEmit(SelectField, 'sort', SelectFieldEvents.Changed({ value: 'recently-updated' }))
-      s.resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+      s.resolve(KeepLastSettings, Component.noop)
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(paramsKept({ sort: 'recently-updated' }))
         .expect(listCount)
         .toHaveText('2')
         .expect(loadingNote)
         .toBeAbsent()
         .click(stateButton('All'))
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(paramsKept({ sort: 'recently-updated', state: 'all' }))
       s.childEmit(SelectField, 'sort', SelectFieldEvents.Changed({ value: 'merge-readiness' }))
-      s.resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+      s.resolve(KeepLastSettings, Component.noop)
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(paramsKept({ state: 'all' }))
         .expectExact(ReadPullRequestList)
         .expect(loadingNote)
@@ -423,6 +433,7 @@ describe('PullRequestListPanel scene', () => {
       const s = yield* restoredScene()
       s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady])))
         .click(stateButton('Merged'))
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(paramsKept({ state: 'merged' }))
         .resolve(ReadPullRequestList, unreadable('GitHub timed out', { state: 'merged' }))
@@ -446,6 +457,7 @@ describe('PullRequestListPanel scene', () => {
         .toBeAbsent()
         .expect(loadingRows)
         .toExist()
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(paramsKept({ state: 'closed' }))
         .resolve(ReadPullRequestList, listed(makeListedPage([]), { state: 'closed' }))
@@ -485,8 +497,10 @@ describe('PullRequestListPanel scene', () => {
       const s = yield* restoredScene()
       s.resolve(ReadPullRequestList, listed(makeListedPage([authoredReady])))
         .click(stateButton('Merged'))
+        .resolve(KeepLastSettings, Component.noop)
         .click(stateButton('Closed'))
-        .expectExact(ReadPullRequestList, RememberFocusForRemount)
+        .expectExact(ReadPullRequestList, KeepLastSettings, RememberFocusForRemount)
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(paramsKept({ state: 'closed' }))
         .resolve(ReadPullRequestList, listed(makeListedPage([makePullRequestListEntry({ number: 50, state: 'merged' })]), { state: 'merged' }))
@@ -499,6 +513,7 @@ describe('PullRequestListPanel scene', () => {
         .toExist()
         .expect(listCount)
         .toHaveText('1')
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(paramsKept({}))
         .resolve(ReadPullRequestList, listed(makeListedPage([authoredReady, someoneElses])))
@@ -637,7 +652,8 @@ describe('PullRequestListPanel scene', () => {
         .expect(Locator.attr('data-pr-empty'))
         .toHaveText(/^Nothing under these filters/u)
         .click(HtmlLocator.role('button', { name: 'Reset filters' }))
-        .expectExact(ReadPullRequestList, RememberFocusForRemount)
+        .expectExact(ReadPullRequestList, KeepLastSettings, RememberFocusForRemount)
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(
           IslandEvents.ParamsChanged({
@@ -758,7 +774,8 @@ describe('PullRequestListPanel scene', () => {
       s.resolve(ReadPullRequestList, listed(makeListedPage([authoredFailing, authoredReady])))
       s.childEmit(SelectField, 'sort', SelectFieldEvents.Changed({ value: 'recently-updated' }))
       expect(namesOf(s, rowLinks('Authored'))).toEqual(['#11 Retry flaky uploads', '#12 Ship the login fix'])
-      s.expectExact(RememberFocusForRemount)
+      s.expectExact(KeepLastSettings, RememberFocusForRemount)
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(
           IslandEvents.ParamsChanged({
@@ -795,9 +812,10 @@ describe('PullRequestListPanel scene', () => {
         .click(inFilterPicker('button', /linus/u))
         .expect(Locator.attr('data-pr-filter-picker'))
         .toBeAbsent()
-        .expectExact(ReadPullRequestList, RememberFocusForRemount.make({ focus: 'author' }))
+        .expectExact(ReadPullRequestList, KeepLastSettings, RememberFocusForRemount.make({ focus: 'author' }))
         .expect(HtmlLocator.role('button', { name: 'Author: By linus' }))
         .toExist()
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(
           IslandEvents.ParamsChanged({
@@ -831,11 +849,12 @@ describe('PullRequestListPanel scene', () => {
         .expect(HtmlLocator.role('link', { name: '#30 Draft the new docs' }))
         .toExist()
         .click(inFilterPicker('button', 'Apply'))
-        .expectExact(ReadPullRequestList, RememberFocusForRemount.make({ focus: 'labels' }))
+        .expectExact(ReadPullRequestList, KeepLastSettings, RememberFocusForRemount.make({ focus: 'labels' }))
         .expect(HtmlLocator.role('button', { name: 'Labels: auth, bug' }))
         .toExist()
         .expect(HtmlLocator.role('link', { name: '#30 Draft the new docs' }))
         .toBeAbsent()
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(
           IslandEvents.ParamsChanged({
@@ -875,9 +894,10 @@ describe('PullRequestListPanel scene', () => {
         .expect(inFilterPicker('checkbox', /^octo-repo/u))
         .toBeChecked()
         .click(inFilterPicker('button', 'Apply'))
-        .expectExact(ReadPullRequestList, RememberFocusForRemount.make({ focus: 'projects' }))
+        .expectExact(ReadPullRequestList, KeepLastSettings, RememberFocusForRemount.make({ focus: 'projects' }))
         .expect(HtmlLocator.role('button', { name: 'Projects: octo-tools (/clients/octo-tools), octo-repo' }))
         .toHaveText('2 projects')
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(paramsKept({ projects: both }))
         .resolve(ReadPullRequestList, listed(makeListedPage([authoredReady]), { projects: both }))
@@ -899,6 +919,7 @@ describe('PullRequestListPanel scene', () => {
         .click(inFilterPicker('button', 'Apply'))
         .expect(HtmlLocator.role('button', { name: 'Projects: Every project' }))
         .toHaveText('Every project')
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(paramsKept({}))
         .resolve(ReadPullRequestList, listed(makeListedPage([authoredReady])))
@@ -939,7 +960,8 @@ describe('PullRequestListPanel scene', () => {
         .expect(emptyList)
         .toHaveText(/^These projects are no longer in NOTREcode.*\/work\/gone, \/work\/left/u)
         .click(HtmlLocator.role('button', { name: 'Show every project' }))
-        .expectExact(ReadPullRequestList, RememberFocusForRemount.make({ focus: 'projects' }))
+        .expectExact(ReadPullRequestList, KeepLastSettings, RememberFocusForRemount.make({ focus: 'projects' }))
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(paramsKept({ search: 'login' }))
         .resolve(ReadPullRequestList, listed(makeListedPage([authoredReady]), { search: 'login' }))
@@ -1038,7 +1060,8 @@ describe('PullRequestListPanel scene', () => {
         .toHaveAttribute('aria-pressed', 'true')
         .expect(loadingRows)
         .toExist()
-        .expectExact(ReadPullRequestList, RememberFocusForRemount)
+        .expectExact(ReadPullRequestList, KeepLastSettings, RememberFocusForRemount)
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(
           IslandEvents.ParamsChanged({
@@ -1067,6 +1090,7 @@ describe('PullRequestListPanel scene', () => {
       const s = yield* restoredScene()
       s.resolve(ReadPullRequestList, listed(makeListedPage([authoredFailing, authoredReady, reviewRequested])))
         .type(HtmlLocator.role('searchbox', { name: 'Search pull requests' }), 'login')
+        .resolve(KeepLastSettings, Component.noop)
         .expectExact(ReadPullRequestList)
         .expect(HtmlLocator.role('searchbox', { name: 'Search pull requests' }))
         .toHaveValue('login')

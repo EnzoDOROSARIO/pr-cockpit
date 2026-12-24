@@ -4,7 +4,7 @@
     {
       "id": "pull-requests-list",
       "title": "Every pull request in your projects' repositories, in one list",
-      "summary": "The Pull requests panel lists the pull requests of every NOTREcode project's repository, and of each fork's parent, read with your `gh` login. It opens in the main area from a button in the left rail, whose pill counts the open pull requests awaiting your review, or from the palette (Open pull requests). Rows are grouped as Authored, Review requested and Others, where yours and those awaiting your review (or your team's) are read beside the list, however old, and sorted by merge readiness (or blocked on me, recently updated, newest, oldest, largest or smallest, among the rows loaded), filtered by state, involvement, projects (any of those ticked), drafts, review, checks, author and labels (all of those picked), and searched as you type; authors and labels are picked in a dialog that offers those of the loaded rows first, then those the forge finds, and projects are ticked in the same dialog, where one that left NOTREcode is marked; the filters, sort and search are kept with the layout, and saved under a name as a view: the Views menu lists the views kept in this browser, applies one, and marks the selected one once the settings differ from it, to update, rename or delete. A row shows the state, checks, review, size, author, repository, branches (`main ← owner:branch` for a fork's, which the search finds too), labels and age; what could not be listed (an unsupported host, an unreadable repository, a rate limit) shows under the rows, and a missing sign-in says what to run. The list is read again on a timer while the page shows, on window focus, on Refresh and whenever a pull request is seen to change.",
+      "summary": "The Pull requests panel lists the pull requests of every NOTREcode project's repository, and of each fork's parent, read with your `gh` login. It opens in the main area from a button in the left rail, whose pill counts the open pull requests awaiting your review, or from the palette (Open pull requests). Rows are grouped as Authored, Review requested and Others, where yours and those awaiting your review (or your team's) are read beside the list, however old, and sorted by merge readiness (or blocked on me, recently updated, newest, oldest, largest or smallest, among the rows loaded), filtered by state, involvement, projects (any of those ticked), drafts, review, checks, author and labels (all of those picked), and searched as you type; authors and labels are picked in a dialog that offers those of the loaded rows first, then those the forge finds, and projects are ticked in the same dialog, where one that left NOTREcode is marked; the filters, sort and search are kept with the layout, and saved under a name as a view: the Views menu lists the views kept in this browser, applies one, and marks the selected one once the settings differ from it, to update, rename or delete. A row shows the state, checks, review, size, author, repository, branches (`main ← owner:branch` for a fork's, which the search finds too), labels and age; what could not be listed (an unsupported host, an unreadable repository, a rate limit) shows under the rows, and a missing sign-in says what to run. The list is read again on a timer while the page shows, on window focus, on Refresh and whenever a pull request is seen to change. Opened again, the panel starts from the filters, sort and search last used in this browser.",
       "surfaces": ["web"],
       "operations": [
         "prCockpit.pullRequests.list",
@@ -364,6 +364,56 @@
           "kind": "unit",
           "file": "src/views/pull-requests/pull-request-list-panel.story.test.ts",
           "test": "hears the views changed elsewhere, keeps the picked one, and keeps an open menu through a blur"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/last-settings-panel.test.ts",
+          "test": "hands the layout the last settings used when opened without any, and asks the server for nothing yet"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/last-settings-panel.test.ts",
+          "test": "keeps the settings it was opened with over the last ones used"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/last-settings-panel.test.ts",
+          "test": "never changes an open panel for the settings another one keeps, which the next opening starts from"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/last-settings-storage.test.ts",
+          "test": "gives back the settings kept last, sort and search included, whichever panel kept them"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/last-settings-storage.test.ts",
+          "test": "gives the default settings when none are kept, or the text kept is unreadable"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/last-settings-storage.test.ts",
+          "test": "loses only the value that is no longer valid"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/last-settings-storage.test.ts",
+          "test": "says nothing of a browser that refuses its storage"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/pull-request-list-params.test.ts",
+          "test": "tells a panel opened with settings from one opened without any"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/pull-request-list-panel.story.test.ts",
+          "test": "starts from the last settings used when opened without any, asking for nothing before they are applied"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/pull-request-list-panel.story.test.ts",
+          "test": "keeps each change as the last settings used: a filter, a search as typed, and Reset filters"
         }
       ]
     },

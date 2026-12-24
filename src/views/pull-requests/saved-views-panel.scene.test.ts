@@ -12,6 +12,7 @@ import { LocatePanel } from './locate-panel.ts'
 import { MoveFocusWithArrows } from './move-focus-with-arrows.ts'
 import {
   ChangeSavedViews,
+  KeepLastSettings,
   PullRequestListPanel,
   ReadPanelParams,
   ReadProjects,
@@ -102,6 +103,7 @@ describe('saved views of the pull request list', () => {
         .toHaveAttribute('aria-label', 'Saved views: Merged lately')
         .expect(HtmlLocator.role('button', { name: 'Projects: app, site' }))
         .toHaveText('2 projects')
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(IslandEvents.ParamsChanged({ params: writePullRequestListParams(merged.params) }))
         .resolve(ReadPullRequestList, listed(merged.params))
@@ -160,8 +162,9 @@ describe('saved views of the pull request list', () => {
       const s = yield* openedPanel({ views: [mine], pickedViewId: 'mine', params: mine.params })
       s.childEmit(SelectField, 'sort', SelectFieldEvents.Changed({ value: 'oldest' }))
       const params = { ...mine.params, sort: 'oldest' } as const
-      expect(s.pending.map(entry => entry.command.args)).toEqual([{ focus: 'sort', pickedView: { params, id: 'mine' } }])
-      s.resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+      expect(s.pending.map(entry => entry.command.args)).toEqual([{ params }, { focus: 'sort', pickedView: { params, id: 'mine' } }])
+      s.resolve(KeepLastSettings, Component.noop)
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(IslandEvents.ParamsChanged({ params: writePullRequestListParams(params) }))
         .expect(modifiedMark)
         .toExist()

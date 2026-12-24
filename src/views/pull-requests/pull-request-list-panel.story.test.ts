@@ -1,3 +1,4 @@
+import { Component } from '@effect/ui'
 import { Story } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
 import { IslandEvents } from '@notrecode/web-plugin'
@@ -10,6 +11,7 @@ import { latestValueOf } from '../queries/remote-answer.ts'
 import { makeListedPage, PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
 import {
   CheckPullRequestListAge,
+  KeepLastSettings,
   PullRequestListPanel,
   ReadFilterOptions,
   ReadMorePullRequests,
@@ -91,6 +93,38 @@ describe('PullRequestListPanel story', () => {
     }),
   )
 
+  it.effect('starts from the last settings used when opened without any, asking for nothing before they are applied', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(PullRequestListPanel, {})
+      const lastSettings = readPullRequestListParams({ state: 'merged', sort: 'newest', search: 'login' })
+      s.resolve(ReadPanelParams, PullRequestListPanelMessage.OpenedWithoutSettings({ lastSettings }))
+        .expectNone()
+        .emitted(IslandEvents.ParamsChanged({ params: writePullRequestListParams(lastSettings) }))
+      expect(s.model.list).toEqual({ _tag: 'Initial', waiting: false })
+      expect(s.subscriptions).toEqual([])
+    }),
+  )
+
+  it.effect('keeps each change as the last settings used: a filter, a search as typed, and Reset filters', () =>
+    Effect.gen(function* () {
+      const s = yield* listedStory({ state: 'merged', sort: 'newest' })
+      const changes = [
+        [PullRequestListPanelMessage.ChangedDraftFilter({ draft: 'only' }), { state: 'merged', draft: 'only', sort: 'newest' }],
+        [PullRequestListPanelMessage.UpdatedSearch({ search: 'login' }), { state: 'merged', draft: 'only', sort: 'newest', search: 'login' }],
+        [PullRequestListPanelMessage.ClickedResetFilters(), { sort: 'newest', search: 'login' }],
+      ] as const
+      for (const [message, kept] of changes) {
+        s.send(message)
+        const keeping = s.pending.find(entry => entry.command.name === 'pr-cockpit/KeepLastSettings')
+        expect(keeping?.command.args).toEqual({ params: readPullRequestListParams(kept) })
+        s.resolve(KeepLastSettings, Component.noop)
+      }
+      s.resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(IslandEvents.ParamsChanged({ params: writePullRequestListParams(s.model.params) }))
+        .resolve(ReadPullRequestList, PullRequestListPanelMessage.SucceededReadPullRequestList({ args: argsOf({ search: 'login' }), page: makeListedPage([]) }))
+    }),
+  )
+
   it.effect('draws a fresh list the memo kept at once, without reading it again', () =>
     Effect.gen(function* () {
       const s = yield* restoredStory()
@@ -165,6 +199,7 @@ describe('PullRequestListPanel story', () => {
         .send(PullRequestListPanelMessage.ClickedClearTicks())
       expect(s.model.params.labels).toBe('["bug"]')
       s.send(PullRequestListPanelMessage.ClickedApplyTicks())
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(IslandEvents.ParamsChanged({ params: writePullRequestListParams(s.model.params) }))
         .resolve(ReadPullRequestList, PullRequestListPanelMessage.SucceededReadPullRequestList({ args: openArgs, page: makeListedPage([]) }))
@@ -175,10 +210,12 @@ describe('PullRequestListPanel story', () => {
   it.effect('waits for the picker to close before it keeps a typed search with the layout', () =>
     Effect.gen(function* () {
       const s = yield* listedStory()
-      s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'login' })).resolve(
-        ReadPullRequestList,
-        PullRequestListPanelMessage.SucceededReadPullRequestList({ args: { ...openArgs, search: 'login' }, page: makeListedPage([]) }),
-      )
+      s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'login' }))
+        .resolve(KeepLastSettings, Component.noop)
+        .resolve(
+          ReadPullRequestList,
+          PullRequestListPanelMessage.SucceededReadPullRequestList({ args: { ...openArgs, search: 'login' }, page: makeListedPage([]) }),
+        )
       s.send(PullRequestListPanelMessage.OpenedFilterPicker({ kind: 'authors' })).resolve(
         ReadFilterOptions,
         PullRequestListPanelMessage.FailedReadFilterOptions({
@@ -200,10 +237,10 @@ describe('PullRequestListPanel story', () => {
     Effect.gen(function* () {
       const s = yield* listedStory()
 
-      s.send(PullRequestListPanelMessage.ClickedStateFilter({ state: 'closed' })).expectExact(ReadPullRequestList, RememberFocusForRemount)
-      expect(pendingArgs(s)).toEqual([{ args: { ...openArgs, state: 'closed' }, delayMillis: 0 }, { focus: 'state' }])
+      s.send(PullRequestListPanelMessage.ClickedStateFilter({ state: 'closed' })).expectExact(ReadPullRequestList, KeepLastSettings, RememberFocusForRemount)
+      expect(pendingArgs(s)).toEqual([{ args: { ...openArgs, state: 'closed' }, delayMillis: 0 }, { params: s.model.params }, { focus: 'state' }])
 
-      s.resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+      s.resolve(KeepLastSettings, Component.noop).resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
       s.emitted(
         IslandEvents.ParamsChanged({
           params: {
@@ -237,23 +274,25 @@ describe('PullRequestListPanel story', () => {
   it.effect('re-sorts without reading the list again: the sort is the view’s', () =>
     Effect.gen(function* () {
       const s = yield* listedStory()
-      s.send(PullRequestListPanelMessage.ChangedSort({ sort: 'newest' })).expectExact(RememberFocusForRemount)
-      s.resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount()).emitted(
-        IslandEvents.ParamsChanged({
-          params: {
-            state: 'open',
-            involvement: 'all',
-            projects: '',
-            draft: 'any',
-            review: 'any',
-            checks: 'any',
-            author: '',
-            labels: '',
-            sort: 'newest',
-            search: '',
-          },
-        }),
-      )
+      s.send(PullRequestListPanelMessage.ChangedSort({ sort: 'newest' })).expectExact(KeepLastSettings, RememberFocusForRemount)
+      s.resolve(KeepLastSettings, Component.noop)
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(
+          IslandEvents.ParamsChanged({
+            params: {
+              state: 'open',
+              involvement: 'all',
+              projects: '',
+              draft: 'any',
+              review: 'any',
+              checks: 'any',
+              author: '',
+              labels: '',
+              sort: 'newest',
+              search: '',
+            },
+          }),
+        )
     }),
   )
 
@@ -261,14 +300,20 @@ describe('PullRequestListPanel story', () => {
     Effect.gen(function* () {
       const s = yield* listedStory()
 
-      s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'login' })).expectExact(ReadPullRequestList)
+      s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'login' }))
+        .resolve(KeepLastSettings, Component.noop)
+        .expectExact(ReadPullRequestList)
       expect(pendingArgs(s)).toEqual([{ args: { ...openArgs, search: 'login' }, delayMillis: 250 }])
       expect(s.model.list).toMatchObject({ _tag: 'Success', value: { args: openArgs }, waiting: true })
 
-      s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'login f' })).expectExact(ReadPullRequestList)
+      s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'login f' }))
+        .resolve(KeepLastSettings, Component.noop)
+        .expectExact(ReadPullRequestList)
       expect(pendingArgs(s)).toEqual([{ args: { ...openArgs, search: 'login f' }, delayMillis: 250 }])
 
-      s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'login f  ' })).expectExact(ReadPullRequestList)
+      s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'login f  ' }))
+        .resolve(KeepLastSettings, Component.noop)
+        .expectExact(ReadPullRequestList)
       expect(pendingArgs(s)).toEqual([{ args: { ...openArgs, search: 'login f' }, delayMillis: 250 }])
       expect(s.model.params.search).toBe('login f  ')
       expect(s.current.emitted).toEqual([])
@@ -283,7 +328,7 @@ describe('PullRequestListPanel story', () => {
     Effect.gen(function* () {
       const s = yield* listedStory()
       const before = s.model.list
-      s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'login' }))
+      s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'login' })).resolve(KeepLastSettings, Component.noop)
       s.send(
         PullRequestListPanelMessage.SucceededReadPullRequestList({ args: { ...openArgs, search: 'log' }, page: makeListedPage([makePullRequestListEntry()]) }),
       )
@@ -304,6 +349,7 @@ describe('PullRequestListPanel story', () => {
       const merged = makeListedPage([makePullRequestListEntry({ number: 4, state: 'merged' })])
       s.resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects: [] }))
         .send(PullRequestListPanelMessage.ClickedStateFilter({ state: 'merged' }))
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(IslandEvents.ParamsChanged({ params: writePullRequestListParams(readPullRequestListParams({ state: 'merged' })) }))
         .resolve(ReadPullRequestList, PullRequestListPanelMessage.SucceededReadPullRequestList({ args: mergedArgs, page: merged }))
@@ -331,7 +377,9 @@ describe('PullRequestListPanel story', () => {
     Effect.gen(function* () {
       const s = yield* listedStory()
 
-      s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'login ' })).expectExact(ReadPullRequestList)
+      s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'login ' }))
+        .resolve(KeepLastSettings, Component.noop)
+        .expectExact(ReadPullRequestList)
       expect(pendingArgs(s)).toEqual([{ args: { ...openArgs, search: 'login' }, delayMillis: 250 }])
       expect(s.current.emitted).toEqual([])
 
@@ -364,7 +412,9 @@ describe('PullRequestListPanel story', () => {
   it.effect('keeps a typed search with the layout when the window loses focus, with no focus to hand over', () =>
     Effect.gen(function* () {
       const s = yield* listedStory()
-      s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'flaky' })).expectExact(ReadPullRequestList)
+      s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'flaky' }))
+        .resolve(KeepLastSettings, Component.noop)
+        .expectExact(ReadPullRequestList)
       s.send(PullRequestListPanelMessage.BlurredWindow())
         .expectExact(ReadPullRequestList, RememberFocusForRemount.make({ focus: null }))
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
@@ -400,11 +450,13 @@ describe('PullRequestListPanel story', () => {
       s.send(heard([mine])).expectNone()
       expect(s.model.savedViews).toMatchObject({ views: [mine], pickedId: null })
       s.send(PullRequestListPanelMessage.PickedSavedView({ id: 'mine' }))
+        .resolve(KeepLastSettings, Component.noop)
         .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(IslandEvents.ParamsChanged({ params: writePullRequestListParams(mine.params) }))
         .send(heard([{ ...mine, name: 'My work' }]))
       expect(s.model.savedViews).toMatchObject({ views: [{ name: 'My work' }], pickedId: 'mine' })
       s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'login' }))
+        .resolve(KeepLastSettings, Component.noop)
         .send(PullRequestListPanelMessage.OpenedViewsMenu())
         .send(PullRequestListPanelMessage.BlurredWindow())
       expect(s.current.emitted).toEqual([])
@@ -482,7 +534,8 @@ describe('PullRequestListPanel story', () => {
       s.send(PullRequestListPanelMessage.ClickedStateFilter({ state: 'merged' }))
       expect(s.subscriptions).toContain(timerKey({ ...openArgs, state: 'merged' }))
       expect(s.subscriptions).not.toContain(timer)
-      s.resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+      s.resolve(KeepLastSettings, Component.noop)
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
         .emitted(
           IslandEvents.ParamsChanged({
             params: {
