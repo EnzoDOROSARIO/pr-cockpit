@@ -79,6 +79,35 @@ describe('reviewAfter: comments on lines', () => {
   })
 })
 
+describe('one draft per place in the diff', () => {
+  const said = ReviewMessage.SubmittedField({ field: line })
+  const typed = (text: string) => ReviewMessage.TypedText({ field: line, text })
+  const elsewhere: KeptComment = { ...kept, anchor: { ...anchor, end: { side: 'old', line: 2 } } }
+
+  it('replaces the comment kept there when another is saved at the same place', () => {
+    const saved = after(withDrafts({ comments: [elsewhere] }), typed('Why open?'), said, typed('Why now?'), said).review
+    expect(saved.drafts).toEqual({ comments: [elsewhere, { ...kept, body: 'Why now?' }], texts: [], unanswered: [] })
+    expect(submissionStandingOf(saved, facts)).toMatchObject({ submission: { comments: [{ anchor: elsewhere.anchor }, { anchor, body: 'Why now?' }] } })
+  })
+
+  it('stretches onto no place another comment is being written at', () => {
+    const to: ReviewAnchor = { ...anchor, start: { side: 'new', line: 1 } }
+    const writing = withDrafts({
+      texts: [
+        { field: line, text: 'One line' },
+        { field: { ...line, anchor: to }, text: 'Both lines' },
+      ],
+    })
+    expect(after(writing, ReviewMessage.StretchedLines({ from: anchor, to, quote: kept.quote })).review).toBe(writing)
+  })
+
+  it('restores no second comment where one was kept meanwhile', () => {
+    const stored = { ...noReviewDrafts, comments: [{ ...kept, body: 'Stored' }, elsewhere] }
+    const restored = after(withDrafts({ comments: [kept] }), ReviewMessage.RestoredDrafts({ drafts: stored, setAsideAs: null })).review
+    expect(restored.drafts.comments).toEqual([elsewhere, kept])
+  })
+})
+
 describe('reviewAfter: what is sent', () => {
   it('sends a comment once however often it is submitted, and keeps what was typed since', () => {
     const write = { _tag: 'Comment', body: 'Hello' } as const

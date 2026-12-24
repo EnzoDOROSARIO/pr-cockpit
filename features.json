@@ -914,6 +914,11 @@
         },
         {
           "kind": "unit",
+          "file": "src/views/pull-request-review/pull-request-review-state.test.ts",
+          "test": "replaces the comment kept there when another is saved at the same place"
+        },
+        {
+          "kind": "unit",
           "file": "src/views/pull-request-review/review-drafts-storage.test.ts",
           "test": "gives back what was kept for a pull request, and nothing for another"
         },

@@ -31,11 +31,6 @@ export const reviewAnchorKey = (anchor: ReviewAnchor): string =>
 export const DraftReviewComment = Schema.Struct({ anchor: ReviewAnchor, body: CommentBody })
 export type DraftReviewComment = typeof DraftReviewComment.Type
 
-const isOnePerAnchor = Schema.makeFilter(
-  (comments: ReadonlyArray<DraftReviewComment>) =>
-    new Set(comments.map(comment => reviewAnchorKey(comment.anchor))).size === comments.length || 'expected one comment per place in the diff',
-)
-
 export const ReviewerRef = Schema.Struct({ login: Schema.NonEmptyString, kind: ReviewerKind })
 export type ReviewerRef = typeof ReviewerRef.Type
 
@@ -53,7 +48,7 @@ export const PullRequestReviewWrite = Schema.TaggedUnion({
   SubmitReview: {
     verdict: ReviewVerdict,
     body: Schema.String.check(Schema.isMaxLength(COMMENT_MAX_LENGTH)),
-    comments: Schema.Array(DraftReviewComment).check(isOnePerAnchor),
+    comments: Schema.Array(DraftReviewComment),
     expectedHeadSha: Schema.NonEmptyString.annotate({ description: 'The head commit the person reviewed; the review is refused when the head moved.' }),
   },
 })

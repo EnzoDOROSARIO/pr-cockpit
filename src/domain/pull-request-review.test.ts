@@ -25,9 +25,8 @@ describe('PullRequestReviewWrite', () => {
     expect(decodes({ _tag: 'Comment', body: '  \n' })).toBe(false)
   })
 
-  it('refuses two inline comments at one place of the diff', () => {
-    expect(decodes({ ...review, comments: [comment, { ...comment, anchor: { ...comment.anchor, end: { side: 'old', line: 3 } } }] })).toBe(true)
-    expect(decodes({ ...review, comments: [comment, { ...comment, body: 'Again' }] })).toBe(false)
+  it('takes two inline comments at one place of the diff, as the forge does', () => {
+    expect(decodes({ ...review, comments: [comment, { ...comment, body: 'Again' }] })).toBe(true)
   })
 })
 

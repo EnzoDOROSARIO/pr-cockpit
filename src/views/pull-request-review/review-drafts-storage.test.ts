@@ -79,6 +79,15 @@ describe('review drafts storage', () => {
     }),
   )
 
+  it.effect('stores one comment per place when two panels write at the same one', () =>
+    Effect.gen(function* () {
+      useBrowserPage()
+      yield* keepReviewDrafts(target, { before: noReviewDrafts, after: withComments(first, second) })
+      yield* keepReviewDrafts(target, { before: noReviewDrafts, after: withComments({ ...first, body: 'Why now?' }) })
+      expect(yield* keptDrafts).toEqual(withComments({ ...first, body: 'Why now?' }, second))
+    }),
+  )
+
   it.effect('leaves a draft another panel reworded when the older wording is removed', () =>
     Effect.gen(function* () {
       useBrowserPage()
