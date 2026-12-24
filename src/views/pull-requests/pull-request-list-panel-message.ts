@@ -9,9 +9,15 @@ import { ProjectListUnreadable } from '../queries/list-projects.ts'
 import { PullRequestListPage, PullRequestListUnreadable } from '../queries/list-pull-requests.ts'
 import { FilterPickerKind } from './filter-picker-state.ts'
 import { ListPullRequestsArgs } from './pull-request-list-params.ts'
+import { SavedViewsChange, SavedViewsOutcome } from './saved-views.ts'
+import { StoredSavedViews } from './saved-views-storage.ts'
 
 export const PullRequestListPanelMessage = UiSchema.TaggedEnum({
-  CompletedReadPanelParams: { params: Schema.Record(Schema.String, Schema.String) },
+  CompletedReadPanelParams: {
+    params: Schema.Record(Schema.String, Schema.String),
+    savedViews: StoredSavedViews,
+    pickedViewId: Schema.NullOr(Schema.String),
+  },
   ClickedStateFilter: { state: PullRequestStateFilter },
   ClickedInvolvementFilter: { involvement: InvolvementFilter },
   ChangedDraftFilter: { draft: DraftFilter },
@@ -27,6 +33,19 @@ export const PullRequestListPanelMessage = UiSchema.TaggedEnum({
   ClosedFilterPicker: {},
   SucceededReadFilterOptions: { found: FoundFilterOptions },
   FailedReadFilterOptions: { args: FilterOptionsArgs, failure: PullRequestListUnreadable },
+  OpenedViewsMenu: {},
+  ClosedViewsMenu: {},
+  PickedSavedView: { id: Schema.String },
+  ClickedSaveView: {},
+  ClickedUpdateView: { id: Schema.String },
+  ClickedRenameView: { id: Schema.String },
+  ClickedDeleteView: { id: Schema.String },
+  UpdatedViewName: { name: Schema.String },
+  SubmittedViewName: {},
+  ClosedViewNameDialog: {},
+  SucceededChangeSavedViews: { change: SavedViewsChange, outcome: SavedViewsOutcome },
+  FailedChangeSavedViews: {},
+  ChangedSavedViews: { stored: StoredSavedViews },
   ChangedSort: { sort: PullRequestSort },
   UpdatedSearch: { search: Schema.String },
   SubmittedSearch: {},

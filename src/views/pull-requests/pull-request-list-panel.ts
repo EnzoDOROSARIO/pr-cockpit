@@ -24,6 +24,7 @@ import {
 } from '../queries/list-pull-requests.ts'
 import { readAgainEvery } from '../queries/read-again-every.ts'
 import { answeredWith, failedWith, latestValueOf, notAskedAnswer, readingAnswer, RemoteAnswer } from '../queries/remote-answer.ts'
+import { recallPickedView, rememberPickedView } from './picked-view-memo.ts'
 import { PanelFocusTarget, rememberFocusAfterRemount } from './focus-after-remount.ts'
 import { FilterPickerDialog } from './filter-picker-dialog.ts'
 import { FilterPickerState, toggleLabel, toggleProject } from './filter-picker-state.ts'
@@ -53,6 +54,18 @@ import {
   PullRequestListMoreState,
   PullRequestListToolbar,
 } from './pull-request-list-view.ts'
+import { SavedViewsChange, viewNameProblem } from './saved-views.ts'
+import {
+  noSavedViews,
+  openedNameDialogToRename,
+  openedNameDialogToSave,
+  savedViewsChanged,
+  savedViewsRead,
+  savedViewsRefused,
+  SavedViewsState,
+} from './saved-views-state.ts'
+import { changeSavedViews, newSavedViewId, readSavedViews, savedViewsChanges } from './saved-views-storage.ts'
+import { ViewNameDialog } from './view-name-dialog.ts'
 
 export class ReadPanelParams extends Command.Service<ReadPanelParams>()('pr-cockpit/ReadPanelParams', {
   args: {},
@@ -61,7 +74,13 @@ export class ReadPanelParams extends Command.Service<ReadPanelParams>()('pr-cock
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const params = yield* IslandParams
-      return () => Effect.succeed(PullRequestListPanelMessage.CompletedReadPanelParams({ params }))
+      return () =>
+        readSavedViews.pipe(
+          Effect.orElseSucceed(() => ({ views: [], setAsideAs: null })),
+          Effect.map(savedViews =>
+            PullRequestListPanelMessage.CompletedReadPanelParams({ params, savedViews, pickedViewId: recallPickedView(readPullRequestListParams(params)) }),
+          ),
+        )
     }),
   )
 }
@@ -211,15 +230,58 @@ export class CheckPullRequestListAge extends Command.Service<CheckPullRequestLis
 }
 
 export class RememberFocusForRemount extends Command.Service<RememberFocusForRemount>()('pr-cockpit/RememberFocusForRemount', {
-  args: { focus: PanelFocusTarget },
+  args: { focus: Schema.NullOr(PanelFocusTarget), pickedView: Schema.optionalKey(Schema.Struct({ params: PullRequestListParams, id: Schema.String })) },
   success: PullRequestListPanelMessage,
   mode: 'switch',
 }) {
-  static readonly layer = this.toLayer(({ focus }) =>
+  static readonly layer = this.toLayer(({ focus, pickedView }) =>
     Effect.sync(() => {
-      rememberFocusAfterRemount(focus)
+      if (focus !== null) {
+        rememberFocusAfterRemount(focus)
+      }
+      if (pickedView !== undefined) {
+        rememberPickedView(pickedView.params, pickedView.id)
+      }
       return PullRequestListPanelMessage.CompletedRememberFocusForRemount()
     }),
+  )
+}
+
+export class RememberPickedView extends Command.Service<RememberPickedView>()('pr-cockpit/RememberPickedView', {
+  args: { params: PullRequestListParams, id: Schema.String },
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(({ params, id }) =>
+    Effect.sync(() => {
+      rememberPickedView(params, id)
+      return Component.noop
+    }),
+  )
+}
+
+const changeSavedViewsAndReport = (change: SavedViewsChange) =>
+  changeSavedViews(change).pipe(
+    Effect.match({
+      onSuccess: outcome => PullRequestListPanelMessage.SucceededChangeSavedViews({ change, outcome }),
+      onFailure: () => PullRequestListPanelMessage.FailedChangeSavedViews(),
+    }),
+  )
+
+export class ChangeSavedViews extends Command.Service<ChangeSavedViews>()('pr-cockpit/ChangeSavedViews', {
+  args: { change: SavedViewsChange },
+  success: PullRequestListPanelMessage,
+  mode: 'queue',
+}) {
+  static readonly layer = this.toLayer(({ change }) => changeSavedViewsAndReport(change))
+}
+
+export class SaveNewView extends Command.Service<SaveNewView>()('pr-cockpit/SaveNewView', {
+  args: { name: Schema.String, params: PullRequestListParams },
+  success: PullRequestListPanelMessage,
+  mode: 'queue',
+}) {
+  static readonly layer = this.toLayer(({ name, params }) =>
+    Effect.suspend(() => changeSavedViewsAndReport({ _tag: 'Add', id: newSavedViewId(), name, params })),
   )
 }
 
@@ -243,6 +305,7 @@ export const PullRequestListPanelModel = Schema.Struct({
   more: PullRequestListMoreState,
   projects: RemoteAnswer(Schema.Array(ProjectRef), ProjectListUnreadable),
   filterPicker: Schema.NullOr(FilterPickerState),
+  savedViews: SavedViewsState,
 })
 export type PullRequestListPanelModel = typeof PullRequestListPanelModel.Type
 
@@ -253,12 +316,16 @@ const PullRequestListPanelDef = Html.component({
   events: IslandEvents,
 })
 
-const readParamsCompleted = PullRequestListPanelDef.update('CompletedReadPanelParams', ($, { params }) => {
+const readParamsCompleted = PullRequestListPanelDef.update('CompletedReadPanelParams', ($, { params, savedViews, pickedViewId }) => {
   const read = readPullRequestListParams(params)
-  return $.evolve({ restored: true, params: read, persisted: read, list: readingAnswer, projects: readingAnswer }).run(
-    RecallPullRequestList.make({ args: pullRequestListArgsOf(read) }),
-    ReadProjects.make(),
-  )
+  return $.evolve({
+    restored: true,
+    params: read,
+    persisted: read,
+    list: readingAnswer,
+    projects: readingAnswer,
+    savedViews: { ...noSavedViews, ...savedViews, pickedId: pickedViewId },
+  }).run(RecallPullRequestList.make({ args: pullRequestListArgsOf(read) }), ReadProjects.make())
 })
 
 type PullRequestListPanelUpdate = Parameters<typeof readParamsCompleted>[0]
@@ -317,11 +384,16 @@ const rememberFocusCompleted = PullRequestListPanelDef.update('CompletedRemember
     : $.evolve({ persisted: $.model.params }).emit(IslandEvents.ParamsChanged({ params: writePullRequestListParams($.model.params) })),
 )
 
-// New params mount the body again, which would close an open picker and lose its ticks.
+const rememberForRemount = (params: PullRequestListParams, pickedId: string | null, focus: PanelFocusTarget | null) =>
+  RememberFocusForRemount.make({ focus, ...(pickedId === null ? null : { pickedView: { params, id: pickedId } }) })
+
+const remountWouldCloseSomething = ({ filterPicker, savedViews }: PullRequestListPanelModel): boolean =>
+  filterPicker !== null || savedViews.menuOpen || savedViews.nameDialog !== null
+
 const windowBlurred = PullRequestListPanelDef.update('BlurredWindow', $ =>
-  !$.model.restored || $.model.filterPicker !== null || samePullRequestListParams($.model.params, $.model.persisted)
+  !$.model.restored || remountWouldCloseSomething($.model) || samePullRequestListParams($.model.params, $.model.persisted)
     ? $.model
-    : $.evolve({ persisted: $.model.params }).emit(IslandEvents.ParamsChanged({ params: writePullRequestListParams($.model.params) })),
+    : $.run(rememberForRemount($.model.params, $.model.savedViews.pickedId, null)),
 )
 
 const refreshRequested = PullRequestListPanelDef.update($ =>
@@ -334,7 +406,7 @@ const withParams = ($: PullRequestListPanelUpdate, next: PullRequestListParams, 
     : readListFor($, next, delayMillis)
 
 const changedParams = ($: PullRequestListPanelUpdate, next: PullRequestListParams, focus: PanelFocusTarget) =>
-  samePullRequestListParams(next, $.model.params) ? $.model : withParams($, next, 0).run(RememberFocusForRemount.make({ focus }))
+  samePullRequestListParams(next, $.model.params) ? $.model : withParams($, next, 0).run(rememberForRemount(next, $.model.savedViews.pickedId, focus))
 
 const filterOptionsArgsOf = (params: PullRequestListParams, kind: PullRequestFilterOptionKind, search: string): FilterOptionsArgs => ({
   kind,
@@ -386,7 +458,9 @@ const withTicked = ($: PullRequestListPanelUpdate, change: (ticked: FilterPicker
 const appliedPicked = ($: PullRequestListPanelUpdate, next: PullRequestListParams, focus: PanelFocusTarget) =>
   samePullRequestListParams(next, $.model.params)
     ? $.evolve({ filterPicker: null })
-    : withParams($, next, 0).evolve({ filterPicker: null }).run(RememberFocusForRemount.make({ focus }))
+    : withParams($, next, 0)
+        .evolve({ filterPicker: null })
+        .run(rememberForRemount(next, $.model.savedViews.pickedId, focus))
 
 const clickedApplyTicks = PullRequestListPanelDef.update('ClickedApplyTicks', $ => {
   const { filterPicker: picker, params } = $.model
@@ -396,6 +470,50 @@ const clickedApplyTicks = PullRequestListPanelDef.update('ClickedApplyTicks', $ 
   return picker.kind === 'projects'
     ? appliedPicked($, { ...params, projects: writeProjectsParam(picker.ticked) }, 'projects')
     : appliedPicked($, { ...params, labels: writeLabelsParam(picker.ticked) }, 'labels')
+})
+
+const withSavedViews = ($: PullRequestListPanelUpdate, savedViews: SavedViewsState) => $.evolve({ savedViews })
+
+const pickedSavedView = PullRequestListPanelDef.update('PickedSavedView', ($, { id }) => {
+  const { savedViews, params } = $.model
+  const view = savedViews.views.find(each => each.id === id)
+  if (view === undefined) {
+    return $.model
+  }
+  const picked = { ...savedViews, menuOpen: false, pickedId: id }
+  const applied = withParams($, view.params, 0).evolve({ savedViews: picked })
+  return samePullRequestListParams(view.params, params)
+    ? applied.run(RememberPickedView.make({ params: view.params, id }))
+    : applied.run(rememberForRemount(view.params, id, 'views'))
+})
+
+const changeSavedViewsSucceeded = PullRequestListPanelDef.update('SucceededChangeSavedViews', ($, { change, outcome }) => {
+  const changed = withSavedViews($, savedViewsChanged($.model.savedViews, change, outcome))
+  return outcome._tag === 'Changed' && change._tag !== 'Delete' ? changed.run(RememberPickedView.make({ params: $.model.params, id: change.id })) : changed
+})
+
+const clickedRenameView = PullRequestListPanelDef.update('ClickedRenameView', ($, { id }) => {
+  const view = $.model.savedViews.views.find(each => each.id === id)
+  return view === undefined ? $.model : withSavedViews($, openedNameDialogToRename($.model.savedViews, view))
+})
+
+const updatedViewName = PullRequestListPanelDef.update('UpdatedViewName', ($, { name }) => {
+  const { nameDialog } = $.model.savedViews
+  return nameDialog === null ? $.model : withSavedViews($, { ...$.model.savedViews, nameDialog: { ...nameDialog, name, touched: true } })
+})
+
+const submittedViewName = PullRequestListPanelDef.update('SubmittedViewName', $ => {
+  const { savedViews, params } = $.model
+  const { nameDialog } = savedViews
+  if (nameDialog === null) {
+    return $.model
+  }
+  const { name, renamedId } = nameDialog
+  const submitted = withSavedViews($, { ...savedViews, nameDialog: { ...nameDialog, touched: true } })
+  if (viewNameProblem(savedViews.views, name, renamedId) !== null) {
+    return submitted
+  }
+  return submitted.run(renamedId === null ? SaveNewView.make({ name, params }) : ChangeSavedViews.make({ change: { _tag: 'Rename', id: renamedId, name } }))
 })
 
 const windowFocused = PullRequestListPanelDef.update('FocusedWindow', $ => {
@@ -439,6 +557,7 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
       more: { _tag: 'Idle' },
       projects: notAskedAnswer,
       filterPicker: null,
+      savedViews: noSavedViews,
     }).run(ReadPanelParams.make()),
   subscriptions: $ =>
     $.model.restored
@@ -447,6 +566,7 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
           readAgainEvery('pull-request-list-timer', pullRequestListArgsKey(pullRequestListArgsOf($.model.params)), READ_AGAIN_EVERY_MILLIS, () =>
             PullRequestListPanelMessage.TickedListTimer(),
           ),
+          Subscription.make('saved-views', savedViewsChanges.pipe(Stream.map(stored => PullRequestListPanelMessage.ChangedSavedViews({ stored })))),
           HtmlSubscription.onWindow('focus', () => PullRequestListPanelMessage.FocusedWindow()),
           HtmlSubscription.onWindow('blur', () => PullRequestListPanelMessage.BlurredWindow()),
         ]
@@ -468,9 +588,23 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
     ClosedFilterPicker: $ => $.evolve({ filterPicker: null }),
     SucceededReadFilterOptions: readFilterOptionsSucceeded,
     FailedReadFilterOptions: readFilterOptionsFailed,
+    OpenedViewsMenu: $ => withSavedViews($, { ...$.model.savedViews, menuOpen: true, menuProblem: null }),
+    ClosedViewsMenu: $ => withSavedViews($, { ...$.model.savedViews, menuOpen: false }),
+    PickedSavedView: pickedSavedView,
+    ClickedSaveView: $ => withSavedViews($, openedNameDialogToSave($.model.savedViews, $.model.params)),
+    ClickedUpdateView: ($, { id }) => $.run(ChangeSavedViews.make({ change: { _tag: 'Update', id, params: $.model.params } })),
+    ClickedRenameView: clickedRenameView,
+    ClickedDeleteView: ($, { id }) => $.run(ChangeSavedViews.make({ change: { _tag: 'Delete', id } })),
+    UpdatedViewName: updatedViewName,
+    SubmittedViewName: submittedViewName,
+    ClosedViewNameDialog: $ => withSavedViews($, { ...$.model.savedViews, nameDialog: null }),
+    SucceededChangeSavedViews: changeSavedViewsSucceeded,
+    FailedChangeSavedViews: $ => withSavedViews($, savedViewsRefused($.model.savedViews)),
+    ChangedSavedViews: ($, { stored }) => withSavedViews($, savedViewsRead($.model.savedViews, stored)),
     ChangedSort: ($, { sort }) => changedParams($, { ...$.model.params, sort }, 'sort'),
     UpdatedSearch: ($, { search }) => withParams($, { ...$.model.params, search }, SEARCH_SETTLE_MILLIS),
-    SubmittedSearch: $ => (samePullRequestListParams($.model.params, $.model.persisted) ? $.model : $.run(RememberFocusForRemount.make({ focus: 'search' }))),
+    SubmittedSearch: $ =>
+      samePullRequestListParams($.model.params, $.model.persisted) ? $.model : $.run(rememberForRemount($.model.params, $.model.savedViews.pickedId, 'search')),
     ClickedClearSearch: $ => changedParams($, { ...$.model.params, search: '' }, 'search'),
     ClickedResetFilters: $ => changedParams($, { ...defaultPullRequestListParams, sort: $.model.params.sort, search: $.model.params.search }, 'state'),
     ClickedShowEveryProject: $ => changedParams($, { ...$.model.params, projects: '' }, 'projects'),
@@ -509,7 +643,7 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
           ...headerSummaryOf(display, model.params),
           actions: [RefreshButton(h, { refreshing: model.refreshing, onPress: PullRequestListPanelMessage.ClickedRefresh() })],
         }),
-        model.restored && PullRequestListToolbar(h, { params: model.params, knownProjects: latestValueOf(model.projects) ?? [] }),
+        model.restored && PullRequestListToolbar(h, { params: model.params, knownProjects: latestValueOf(model.projects) ?? [], savedViews: model.savedViews }),
         model.refreshFailure !== null && PanelParts.error(h, { message: `Refresh failed: ${model.refreshFailure}` }),
         model.restored ? PullRequestListContent(h, { display, params: model.params }) : LoadingRows(h),
         model.filterPicker !== null &&
@@ -521,6 +655,7 @@ export const PullRequestListPanelNoDeps = PullRequestListPanelDef.make({
             projects: projectsOfParams(model.params),
             projectList: model.projects,
           }),
+        model.savedViews.nameDialog !== null && ViewNameDialog(h, { dialog: model.savedViews.nameDialog, views: model.savedViews.views }),
       )
   },
 })
@@ -537,6 +672,9 @@ export const PullRequestListPanel = PullRequestListPanelNoDeps.pipe(
       RecallPullRequestList.layer,
       CheckPullRequestListAge.layer,
       RememberFocusForRemount.layer,
+      RememberPickedView.layer,
+      ChangeSavedViews.layer,
+      SaveNewView.layer,
     ],
     { local: true },
   ),

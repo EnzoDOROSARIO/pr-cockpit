@@ -4,7 +4,7 @@
     {
       "id": "pull-requests-list",
       "title": "Every pull request in your projects' repositories, in one list",
-      "summary": "The Pull requests panel lists the pull requests of every NOTREcode project's repository, and of each fork's parent, read with your `gh` login. It opens in the main area from a button in the left rail, whose pill counts the open pull requests awaiting your review, or from the palette (Open pull requests). Rows are grouped as Authored, Review requested and Others, where yours and those awaiting your review (or your team's) are read beside the list, however old, and sorted by merge readiness (or blocked on me, recently updated, newest, oldest, largest or smallest, among the rows loaded), filtered by state, involvement, projects (any of those ticked), drafts, review, checks, author and labels (all of those picked), and searched as you type; authors and labels are picked in a dialog that offers those of the loaded rows first, then those the forge finds, and projects are ticked in the same dialog, where one that left NOTREcode is marked; the filters, sort and search are kept with the layout. A row shows the state, checks, review, size, author, repository, branches (`main ← owner:branch` for a fork's, which the search finds too), labels and age; what could not be listed (an unsupported host, an unreadable repository, a rate limit) shows under the rows, and a missing sign-in says what to run. The list is read again on a timer while the page shows, on window focus, on Refresh and whenever a pull request is seen to change.",
+      "summary": "The Pull requests panel lists the pull requests of every NOTREcode project's repository, and of each fork's parent, read with your `gh` login. It opens in the main area from a button in the left rail, whose pill counts the open pull requests awaiting your review, or from the palette (Open pull requests). Rows are grouped as Authored, Review requested and Others, where yours and those awaiting your review (or your team's) are read beside the list, however old, and sorted by merge readiness (or blocked on me, recently updated, newest, oldest, largest or smallest, among the rows loaded), filtered by state, involvement, projects (any of those ticked), drafts, review, checks, author and labels (all of those picked), and searched as you type; authors and labels are picked in a dialog that offers those of the loaded rows first, then those the forge finds, and projects are ticked in the same dialog, where one that left NOTREcode is marked; the filters, sort and search are kept with the layout, and saved under a name as a view: the Views menu lists the views kept in this browser, applies one, and marks the selected one once the settings differ from it, to update, rename or delete. A row shows the state, checks, review, size, author, repository, branches (`main ← owner:branch` for a fork's, which the search finds too), labels and age; what could not be listed (an unsupported host, an unreadable repository, a rate limit) shows under the rows, and a missing sign-in says what to run. The list is read again on a timer while the page shows, on window focus, on Refresh and whenever a pull request is seen to change.",
       "surfaces": ["web"],
       "operations": [
         "prCockpit.pullRequests.list",
@@ -224,6 +224,146 @@
           "kind": "unit",
           "file": "src/views/pull-requests/pull-request-list-params.test.ts",
           "test": "reads the one project an older layout kept as a list of one, and writes it back as projects only"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/saved-views.test.ts",
+          "test": "selects the picked view, modified or not, else the first whose settings match"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/saved-views.test.ts",
+          "test": "compares every setting, whatever the order of the labels and the case"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/saved-views.test.ts",
+          "test": "wants a name, of 80 characters at most, that no other view has in any case"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/saved-views.test.ts",
+          "test": "suggests a name for the pull requests to review only"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/saved-views.test.ts",
+          "test": "adds, updates, renames and deletes one view and leaves the others"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/saved-views.test.ts",
+          "test": "changes nothing for a name taken meanwhile or a view removed meanwhile"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/saved-views-storage.test.ts",
+          "test": "gives back the views kept, and adds to those another window wrote meanwhile"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/saved-views-storage.test.ts",
+          "test": "writes nothing for a name taken or a view removed in another window"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/saved-views-storage.test.ts",
+          "test": "reads each setting that is still valid, and keeps the entries it cannot read as they are"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/saved-views-storage.test.ts",
+          "test": "sets views nobody can read aside, and writes over none it cannot set aside"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/saved-views-storage.test.ts",
+          "test": "fails when the browser refuses the write, and keeps what was there"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/saved-views-storage.test.ts",
+          "test": "tells the panels of the page, and hears the other windows and a cleared storage"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/saved-views-storage.test.ts",
+          "test": "draws a new identifier each time"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/picked-view-memo.test.ts",
+          "test": "gives each panel the view picked for the settings it mounts with"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/picked-view-memo.test.ts",
+          "test": "forgets the oldest settings past twenty"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/move-focus-with-arrows.test.ts",
+          "test": "moves by one row, around both ends, or to either end"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/move-focus-with-arrows.test.ts",
+          "test": "leaves any other key, and a menu without rows, alone"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/saved-views-panel.scene.test.ts",
+          "test": "applies every setting of the view picked, and closes the menu"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/saved-views-panel.scene.test.ts",
+          "test": "marks the picked view as modified after a remount, and offers to update it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/saved-views-panel.scene.test.ts",
+          "test": "offers no update of an unmodified view, and only a save without a selected one"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/saved-views-panel.scene.test.ts",
+          "test": "remembers the picked view for the settings changed next"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/saved-views-panel.scene.test.ts",
+          "test": "saves the current settings under the name typed, once it is a valid one"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/saved-views-panel.scene.test.ts",
+          "test": "suggests a name for the pull requests to review"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/saved-views-panel.scene.test.ts",
+          "test": "says that the browser refused to keep a view, and keeps the dialog and its text"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/saved-views-panel.scene.test.ts",
+          "test": "offers to save a renamed view as a new one once another window removed it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/saved-views-panel.scene.test.ts",
+          "test": "deletes the selected view, and says in the menu when the browser refuses"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-requests/saved-views-panel.scene.test.ts",
+          "test": "says where views that could not be read were set aside"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-requests/pull-request-list-panel.story.test.ts",
+          "test": "hears the views changed elsewhere, keeps the picked one, and keeps an open menu through a blur"
         }
       ]
     },

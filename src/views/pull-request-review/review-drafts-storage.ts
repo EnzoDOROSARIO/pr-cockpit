@@ -1,6 +1,8 @@
-import { Effect, Option, Queue, Schema, Stream } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 import { pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
+import { readOrSetAside, storageChanges, withBrowserStorage } from '../browser-storage/browser-storage.ts'
+import type { StoredValue } from '../browser-storage/browser-storage.ts'
 import { ReviewDrafts, ReviewDraftsChange } from './pull-request-review-message.ts'
 import { changesNothing, draftsWorthKeeping, noReviewDrafts, storedDraftsAfter } from './review-drafts-change.ts'
 
@@ -20,41 +22,20 @@ export class ReviewDraftsStorageRefused extends Schema.TaggedError<ReviewDraftsS
   {},
 ) {}
 
-/** Reaching the storage throws where the browser forbids it, and writing to it when it is full. */
 const withStorage = <A>(access: (storage: Storage) => A): Effect.Effect<A, ReviewDraftsStorageRefused> =>
-  Effect.try({ try: () => access(globalThis.localStorage), catch: () => new ReviewDraftsStorageRefused() })
+  withBrowserStorage(access).pipe(Effect.mapError(() => new ReviewDraftsStorageRefused()))
 
-const freeAsideKey = (storage: Storage, key: string): string => {
-  let number = 1
-  while (storage.getItem(`${key}:unreadable:${number}`) !== null) {
-    number += 1
-  }
-  return `${key}:unreadable:${number}`
-}
-
-/** What is stored; what cannot be read is first put under a key of its own, which nothing writes over. */
-const storedDrafts = (storage: Storage, key: string): { readonly drafts: ReviewDrafts; readonly setAsideAs: string | null } => {
-  const stored = storage.getItem(key)
-  if (stored === null) {
-    return { drafts: noReviewDrafts, setAsideAs: null }
-  }
-  const drafts = decodeStoredDrafts(stored)
-  if (Option.isSome(drafts)) {
-    return { drafts: drafts.value, setAsideAs: null }
-  }
-  const setAsideAs = freeAsideKey(storage, key)
-  storage.setItem(setAsideAs, stored)
-  storage.removeItem(key)
-  return { drafts: noReviewDrafts, setAsideAs }
-}
+const storedDrafts = (storage: Storage, key: string): StoredValue<ReviewDrafts> => readOrSetAside(storage, key, decodeStoredDrafts, noReviewDrafts)
 
 /** The drafts kept for a pull request, and the storage key unreadable ones were set aside under. */
 export const readReviewDrafts = (
   target: PullRequestTarget,
 ): Effect.Effect<{ readonly drafts: ReviewDrafts; readonly setAsideAs: string | null }, ReviewDraftsStorageRefused> =>
-  withStorage(storage => storedDrafts(storage, reviewDraftsStorageKey(target)))
+  withStorage(storage => {
+    const { value: drafts, setAsideAs } = storedDrafts(storage, reviewDraftsStorageKey(target))
+    return { drafts, setAsideAs }
+  })
 
-/** Tells the other panels of this page: the browser's own `storage` event only reaches its other windows. */
 const DRAFTS_CHANGED_EVENT = 'pr-cockpit:review-drafts-changed'
 
 export interface KeptReviewDrafts {
@@ -72,7 +53,7 @@ export const keepReviewDrafts = (target: PullRequestTarget, change: ReviewDrafts
   const key = reviewDraftsStorageKey(target)
   return withStorage(storage => {
     const stored = storedDrafts(storage, key)
-    const drafts = storedDraftsAfter(stored.drafts, kept)
+    const drafts = storedDraftsAfter(stored.value, kept)
     if (drafts.comments.length === 0 && drafts.texts.length === 0 && drafts.unanswered.length === 0) {
       storage.removeItem(key)
     } else {
@@ -103,25 +84,9 @@ const changeInAnotherWindow = (event: StorageEvent, key: string): ReviewDraftsCh
 /** Every change kept for a pull request, by any panel of this page or another window; a panel hears its own too. */
 export const reviewDraftsChanges = (target: PullRequestTarget) => {
   const key = reviewDraftsStorageKey(target)
-  return Stream.callback<ReviewDraftsChange>(queue => {
-    const inThisPage = (event: Event) => {
-      const change = changeInThisPage(event, key)
-      return change !== null && Queue.offerUnsafe(queue, change)
-    }
-    const inAnotherWindow = (event: StorageEvent) => {
-      const change = changeInAnotherWindow(event, key)
-      return change !== null && Queue.offerUnsafe(queue, change)
-    }
-    return Effect.acquireRelease(
-      Effect.sync(() => {
-        globalThis.window.addEventListener(DRAFTS_CHANGED_EVENT, inThisPage)
-        globalThis.window.addEventListener('storage', inAnotherWindow)
-      }),
-      () =>
-        Effect.sync(() => {
-          globalThis.window.removeEventListener(DRAFTS_CHANGED_EVENT, inThisPage)
-          globalThis.window.removeEventListener('storage', inAnotherWindow)
-        }),
-    )
+  return storageChanges<ReviewDraftsChange>({
+    pageEvent: DRAFTS_CHANGED_EVENT,
+    inThisPage: event => changeInThisPage(event, key),
+    inAnotherWindow: event => changeInAnotherWindow(event, key),
   })
 }

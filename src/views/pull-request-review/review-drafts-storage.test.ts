@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from '@effect/vitest'
 import { Effect, Fiber, Stream } from 'effect'
 import { vi } from 'vitest'
 import { makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
+import { useBrowserPage } from '../testing/browser-page.ts'
 import type { KeptComment, ReviewDrafts } from './pull-request-review-message.ts'
 import { noReviewDrafts, shownDraftsAfter } from './review-drafts-change.ts'
 import { keepReviewDrafts, readReviewDrafts, reviewDraftsChanges, reviewDraftsStorageKey } from './review-drafts-storage.ts'
@@ -18,23 +19,6 @@ const first = commentOn(2, 'Why open?')
 const second = commentOn(9, 'Why here?')
 const drafts: ReviewDrafts = { ...noReviewDrafts, comments: [first], texts: [{ field: { _tag: 'Reply', threadId: 'thread-1' }, text: 'Because' }] }
 const withComments = (...comments: ReadonlyArray<KeptComment>): ReviewDrafts => ({ ...noReviewDrafts, comments })
-
-/** A browser's page: its storage, strings by key, and its window. */
-const usePage = (refusesToWrite: () => boolean = () => false): ReadonlyMap<string, string> => {
-  const held = new Map<string, string>()
-  vi.stubGlobal('window', new EventTarget())
-  vi.stubGlobal('localStorage', {
-    getItem: (name: string) => held.get(name) ?? null,
-    setItem: (name: string, value: string) => {
-      if (refusesToWrite()) {
-        throw new Error('QuotaExceededError')
-      }
-      held.set(name, value)
-    },
-    removeItem: (name: string) => void held.delete(name),
-  })
-  return held
-}
 
 const keptDrafts = Effect.map(readReviewDrafts(target), kept => kept.drafts)
 
@@ -56,7 +40,7 @@ afterEach(() => {
 describe('review drafts storage', () => {
   it.effect('gives back what was kept for a pull request, and nothing for another', () =>
     Effect.gen(function* () {
-      usePage()
+      useBrowserPage()
       yield* keepReviewDrafts(target, { before: noReviewDrafts, after: drafts })
       expect(yield* readReviewDrafts(target)).toEqual({ drafts, setAsideAs: null })
       expect((yield* readReviewDrafts(makePullRequestTarget(8))).drafts).toEqual(noReviewDrafts)
@@ -65,7 +49,7 @@ describe('review drafts storage', () => {
 
   it.effect('keeps no edit nor blank text, and leaves nothing behind once all is sent', () =>
     Effect.gen(function* () {
-      const held = usePage()
+      const held = useBrowserPage()
       const { change } = yield* keepReviewDrafts(target, {
         before: noReviewDrafts,
         after: {
@@ -82,7 +66,7 @@ describe('review drafts storage', () => {
 
   it.effect('keeps what each of two panels adds, and brings back nothing the other one sent', () =>
     Effect.gen(function* () {
-      usePage()
+      useBrowserPage()
       yield* keepReviewDrafts(target, { before: noReviewDrafts, after: withComments(first) })
       // The second panel never heard of the first one's comment.
       yield* keepReviewDrafts(target, { before: noReviewDrafts, after: withComments(second) })
@@ -97,7 +81,7 @@ describe('review drafts storage', () => {
 
   it.effect('leaves a draft another panel reworded when the older wording is removed', () =>
     Effect.gen(function* () {
-      usePage()
+      useBrowserPage()
       const reworded = commentOn(2, 'Why open by default?')
       yield* keepReviewDrafts(target, { before: noReviewDrafts, after: withComments(reworded) })
       yield* keepReviewDrafts(target, { before: withComments(first), after: noReviewDrafts })
@@ -107,7 +91,7 @@ describe('review drafts storage', () => {
 
   it.effect('tells the other panels of the page, and hears the other windows', () =>
     Effect.gen(function* () {
-      usePage()
+      useBrowserPage()
       const change = { before: noReviewDrafts, after: withComments(first) }
       expect(yield* heardDuring(keepReviewDrafts(target, change))).toEqual([change])
 
@@ -119,7 +103,7 @@ describe('review drafts storage', () => {
 
   it.effect('sets drafts nobody can read aside before anything is written, each under a key of its own', () =>
     Effect.gen(function* () {
-      const held = usePage()
+      const held = useBrowserPage()
       globalThis.localStorage.setItem(key, '{"comments":1}')
       expect(yield* readReviewDrafts(target)).toEqual({ drafts: noReviewDrafts, setAsideAs: `${key}:unreadable:1` })
 
@@ -134,7 +118,7 @@ describe('review drafts storage', () => {
   it.effect('writes over no unreadable drafts it cannot set aside', () =>
     Effect.gen(function* () {
       let full = false
-      const held = usePage(() => full)
+      const held = useBrowserPage(() => full)
       globalThis.localStorage.setItem(key, 'not json')
       full = true
       const refused = yield* Effect.flip(keepReviewDrafts(target, { before: noReviewDrafts, after: drafts }))
@@ -145,7 +129,7 @@ describe('review drafts storage', () => {
 
   it.effect('says when the browser refuses to keep a draft', () =>
     Effect.gen(function* () {
-      usePage(() => true)
+      useBrowserPage(() => true)
       const refused = yield* Effect.flip(keepReviewDrafts(target, { before: noReviewDrafts, after: drafts }))
       expect(refused._tag).toBe('ReviewDraftsStorageRefused')
 
@@ -156,7 +140,7 @@ describe('review drafts storage', () => {
 
   it.effect('reads the drafts of the first version, whose quotes were one line', () =>
     Effect.gen(function* () {
-      usePage()
+      useBrowserPage()
       const { anchor, body } = first
       globalThis.localStorage.setItem(key, JSON.stringify({ comments: [{ anchor, body, quote: 'const open = true' }], texts: [] }))
       expect(yield* readReviewDrafts(target)).toEqual({ drafts: withComments({ ...first, quote: 'const open = true' }), setAsideAs: null })

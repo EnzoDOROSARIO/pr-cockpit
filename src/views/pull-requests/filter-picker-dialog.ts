@@ -17,6 +17,7 @@ import { css } from '../design/css.ts'
 import type { ProjectListUnreadable } from '../queries/list-projects.ts'
 import { latestValueOf } from '../queries/remote-answer.ts'
 import type { RemoteAnswer } from '../queries/remote-answer.ts'
+import { choiceListClasses } from './choice-list.ts'
 import { isLabelTicked } from './filter-picker-state.ts'
 import type { FilterPickerKind, FilterPickerState, ForgeOptionsPicker } from './filter-picker-state.ts'
 import { PullRequestListPanelMessage } from './pull-request-list-panel-message.ts'
@@ -47,45 +48,9 @@ const words = {
 } as const satisfies Record<FilterPickerKind, PickerWords>
 
 const styles = {
-  list: css.class({
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 0.25,
-    maxHeight: '320px',
-    margin: 0,
-    padding: 0,
-    overflowY: 'auto',
-    listStyle: 'none',
-    fontSize: 'sm',
-  }),
-  choice: css.class({
-    display: 'flex',
-    alignItems: 'center',
-    gap: 1,
-    boxSizing: 'border-box',
-    width: '100%',
-    minWidth: 0,
-    minHeight: '32px',
-    margin: 0,
-    paddingBlock: 0.5,
-    paddingInline: 1,
-    borderWidth: 0,
-    borderRadius: 'md',
-    backgroundColor: 'transparent',
-    color: 'fg',
-    font: 'inherit',
-    fontSize: 'sm',
-    textAlign: 'left',
-    cursor: 'pointer',
-    _hover: { backgroundColor: 'bg-hover' },
-    _focusVisible: { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: 'focus', outlineOffset: '-2px' },
-    phone: { minHeight: '44px' },
-  }),
-  name: css.class({ flex: '1 1 0', minWidth: 0, overflowWrap: 'anywhere' }),
   path: css.class({ display: 'block', color: 'fg-muted', fontSize: 'xs' }),
   gone: css.class({ flex: 'none', color: 'warning-ink', fontSize: 'xs' }),
   count: css.class({ flex: 'none', color: 'fg-muted', fontSize: 'xs', fontVariantNumeric: 'tabular-nums' }),
-  picked: css.class({ flex: 'none', color: 'fg-muted' }),
 }
 
 const LoadedCount = (h: H, count: number) => count > 0 && h.span.class(styles.count).children(`${count} loaded`)
@@ -103,13 +68,13 @@ const AuthorButton = (
   return h.li.key(options.value).children(
     h.button
       .attr('type', 'button')
-      .class(styles.choice)
+      .class(choiceListClasses.choice)
       .attr('aria-pressed', String(isPicked))
       .on('click', () => PullRequestListPanelMessage.PickedAuthor({ author: options.value }))
       .children(
-        h.span.class(styles.name).children(options.name),
+        h.span.class(choiceListClasses.name).children(options.name),
         LoadedCount(h, options.loadedCount),
-        isPicked && h.span.class(`${iconMasks.check} ${styles.picked}`).attr('aria-hidden', 'true'),
+        isPicked && h.span.class(`${iconMasks.check} ${choiceListClasses.picked}`).attr('aria-hidden', 'true'),
       ),
   )
 }
@@ -117,14 +82,14 @@ const AuthorButton = (
 const LabelCheckbox = (h: H, choice: PullRequestFilterChoice<PullRequestLabel>, ticked: LabelFilter) => {
   const checked = isLabelTicked(ticked, choice.option.name)
   return h.li.key(choice.key).children(
-    h.label.class(styles.choice).children(
+    h.label.class(choiceListClasses.choice).children(
       h.input
         .attr('type', 'checkbox')
         .checked(checked)
         .disabled(!checked && ticked.length >= LABEL_FILTER_MAX)
         .on('change', () => PullRequestListPanelMessage.ToggledLabel({ name: choice.option.name })),
       LabelDot(h, choice.option),
-      h.span.class(styles.name).children(choice.option.name),
+      h.span.class(choiceListClasses.name).children(choice.option.name),
       LoadedCount(h, choice.loadedCount),
     ),
   )
@@ -132,12 +97,12 @@ const LabelCheckbox = (h: H, choice: PullRequestFilterChoice<PullRequestLabel>, 
 
 const ProjectCheckbox = (h: H, { project, isGone }: ProjectChoice, ticked: ProjectFilter) =>
   h.li.key(project.path).children(
-    h.label.class(styles.choice).children(
+    h.label.class(choiceListClasses.choice).children(
       h.input
         .attr('type', 'checkbox')
         .checked(ticked.includes(project.path))
         .on('change', () => PullRequestListPanelMessage.ToggledProject({ path: project.path })),
-      h.span.class(styles.name).children(project.name, h.span.class(styles.path).children(project.path)),
+      h.span.class(choiceListClasses.name).children(project.name, h.span.class(styles.path).children(project.path)),
       isGone && h.span.class(styles.gone).children('No longer in NOTREcode'),
     ),
   )
@@ -246,7 +211,7 @@ export const FilterPickerDialog = (h: H, options: FilterPickerOptions) => {
               ),
               (kind === 'authors' || rows.length > 0) &&
                 h.ul
-                  .class(styles.list)
+                  .class(choiceListClasses.list)
                   .attr('aria-label', words[kind].list)
                   .attr('aria-busy', String(isWaiting))
                   .children(

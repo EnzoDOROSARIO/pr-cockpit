@@ -35,6 +35,7 @@ import {
   writePullRequestListParams,
   readPullRequestListParams,
 } from './pull-request-list-params.ts'
+import type { SavedView } from './saved-views.ts'
 
 const projects = [{ path: '/work/octo-repo', name: 'octo-repo' }]
 const octoRepoOnly = writeProjectsParam(['/work/octo-repo'])
@@ -42,13 +43,16 @@ const octoRepoOnly = writeProjectsParam(['/work/octo-repo'])
 const listed = (page: PullRequestListPage, params: Readonly<Record<string, string>> = {}) =>
   PullRequestListPanelMessage.SucceededReadPullRequestList({ args: pullRequestListArgsOf(readPullRequestListParams(params)), page })
 
+const paramsRead = (params: Readonly<Record<string, string>>, views: ReadonlyArray<SavedView> = [], pickedViewId: string | null = null) =>
+  PullRequestListPanelMessage.CompletedReadPanelParams({ params, savedViews: { views, setAsideAs: null }, pickedViewId })
+
 const mainAreaScene = Effect.map(HtmlScene.make(PullRequestListPanel, {}), s => s.mounted(LocatePanel, { inSidebar: false }))
 
 const restoredScene = (params: Readonly<Record<string, string>> = {}) =>
   Effect.gen(function* () {
     const s = yield* mainAreaScene
     return s
-      .resolve(ReadPanelParams, PullRequestListPanelMessage.CompletedReadPanelParams({ params }))
+      .resolve(ReadPanelParams, paramsRead(params))
       .expectMount(RestoreFocusAfterRemount({}))
       .resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: null, stale: true }))
       .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects }))
@@ -156,7 +160,7 @@ describe('PullRequestListPanel scene', () => {
       s.expectMount(LocatePanel({}))
         .mounted(LocatePanel, { inSidebar: true })
         .emitted(IslandEvents.RunCommand({ command: 'panel.open', input: { kind: 'pr-cockpit.pull-requests', to: 'main' } }))
-        .resolve(ReadPanelParams, PullRequestListPanelMessage.CompletedReadPanelParams({ params: {} }))
+        .resolve(ReadPanelParams, paramsRead({}))
         .expectMount(RestoreFocusAfterRemount({}))
         .resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: null, stale: true }))
         .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects }))
@@ -180,7 +184,7 @@ describe('PullRequestListPanel scene', () => {
         .toExist()
         .expect(HtmlLocator.role('searchbox'))
         .toBeAbsent()
-      s.resolve(ReadPanelParams, PullRequestListPanelMessage.CompletedReadPanelParams({ params: {} }))
+      s.resolve(ReadPanelParams, paramsRead({}))
         .expectMount(RestoreFocusAfterRemount({}))
         .expect(HtmlLocator.role('status', { name: 'Loading pull requests' }))
         .toExist()
@@ -205,7 +209,7 @@ describe('PullRequestListPanel scene', () => {
         args: pullRequestListArgsOf(readPullRequestListParams({})),
         page: makeListedPage([authoredReady, someoneElses], { problems: [unsupportedHost], hasMore: true }),
       }
-      s.resolve(ReadPanelParams, PullRequestListPanelMessage.CompletedReadPanelParams({ params: { search: 'login' } }))
+      s.resolve(ReadPanelParams, paramsRead({ search: 'login' }))
         .expectMount(RestoreFocusAfterRemount({}))
         .resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: kept, stale: true }))
         .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects }))
@@ -297,7 +301,7 @@ describe('PullRequestListPanel scene', () => {
         expect(s.all(status)).toHaveLength(statuses)
       }
       expectLine('Loading pull requests…', 1)
-      s.resolve(ReadPanelParams, PullRequestListPanelMessage.CompletedReadPanelParams({ params: {} }))
+      s.resolve(ReadPanelParams, paramsRead({}))
         .expectMount(RestoreFocusAfterRemount({}))
         .resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: null, stale: true }))
         .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects }))
@@ -343,7 +347,7 @@ describe('PullRequestListPanel scene', () => {
           ],
         },
       )
-      s.resolve(ReadPanelParams, PullRequestListPanelMessage.CompletedReadPanelParams({ params: { projects: octoRepoOnly } }))
+      s.resolve(ReadPanelParams, paramsRead({ projects: octoRepoOnly }))
         .expectMount(RestoreFocusAfterRemount({}))
         .resolve(
           RecallPullRequestList,
@@ -904,7 +908,7 @@ describe('PullRequestListPanel scene', () => {
   it.effect('says why the projects could not be read, and marks none of them as gone', () =>
     Effect.gen(function* () {
       const s = yield* mainAreaScene
-      s.resolve(ReadPanelParams, PullRequestListPanelMessage.CompletedReadPanelParams({ params: { projects: octoRepoOnly } }))
+      s.resolve(ReadPanelParams, paramsRead({ projects: octoRepoOnly }))
         .expectMount(RestoreFocusAfterRemount({}))
         .resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: null, stale: true }))
         .resolve(ReadPullRequestList, listed(makeListedPage([authoredReady]), { projects: octoRepoOnly }))

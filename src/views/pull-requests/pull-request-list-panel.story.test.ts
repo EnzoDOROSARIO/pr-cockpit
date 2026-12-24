@@ -23,6 +23,7 @@ import {
 import { PullRequestListPanelMessage } from './pull-request-list-panel-message.ts'
 import { pullRequestListArgsOf, readPullRequestListParams, writePullRequestListParams } from './pull-request-list-params.ts'
 import type { ListPullRequestsArgs } from './pull-request-list-params.ts'
+import type { SavedView } from './saved-views.ts'
 
 const openArgs: ListPullRequestsArgs = { state: 'open', involvement: 'all', draft: 'any', review: 'any', checks: 'any', search: '' }
 
@@ -33,10 +34,13 @@ const pendingArgs = (s: { readonly pending: ReadonlyArray<{ readonly command: { 
 const timerKey = (args: ListPullRequestsArgs) =>
   `pull-request-list-timer:${JSON.stringify(JSON.stringify([args.state, args.involvement, args.projects ?? [], args.draft, args.review, args.checks, args.author ?? '', args.labels ?? [], args.search]))}`
 
+const paramsRead = (params: Readonly<Record<string, string>>, views: ReadonlyArray<SavedView> = [], pickedViewId: string | null = null) =>
+  PullRequestListPanelMessage.CompletedReadPanelParams({ params, savedViews: { views, setAsideAs: null }, pickedViewId })
+
 const restoredStory = (params: Readonly<Record<string, string>> = {}) =>
   Effect.gen(function* () {
     const s = yield* Story.make(PullRequestListPanel, {})
-    s.resolve(ReadPanelParams, PullRequestListPanelMessage.CompletedReadPanelParams({ params })).expectExact(RecallPullRequestList, ReadProjects)
+    s.resolve(ReadPanelParams, paramsRead(params)).expectExact(RecallPullRequestList, ReadProjects)
     return s
   })
 
@@ -57,6 +61,8 @@ const foundLabels = (search: string) =>
     found: { args: { kind: 'labels', search }, answer: { authors: [], labels: [], truncated: false, problems: [] }, receivedAtMillis: 0 },
   })
 
+const heard = (views: ReadonlyArray<SavedView>) => PullRequestListPanelMessage.ChangedSavedViews({ stored: { views, setAsideAs: null } })
+
 describe('PullRequestListPanel story', () => {
   it.effect('reads its filters, sort and search from the panel params before it asks for anything', () =>
     Effect.gen(function* () {
@@ -66,11 +72,17 @@ describe('PullRequestListPanel story', () => {
       expect(s.subscriptions).toEqual([])
 
       const params = { state: 'merged', sort: 'newest', search: 'login', projects: '["/work/octo-repo"]' }
-      s.resolve(ReadPanelParams, PullRequestListPanelMessage.CompletedReadPanelParams({ params })).expectExact(RecallPullRequestList, ReadProjects)
+      s.resolve(ReadPanelParams, paramsRead(params)).expectExact(RecallPullRequestList, ReadProjects)
       expect(pendingArgs(s)[0]).toEqual({ args: { ...openArgs, state: 'merged', search: 'login', projects: ['/work/octo-repo'] } })
       expect(s.model.params.sort).toBe('newest')
       expect(s.model.list.waiting).toBe(true)
-      expect(s.subscriptions).toEqual(['refetch-signals', timerKey(argsOf(params)), '@effect/ui/html/window:"focus"', '@effect/ui/html/window:"blur"'])
+      expect(s.subscriptions).toEqual([
+        'refetch-signals',
+        timerKey(argsOf(params)),
+        'saved-views',
+        '@effect/ui/html/window:"focus"',
+        '@effect/ui/html/window:"blur"',
+      ])
       s.resolve(RecallPullRequestList, PullRequestListPanelMessage.CompletedRecallPullRequestList({ recalled: null, stale: true }))
         .resolve(ReadProjects, PullRequestListPanelMessage.SucceededReadProjects({ projects: [{ path: '/work/octo-repo', name: 'octo-repo' }] }))
         .resolve(ReadPullRequestList, PullRequestListPanelMessage.SucceededReadPullRequestList({ args: argsOf(params), page: makeListedPage([]) }))
@@ -176,7 +188,9 @@ describe('PullRequestListPanel story', () => {
       )
       s.send(PullRequestListPanelMessage.BlurredWindow())
       expect(s.model.persisted.search).toBe('')
-      s.send(PullRequestListPanelMessage.ClosedFilterPicker()).send(PullRequestListPanelMessage.BlurredWindow())
+      s.send(PullRequestListPanelMessage.ClosedFilterPicker())
+        .send(PullRequestListPanelMessage.BlurredWindow())
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
       expect(s.model.persisted.search).toBe('login')
       s.emitted(IslandEvents.ParamsChanged({ params: writePullRequestListParams(s.model.params) }))
     }),
@@ -351,7 +365,9 @@ describe('PullRequestListPanel story', () => {
     Effect.gen(function* () {
       const s = yield* listedStory()
       s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'flaky' })).expectExact(ReadPullRequestList)
-      s.send(PullRequestListPanelMessage.BlurredWindow()).expectExact(ReadPullRequestList)
+      s.send(PullRequestListPanelMessage.BlurredWindow())
+        .expectExact(ReadPullRequestList, RememberFocusForRemount.make({ focus: null }))
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
       s.emitted(
         IslandEvents.ParamsChanged({
           params: {
@@ -374,6 +390,33 @@ describe('PullRequestListPanel story', () => {
         ReadPullRequestList,
         PullRequestListPanelMessage.SucceededReadPullRequestList({ args: { ...openArgs, search: 'flaky' }, page: makeListedPage([]) }),
       )
+    }),
+  )
+
+  it.effect('hears the views changed elsewhere, keeps the picked one, and keeps an open menu through a blur', () =>
+    Effect.gen(function* () {
+      const mine: SavedView = { id: 'mine', name: 'Mine', params: { ...readPullRequestListParams({}), involvement: 'authored' } }
+      const s = yield* listedStory()
+      s.send(heard([mine])).expectNone()
+      expect(s.model.savedViews).toMatchObject({ views: [mine], pickedId: null })
+      s.send(PullRequestListPanelMessage.PickedSavedView({ id: 'mine' }))
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(IslandEvents.ParamsChanged({ params: writePullRequestListParams(mine.params) }))
+        .send(heard([{ ...mine, name: 'My work' }]))
+      expect(s.model.savedViews).toMatchObject({ views: [{ name: 'My work' }], pickedId: 'mine' })
+      s.send(PullRequestListPanelMessage.UpdatedSearch({ search: 'login' }))
+        .send(PullRequestListPanelMessage.OpenedViewsMenu())
+        .send(PullRequestListPanelMessage.BlurredWindow())
+      expect(s.current.emitted).toEqual([])
+      expect(s.model.savedViews.menuOpen).toBe(true)
+      const typed = { ...mine.params, search: 'login' }
+      s.send(PullRequestListPanelMessage.ClosedViewsMenu())
+        .send(PullRequestListPanelMessage.BlurredWindow())
+        .expectExact(ReadPullRequestList, RememberFocusForRemount.make({ focus: null, pickedView: { params: typed, id: 'mine' } }))
+        .resolve(RememberFocusForRemount, PullRequestListPanelMessage.CompletedRememberFocusForRemount())
+        .emitted(IslandEvents.ParamsChanged({ params: writePullRequestListParams(typed) }))
+      const args = pullRequestListArgsOf({ ...mine.params, search: 'login' })
+      s.resolve(ReadPullRequestList, PullRequestListPanelMessage.SucceededReadPullRequestList({ args, page: makeListedPage([]) }))
     }),
   )
 

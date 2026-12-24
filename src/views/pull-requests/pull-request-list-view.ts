@@ -37,6 +37,9 @@ import { PullRequestListPanelMessage } from './pull-request-list-panel-message.t
 import { hasNonDefaultFilters, labelsOfParams, projectsOfParams, pullRequestFiltersOf, pullRequestListArgsKey } from './pull-request-list-params.ts'
 import type { ListPullRequestsArgs, PullRequestListParams } from './pull-request-list-params.ts'
 import { describePullRequestListProblem } from './pull-request-list-problems.ts'
+import { selectedViewOf } from './saved-views.ts'
+import { SavedViewsMenu } from './saved-views-menu.ts'
+import type { SavedViewsState } from './saved-views-state.ts'
 
 type H = Html.H<PullRequestListPanelMessage>
 
@@ -194,8 +197,11 @@ const PickerButton = (
         ),
     )
 
-export const PullRequestListToolbar = (h: H, options: { readonly params: PullRequestListParams; readonly knownProjects: ReadonlyArray<ProjectRef> }) => {
-  const { params } = options
+export const PullRequestListToolbar = (
+  h: H,
+  options: { readonly params: PullRequestListParams; readonly knownProjects: ReadonlyArray<ProjectRef>; readonly savedViews: SavedViewsState },
+) => {
+  const { params, savedViews } = options
   const labels = labelsOfParams(params)
   const projectNames = projectNamesOf(projectsOfParams(params), options.knownProjects)
   return h.div
@@ -218,6 +224,7 @@ export const PullRequestListToolbar = (h: H, options: { readonly params: PullReq
             .on('input', ({ value }) => PullRequestListPanelMessage.UpdatedSearch({ search: value })),
         ),
       h.div.class(styles.filters).children(
+        SavedViewsMenu(h, { state: savedViews, selected: selectedViewOf(savedViews.views, savedViews.pickedId, params) }),
         PanelParts.segmented(h, {
           label: 'State',
           value: params.state,
