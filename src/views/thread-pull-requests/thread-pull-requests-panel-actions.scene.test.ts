@@ -226,10 +226,16 @@ describe('ThreadPullRequestsPanel actions', () => {
         .toHaveAttribute('aria-busy', 'true')
         .resolve(ReadFailingChecks, ThreadPullRequestsPanelMessage.SucceededReadFailingChecks({ key: keyOf(3), failingChecks }))
         .emitted(
+          IslandEvents.OpenPanel({ kind: 'thread', params: { threadId } }),
           IslandEvents.RunCommand({ command: 'thread.open', input: { threadId } }),
           IslandEvents.RunCommand({
             command: 'composer.type',
-            input: { text: fixChecksPrompt(promptFactsOf(3, failing.snapshot ?? makePullRequestSnapshot()), failingChecks) },
+            input: {
+              text: fixChecksPrompt(promptFactsOf(3, failing.snapshot ?? makePullRequestSnapshot()), failingChecks),
+              append: true,
+              paragraph: true,
+              thread: threadId,
+            },
           }),
         )
         .expect(inRow(3, Locator.attr('data-pr-action-outcome')))
@@ -240,10 +246,16 @@ describe('ThreadPullRequestsPanel actions', () => {
         .click(inRow(3, button('Fix checks')))
         .resolve(ReadFailingChecks, ThreadPullRequestsPanelMessage.FailedReadFailingChecks({ key: keyOf(3), message: 'GitHub could not be read' }))
         .emitted(
+          IslandEvents.OpenPanel({ kind: 'thread', params: { threadId } }),
           IslandEvents.RunCommand({ command: 'thread.open', input: { threadId } }),
           IslandEvents.RunCommand({
             command: 'composer.type',
-            input: { text: fixChecksPrompt(promptFactsOf(3, failing.snapshot ?? makePullRequestSnapshot()), []) },
+            input: {
+              text: fixChecksPrompt(promptFactsOf(3, failing.snapshot ?? makePullRequestSnapshot()), []),
+              append: true,
+              paragraph: true,
+              thread: threadId,
+            },
           }),
         )
     }),
@@ -255,10 +267,16 @@ describe('ThreadPullRequestsPanel actions', () => {
       const s = yield* sceneWith([conflicting])
       s.click(inRow(4, button('Resolve conflicts')))
         .emitted(
+          IslandEvents.OpenPanel({ kind: 'thread', params: { threadId } }),
           IslandEvents.RunCommand({ command: 'thread.open', input: { threadId } }),
           IslandEvents.RunCommand({
             command: 'composer.type',
-            input: { text: resolveConflictsPrompt(promptFactsOf(4, conflicting.snapshot ?? makePullRequestSnapshot())) },
+            input: {
+              text: resolveConflictsPrompt(promptFactsOf(4, conflicting.snapshot ?? makePullRequestSnapshot())),
+              append: true,
+              paragraph: true,
+              thread: threadId,
+            },
           }),
         )
         .expectNone()

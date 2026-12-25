@@ -1,0 +1,187 @@
+import { Schema } from 'effect'
+import type { PullRequestLinkedThreadsOutput } from '../../contracts/pull-request-linked-threads-contract.ts'
+import { LinkedThread } from '../../domain/thread-pull-request-link.ts'
+import type { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request-linked-threads.ts'
+import type { RemoteAnswer } from '../queries/remote-answer.ts'
+
+export const HandoffSubject = Schema.TaggedUnion({
+  Finding: { subjectId: Schema.String },
+})
+export type HandoffSubject = typeof HandoffSubject.Type
+
+export const handoffSubjectKey = (subject: HandoffSubject): string => {
+  switch (subject._tag) {
+    case 'Finding':
+      return `finding:${subject.subjectId}`
+  }
+}
+
+export const sameHandoffSubject = (left: HandoffSubject, right: HandoffSubject): boolean => handoffSubjectKey(left) === handoffSubjectKey(right)
+
+export const HandoffPress = Schema.TaggedUnion({
+  NewThread: {},
+  Thread: {},
+  Chosen: { threadId: Schema.String, title: Schema.String },
+})
+export type HandoffPress = typeof HandoffPress.Type
+
+export type HandoffLinkedTargets =
+  | { readonly _tag: 'None' }
+  | { readonly _tag: 'One'; readonly thread: LinkedThread }
+  | { readonly _tag: 'Several'; readonly threads: ReadonlyArray<LinkedThread> }
+
+export type HandoffTargets = HandoffLinkedTargets | { readonly _tag: 'Reading' } | { readonly _tag: 'Unreadable' }
+
+const newestLinkedFirst = (threads: ReadonlyArray<LinkedThread>): ReadonlyArray<LinkedThread> =>
+  threads.length < 2 ? threads : [...threads].sort((left, right) => right.linkedAt.epochMilliseconds - left.linkedAt.epochMilliseconds)
+
+export const handoffTargetsOfThreads = (threads: ReadonlyArray<LinkedThread>): HandoffLinkedTargets => {
+  const ordered = newestLinkedFirst(threads)
+  const [first, second] = ordered
+  if (first === undefined) {
+    return { _tag: 'None' }
+  }
+  return second === undefined ? { _tag: 'One', thread: first } : { _tag: 'Several', threads: ordered }
+}
+
+export const handoffTargetsOf = (answer: RemoteAnswer<PullRequestLinkedThreadsOutput, PullRequestLinkedThreadsUnreadable>): HandoffTargets => {
+  switch (answer._tag) {
+    case 'Initial':
+      return { _tag: 'Reading' }
+    case 'Success':
+      return handoffTargetsOfThreads(answer.value.threads)
+    case 'Failure':
+      return { _tag: 'Unreadable' }
+  }
+}
+
+export interface HandoffButtonWords {
+  readonly label: string
+  readonly tip: string
+  readonly hasPopup: boolean
+}
+
+export const handoffButtonWordsOf = (targets: HandoffTargets): HandoffButtonWords => {
+  switch (targets._tag) {
+    case 'None':
+      return {
+        label: 'Fix in new thread',
+        tip: "Starts a thread on this pull request's branch and puts the prompt in its message box, for you to review and send",
+        hasPopup: false,
+      }
+    case 'One':
+      return {
+        label: 'Fix in thread',
+        tip: `Puts a prompt in the message box of ${handoffThreadLabelOf(targets.thread.title, 'the linked thread')}, for you to review and send`,
+        hasPopup: false,
+      }
+    case 'Several':
+      return {
+        label: 'Fix in thread',
+        tip: `Choose which of the ${targets.threads.length} linked threads gets the prompt`,
+        hasPopup: true,
+      }
+    case 'Reading':
+    case 'Unreadable':
+      return {
+        label: 'Fix in thread',
+        tip: 'Reads the linked threads, then puts the prompt in a message box',
+        hasPopup: false,
+      }
+  }
+}
+
+export const handoffPressedOf = (targets: HandoffTargets): HandoffPress => (targets._tag === 'None' ? { _tag: 'NewThread' } : { _tag: 'Thread' })
+
+export const handoffThreadLabelOf = (title: string | null, untitled: string, quoted = true): string => {
+  const trimmed = title?.trim() ?? ''
+  if (trimmed === '') {
+    return untitled
+  }
+  return quoted ? `“${trimmed}”` : trimmed
+}
+
+export const chosenThreadGoneMessageOf = (title: string): string =>
+  `${handoffThreadLabelOf(title, 'The chosen thread')} is no longer linked to this pull request, so nothing was added. Press the button again.`
+
+export const HandoffRunning = Schema.TaggedUnion({
+  Reading: { subject: HandoffSubject, pressed: HandoffPress },
+  Starting: { subject: HandoffSubject, prompt: Schema.String, unread: Schema.Boolean },
+})
+export type HandoffRunning = typeof HandoffRunning.Type
+
+export const HandoffProblemKind = Schema.TaggedUnion({
+  LinksUnread: {},
+  NoThreadLinked: {},
+  StartFailed: {},
+  ChosenGone: { threadId: Schema.String },
+})
+export type HandoffProblemKind = typeof HandoffProblemKind.Type
+
+export const HandoffProblem = Schema.Struct({
+  subject: HandoffSubject,
+  kind: HandoffProblemKind,
+  message: Schema.String,
+})
+export type HandoffProblem = typeof HandoffProblem.Type
+
+export const handoffProblemAfterLinksRead = (problem: HandoffProblem | null, targets: HandoffLinkedTargets): HandoffProblem | null => {
+  if (problem === null) {
+    return null
+  }
+  switch (problem.kind._tag) {
+    case 'LinksUnread':
+      return null
+    case 'NoThreadLinked':
+      return targets._tag === 'None' ? problem : null
+    case 'ChosenGone': {
+      const threadId = problem.kind.threadId
+      const linked =
+        targets._tag === 'One'
+          ? targets.thread.threadId === threadId
+          : targets._tag === 'Several' && targets.threads.some(thread => thread.threadId === threadId)
+      return linked ? null : problem
+    }
+    case 'StartFailed':
+      return problem
+  }
+}
+
+export const HandoffChooser = Schema.Struct({
+  subject: HandoffSubject,
+  threads: Schema.Array(LinkedThread),
+})
+export type HandoffChooser = typeof HandoffChooser.Type
+
+export const PullRequestHandoffState = Schema.Struct({
+  running: Schema.NullOr(HandoffRunning),
+  problem: Schema.NullOr(HandoffProblem),
+  chooser: Schema.NullOr(HandoffChooser),
+})
+export type PullRequestHandoffState = typeof PullRequestHandoffState.Type
+
+export const idleHandoffState: PullRequestHandoffState = { running: null, problem: null, chooser: null }
+
+export interface HandoffView {
+  readonly targets: HandoffTargets
+  readonly running: HandoffRunning | null
+  readonly problem: HandoffProblem | null
+  readonly chooser: HandoffChooser | null
+  readonly threadStarting: boolean
+}
+
+export const handoffViewOf = (state: PullRequestHandoffState, targets: HandoffTargets, threadStarting: boolean): HandoffView => ({
+  targets,
+  running: state.running,
+  problem: state.problem,
+  chooser: state.chooser,
+  threadStarting,
+})
+
+export const handoffButtonBusyOf = (view: HandoffView, subject: HandoffSubject): boolean =>
+  view.running !== null && sameHandoffSubject(view.running.subject, subject)
+
+export const handoffButtonBlockedBy = (view: HandoffView): boolean => view.running !== null || view.threadStarting
+
+export const handoffProblemMessageOf = (view: HandoffView, subject: HandoffSubject): string | null =>
+  view.problem !== null && sameHandoffSubject(view.problem.subject, subject) ? view.problem.message : null

@@ -121,13 +121,15 @@ describe('failingChecksOf', () => {
 })
 
 describe('threadHandoffEvents', () => {
-  it('opens the thread, then types the prompt into its message box without sending it', () => {
+  it('opens the thread with OpenPanel and thread.open before typing, so a fresh page opens it and a warm page knows its tab', () => {
     expect(threadHandoffEvents({ threadId: 't1', threadTitle: 'Queue merges', prompt: 'Fix the checks.' })).toEqual([
+      IslandEvents.OpenPanel({ kind: 'thread', params: { threadId: 't1' } }),
       IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't1', title: 'Queue merges' } }),
-      IslandEvents.RunCommand({ command: 'composer.type', input: { text: 'Fix the checks.' } }),
+      IslandEvents.RunCommand({ command: 'composer.type', input: { text: 'Fix the checks.', append: true, paragraph: true, thread: 't1' } }),
     ])
-    expect(threadHandoffEvents({ threadId: 't1', threadTitle: null, prompt: 'Fix the checks.' })[0]).toEqual(
+    expect(threadHandoffEvents({ threadId: 't1', threadTitle: null, prompt: 'Fix the checks.' }).slice(0, 2)).toEqual([
+      IslandEvents.OpenPanel({ kind: 'thread', params: { threadId: 't1' } }),
       IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't1' } }),
-    )
+    ])
   })
 })

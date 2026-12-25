@@ -716,7 +716,7 @@
     {
       "id": "hand-over-to-thread",
       "title": "Hand failing checks or conflicts to a linked thread",
-      "summary": "When a linked thread exists, Fix checks (failing checks) and Resolve conflicts (a branch that conflicts with its base) open that thread and put a prepared prompt into its message box, sending nothing: you read it, change it if you want, and send it. Fix checks names the pull request and lists each failing check with its details link; Resolve conflicts asks to bring the head branch up to date with the base, keep both sides' intent, run the project's checks and push. The Pull request panel hands over to the most recently linked thread and names it when several link the pull request.",
+      "summary": "When a linked thread exists, Fix checks (failing checks) and Resolve conflicts (a branch that conflicts with its base) open that thread and add a prepared prompt to its message box, after what it already holds, sending nothing: you read it, change it if you want, and send it. Fix checks names the pull request and lists each failing check with its details link; Resolve conflicts asks to bring the head branch up to date with the base, keep both sides' intent, run the project's checks and push. The Pull request panel hands over to the most recently linked thread and names it when several link the pull request.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.linkedThreads", "prCockpit.pullRequests.checks"],
       "proof": [
@@ -728,7 +728,7 @@
         {
           "kind": "unit",
           "file": "src/views/pull-request-actions/thread-handoff.test.ts",
-          "test": "opens the thread, then types the prompt into its message box without sending it"
+          "test": "opens the thread with OpenPanel and thread.open before typing, so a fresh page opens it and a warm page knows its tab"
         },
         {
           "kind": "unit",
@@ -755,7 +755,7 @@
     {
       "id": "pull-request-start-thread",
       "title": "Start a thread on a pull request's branch",
-      "summary": "Start thread in the Pull request panel starts a NOTREcode thread in a new workspace of its own on an open pull request's branch: PR Cockpit picks the project whose `origin` holds the branch (the repository's clone, or the head owner's fork), fetches `origin`, starts the thread from `origin/<branch>` (git) or `<branch>@origin` (jj) through `workspaces.startThread`, links the pull request to it, then opens the thread with an empty message box. A pull request no project can check out says which clone is missing.",
+      "summary": "Start thread in the Pull request panel starts a NOTREcode thread in a new workspace of its own on an open pull request's branch: PR Cockpit picks the project whose `origin` holds the branch (the repository's clone, or the head owner's fork), fetches `origin`, starts the thread from `origin/<branch>` (git) or `<branch>@origin` (jj) through `workspaces.startThread`, links the pull request to it, then opens the thread with an empty message box. Fix in new thread uses the same start and adds the remark prompt to the new thread's message box; when it could not be linked, the thread still gets the prompt and the panel says “Start thread: The thread started, but is not linked to this pull request: …”. A pull request no project can check out says which clone is missing.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.startThread"],
       "proof": [
@@ -783,6 +783,11 @@
           "kind": "scene",
           "file": "src/views/pull-request-detail/pull-request-detail-panel-actions.scene.test.ts",
           "test": "starts a thread on the branch, busy while it runs, then opens it with nothing typed in its message box"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-thread-start.test.ts",
+          "test": "answers why NOTREcode could not fetch the branch, stops before starting a thread, and links nothing"
         }
       ]
     },
@@ -1440,10 +1445,10 @@
     },
     {
       "id": "fix-review-finding",
-      "title": "Hand a review comment to a linked thread",
-      "summary": "When a linked thread exists, Fix in thread on a review thread or comment opens it and puts a prompt into its message box, sending nothing: the prompt quotes the comments with their place and diff, and asks to weigh them before fixing.",
+      "title": "Hand a review comment to a thread, linked or new",
+      "summary": "On every open pull request's comments, reviews and discussions in the conversation and its threads in the diff, the button reads Fix in new thread when none is linked, Fix in thread naming the one linked thread, and Fix in thread with a chooser when several are linked; it is hidden on a closed or merged pull request. Each press reads the linked threads again: none starts a thread only if the button said Fix in new thread (otherwise it says none is linked any more), one uses that thread, several open the chooser newest link first with titles and link times (Cancel or Escape changes nothing; choosing there reads the linked threads again and hands over only if the chosen thread is still linked, otherwise says under the row that it is no longer linked and nothing was added), and a failed read says so under the row. The button is busy, and handing over another remark and Start thread are ignored, while its read or start runs. The prompt is added after what the message box holds, with the thread named, and nothing is sent; it quotes the comments with their place and diff and asks to weigh them before fixing. A new thread that could not be linked still gets its prompt, and the status note says the prompt was added to the message box.",
       "surfaces": ["web"],
-      "operations": ["prCockpit.pullRequests.activity", "prCockpit.pullRequests.linkedThreads"],
+      "operations": ["prCockpit.pullRequests.activity", "prCockpit.pullRequests.linkedThreads", "prCockpit.pullRequests.startThread"],
       "proof": [
         {
           "kind": "unit",
@@ -1456,9 +1461,199 @@
           "test": "lets no comment close its own quote"
         },
         {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-state.test.ts",
+          "test": "reads the known targets from the linked threads answer, newest first"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-state.test.ts",
+          "test": "words the button and tip for each known target"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-state.test.ts",
+          "test": "names a thread without a title for the tip, the chooser and the note"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-state.test.ts",
+          "test": "shows the running handoff, its problem and the chooser in the view"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-handoff/handoff.story.test.ts",
+          "test": "uses the prompt and unread flag worked out when the new thread start was asked for"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-handoff/handoff.story.test.ts",
+          "test": "ignores another handoff press and Start thread while a handoff runs"
+        },
+        {
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
-          "test": "puts a prompt about one thread in the linked thread’s message box, sending nothing"
+          "test": "puts a prompt about one thread in the linked thread\u2019s message box, sending nothing"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says when the prompt leaves later comments of the thread out"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "labels the handoff button for none, one, several, and unreadable linked threads"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows the handoff button on comments, reviews and discussions in the conversation"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "starts a thread when Fix in new thread is pressed and no thread is linked, and adds the prompt without sending"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "uses the one thread a fresh read finds even when the button said Fix in new thread"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "opens the chooser from Fix in new thread when the fresh read finds several threads"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "creates no thread when Fix in thread is pressed and none is linked any more, says so, and starts one on the next press"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says beside the button when the linked threads cannot be read, for either label"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "opens a chooser for several threads, newest link first, distinguishing equal titles by link time, and Cancel changes nothing"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "names a thread without a title in the chooser as Untitled thread"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "names a link with no title as the thread in the status note"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "clears the note and the problem when pressed again, so one remark never shows both"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "closes the chooser on Escape without handing anything over"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "hands the prompt to the thread picked in the chooser once the read confirms it, with its new title"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says why a new thread did not start beside the button, opens nothing, and lets a second press try again"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says why a new thread failed beside the button, opens nothing, and lets a second press try again"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "still adds the prompt to a new thread it could not link, and says it is not linked"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "lets a thread in the diff hand over to its linked thread, adding the prompt to its message box"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "hides the handoff button on a merged or closed pull request in the conversation and the diff"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says under the remark why a fetch was refused, keeps its text, and starts a thread on a second press"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-state.test.ts",
+          "test": "drops a links message when a later links read settles it, and keeps a failed start message"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-handoff/handoff.story.test.ts",
+          "test": "opens no chooser when the remark disappears during the read"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "clears the failed-read message when a later read of the links succeeds"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "clears the no-thread-linked message when a later read finds a linked thread"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps a failed-start message when a later read of the links succeeds"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-state.test.ts",
+          "test": "words the message for a chosen thread that is no longer linked"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-handoff/handoff.story.test.ts",
+          "test": "does nothing when the remark disappears during the read after a choice"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-handoff/handoff.story.test.ts",
+          "test": "ignores another remark press and Start thread while the read after a choice runs"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "hands over to the chosen thread when others were added after the choice"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says under the remark when the chosen thread is no longer linked, with several, one or none left, and lets a second press work"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says the chosen thread with no title is no longer linked"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says the links could not be read after the choice, opening and typing nothing"
         }
       ]
     },

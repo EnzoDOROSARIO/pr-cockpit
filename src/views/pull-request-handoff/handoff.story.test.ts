@@ -1,0 +1,199 @@
+import { Story } from '@effect/ui/testing'
+import { describe, expect, it } from '@effect/vitest'
+import { IslandEvents } from '@notrecode/web-plugin'
+import { DateTime, Effect } from 'effect'
+import { ThreadId } from '../../domain/thread-pull-request-link.ts'
+import type { PullRequestActivity } from '../../domain/pull-request-activity.ts'
+import {
+  makePullRequestActivity,
+  makePullRequestComment,
+  makePullRequestDetail,
+  makePullRequestTarget,
+  makeReviewThread,
+} from '../../testing/pull-request-fixtures.ts'
+import { fixFindingPrompt } from '../pull-request-actions/thread-handoff.ts'
+import {
+  PullRequestDetailPanel,
+  ReadPullRequestLinkedThreads,
+  ReadPullRequestPanelParams,
+  StartPullRequestThread,
+} from '../pull-request-detail/pull-request-detail-panel.ts'
+import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
+import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
+import { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request-linked-threads.ts'
+import { makeFoundActivityPage, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
+import { HandoffMessage } from './handoff-message.ts'
+
+const target = makePullRequestTarget(7)
+const detail = makePullRequestDetail({ number: 7, title: 'Add the merge queue' })
+const queueMerges = { threadId: ThreadId.make('t1'), title: 'Queue merges', linkedAt: DateTime.makeUnsafe('2026-12-13T09:00:00Z') }
+const thread = makeReviewThread()
+const prompt = fixFindingPrompt(detail, {
+  url: thread.comments[0]?.url ?? null,
+  place: 'src/queue.ts, line 2',
+  diffHunk: thread.diffHunk,
+  comments: thread.comments,
+  unread: false,
+})
+const startedThread = {
+  _tag: 'Started',
+  threadId: ThreadId.make('t9'),
+  title: '#7 Add the merge queue',
+  project: '/work/grace-octo-repo',
+  vcs: 'git',
+  base: 'origin/merge-queue',
+  workspacePath: '/work/grace-octo-repo-threads/thread-t9',
+  linkFailure: null,
+} as const
+const subject = { _tag: 'Finding', subjectId: 'thread-1' } as const
+const press = (subject: { readonly _tag: 'Finding'; readonly subjectId: string }) =>
+  PullRequestDetailPanelMessage.GotHandoffMessage({ message: HandoffMessage.Pressed({ subject }) })
+const pressed = press(subject)
+
+const storyWith = (threads: ReadonlyArray<typeof queueMerges> = [], activity: PullRequestActivity = makePullRequestActivity({ threads: [thread] })) =>
+  Effect.gen(function* () {
+    const s = yield* Story.make(PullRequestDetailPanel, {})
+    s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
+    const loaded = settleDetailReads(s, { detail: makeFoundDetailPage(detail), linkedThreads: threads })
+    loaded.send(PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(activity) }))
+    return loaded
+  })
+
+describe('PullRequestDetailPanel handoff story', () => {
+  it.effect('opens no chooser when the remark disappears during the read', () =>
+    Effect.gen(function* () {
+      const newest = { threadId: ThreadId.make('t2'), title: 'Rework the queue', linkedAt: DateTime.makeUnsafe('2026-12-13T11:00:00Z') }
+      const s = yield* storyWith([queueMerges])
+      s.send(pressed).expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+      s.send(PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(makePullRequestActivity()) }))
+      s.resolve(
+        ReadPullRequestLinkedThreads,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [newest, queueMerges] } }),
+      )
+      expect(s.model.handoff.chooser).toBeNull()
+      expect(s.model.handoff.running).toBeNull()
+      expect(s.model.handoff.problem).toBeNull()
+      expect(s.current.emitted).toEqual([])
+      s.expectNone()
+
+      s.send(pressed).expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+      s.resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }))
+    }),
+  )
+
+  it.effect('does nothing when the remark disappears during the read after a choice', () =>
+    Effect.gen(function* () {
+      const newest = { threadId: ThreadId.make('t2'), title: 'Rework the queue', linkedAt: DateTime.makeUnsafe('2026-12-13T11:00:00Z') }
+      const s = yield* storyWith([queueMerges])
+      s.send(pressed).expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+      s.resolve(
+        ReadPullRequestLinkedThreads,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [newest, queueMerges] } }),
+      )
+      s.send(PullRequestDetailPanelMessage.GotHandoffMessage({ message: HandoffMessage.PickedThread({ threadId: 't2' }) })).expectExact(
+        ReadPullRequestLinkedThreads.make({ pullRequest: target }),
+      )
+      expect(s.model.handoff.chooser).toBeNull()
+      expect(s.model.handoff.running).toMatchObject({
+        _tag: 'Reading',
+        subject,
+        pressed: { _tag: 'Chosen', threadId: 't2', title: 'Rework the queue' },
+      })
+      s.send(PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(makePullRequestActivity()) }))
+      s.resolve(
+        ReadPullRequestLinkedThreads,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [newest, queueMerges] } }),
+      )
+      expect(s.model.handoff.chooser).toBeNull()
+      expect(s.model.handoff.running).toBeNull()
+      expect(s.model.handoff.problem).toBeNull()
+      expect(s.current.emitted).toEqual([])
+      s.expectNone()
+    }),
+  )
+
+  it.effect('ignores another remark press and Start thread while the read after a choice runs', () =>
+    Effect.gen(function* () {
+      const newest = { threadId: ThreadId.make('t2'), title: 'Rework the queue', linkedAt: DateTime.makeUnsafe('2026-12-13T11:00:00Z') }
+      const activity = makePullRequestActivity({ comments: [makePullRequestComment({ id: 'comment-1' }), makePullRequestComment({ id: 'comment-2' })] })
+      const s = yield* storyWith([queueMerges], activity)
+      const first = { _tag: 'Finding', subjectId: 'comment-1' } as const
+      const second = { _tag: 'Finding', subjectId: 'comment-2' } as const
+      s.send(press(first)).expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+      s.resolve(
+        ReadPullRequestLinkedThreads,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [newest, queueMerges] } }),
+      )
+      s.send(PullRequestDetailPanelMessage.GotHandoffMessage({ message: HandoffMessage.PickedThread({ threadId: 't2' }) })).expectExact(
+        ReadPullRequestLinkedThreads.make({ pullRequest: target }),
+      )
+      s.send(press(second))
+        .send(PullRequestDetailPanelMessage.ClickedStartThread())
+        .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+      expect(s.model.handoff.running).toMatchObject({
+        _tag: 'Reading',
+        subject: first,
+        pressed: { _tag: 'Chosen', threadId: 't2', title: 'Rework the queue' },
+      })
+      s.resolve(
+        ReadPullRequestLinkedThreads,
+        PullRequestDetailPanelMessage.FailedReadPullRequestLinkedThreads({ failure: new PullRequestLinkedThreadsUnreadable({ message: 'away' }) }),
+      )
+      s.expectNone()
+      expect(s.model.handoff.problem).toMatchObject({ subject: first, kind: { _tag: 'LinksUnread' } })
+    }),
+  )
+
+  it.effect('uses the prompt and unread flag worked out when the new thread start was asked for', () =>
+    Effect.gen(function* () {
+      const unreadThread = makeReviewThread({ nextCommentsCursor: 'c1' })
+      const unreadPrompt = fixFindingPrompt(detail, {
+        url: unreadThread.comments[0]?.url ?? null,
+        place: 'src/queue.ts, line 2',
+        diffHunk: unreadThread.diffHunk,
+        comments: unreadThread.comments,
+        unread: true,
+      })
+      const s = yield* storyWith([], makePullRequestActivity({ threads: [unreadThread] }))
+      s.send(pressed)
+        .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+        .resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+      expect(s.model.handoff.running).toEqual({ _tag: 'Starting', subject, prompt: unreadPrompt, unread: true })
+
+      s.send(PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(makePullRequestActivity()) }))
+      s.resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: startedThread }))
+        .emitted(
+          IslandEvents.OpenPanel({ kind: 'thread', params: { threadId: 't9' } }),
+          IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't9', title: '#7 Add the merge queue' } }),
+          IslandEvents.RunCommand({ command: 'composer.type', input: { text: unreadPrompt, append: true, paragraph: true, thread: 't9' } }),
+        )
+        .resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [queueMerges] } }))
+      expect(s.model.review.handedOff).toEqual({ subject, threadTitle: '#7 Add the merge queue', unread: true })
+    }),
+  )
+
+  it.effect('ignores another handoff press and Start thread while a handoff runs', () =>
+    Effect.gen(function* () {
+      const s = yield* storyWith()
+      s.send(pressed).expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+      s.send(pressed).expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+      expect(s.model.handoff.running?._tag).toBe('Reading')
+
+      s.resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }))
+      s.expectExact(StartPullRequestThread.make({ pullRequest: target }))
+      s.send(pressed)
+        .send(PullRequestDetailPanelMessage.ClickedStartThread())
+        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+      expect(s.model.handoff.running).toEqual({ _tag: 'Starting', subject, prompt, unread: false })
+
+      s.resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: startedThread }))
+        .emitted(
+          IslandEvents.OpenPanel({ kind: 'thread', params: { threadId: 't9' } }),
+          IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't9', title: '#7 Add the merge queue' } }),
+          IslandEvents.RunCommand({ command: 'composer.type', input: { text: prompt, append: true, paragraph: true, thread: 't9' } }),
+        )
+        .resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [queueMerges] } }))
+    }),
+  )
+})

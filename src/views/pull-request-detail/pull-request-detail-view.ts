@@ -41,6 +41,9 @@ import { css } from '../design/css.ts'
 import { handoffButtonText, pullRequestActionControlOf } from '../pull-request-actions/pull-request-action-state.ts'
 import type { HandoffThread, MergeDialogState, PullRequestActionControl, PullRequestActionState } from '../pull-request-actions/pull-request-action-state.ts'
 import { MergePullRequestDialog, PullRequestActionPlace } from '../pull-request-actions/pull-request-action-view.ts'
+import { HandoffChooserDialog } from '../pull-request-handoff/handoff-chooser-dialog.ts'
+import { handoffViewOf } from '../pull-request-handoff/handoff-state.ts'
+import type { HandoffTargets, PullRequestHandoffState } from '../pull-request-handoff/handoff-state.ts'
 import type { PullRequestChecksPage, PullRequestChecksUnreadable } from '../queries/get-pull-request-checks.ts'
 import type { PullRequestDetailPage, PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import type { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts'
@@ -300,20 +303,20 @@ const HeaderFacts = (h: H, found: FoundPullRequest) => {
   )
 }
 
-const StartThreadButton = (h: H, detail: PullRequestDetail, threadStart: ThreadStartView) =>
+const StartThreadButton = (h: H, detail: PullRequestDetail, threadStart: ThreadStartView, handoffBusy: boolean) =>
   h.button
     .attr('type', 'button')
     .class(buttonClasses.secondarySm)
     .attr('title', `Start a thread in a new workspace on ${headBranchLabelOf(detail)}`)
     .attr('data-pr-start-thread', '')
     .attr('aria-busy', threadStart.starting ? 'true' : 'false')
-    .disabled(threadStart.starting)
+    .disabled(threadStart.starting || handoffBusy)
     .on('click', PullRequestDetailPanelMessage.ClickedStartThread())
     .children(h.span.class(`${iconMasks.branch} ${styles.linkIcon}`).attr('aria-hidden', 'true'), threadStart.starting ? 'Starting thread…' : 'Start thread')
 
-const PullRequestLinks = (h: H, found: FoundPullRequest, linkCopy: 'idle' | 'copied' | 'failed', threadStart: ThreadStartView) =>
+const PullRequestLinks = (h: H, found: FoundPullRequest, linkCopy: 'idle' | 'copied' | 'failed', threadStart: ThreadStartView, handoffBusy: boolean) =>
   h.div.class(styles.links).children(
-    found.detail.state === 'open' && StartThreadButton(h, found.detail, threadStart),
+    found.detail.state === 'open' && StartThreadButton(h, found.detail, threadStart, handoffBusy),
     h.a
       .class(buttonClasses.secondarySm)
       .attr('href', found.detail.url)
@@ -479,6 +482,8 @@ export interface ThreadStartView {
 export interface FoundPullRequestOptions {
   readonly found: FoundPullRequest
   readonly openedPullRequest: PullRequestTarget
+  readonly handoffTargets: HandoffTargets
+  readonly handoffState: PullRequestHandoffState
   readonly view: PullRequestPanelView
   readonly checks: ChecksDisplay
   readonly files: FilesDisplay
@@ -549,7 +554,9 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
   const facts = detailActionFactsOf(options.found, newestChecksRollupOf(detail, options.checks), options.linkedThreads)
   const conflict = conflictLabelOf(detail)
   const { activity, review } = options
+  const handoffView = detail.state === 'open' ? handoffViewOf(options.handoffState, options.handoffTargets, options.threadStart.starting) : null
   const context: ReviewContext = {
+    handoffView,
     review,
     pullRequest: options.openedPullRequest,
     pullRequestUrl: detail.url,
@@ -557,7 +564,6 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
     newestHeadSha: options.newestHeadSha,
     permissions: activity._tag === 'Found' ? activity.activity.permissions : noReviewPermissions,
     nowMillis: activity._tag === 'Found' ? activity.receivedAtMillis : options.found.receivedAtMillis,
-    handoff: detail.state === 'open' ? facts.handoff : null,
     reviewRightsFailure: activity._tag === 'Failed' ? activity.message : null,
     loadFailure: options.loadFailure,
     diffFailure: options.files._tag === 'Failed' ? options.files.message : null,
@@ -586,7 +592,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
         state: options.action,
         messages: actionMessages,
       }),
-      PullRequestLinks(h, options.found, options.linkCopy, options.threadStart),
+      PullRequestLinks(h, options.found, options.linkCopy, options.threadStart, handoffView !== null && handoffView.running !== null),
       options.threadStart.problem !== null &&
         PanelParts.error(h, { id: 'pull-request-start-thread-problem', message: `Start thread: ${options.threadStart.problem}` }),
       ReviewActions(h, context, options.view === 'summary'),
@@ -598,6 +604,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
     options.mergeDialog !== null && MergePullRequestDialog(h, { id: 'pull-request-merge', dialog: options.mergeDialog, messages: mergeDialogMessages }),
     review.dialog === 'submit' && SubmitReviewDialog(h, { context, facts: options.reviewFacts }),
     review.dialog === 'reviewers' && ReviewerPickerDialog(h, review),
+    handoffView !== null && handoffView.chooser !== null && HandoffChooserDialog(h, { chooser: handoffView.chooser, nowMillis: context.nowMillis }),
   ]
 }
 

@@ -37,6 +37,7 @@ const startWith = (
     readonly projects?: ReadonlyArray<ProjectRef>
     readonly directory?: ProjectDirectoryShape
     readonly vcs?: InMemoryThreadWorkspacesOptions['vcs']
+    readonly fetchFailure?: string
     readonly startFailure?: string
   } = {},
 ) =>
@@ -56,6 +57,7 @@ const startWith = (
     const workspaces = makeInMemoryThreadWorkspaces({
       threadKernel: server.threadKernel,
       vcs: options.vcs ?? { [upstreamProject.path]: 'git', [forkProject.path]: 'git' },
+      ...(options.fetchFailure === undefined ? null : { fetchFailure: options.fetchFailure }),
       ...(options.startFailure === undefined ? null : { startFailure: options.startFailure }),
     })
     const target = makePullRequestTarget(detail.number)
@@ -180,6 +182,20 @@ describe('PullRequestThreadStart.start', () => {
       const { output, linked } = yield* startWith(sameRepository, { startFailure: 'fatal: invalid reference: origin/merge-queue' })
 
       expect(output).toEqual({ _tag: 'StartFailed', message: 'fatal: invalid reference: origin/merge-queue' })
+      expect(linked).toEqual([])
+    }),
+  )
+
+  it.effect('answers why NOTREcode could not fetch the branch, stops before starting a thread, and links nothing', () =>
+    Effect.gen(function* () {
+      const message = "NOTREcode could not fetch origin in /work/octo-repo: error: unknown option `no-color'"
+      const { output, calls, linked } = yield* startWith(sameRepository, { fetchFailure: message })
+
+      expect(output).toEqual({ _tag: 'StartFailed', message })
+      expect(calls).toEqual([
+        { _tag: 'ProjectVcs', project: '/work/octo-repo' },
+        { _tag: 'FetchRemote', project: '/work/octo-repo', remote: 'origin' },
+      ])
       expect(linked).toEqual([])
     }),
   )

@@ -39,6 +39,17 @@ import {
   THREAD_OPEN_PAGE_COMMAND,
   threadHandoffEvents,
 } from '../pull-request-actions/thread-handoff.ts'
+import type { HandoffMessage } from '../pull-request-handoff/handoff-message.ts'
+import {
+  chosenThreadGoneMessageOf,
+  handoffPressedOf,
+  handoffProblemAfterLinksRead,
+  handoffTargetsOf,
+  handoffTargetsOfThreads,
+  idleHandoffState,
+  PullRequestHandoffState,
+} from '../pull-request-handoff/handoff-state.ts'
+import type { HandoffSubject } from '../pull-request-handoff/handoff-state.ts'
 import { reviewFieldKey, ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
 import {
   afterActivityRead,
@@ -418,6 +429,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   activity: RemoteAnswer(PullRequestActivityPage, PullRequestActivityUnreadable),
   review: PullRequestReviewState,
   linkedThreads: RemoteAnswer(PullRequestLinkedThreadsOutput, PullRequestLinkedThreadsUnreadable),
+  handoff: PullRequestHandoffState,
 })
 export type PullRequestDetailPanelModel = typeof PullRequestDetailPanelModel.Type
 
@@ -444,6 +456,7 @@ type PullRequestPanelCommands =
   | FindPullRequestReviewers
   | RefreshPullRequest
   | HighlightPullRequestFiles
+  | StartPullRequestThread
 
 type PullRequestDetailPanelStep = Component.Step<PullRequestDetailPanelModel, PullRequestDetailPanelMessage, IslandEvents, PullRequestPanelCommands>
 
@@ -769,17 +782,165 @@ const reviewFactsOf = (model: PullRequestDetailPanelModel): ReviewFacts => {
   }
 }
 
-const findingHandedOff = (step: PullRequestDetailPanelStep, subjectId: string): PullRequestDetailPanelStep => {
-  const read = actionFactsOf(step.model)
-  const activity = displayPullRequestActivity(step.model.activity)
-  const handoff = read?.facts.handoff ?? null
-  const finding = activity._tag === 'Found' ? findingOf(activity.activity, step.model.review, subjectId) : null
-  if (read === null || handoff === null || finding === null) {
-    return step
+const handoffPromptOf = (model: PullRequestDetailPanelModel, subject: HandoffSubject): { readonly prompt: string; readonly unread: boolean } | null => {
+  switch (subject._tag) {
+    case 'Finding': {
+      const read = actionFactsOf(model)
+      const activity = displayPullRequestActivity(model.activity)
+      const finding = activity._tag === 'Found' ? findingOf(activity.activity, model.review, subject.subjectId) : null
+      if (read === null || read.found.detail.state !== 'open' || finding === null) {
+        return null
+      }
+      return { prompt: fixFindingPrompt(read.found.detail, finding), unread: finding.unread }
+    }
   }
-  return step
-    .evolve({ review: review => ({ ...review, handedOff: { subjectId, threadTitle: handoff.title, unread: finding.unread } }) })
-    .emit(...threadHandoffEvents({ threadId: handoff.threadId, threadTitle: handoff.title, prompt: fixFindingPrompt(read.found.detail, finding) }))
+}
+
+const NO_THREAD_LINKED_PROBLEM = 'No thread is linked to this pull request any more. Press again to start one.'
+
+const handoffPressed = ($: PullRequestDetailPanelUpdate, subject: HandoffSubject): PullRequestDetailPanelStep => {
+  const { target, handoff } = $.model
+  const read = actionFactsOf($.model)
+  if (
+    target === null ||
+    read === null ||
+    read.found.detail.state !== 'open' ||
+    handoff.running !== null ||
+    handoff.chooser !== null ||
+    $.model.threadStart.starting
+  ) {
+    return $.evolve({})
+  }
+  const pressed = handoffPressedOf(handoffTargetsOf($.model.linkedThreads))
+  return $.evolve({
+    handoff: { running: { _tag: 'Reading', subject, pressed }, problem: null, chooser: null },
+    review: review => ({ ...review, handedOff: null }),
+  }).run(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+}
+
+const linkedThreadsRead = ($: PullRequestDetailPanelUpdate, output: PullRequestLinkedThreadsOutput): PullRequestDetailPanelStep => {
+  const { model } = $
+  const { target, handoff } = model
+  const running = handoff.running
+  if (running !== null && running._tag === 'Reading') {
+    const answered = $.evolve({ linkedThreads: answeredWith(output), handoff: { ...handoff, running: null } })
+    const resolved = handoffPromptOf(model, running.subject)
+    if (resolved === null) {
+      return answered
+    }
+    const targets = handoffTargetsOfThreads(output.threads)
+    const pressed = running.pressed
+    if (pressed._tag === 'Chosen') {
+      const chosen = output.threads.find(thread => thread.threadId === pressed.threadId)
+      if (chosen !== undefined) {
+        return answered
+          .evolve({
+            handoff: { ...handoff, running: null, chooser: null, problem: null },
+            review: review => ({ ...review, handedOff: { subject: running.subject, threadTitle: chosen.title, unread: resolved.unread } }),
+          })
+          .emit(...threadHandoffEvents({ threadId: chosen.threadId, threadTitle: chosen.title, prompt: resolved.prompt }))
+      }
+      return answered.evolve({
+        handoff: {
+          ...handoff,
+          running: null,
+          chooser: null,
+          problem: {
+            subject: running.subject,
+            kind: { _tag: 'ChosenGone', threadId: pressed.threadId },
+            message: chosenThreadGoneMessageOf(pressed.title),
+          },
+        },
+      })
+    }
+    switch (targets._tag) {
+      case 'None': {
+        if (pressed._tag === 'NewThread') {
+          if (target === null) {
+            return answered
+          }
+          return answered
+            .evolve({
+              handoff: { ...handoff, running: { _tag: 'Starting', subject: running.subject, prompt: resolved.prompt, unread: resolved.unread } },
+            })
+            .run(StartPullRequestThread.make({ pullRequest: target }))
+        }
+        return answered.evolve({
+          handoff: {
+            ...handoff,
+            running: null,
+            problem: { subject: running.subject, kind: { _tag: 'NoThreadLinked' }, message: NO_THREAD_LINKED_PROBLEM },
+          },
+        })
+      }
+      case 'One': {
+        const { thread } = targets
+        return answered
+          .evolve({
+            handoff: { ...handoff, running: null },
+            review: review => ({ ...review, handedOff: { subject: running.subject, threadTitle: thread.title, unread: resolved.unread } }),
+          })
+          .emit(...threadHandoffEvents({ threadId: thread.threadId, threadTitle: thread.title, prompt: resolved.prompt }))
+      }
+      case 'Several':
+        return answered.evolve({ handoff: { ...handoff, running: null, chooser: { subject: running.subject, threads: targets.threads } } })
+    }
+  }
+  const targets = handoffTargetsOfThreads(output.threads)
+  return $.evolve({
+    linkedThreads: answeredWith(output),
+    handoff: { ...handoff, problem: handoffProblemAfterLinksRead(handoff.problem, targets) },
+  })
+}
+
+const linkedThreadsReadFailed = ($: PullRequestDetailPanelUpdate, failure: PullRequestLinkedThreadsUnreadable): PullRequestDetailPanelStep => {
+  const { handoff } = $.model
+  const running = handoff.running
+  if (running !== null && running._tag === 'Reading') {
+    return $.evolve({
+      linkedThreads: answer => failedWith(answer, failure),
+      handoff: {
+        ...handoff,
+        running: null,
+        problem: { subject: running.subject, kind: { _tag: 'LinksUnread' }, message: `The linked threads could not be read: ${failure.message}` },
+      },
+    })
+  }
+  return $.evolve({ linkedThreads: answer => failedWith(answer, failure) })
+}
+
+const handoffThreadPicked = ($: PullRequestDetailPanelUpdate, threadId: string): PullRequestDetailPanelStep => {
+  const { model } = $
+  const { target, handoff } = model
+  const chooser = handoff.chooser
+  if (chooser === null) {
+    return $.evolve({})
+  }
+  const thread = chooser.threads.find(each => each.threadId === threadId)
+  if (thread === undefined) {
+    return $.evolve({})
+  }
+  if (target === null || handoffPromptOf(model, chooser.subject) === null) {
+    return $.evolve({ handoff: { ...handoff, chooser: null } })
+  }
+  return $.evolve({
+    handoff: {
+      running: { _tag: 'Reading', subject: chooser.subject, pressed: { _tag: 'Chosen', threadId: thread.threadId, title: thread.title } },
+      chooser: null,
+      problem: null,
+    },
+  }).run(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+}
+
+const gotHandoffMessage = ($: PullRequestDetailPanelUpdate, message: HandoffMessage): PullRequestDetailPanelStep => {
+  switch (message._tag) {
+    case 'Pressed':
+      return handoffPressed($, message.subject)
+    case 'PickedThread':
+      return handoffThreadPicked($, message.threadId)
+    case 'CancelledChooser':
+      return $.model.handoff.chooser === null ? $.evolve({}) : $.evolve({ handoff: { ...$.model.handoff, chooser: null } })
+  }
 }
 
 const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullRequest: PullRequestTarget): PullRequestDetailPanelStep => {
@@ -810,8 +971,6 @@ const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullReque
     }
     case 'ReadAgain':
       return readPullRequestAgain(step, pullRequest)
-    case 'HandOffFinding':
-      return findingHandedOff(step, ask.subjectId)
   }
 }
 
@@ -856,7 +1015,7 @@ const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestA
 const clickedStartThread = PullRequestDetailPanelDef.update('ClickedStartThread', $ => {
   const read = actionFactsOf($.model)
   const { target } = $.model
-  return read === null || target === null || $.model.threadStart.starting || read.found.detail.state !== 'open'
+  return read === null || target === null || $.model.threadStart.starting || $.model.handoff.running !== null || read.found.detail.state !== 'open'
     ? $.model
     : $.evolve({ threadStart: { starting: true, problem: null } }).run(StartPullRequestThread.make({ pullRequest: target }))
 })
@@ -875,19 +1034,50 @@ const threadStartProblemOf = (output: Exclude<StartPullRequestThreadOutput, { re
   }
 }
 
+const threadLinkFailureProblem = (linkFailure: string): string => `The thread started, but is not linked to this pull request: ${linkFailure}`
+
 const succeededStartThread = PullRequestDetailPanelDef.update('SucceededStartPullRequestThread', ($, { output }) => {
+  const { model } = $
+  const running = model.handoff.running
+  if (running !== null && running._tag === 'Starting') {
+    const nextHandoff = { ...model.handoff, running: null, problem: null }
+    if (output._tag !== 'Started') {
+      return $.evolve({
+        handoff: { ...nextHandoff, problem: { subject: running.subject, kind: { _tag: 'StartFailed' }, message: threadStartProblemOf(output) } },
+      })
+    }
+    const started = $.evolve({
+      handoff: nextHandoff,
+      threadStart: { starting: false, problem: output.linkFailure === null ? null : threadLinkFailureProblem(output.linkFailure) },
+      review: review => ({ ...review, handedOff: { subject: running.subject, threadTitle: output.title, unread: running.unread } }),
+    })
+    const { target } = model
+    const reread = target === null ? started : started.evolve({ linkedThreads: readingAnswer }).run(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+    return reread.emit(...threadHandoffEvents({ threadId: output.threadId, threadTitle: output.title, prompt: running.prompt }))
+  }
   if (output._tag !== 'Started') {
     return $.evolve({ threadStart: { starting: false, problem: threadStartProblemOf(output) } })
   }
   const started = $.evolve({
     threadStart: {
       starting: false,
-      problem: output.linkFailure === null ? null : `The thread started, but is not linked to this pull request: ${output.linkFailure}`,
+      problem: output.linkFailure === null ? null : threadLinkFailureProblem(output.linkFailure),
     },
   })
-  const { target } = $.model
+  const { target } = model
   const reread = target === null ? started : started.evolve({ linkedThreads: readingAnswer }).run(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
   return reread.emit(IslandEvents.RunCommand({ command: THREAD_OPEN_PAGE_COMMAND, input: { threadId: output.threadId, title: output.title } }))
+})
+
+const failedStartThread = PullRequestDetailPanelDef.update('FailedStartPullRequestThread', ($, { message }) => {
+  const { model } = $
+  const running = model.handoff.running
+  if (running !== null && running._tag === 'Starting') {
+    return $.evolve({
+      handoff: { ...model.handoff, running: null, problem: { subject: running.subject, kind: { _tag: 'StartFailed' }, message } },
+    })
+  }
+  return $.evolve({ threadStart: { starting: false, problem: message } })
 })
 
 export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
@@ -915,6 +1105,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       activity: notAskedAnswer,
       review: initialReviewState,
       linkedThreads: notAskedAnswer,
+      handoff: idleHandoffState,
     }).run(ReadPullRequestPanelParams.make()),
   subscriptions: $ => {
     const { target, review } = $.model
@@ -961,13 +1152,14 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     FailedReadPullRequestDetail: ($, { failure }) => $.evolve({ detail: answer => failedWith(answer, failure) }),
     SucceededReadPullRequestChecks: checksRead,
     FailedReadPullRequestChecks: ($, { failure }) => $.evolve({ checks: answer => failedWith(answer, failure) }),
-    SucceededReadPullRequestLinkedThreads: ($, { output }) => $.evolve({ linkedThreads: answeredWith(output) }),
-    FailedReadPullRequestLinkedThreads: ($, { failure }) => $.evolve({ linkedThreads: answer => failedWith(answer, failure) }),
+    SucceededReadPullRequestLinkedThreads: ($, { output }) => linkedThreadsRead($, output),
+    FailedReadPullRequestLinkedThreads: ($, { failure }) => linkedThreadsReadFailed($, failure),
     SelectedView: selectedView,
     SucceededReadPullRequestFiles: filesRead,
     SucceededReadPullRequestActivity: activityRead,
     FailedReadPullRequestActivity: ($, { failure }) => $.evolve({ activity: answer => failedWith(answer, failure) }),
     GotReviewMessage: gotReviewMessage,
+    GotHandoffMessage: ($, { message }) => gotHandoffMessage($, message),
     CompletedHighlightPullRequestFiles: ($, { tones }) => $.evolve({ fileTones: tones }),
     FailedReadPullRequestFiles: ($, { failure }) =>
       $.model.loadingNewCommits && !$.model.refreshing
@@ -1014,7 +1206,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     ClickedResolveConflicts: $ => handedOff($, 'resolve'),
     ClickedStartThread: clickedStartThread,
     SucceededStartPullRequestThread: succeededStartThread,
-    FailedStartPullRequestThread: ($, { message }) => $.evolve({ threadStart: { starting: false, problem: message } }),
+    FailedStartPullRequestThread: failedStartThread,
   },
   view: (h, model) =>
     h.main
@@ -1040,6 +1232,8 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           action: model.action,
           mergeDialog: model.mergeDialog,
           threadStart: model.threadStart,
+          handoffTargets: handoffTargetsOf(model.linkedThreads),
+          handoffState: model.handoff,
         }),
       ),
 })

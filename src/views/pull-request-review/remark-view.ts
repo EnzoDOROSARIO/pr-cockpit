@@ -8,6 +8,18 @@ import { Markdown, parseMarkdown } from '../components/markdown.ts'
 import { AuthorMark } from '../components/pull-request-meta.ts'
 import { RelativeTime } from '../components/relative-time.ts'
 import { css } from '../design/css.ts'
+import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
+import { HandoffMessage } from '../pull-request-handoff/handoff-message.ts'
+import { handoffButtonStyle } from '../pull-request-handoff/handoff-button-style.ts'
+import {
+  handoffButtonBlockedBy,
+  handoffButtonBusyOf,
+  handoffButtonWordsOf,
+  handoffProblemMessageOf,
+  handoffSubjectKey,
+  handoffThreadLabelOf,
+} from '../pull-request-handoff/handoff-state.ts'
+import type { HandoffSubject } from '../pull-request-handoff/handoff-state.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
 import type { ReviewField } from './pull-request-review-message.ts'
 import { fieldTextOf, isTaskRunning, taskOf } from './pull-request-review-state.ts'
@@ -19,7 +31,7 @@ import { reactionTaskKey } from './review-task-keys.ts'
 const styles = {
   remark: css.class({ display: 'flex', flexDirection: 'column', gap: 0.75, minWidth: 0, fontFamily: 'sans', fontSize: 'sm' }),
   head: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75, minWidth: 0, color: 'fg-muted' }),
-  actions: css.class({ display: 'flex', alignItems: 'center', gap: 0.25, marginInlineStart: 'auto' }),
+  actions: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.25, marginInlineStart: 'auto' }),
   hidden: css.class({ color: 'fg-muted', cursor: 'pointer' }),
   reactions: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5 }),
   reaction: css.class({
@@ -42,6 +54,7 @@ const styles = {
     phone: { minHeight: '36px', paddingInline: 1.25 },
   }),
   handedOff: css.class({ margin: 0, color: 'fg-muted', fontSize: 'sm' }),
+  handoffProblem: css.class({ margin: 0, color: 'danger-ink', fontSize: 'sm', overflowWrap: 'anywhere' }),
 }
 
 const reactionFaces: Readonly<Record<ReactionContent, { readonly emoji: string; readonly name: string }>> = {
@@ -114,29 +127,40 @@ export const ReactionBar = (
 }
 
 export const FixFindingButton = (h: ReviewH, subjectId: string, context: ReviewContext) => {
-  const { handoff } = context
-  if (handoff === null) {
+  const view = context.handoffView
+  if (view === null) {
     return null
   }
-  const tip = `Puts a prompt in the message box of ${handoff.title === null ? 'the linked thread' : `“${handoff.title}”`}, for you to review and send`
+  const subject: HandoffSubject = { _tag: 'Finding', subjectId }
+  const words = handoffButtonWordsOf(view.targets)
+  const busy = handoffButtonBusyOf(view, subject)
+  const blocked = handoffButtonBlockedBy(view)
   return h.button
     .attr('type', 'button')
-    .class(buttonClasses.ghostXs)
-    .attr('data-tip', tip)
-    .attr('aria-description', tip)
+    .class(`${buttonClasses.ghostXs} ${handoffButtonStyle}`)
+    .attr('data-tip', words.tip)
+    .attr('aria-description', words.tip)
     .attr('data-pr-fix-finding', subjectId)
-    .on('click', reviewing(ReviewMessage.ClickedFixFinding({ subjectId })))
-    .children('Fix in thread')
+    .attr('aria-haspopup', words.hasPopup ? 'dialog' : undefined)
+    .attr('aria-busy', String(busy))
+    .attr('aria-disabled', blocked ? 'true' : undefined)
+    .on('click', PullRequestDetailPanelMessage.GotHandoffMessage({ message: HandoffMessage.Pressed({ subject }) }))
+    .children(words.label)
 }
 
-export const HandedOffNote = (h: ReviewH, subjectId: string, context: ReviewContext) => {
+export const HandoffNote = (h: ReviewH, subjectId: string, context: ReviewContext) => {
+  const subject: HandoffSubject = { _tag: 'Finding', subjectId }
+  const problem = context.handoffView === null ? null : handoffProblemMessageOf(context.handoffView, subject)
+  if (problem !== null) {
+    return h.p.class(styles.handoffProblem).attr('role', 'alert').attr('data-pr-handoff-problem', subjectId).children(problem)
+  }
   const { handedOff } = context.review
-  return handedOff?.subjectId === subjectId
+  return handedOff !== null && handoffSubjectKey(handedOff.subject) === handoffSubjectKey(subject)
     ? h.p
         .class(styles.handedOff)
         .attr('role', 'status')
         .children(
-          `Prompt put in the message box of ${handedOff.threadTitle === null ? 'the thread' : `“${handedOff.threadTitle}”`}: review it there, then send it.${handedOff.unread ? ' It says that later comments of this thread are not in it.' : ''}`,
+          `The prompt was added to the message box of ${handoffThreadLabelOf(handedOff.threadTitle, 'the thread')}: review it there, then send it.${handedOff.unread ? ' It says that later comments of this thread are not in it.' : ''}`,
         )
     : null
 }
@@ -206,6 +230,6 @@ export const Remark = (h: ReviewH, options: RemarkOptions) => {
         : remark.isHidden && written
           ? h.details.children(h.summary.class(styles.hidden).children('Show the hidden comment'), body)
           : body,
-      options.fixable && HandedOffNote(h, remark.id, context),
+      options.fixable && HandoffNote(h, remark.id, context),
     )
 }

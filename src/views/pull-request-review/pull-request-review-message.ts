@@ -70,7 +70,6 @@ export const ReviewMessage = UiSchema.TaggedEnum({
   TypedReviewerSearch: { query: Schema.String },
   ClickedSetReviewerRequested: { reviewer: ReviewerRef, requested: Schema.Boolean },
   ClickedLoadNewCommits: {},
-  ClickedFixFinding: { subjectId: Schema.String },
   ClickedGoToComment: { anchor: ReviewAnchor },
   ToldWhetherSent: { taskKey: Schema.String, sent: Schema.Boolean },
   RestoredDrafts: { drafts: ReviewDrafts, setAsideAs: Schema.NullOr(Schema.String) },

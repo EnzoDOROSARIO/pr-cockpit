@@ -9,6 +9,7 @@ import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import { isCommentBody, isReviewWorthSending, PullRequestReviewWrite, reviewAnchorKey, ReviewerCandidates } from '../../domain/pull-request-review.ts'
 import type { ReviewAnchor, ReviewSubmission } from '../../domain/pull-request-review.ts'
 import { PullRequestWriteFailure, writeFailureOf } from '../pull-request-actions/pull-request-action-state.ts'
+import { HandoffSubject } from '../pull-request-handoff/handoff-state.ts'
 import { readFailureMessage } from '../queries/read-failure-message.ts'
 import { ReviewDialog, ReviewDrafts, reviewFieldKey } from './pull-request-review-message.ts'
 import { addedUnansweredKeys, matchesWrite, noReviewDrafts, shownDraftsAfterKeeping, storedDraftsAfter } from './review-drafts-change.ts'
@@ -47,7 +48,7 @@ export const PullRequestReviewState = Schema.Struct({
   laterComments: Schema.Record(Schema.String, ReviewThreadCommentsPage),
   threadReadings: Schema.Record(Schema.String, ThreadCommentsReading),
   reviewerSearch: ReviewerSearch,
-  handedOff: Schema.NullOr(Schema.Struct({ subjectId: Schema.String, threadTitle: Schema.NullOr(Schema.String), unread: Schema.Boolean })),
+  handedOff: Schema.NullOr(Schema.Struct({ subject: HandoffSubject, threadTitle: Schema.NullOr(Schema.String), unread: Schema.Boolean })),
 })
 export type PullRequestReviewState = typeof PullRequestReviewState.Type
 
@@ -95,7 +96,6 @@ export type ReviewAsk =
   | { readonly _tag: 'LoadNewCommits' }
   | { readonly _tag: 'ReadDiff' }
   | { readonly _tag: 'ShowFiles' }
-  | { readonly _tag: 'HandOffFinding'; readonly subjectId: string }
 
 export interface ReviewStep {
   readonly review: PullRequestReviewState
@@ -578,8 +578,6 @@ export const reviewAfter = (review: PullRequestReviewState, message: ReviewMessa
     }
     case 'ToldWhetherSent':
       return toldWhetherSent(review, message.taskKey, message.sent, facts)
-    case 'ClickedFixFinding':
-      return step(review, { _tag: 'HandOffFinding', subjectId: message.subjectId })
     case 'RestoredDrafts':
       return step({ ...review, restored: true, drafts: restoredDrafts(review, message.drafts), kept: message.drafts, setAsideAs: message.setAsideAs })
     case 'SucceededKeepDrafts':

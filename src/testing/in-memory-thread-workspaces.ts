@@ -12,6 +12,7 @@ export type ThreadWorkspaceCall =
 export interface InMemoryThreadWorkspacesOptions {
   readonly threadKernel: InMemoryThreadKernel
   readonly vcs: Readonly<Record<string, ProjectVcs>>
+  readonly fetchFailure?: string
   readonly startFailure?: string
   readonly createdAt?: number
 }
@@ -31,8 +32,12 @@ export const makeInMemoryThreadWorkspaces = (options: InMemoryThreadWorkspacesOp
         return options.vcs[project] ?? null
       }),
     fetchRemote: ({ project, remote }) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
         calls.push({ _tag: 'FetchRemote', project, remote })
+        if (options.fetchFailure !== undefined) {
+          return Effect.fail(new ThreadWorkspaceFailed({ message: options.fetchFailure }))
+        }
+        return Effect.void
       }),
     startThread: ({ title, project, base }) =>
       Effect.suspend(() => {

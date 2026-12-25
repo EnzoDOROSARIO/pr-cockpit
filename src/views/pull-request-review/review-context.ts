@@ -1,8 +1,8 @@
 import type { Html } from '@effect/ui/html'
 import type { PullRequestActivity, ReviewPermissions } from '../../domain/pull-request-activity.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
-import type { HandoffThread } from '../pull-request-actions/pull-request-action-state.ts'
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
+import type { HandoffView } from '../pull-request-handoff/handoff-state.ts'
 import type { PullRequestActivityPage, PullRequestActivityUnreadable } from '../queries/get-pull-request-activity.ts'
 import { readFailureMessage } from '../queries/read-failure-message.ts'
 import type { RemoteAnswer } from '../queries/remote-answer.ts'
@@ -14,6 +14,7 @@ export type ReviewH = Html.H<PullRequestDetailPanelMessage>
 export const reviewing = (message: ReviewMessage) => PullRequestDetailPanelMessage.GotReviewMessage({ message })
 
 export interface ReviewContext {
+  readonly handoffView: HandoffView | null
   readonly review: PullRequestReviewState
   readonly pullRequest: PullRequestTarget
   readonly pullRequestUrl: string
@@ -21,7 +22,6 @@ export interface ReviewContext {
   readonly newestHeadSha: string | null
   readonly permissions: ReviewPermissions
   readonly nowMillis: number
-  readonly handoff: HandoffThread | null
   readonly reviewRightsFailure: string | null
   readonly loadFailure: string | null
   readonly diffFailure: string | null

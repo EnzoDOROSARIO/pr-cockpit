@@ -97,11 +97,14 @@ export interface ThreadHandoff {
   readonly prompt: string
 }
 
-/** The page runs the commands of one update one after the other, each as if the person ran it. */
 export const threadHandoffEvents = (handoff: ThreadHandoff): ReadonlyArray<IslandEvents> => [
+  IslandEvents.OpenPanel({ kind: 'thread', params: { threadId: handoff.threadId } }),
   IslandEvents.RunCommand({
     command: THREAD_OPEN_PAGE_COMMAND,
     input: handoff.threadTitle === null ? { threadId: handoff.threadId } : { threadId: handoff.threadId, title: handoff.threadTitle },
   }),
-  IslandEvents.RunCommand({ command: COMPOSER_TYPE_PAGE_COMMAND, input: { text: handoff.prompt } }),
+  IslandEvents.RunCommand({
+    command: COMPOSER_TYPE_PAGE_COMMAND,
+    input: { text: handoff.prompt, append: true, paragraph: true, thread: handoff.threadId },
+  }),
 ]

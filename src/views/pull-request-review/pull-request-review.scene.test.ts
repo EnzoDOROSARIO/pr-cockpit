@@ -1,5 +1,6 @@
 import { HtmlCommand } from '@effect/ui/html'
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
+import { Dialog, DialogEvents } from '@effect/ui-kit'
 import { Locator } from '@effect/ui/testing'
 import { afterEach, describe, expect, it } from '@effect/vitest'
 import { IslandEvents } from '@notrecode/web-plugin'
@@ -39,14 +40,17 @@ import {
   ReadReviewThreadComments,
   RefreshPullRequest,
   RunPullRequestAction,
+  StartPullRequestThread,
   WritePullRequestReview,
 } from '../pull-request-detail/pull-request-detail-panel.ts'
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
+import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import { PullRequestActivityUnreadable } from '../queries/get-pull-request-activity.ts'
 import { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts'
 import { PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import type { PullRequestDetailPage } from '../queries/get-pull-request-detail.ts'
+import { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request-linked-threads.ts'
 import {
   makeDetailOutcomePage,
   makeFoundActivityPage,
@@ -72,7 +76,10 @@ const target = makePullRequestTarget(7)
 const seenHead = FIXTURE_HEAD_SHA
 const pushedHead = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567'
 const detail = makePullRequestDetail({ number: 7, title: 'Add the merge queue', headSha: seenHead })
-const queueMerges: LinkedThread = { threadId: ThreadId.make('t1'), title: 'Queue merges', linkedAt: DateTime.makeUnsafe('2026-12-13T09:00:00Z') }
+const linkedThread = (id: string, title: string, at: string): LinkedThread => ({ threadId: ThreadId.make(id), title, linkedAt: DateTime.makeUnsafe(at) })
+const queueMerges = linkedThread('t1', 'Queue merges', '2026-12-13T09:00:00Z')
+const newestThread = linkedThread('t2', 'Rework the queue', '2026-12-13T11:00:00Z')
+const olderSameTitle = linkedThread('t3', 'Queue merges', '2026-12-13T08:00:00Z')
 
 const button = (name: string | RegExp) => HtmlLocator.role('button', { name })
 /** The kit's dialogs count as hidden here: they show themselves as popovers only once the browser mounted them. */
@@ -144,13 +151,28 @@ const settleFilesRead = (s: PanelScene, files: ReadonlyArray<PullRequestFile> = 
     .resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: {} }))
 
 const filesScene = (
-  options: { readonly activity?: PullRequestActivity; readonly drafts?: ReviewDrafts; readonly files?: ReadonlyArray<PullRequestFile> } = {},
+  options: {
+    readonly activity?: PullRequestActivity
+    readonly drafts?: ReviewDrafts
+    readonly files?: ReadonlyArray<PullRequestFile>
+    readonly threads?: ReadonlyArray<LinkedThread>
+    readonly detail?: PullRequestDetail
+  } = {},
 ) =>
-  Effect.map(panelScene([], { activity: options.activity, drafts: options.drafts }), s =>
+  Effect.map(panelSceneOf(options.detail ?? detail, options.threads, { activity: options.activity, drafts: options.drafts }), s =>
     settleFilesRead(settleActivityRead(s.click(button(/^Files changed/u)), options.activity), options.files),
   )
 
 const settleConversationAgain = (s: PanelScene, activity: PullRequestActivity) => settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity })
+
+const refreshConversation = (s: PanelScene, options: { readonly threads?: ReadonlyArray<LinkedThread>; readonly activity?: PullRequestActivity } = {}) =>
+  settleDetailReads(
+    s
+      .click(button('Refresh'))
+      .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+      .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest()),
+    { detail: makeFoundDetailPage(detail), linkedThreads: options.threads ?? [], activity: options.activity },
+  )
 
 const pushedDetail = { ...detail, headSha: pushedHead }
 const pushedActivity = makePullRequestActivity({ headSha: pushedHead })
@@ -269,6 +291,35 @@ const threadPageRead = (cursor: string, ids: ReadonlyArray<string>, nextComments
 const fileCommentCount = Locator.attr('data-diff-comments')
 
 const threadPageAt = (cursor: string) => ReadReviewThreadComments.make({ pullRequest: target, threadId: 'thread-1', cursor })
+
+const handoffRead = (threads: ReadonlyArray<LinkedThread>) => PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads } })
+const readLinkedThreads = ReadPullRequestLinkedThreads.make({ pullRequest: target })
+const chooser = Locator.attr('data-pr-handoff-chooser')
+const inHandoffChooser = (role: 'button' | 'heading' | 'dialog', name: string | RegExp) =>
+  Locator.inside(chooser, HtmlLocator.role(role, { name, hidden: true }))
+const startedThread = {
+  _tag: 'Started',
+  threadId: ThreadId.make('t9'),
+  title: '#7 Add the merge queue',
+  project: '/work/grace-octo-repo',
+  vcs: 'git',
+  base: 'origin/merge-queue',
+  workspacePath: '/work/grace-octo-repo-threads/thread-t9',
+  linkFailure: null,
+} as const
+const threadHandoff = (thread: { readonly threadId: string; readonly title: string }, prompt: string) =>
+  [
+    IslandEvents.OpenPanel({ kind: 'thread', params: { threadId: thread.threadId } }),
+    IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: thread.threadId, title: thread.title } }),
+    IslandEvents.RunCommand({ command: 'composer.type', input: { text: prompt, append: true, paragraph: true, thread: thread.threadId } }),
+  ] as const
+const queueMergesPrompt = fixFindingPrompt(detail, {
+  url: makeReviewThread().comments[0]?.url ?? null,
+  place: 'src/queue.ts, line 2',
+  diffHunk: makeReviewThread().diffHunk,
+  comments: makeReviewThread().comments,
+  unread: false,
+})
 
 describe('Pull request panel: conversation', () => {
   it.effect('shows comments, reviews and threads oldest first, with the lines each thread is on', () =>
@@ -673,12 +724,15 @@ describe('Pull request panel: conversation', () => {
         unread: false,
       })
       s.click(button('Fix in thread'))
+        .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
         .emitted(
+          IslandEvents.OpenPanel({ kind: 'thread', params: { threadId: 't1' } }),
           IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't1', title: 'Queue merges' } }),
-          IslandEvents.RunCommand({ command: 'composer.type', input: { text: prompt } }),
+          IslandEvents.RunCommand({ command: 'composer.type', input: { text: prompt, append: true, paragraph: true, thread: 't1' } }),
         )
         .expect(inThread('thread-1', HtmlLocator.role('status')))
-        .toHaveText('Prompt put in the message box of “Queue merges”: review it there, then send it.')
+        .toHaveText('The prompt was added to the message box of “Queue merges”: review it there, then send it.')
         .expectNone()
     }),
   )
@@ -689,12 +743,675 @@ describe('Pull request panel: conversation', () => {
       const s = yield* conversationScene(makePullRequestActivity({ threads: [thread] }), [queueMerges])
       const quoted = { url: thread.comments[0]?.url ?? null, place: 'src/queue.ts, line 2', diffHunk: thread.diffHunk, comments: thread.comments }
       s.click(button('Fix in thread'))
+        .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
         .emitted(
+          IslandEvents.OpenPanel({ kind: 'thread', params: { threadId: 't1' } }),
           IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't1', title: 'Queue merges' } }),
-          IslandEvents.RunCommand({ command: 'composer.type', input: { text: fixFindingPrompt(detail, { ...quoted, unread: true }) } }),
+          IslandEvents.RunCommand({
+            command: 'composer.type',
+            input: { text: fixFindingPrompt(detail, { ...quoted, unread: true }), append: true, paragraph: true, thread: 't1' },
+          }),
         )
         .expect(inThread('thread-1', HtmlLocator.role('status')))
         .toHaveText(/later comments/u)
+    }),
+  )
+
+  it.effect('labels the handoff button for none, one, several, and unreadable linked threads', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({ threads: [makeReviewThread()] })
+      const none = yield* conversationScene(activity)
+      none
+        .expect(inThread('thread-1', button('Fix in new thread')))
+        .toHaveAttribute('data-tip', "Starts a thread on this pull request's branch and puts the prompt in its message box, for you to review and send")
+        .expect(inThread('thread-1', button('Fix in new thread')))
+        .toHaveAttribute('aria-busy', 'false')
+
+      const one = yield* conversationScene(activity, [queueMerges])
+      one
+        .expect(inThread('thread-1', button('Fix in thread')))
+        .toHaveAttribute('data-tip', 'Puts a prompt in the message box of “Queue merges”, for you to review and send')
+
+      const several = yield* conversationScene(activity, [newestThread, queueMerges])
+      several
+        .expect(inThread('thread-1', button('Fix in thread')))
+        .toHaveAttribute('aria-haspopup', 'dialog')
+        .expect(inThread('thread-1', button('Fix in thread')))
+        .toHaveAttribute('data-tip', 'Choose which of the 2 linked threads gets the prompt')
+
+      const unreadable = yield* HtmlScene.make(PullRequestDetailPanel, {})
+      unreadable.resolve(
+        ReadPullRequestPanelParams,
+        PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }),
+      )
+      settleDetailReads(unreadable, {
+        detail: makeFoundDetailPage(detail),
+        linkedThreads: new PullRequestLinkedThreadsUnreadable({ message: 'away' }),
+        activity,
+      })
+      settleActivityRead(unreadable.click(button('Conversation')), activity)
+        .expect(inThread('thread-1', button('Fix in thread')))
+        .toHaveAttribute('data-tip', 'Reads the linked threads, then puts the prompt in a message box')
+    }),
+  )
+
+  it.effect('shows the handoff button on comments, reviews and discussions in the conversation', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(
+        makePullRequestActivity({ comments: [makePullRequestComment()], reviews: [makeSubmittedReview()], threads: [makeReviewThread()] }),
+      )
+      expect(
+        s
+          .all(Locator.attr('data-pr-fix-finding'))
+          .map(node => node.attrs?.['data-pr-fix-finding'])
+          .toSorted((left, right) => (left ?? '').localeCompare(right ?? '')),
+      ).toEqual(['comment-1', 'review-1', 'thread-1'])
+    }),
+  )
+
+  it.effect('starts a thread when Fix in new thread is pressed and no thread is linked, and adds the prompt without sending', () =>
+    Effect.gen(function* () {
+      const thread = makeReviewThread()
+      const s = yield* conversationScene(makePullRequestActivity({ threads: [thread] }))
+      const prompt = fixFindingPrompt(detail, {
+        url: thread.comments[0]?.url ?? null,
+        place: 'src/queue.ts, line 2',
+        diffHunk: thread.diffHunk,
+        comments: thread.comments,
+        unread: false,
+      })
+      s.click(button('Fix in new thread'))
+        .expectExact(readLinkedThreads)
+        .expect(button('Fix in new thread'))
+        .toHaveAttribute('aria-busy', 'true')
+        .expect(button('Fix in new thread'))
+        .toHaveAttribute('aria-disabled', 'true')
+        .expect(button('Fix in new thread'))
+        .toHaveAttribute('disabled', false)
+        .expect(button('Start thread'))
+        .toHaveAttribute('disabled', '')
+        .click(button('Fix in new thread'))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .expect(button('Fix in new thread'))
+        .toHaveAttribute('aria-busy', 'true')
+        .expect(button('Fix in new thread'))
+        .toHaveAttribute('aria-disabled', 'true')
+        .expect(button('Fix in new thread'))
+        .toHaveAttribute('disabled', false)
+        .click(button('Fix in new thread'))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: startedThread }))
+        .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+        .emitted(
+          IslandEvents.OpenPanel({ kind: 'thread', params: { threadId: 't9' } }),
+          IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't9', title: '#7 Add the merge queue' } }),
+          IslandEvents.RunCommand({ command: 'composer.type', input: { text: prompt, append: true, paragraph: true, thread: 't9' } }),
+        )
+        .expect(inThread('thread-1', HtmlLocator.role('status')))
+        .toHaveText('The prompt was added to the message box of “#7 Add the merge queue”: review it there, then send it.')
+        .expect(HtmlLocator.role('alert'))
+        .toBeAbsent()
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([linkedThread('t9', '#7 Add the merge queue', '2026-12-14T09:00:00Z')]))
+    }),
+  )
+
+  it.effect('uses the one thread a fresh read finds even when the button said Fix in new thread', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity({ threads: [makeReviewThread()] }))
+      s.click(button('Fix in new thread'))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .emitted(...threadHandoff(queueMerges, queueMergesPrompt))
+        .expectNone()
+    }),
+  )
+
+  it.effect('opens the chooser from Fix in new thread when the fresh read finds several threads', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity({ threads: [makeReviewThread()] }))
+      s.click(button('Fix in new thread'))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([newestThread, queueMerges]))
+        .expectMount(MoveFocusWithArrows({}))
+        .expect(chooser)
+        .toExist()
+        .click(inHandoffChooser('button', 'Cancel'))
+        .expect(chooser)
+        .toBeAbsent()
+        .expectNone()
+      expect(s.current.emitted).toEqual([])
+    }),
+  )
+
+  it.effect('creates no thread when Fix in thread is pressed and none is linked any more, says so, and starts one on the next press', () =>
+    Effect.gen(function* () {
+      const thread = makeReviewThread()
+      const s = yield* conversationScene(makePullRequestActivity({ threads: [thread] }), [queueMerges])
+      const prompt = fixFindingPrompt(detail, {
+        url: thread.comments[0]?.url ?? null,
+        place: 'src/queue.ts, line 2',
+        diffHunk: thread.diffHunk,
+        comments: thread.comments,
+        unread: false,
+      })
+      s.click(button('Fix in thread'))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
+        .expect(inThread('thread-1', Locator.attr('data-pr-handoff-problem', 'thread-1')))
+        .toHaveText('No thread is linked to this pull request any more. Press again to start one.')
+        .expect(inThread('thread-1', button('Fix in new thread')))
+        .toExist()
+        .expectNone()
+      expect(s.current.emitted).toEqual([])
+
+      s.click(inThread('thread-1', button('Fix in new thread')))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: startedThread }))
+        .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+        .emitted(
+          IslandEvents.OpenPanel({ kind: 'thread', params: { threadId: 't9' } }),
+          IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't9', title: '#7 Add the merge queue' } }),
+          IslandEvents.RunCommand({ command: 'composer.type', input: { text: prompt, append: true, paragraph: true, thread: 't9' } }),
+        )
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([linkedThread('t9', '#7 Add the merge queue', '2026-12-14T09:00:00Z')]))
+    }),
+  )
+
+  it.effect('says beside the button when the linked threads cannot be read, for either label', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({ threads: [makeReviewThread()] })
+      const failure = new PullRequestLinkedThreadsUnreadable({ message: 'away' })
+      const fromNew = yield* conversationScene(activity)
+      fromNew
+        .click(button('Fix in new thread'))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.FailedReadPullRequestLinkedThreads({ failure }))
+        .expect(inThread('thread-1', Locator.attr('data-pr-handoff-problem', 'thread-1')))
+        .toHaveText('The linked threads could not be read: away')
+        .expect(inThread('thread-1', button('Fix in thread')))
+        .toHaveAttribute('data-tip', 'Reads the linked threads, then puts the prompt in a message box')
+        .expectNone()
+      expect(fromNew.current.emitted).toEqual([])
+
+      const fromThread = yield* conversationScene(activity, [queueMerges])
+      fromThread
+        .click(button('Fix in thread'))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.FailedReadPullRequestLinkedThreads({ failure }))
+        .expect(inThread('thread-1', Locator.attr('data-pr-handoff-problem', 'thread-1')))
+        .toHaveText('The linked threads could not be read: away')
+        .expectNone()
+      expect(fromThread.current.emitted).toEqual([])
+    }),
+  )
+
+  it.effect('opens a chooser for several threads, newest link first, distinguishing equal titles by link time, and Cancel changes nothing', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity({ threads: [makeReviewThread()] }), [queueMerges])
+      s.click(button('Fix in thread'))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([olderSameTitle, newestThread, queueMerges]))
+        .expectMount(MoveFocusWithArrows({}))
+        .expect(inHandoffChooser('heading', 'Choose a thread'))
+        .toExist()
+      expect(s.all(Locator.inside(chooser, Locator.attr('data-pr-handoff-thread'))).map(node => node.attrs?.['data-pr-handoff-thread'])).toEqual([
+        't2',
+        't1',
+        't3',
+      ])
+      expect(s.all(Locator.inside(chooser, HtmlLocator.role('button', { hidden: true }))).map(node => HtmlLocator.nameOf(s.root, node))).toEqual([
+        'Close',
+        'Rework the queue, linked 1 hour ago',
+        'Queue merges, linked 3 hours ago',
+        'Queue merges, linked 4 hours ago',
+        'Cancel',
+      ])
+      expect(s.current.emitted).toEqual([])
+      s.click(inHandoffChooser('button', 'Cancel')).expect(chooser).toBeAbsent().expectNone()
+      expect(s.current.emitted).toEqual([])
+    }),
+  )
+
+  it.effect('closes the chooser on Escape without handing anything over', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity({ threads: [makeReviewThread()] }), [queueMerges])
+      s.click(button('Fix in thread'))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([newestThread, queueMerges]))
+        .expectMount(MoveFocusWithArrows({}))
+        .childEmit(Dialog, 'pull-request-handoff-chooser', DialogEvents.RequestedClose({ reason: 'escape-key' }))
+        .expect(chooser)
+        .toBeAbsent()
+        .expectNone()
+      expect(s.current.emitted).toEqual([])
+    }),
+  )
+
+  it.effect('clears the failed-read message when a later read of the links succeeds', () =>
+    Effect.gen(function* () {
+      const comment = makePullRequestComment()
+      const activity = makePullRequestActivity({ comments: [comment] })
+      const s = yield* conversationScene(activity, [queueMerges])
+      const fix = inRemark('comment-1', button('Fix in thread'))
+      const problem = inRemark('comment-1', Locator.attr('data-pr-handoff-problem', 'comment-1'))
+      s.click(fix)
+        .expectExact(readLinkedThreads)
+        .resolve(
+          ReadPullRequestLinkedThreads,
+          PullRequestDetailPanelMessage.FailedReadPullRequestLinkedThreads({ failure: new PullRequestLinkedThreadsUnreadable({ message: 'away' }) }),
+        )
+        .expect(problem)
+        .toHaveText('The linked threads could not be read: away')
+      refreshConversation(s, { threads: [queueMerges], activity })
+        .expect(problem)
+        .toBeAbsent()
+    }),
+  )
+
+  it.effect('clears the no-thread-linked message when a later read finds a linked thread', () =>
+    Effect.gen(function* () {
+      const comment = makePullRequestComment()
+      const activity = makePullRequestActivity({ comments: [comment] })
+      const s = yield* conversationScene(activity, [queueMerges])
+      const fix = inRemark('comment-1', button('Fix in thread'))
+      const problem = inRemark('comment-1', Locator.attr('data-pr-handoff-problem', 'comment-1'))
+      s.click(fix)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
+        .expect(problem)
+        .toHaveText('No thread is linked to this pull request any more. Press again to start one.')
+      refreshConversation(s, { threads: [queueMerges], activity })
+        .expect(problem)
+        .toBeAbsent()
+    }),
+  )
+
+  it.effect('keeps a failed-start message when a later read of the links succeeds', () =>
+    Effect.gen(function* () {
+      const comment = makePullRequestComment()
+      const message = "NOTREcode could not fetch origin in /work/octo-repo: error: unknown option `no-color'"
+      const activity = makePullRequestActivity({ comments: [comment] })
+      const s = yield* conversationScene(activity)
+      const fix = inRemark('comment-1', button('Fix in new thread'))
+      const problem = inRemark('comment-1', Locator.attr('data-pr-handoff-problem', 'comment-1'))
+      s.click(fix)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: { _tag: 'StartFailed', message } }))
+        .expect(problem)
+        .toHaveText(message)
+      refreshConversation(s, { threads: [queueMerges], activity })
+        .expect(problem)
+        .toHaveText(message)
+    }),
+  )
+
+  it.effect('names a thread without a title in the chooser as Untitled thread', () =>
+    Effect.gen(function* () {
+      const untitled = linkedThread('t4', '', '2026-12-13T10:00:00Z')
+      const s = yield* conversationScene(makePullRequestActivity({ threads: [makeReviewThread()] }), [queueMerges])
+      s.click(button('Fix in thread'))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges, untitled]))
+        .expectMount(MoveFocusWithArrows({}))
+        .expect(inHandoffChooser('button', 'Untitled thread, linked 2 hours ago'))
+        .toExist()
+        .expect(Locator.inside(Locator.attr('data-pr-handoff-thread', 't4'), Locator.text('Untitled thread')))
+        .toExist()
+      expect(s.all(Locator.inside(chooser, Locator.attr('data-pr-handoff-thread'))).map(node => node.attrs?.['data-pr-handoff-thread'])).toEqual(['t4', 't1'])
+      s.click(inHandoffChooser('button', 'Cancel')).expect(chooser).toBeAbsent().expectNone()
+    }),
+  )
+
+  it.effect('names a link with no title as the thread in the status note', () =>
+    Effect.gen(function* () {
+      const thread = makeReviewThread()
+      const untitled = linkedThread('t4', '', '2026-12-13T10:00:00Z')
+      const prompt = fixFindingPrompt(detail, {
+        url: thread.comments[0]?.url ?? null,
+        place: 'src/queue.ts, line 2',
+        diffHunk: thread.diffHunk,
+        comments: thread.comments,
+        unread: false,
+      })
+      const s = yield* conversationScene(makePullRequestActivity({ threads: [thread] }), [untitled])
+      s.click(button('Fix in thread'))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([untitled]))
+        .emitted(...threadHandoff(untitled, prompt))
+        .expect(inThread('thread-1', HtmlLocator.role('status')))
+        .toHaveText('The prompt was added to the message box of the thread: review it there, then send it.')
+    }),
+  )
+
+  it.effect('clears the note and the problem when pressed again, so one remark never shows both', () =>
+    Effect.gen(function* () {
+      const comment = makePullRequestComment()
+      const commentPrompt = fixFindingPrompt(detail, {
+        url: comment.url,
+        place: null,
+        diffHunk: null,
+        comments: [comment],
+        unread: false,
+      })
+      const s = yield* conversationScene(makePullRequestActivity({ comments: [comment] }), [queueMerges])
+      const fix = inRemark('comment-1', button('Fix in thread'))
+      const note = inRemark('comment-1', HtmlLocator.role('status'))
+      const problem = inRemark('comment-1', Locator.attr('data-pr-handoff-problem', 'comment-1'))
+      const failure = new PullRequestLinkedThreadsUnreadable({ message: 'away' })
+      s.click(fix)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .emitted(...threadHandoff(queueMerges, commentPrompt))
+        .expect(note)
+        .toHaveText(/^The prompt was added to the message box/u)
+        .click(fix)
+        .expectExact(readLinkedThreads)
+        .expect(note)
+        .toBeAbsent()
+        .expect(problem)
+        .toBeAbsent()
+        .resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.FailedReadPullRequestLinkedThreads({ failure }))
+        .expect(problem)
+        .toHaveText('The linked threads could not be read: away')
+        .expect(note)
+        .toBeAbsent()
+        .click(fix)
+        .expectExact(readLinkedThreads)
+        .expect(problem)
+        .toBeAbsent()
+        .expect(note)
+        .toBeAbsent()
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .emitted(...threadHandoff(queueMerges, commentPrompt))
+        .expect(note)
+        .toExist()
+        .expect(problem)
+        .toBeAbsent()
+    }),
+  )
+
+  it.effect('hands the prompt to the thread picked in the chooser once the read confirms it, with its new title', () =>
+    Effect.gen(function* () {
+      const thread = makeReviewThread()
+      const s = yield* conversationScene(makePullRequestActivity({ threads: [thread] }), [queueMerges])
+      const prompt = fixFindingPrompt(detail, {
+        url: thread.comments[0]?.url ?? null,
+        place: 'src/queue.ts, line 2',
+        diffHunk: thread.diffHunk,
+        comments: thread.comments,
+        unread: false,
+      })
+      const renamed = { ...newestThread, title: 'Rework the queue again' }
+      s.click(button('Fix in thread'))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([newestThread, queueMerges]))
+        .expectMount(MoveFocusWithArrows({}))
+        .click(Locator.inside(chooser, Locator.attr('data-pr-handoff-thread', 't2')))
+        .expect(chooser)
+        .toBeAbsent()
+        .expectExact(readLinkedThreads)
+        .expect(button('Fix in thread'))
+        .toHaveAttribute('aria-busy', 'true')
+        .expect(inThread('thread-1', HtmlLocator.role('status')))
+        .toBeAbsent()
+      expect(s.current.emitted).toEqual([])
+      s.resolve(ReadPullRequestLinkedThreads, handoffRead([renamed]))
+        .emitted(...threadHandoff(renamed, prompt))
+        .expect(inThread('thread-1', HtmlLocator.role('status')))
+        .toHaveText('The prompt was added to the message box of “Rework the queue again”: review it there, then send it.')
+        .expectNone()
+    }),
+  )
+
+  it.effect('hands over to the chosen thread when others were added after the choice', () =>
+    Effect.gen(function* () {
+      const comment = makePullRequestComment()
+      const s = yield* conversationScene(makePullRequestActivity({ comments: [comment] }), [queueMerges])
+      const prompt = fixFindingPrompt(detail, { url: comment.url, place: null, diffHunk: null, comments: [comment], unread: false })
+      s.click(inRemark('comment-1', button('Fix in thread')))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([newestThread, queueMerges]))
+        .expectMount(MoveFocusWithArrows({}))
+        .click(Locator.inside(chooser, Locator.attr('data-pr-handoff-thread', 't2')))
+        .expect(chooser)
+        .toBeAbsent()
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([newestThread, queueMerges, olderSameTitle]))
+        .emitted(...threadHandoff(newestThread, prompt))
+        .expect(inRemark('comment-1', HtmlLocator.role('status')))
+        .toHaveText('The prompt was added to the message box of “Rework the queue”: review it there, then send it.')
+        .expect(chooser)
+        .toBeAbsent()
+        .expectNone()
+    }),
+  )
+
+  it.effect('says under the remark when the chosen thread is no longer linked, with several, one or none left, and lets a second press work', () =>
+    Effect.gen(function* () {
+      const gone = '“Rework the queue” is no longer linked to this pull request, so nothing was added. Press the button again.'
+      const cases = [
+        {
+          left: [queueMerges, olderSameTitle],
+          label: 'Fix in thread',
+          tip: 'Choose which of the 2 linked threads gets the prompt',
+          popup: true,
+        },
+        {
+          left: [queueMerges],
+          label: 'Fix in thread',
+          tip: 'Puts a prompt in the message box of “Queue merges”, for you to review and send',
+          popup: false,
+        },
+        {
+          left: [],
+          label: 'Fix in new thread',
+          tip: "Starts a thread on this pull request's branch and puts the prompt in its message box, for you to review and send",
+          popup: false,
+        },
+      ] as const
+      for (const each of cases) {
+        const comment = makePullRequestComment()
+        const s = yield* conversationScene(makePullRequestActivity({ comments: [comment] }), [queueMerges])
+        const fix = inRemark('comment-1', button('Fix in thread'))
+        s.click(fix)
+          .expectExact(readLinkedThreads)
+          .resolve(ReadPullRequestLinkedThreads, handoffRead([newestThread, queueMerges]))
+          .expectMount(MoveFocusWithArrows({}))
+          .click(Locator.inside(chooser, Locator.attr('data-pr-handoff-thread', 't2')))
+          .expect(chooser)
+          .toBeAbsent()
+          .expectExact(readLinkedThreads)
+          .resolve(ReadPullRequestLinkedThreads, handoffRead(each.left))
+          .expect(inRemark('comment-1', Locator.attr('data-pr-handoff-problem', 'comment-1')))
+          .toHaveText(gone)
+          .expectNone()
+        expect(s.current.emitted).toEqual([])
+        const next = inRemark('comment-1', button(each.label))
+        s.expect(next).toHaveAttribute('data-tip', each.tip)
+        if (each.popup) {
+          s.expect(next).toHaveAttribute('aria-haspopup', 'dialog')
+        } else {
+          s.expect(next).toHaveAttribute('aria-haspopup', false)
+        }
+        s.click(next)
+          .expectExact(readLinkedThreads)
+          .expect(inRemark('comment-1', Locator.attr('data-pr-handoff-problem', 'comment-1')))
+          .toBeAbsent()
+          .resolve(
+            ReadPullRequestLinkedThreads,
+            PullRequestDetailPanelMessage.FailedReadPullRequestLinkedThreads({ failure: new PullRequestLinkedThreadsUnreadable({ message: 'stop' }) }),
+          )
+      }
+    }),
+  )
+
+  it.effect('says the chosen thread with no title is no longer linked', () =>
+    Effect.gen(function* () {
+      const comment = makePullRequestComment()
+      const untitled = linkedThread('t4', '', '2026-12-13T10:00:00Z')
+      const s = yield* conversationScene(makePullRequestActivity({ comments: [comment] }), [queueMerges])
+      s.click(inRemark('comment-1', button('Fix in thread')))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges, untitled]))
+        .expectMount(MoveFocusWithArrows({}))
+        .click(Locator.inside(chooser, Locator.attr('data-pr-handoff-thread', 't4')))
+        .expect(chooser)
+        .toBeAbsent()
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .expect(inRemark('comment-1', Locator.attr('data-pr-handoff-problem', 'comment-1')))
+        .toHaveText('The chosen thread is no longer linked to this pull request, so nothing was added. Press the button again.')
+        .expectNone()
+      expect(s.current.emitted).toEqual([])
+    }),
+  )
+
+  it.effect('says the links could not be read after the choice, opening and typing nothing', () =>
+    Effect.gen(function* () {
+      const comment = makePullRequestComment()
+      const s = yield* conversationScene(makePullRequestActivity({ comments: [comment] }), [queueMerges])
+      s.click(inRemark('comment-1', button('Fix in thread')))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([newestThread, queueMerges]))
+        .expectMount(MoveFocusWithArrows({}))
+        .click(Locator.inside(chooser, Locator.attr('data-pr-handoff-thread', 't2')))
+        .expect(chooser)
+        .toBeAbsent()
+        .expectExact(readLinkedThreads)
+        .resolve(
+          ReadPullRequestLinkedThreads,
+          PullRequestDetailPanelMessage.FailedReadPullRequestLinkedThreads({ failure: new PullRequestLinkedThreadsUnreadable({ message: 'away' }) }),
+        )
+        .expect(inRemark('comment-1', Locator.attr('data-pr-handoff-problem', 'comment-1')))
+        .toHaveText('The linked threads could not be read: away')
+        .expect(inRemark('comment-1', button('Fix in thread')))
+        .toHaveAttribute('data-tip', 'Reads the linked threads, then puts the prompt in a message box')
+        .expectNone()
+      expect(s.current.emitted).toEqual([])
+    }),
+  )
+
+  it.effect('says why a new thread did not start beside the button, opens nothing, and lets a second press try again', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity({ threads: [makeReviewThread()] }))
+      const message = 'No NOTREcode project has this branch as its origin.'
+      s.click(button('Fix in new thread'))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
+        .expectExact(StartPullRequestThread)
+        .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: { _tag: 'NoCheckout', message } }))
+        .expect(inThread('thread-1', Locator.attr('data-pr-handoff-problem', 'thread-1')))
+        .toHaveText(message)
+        .expect(inThread('thread-1', button('Fix in new thread')))
+        .toHaveAttribute('aria-busy', 'false')
+        .expectNone()
+      expect(s.current.emitted).toEqual([])
+
+      s.click(inThread('thread-1', button('Fix in new thread')))
+        .expectExact(readLinkedThreads)
+        .resolve(
+          ReadPullRequestLinkedThreads,
+          PullRequestDetailPanelMessage.FailedReadPullRequestLinkedThreads({ failure: new PullRequestLinkedThreadsUnreadable({ message: 'away' }) }),
+        )
+    }),
+  )
+
+  it.effect('says why a new thread failed beside the button, opens nothing, and lets a second press try again', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity({ threads: [makeReviewThread()] }))
+      s.click(button('Fix in new thread'))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
+        .expectExact(StartPullRequestThread)
+        .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.FailedStartPullRequestThread({ message: 'Lost the connection to NOTREcode' }))
+        .expect(inThread('thread-1', Locator.attr('data-pr-handoff-problem', 'thread-1')))
+        .toHaveText('Lost the connection to NOTREcode')
+        .expect(inThread('thread-1', button('Fix in new thread')))
+        .toHaveAttribute('aria-busy', 'false')
+        .expectNone()
+      expect(s.current.emitted).toEqual([])
+
+      s.click(inThread('thread-1', button('Fix in new thread')))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
+        .expectExact(StartPullRequestThread)
+        .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.FailedStartPullRequestThread({ message: 'stop' }))
+    }),
+  )
+
+  it.effect('still adds the prompt to a new thread it could not link, and says it is not linked', () =>
+    Effect.gen(function* () {
+      const comment = makePullRequestComment()
+      const s = yield* conversationScene(makePullRequestActivity({ comments: [comment] }))
+      const prompt = fixFindingPrompt(detail, { url: comment.url, place: null, diffHunk: null, comments: [comment], unread: false })
+      const linkFailure = 'GitHub could not be read: timeout'
+      s.click(inRemark('comment-1', button('Fix in new thread')))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: { ...startedThread, linkFailure } }))
+        .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+        .emitted(
+          IslandEvents.OpenPanel({ kind: 'thread', params: { threadId: 't9' } }),
+          IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't9', title: '#7 Add the merge queue' } }),
+          IslandEvents.RunCommand({ command: 'composer.type', input: { text: prompt, append: true, paragraph: true, thread: 't9' } }),
+        )
+        .expect(HtmlLocator.role('alert'))
+        .toHaveText(`Start thread: The thread started, but is not linked to this pull request: ${linkFailure}`)
+        .expect(inRemark('comment-1', HtmlLocator.role('status')))
+        .toHaveText('The prompt was added to the message box of “#7 Add the merge queue”: review it there, then send it.')
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
+    }),
+  )
+
+  it.effect('says under the remark why a fetch was refused, keeps its text, and starts a thread on a second press', () =>
+    Effect.gen(function* () {
+      const comment = makePullRequestComment()
+      const message = "NOTREcode could not fetch origin in /work/octo-repo: error: unknown option `no-color'"
+      const prompt = fixFindingPrompt(detail, { url: comment.url, place: null, diffHunk: null, comments: [comment], unread: false })
+      const s = yield* conversationScene(makePullRequestActivity({ comments: [comment] }))
+      const fix = inRemark('comment-1', button('Fix in new thread'))
+      const problem = inRemark('comment-1', Locator.attr('data-pr-handoff-problem', 'comment-1'))
+      const remarkBody = inRemark('comment-1', Locator.attr('data-pr-remark-body'))
+      s.click(fix)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: { _tag: 'StartFailed', message } }))
+        .expect(problem)
+        .toHaveText(message)
+        .expect(remarkBody)
+        .toHaveText(comment.body)
+        .expectNone()
+      expect(s.current.emitted).toEqual([])
+
+      s.click(fix)
+        .expectExact(readLinkedThreads)
+        .expect(problem)
+        .toBeAbsent()
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: startedThread }))
+        .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+        .emitted(
+          IslandEvents.OpenPanel({ kind: 'thread', params: { threadId: 't9' } }),
+          IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't9', title: '#7 Add the merge queue' } }),
+          IslandEvents.RunCommand({ command: 'composer.type', input: { text: prompt, append: true, paragraph: true, thread: 't9' } }),
+        )
+        .expect(problem)
+        .toBeAbsent()
+        .expect(remarkBody)
+        .toHaveText(comment.body)
+        .expect(inRemark('comment-1', HtmlLocator.role('status')))
+        .toHaveText('The prompt was added to the message box of “#7 Add the merge queue”: review it there, then send it.')
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([linkedThread('t9', '#7 Add the merge queue', '2026-12-14T09:00:00Z')]))
     }),
   )
 
@@ -733,6 +1450,41 @@ describe('Pull request panel: review of the diff', () => {
         .toExist()
         .expect(Locator.attr('data-diff-comments'))
         .toHaveText('2 comments')
+    }),
+  )
+
+  it.effect('lets a thread in the diff hand over to its linked thread, adding the prompt to its message box', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene({
+        activity: makePullRequestActivity({ threads: [makeReviewThread()] }),
+        threads: [queueMerges],
+      })
+      s.expect(inThread('thread-1', button('Fix in thread')))
+        .toExist()
+        .click(inThread('thread-1', button('Fix in thread')))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .emitted(...threadHandoff(queueMerges, queueMergesPrompt))
+        .expect(inThread('thread-1', HtmlLocator.role('status')))
+        .toHaveText('The prompt was added to the message box of “Queue merges”: review it there, then send it.')
+        .expectNone()
+    }),
+  )
+
+  it.effect('hides the handoff button on a merged or closed pull request in the conversation and the diff', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({ threads: [makeReviewThread()] })
+      const ended = [
+        makePullRequestDetail({ number: 7, title: 'Add the merge queue', headSha: seenHead, state: 'merged', mergedAt: '2026-12-10T09:00:00Z' }),
+        makePullRequestDetail({ number: 7, title: 'Add the merge queue', headSha: seenHead, state: 'closed', closedAt: '2026-12-10T09:00:00Z' }),
+      ]
+      for (const detail of ended) {
+        const panel = yield* panelSceneOf(detail, [queueMerges])
+        const conversation = settleActivityRead(panel.click(button('Conversation')), activity)
+        conversation.expect(Locator.attr('data-pr-fix-finding')).toBeAbsent()
+        const diff = yield* filesScene({ detail, activity, threads: [queueMerges] })
+        diff.expect(Locator.attr('data-pr-fix-finding')).toBeAbsent()
+      }
     }),
   )
 

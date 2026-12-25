@@ -245,8 +245,9 @@ describe('PullRequestDetailPanel actions', () => {
         .toHaveAttribute('data-tip', 'Puts a prompt in the message box of “Queue merges”, for you to review and send')
         .click(button('Fix checks'))
         .emitted(
+          IslandEvents.OpenPanel({ kind: 'thread', params: { threadId: 't1' } }),
           IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't1', title: 'Queue merges' } }),
-          IslandEvents.RunCommand({ command: 'composer.type', input: { text: prompt } }),
+          IslandEvents.RunCommand({ command: 'composer.type', input: { text: prompt, append: true, paragraph: true, thread: 't1' } }),
         )
         .expect(Locator.attr('data-pr-action-outcome'))
         .toHaveText('Prompt put in the message box of “Queue merges”: review it there, then send it.')
@@ -266,8 +267,9 @@ describe('PullRequestDetailPanel actions', () => {
         baseBranch: 'main',
       })
       s.click(button('Resolve conflicts in “Rework the queue”')).emitted(
+        IslandEvents.OpenPanel({ kind: 'thread', params: { threadId: 't2' } }),
         IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't2', title: 'Rework the queue' } }),
-        IslandEvents.RunCommand({ command: 'composer.type', input: { text: prompt } }),
+        IslandEvents.RunCommand({ command: 'composer.type', input: { text: prompt, append: true, paragraph: true, thread: 't2' } }),
       )
     }),
   )
