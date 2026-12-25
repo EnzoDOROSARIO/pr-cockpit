@@ -9,7 +9,7 @@ import { vi } from 'vitest'
 import { parseUnifiedPatch } from '../../domain/unified-patch.ts'
 import { quotedLinesAt } from '../../domain/diff-placement.ts'
 import type { PullRequestFilesOutput } from '../../contracts/pull-request-files-contract.ts'
-import type { PullRequestActivity } from '../../domain/pull-request-activity.ts'
+import type { PullRequestActivity, ReviewThread } from '../../domain/pull-request-activity.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import type { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
@@ -27,7 +27,7 @@ import {
   makeSubmittedReview,
 } from '../../testing/pull-request-fixtures.ts'
 import { fixFindingMessage, fixFindingPrompt } from '../pull-request-actions/thread-handoff.ts'
-import { discussionContext } from '../pull-request-handoff/handoff-messages.ts'
+import { discussionContext, fixAllFindingsPrompt, openFindingsOf } from '../pull-request-handoff/handoff-messages.ts'
 import {
   FindPullRequestReviewers,
   HighlightPullRequestFiles,
@@ -337,6 +337,31 @@ const fixPromptOf = (activity: PullRequestActivity, subjectId: string) => {
   }
   return fixFindingMessage(detail, finding).text
 }
+const fixAllPromptOf = (activity: PullRequestActivity) => {
+  const open = openFindingsOf(activity, initialReviewState)
+  return fixAllFindingsPrompt(detail, open.findings, { missing: open.missing }).text
+}
+const fixAllButton = Locator.attr('data-pr-fix-all-remarks')
+const fixAllArea = Locator.attr('data-pr-fix-all-remarks-area')
+const fixAllProblem = Locator.inside(fixAllArea, Locator.attr('data-pr-handoff-problem', 'open-remarks'))
+const remarkThread = (id: string, path: string, body: string, overrides: Partial<ReviewThread> = {}) =>
+  makeReviewThread({
+    id,
+    path,
+    comments: [makePullRequestComment({ id: `${id}-comment`, body })],
+    ...overrides,
+  })
+const activityWithOpenRemarks = (overrides: Partial<Parameters<typeof makePullRequestActivity>[0]> = {}) =>
+  makePullRequestActivity({
+    comments: [makePullRequestComment({ id: 'general', body: 'General comment words' })],
+    reviews: [makeSubmittedReview({ id: 'summary', body: 'Review summary words' })],
+    threads: [
+      remarkThread('thread-1', 'src/queue.ts', 'Why open?'),
+      remarkThread('thread-2', 'src/drain.ts', 'Why drain?'),
+      remarkThread('thread-3', 'src/old.ts', 'Resolved remark', { isResolved: true }),
+    ],
+    ...overrides,
+  })
 
 describe('Pull request panel: conversation', () => {
   it.effect('shows comments, reviews and threads oldest first, with the lines each thread is on', () =>
@@ -1854,6 +1879,557 @@ describe('Pull request panel: conversation', () => {
   )
 })
 
+describe('Pull request panel: fix all open remarks', () => {
+  it.effect(
+    'shows Fix all open remarks above the conversation and the diff, counts only unresolved threads, and hides it on the summary, before the conversation is read and with no open remark',
+    () =>
+      Effect.gen(function* () {
+        const activity = activityWithOpenRemarks()
+        const summary = yield* panelScene()
+        summary.expect(fixAllButton).toBeAbsent()
+
+        const loading = yield* panelScene()
+        const loadingConversation = loading.click(button('Conversation'))
+        loadingConversation.expect(fixAllButton).toBeAbsent()
+        const conversation = settleActivityRead(loadingConversation, activity)
+        conversation
+          .expect(fixAllButton)
+          .toHaveText('Fix 2 open remarks in new thread')
+          .expect(fixAllButton)
+          .toHaveAttribute(
+            'data-tip',
+            "Starts a thread on this pull request's branch and puts the 2 open remarks in its message box, for you to review and send",
+          )
+
+        const diff = yield* filesScene({ activity })
+        diff.expect(fixAllButton).toHaveText('Fix 2 open remarks in new thread')
+
+        const resolved = yield* conversationScene(
+          makePullRequestActivity({
+            comments: [makePullRequestComment({ id: 'general', body: 'General comment words' })],
+            reviews: [makeSubmittedReview({ id: 'summary', body: 'Review summary words' })],
+            threads: [remarkThread('thread-3', 'src/old.ts', 'Resolved remark', { isResolved: true })],
+          }),
+        )
+        resolved.expect(fixAllButton).toBeAbsent()
+        resolved.expect(fixAllArea).toBeAbsent()
+      }),
+  )
+
+  it.effect('shows the no-open-remark problem under the area when the last thread is resolved before the linked threads answer with one linked thread', () =>
+    Effect.gen(function* () {
+      const openThread = remarkThread('thread-1', 'src/queue.ts', 'Why open?')
+      const openActivity = makePullRequestActivity({ threads: [openThread] })
+      const resolvedActivity = makePullRequestActivity({ threads: [{ ...openThread, isResolved: true }] })
+      const s = yield* conversationScene(openActivity, [queueMerges])
+      s.click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .subscription('refetch-signals', PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(resolvedActivity) }))
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .expect(fixAllButton)
+        .toBeAbsent()
+        .expect(fixAllProblem)
+        .toHaveText('No open remark is left on this pull request.')
+        .expect(fixAllProblem)
+        .toHaveAttribute('role', 'alert')
+        .expect(Locator.inside(fixAllArea, HtmlLocator.role('status')))
+        .toBeAbsent()
+        .expectNone()
+      expect(s.current.emitted).toEqual([])
+    }),
+  )
+
+  it.effect('shows the no-open-remark problem when the last thread is resolved while the chooser for several linked threads is open', () =>
+    Effect.gen(function* () {
+      const openThread = remarkThread('thread-1', 'src/queue.ts', 'Why open?')
+      const openActivity = makePullRequestActivity({ threads: [openThread] })
+      const resolvedActivity = makePullRequestActivity({ threads: [{ ...openThread, isResolved: true }] })
+      const s = yield* conversationScene(openActivity, [newestThread, queueMerges])
+      s.click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([newestThread, queueMerges]))
+        .expectMount(MoveFocusWithArrows({}))
+        .expect(chooser)
+        .toExist()
+        .expect(fixAllButton)
+        .toExist()
+        .subscription('refetch-signals', PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(resolvedActivity) }))
+        .expect(chooser)
+        .toExist()
+        .expect(fixAllArea)
+        .toBeAbsent()
+        .click(Locator.inside(chooser, Locator.attr('data-pr-handoff-thread', 't2')))
+        .expect(chooser)
+        .toBeAbsent()
+        .expect(fixAllButton)
+        .toBeAbsent()
+        .expect(fixAllProblem)
+        .toHaveText('No open remark is left on this pull request.')
+        .expect(fixAllProblem)
+        .toHaveAttribute('role', 'alert')
+        .expect(Locator.inside(fixAllArea, HtmlLocator.role('status')))
+        .toBeAbsent()
+        .expectNone()
+      expect(s.current.emitted).toEqual([])
+    }),
+  )
+
+  it.effect('shows the no-open-remark problem when the last thread is resolved after a choice and before the links read answers', () =>
+    Effect.gen(function* () {
+      const openThread = remarkThread('thread-1', 'src/queue.ts', 'Why open?')
+      const openActivity = makePullRequestActivity({ threads: [openThread] })
+      const resolvedActivity = makePullRequestActivity({ threads: [{ ...openThread, isResolved: true }] })
+      const s = yield* conversationScene(openActivity, [newestThread, queueMerges])
+      s.click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([newestThread, queueMerges]))
+        .expectMount(MoveFocusWithArrows({}))
+        .expect(chooser)
+        .toExist()
+        .click(Locator.inside(chooser, Locator.attr('data-pr-handoff-thread', 't2')))
+        .expect(chooser)
+        .toBeAbsent()
+        .expectExact(readLinkedThreads)
+        .subscription('refetch-signals', PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(resolvedActivity) }))
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([newestThread, queueMerges]))
+        .expect(fixAllButton)
+        .toBeAbsent()
+        .expect(fixAllProblem)
+        .toHaveText('No open remark is left on this pull request.')
+        .expect(fixAllProblem)
+        .toHaveAttribute('role', 'alert')
+        .expect(Locator.inside(fixAllArea, HtmlLocator.role('status')))
+        .toBeAbsent()
+        .expectNone()
+      expect(s.current.emitted).toEqual([])
+    }),
+  )
+
+  it.effect('shows under Fix all remarks that the chosen thread is gone and opens or types nothing', () =>
+    Effect.gen(function* () {
+      const openThread = remarkThread('thread-1', 'src/queue.ts', 'Why open?')
+      const openActivity = makePullRequestActivity({ threads: [openThread] })
+      const s = yield* conversationScene(openActivity, [newestThread, queueMerges])
+      s.click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([newestThread, queueMerges]))
+        .expectMount(MoveFocusWithArrows({}))
+        .expect(chooser)
+        .toExist()
+        .click(Locator.inside(chooser, Locator.attr('data-pr-handoff-thread', 't2')))
+        .expect(chooser)
+        .toBeAbsent()
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .expect(fixAllButton)
+        .toExist()
+        .expect(fixAllProblem)
+        .toHaveText('“Rework the queue” is no longer linked to this pull request, so nothing was added. Press the button again.')
+        .expect(fixAllProblem)
+        .toHaveAttribute('role', 'alert')
+        .expect(Locator.inside(fixAllArea, HtmlLocator.role('status')))
+        .toBeAbsent()
+        .expectNone()
+      expect(s.current.emitted).toEqual([])
+    }),
+  )
+
+  it.effect('hides the area after a successful hand-over once the last thread is resolved', () =>
+    Effect.gen(function* () {
+      const openThread = remarkThread('thread-1', 'src/queue.ts', 'Why open?')
+      const openActivity = makePullRequestActivity({ threads: [openThread] })
+      const resolvedActivity = makePullRequestActivity({ threads: [{ ...openThread, isResolved: true }] })
+      const prompt = fixAllPromptOf(openActivity)
+      const s = yield* conversationScene(openActivity, [queueMerges])
+      s.click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .emitted(...threadHandoff(queueMerges, prompt))
+        .expect(fixAllArea)
+        .toExist()
+        .subscription('refetch-signals', PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(resolvedActivity) }))
+        .expect(fixAllArea)
+        .toBeAbsent()
+        .expectNone()
+    }),
+  )
+
+  it.effect('hides the no-open-remark message and brings the button back when a new activity read shows an open remark', () =>
+    Effect.gen(function* () {
+      const openThread = remarkThread('thread-1', 'src/queue.ts', 'Why open?')
+      const openActivity = makePullRequestActivity({ threads: [openThread] })
+      const resolvedActivity = makePullRequestActivity({ threads: [{ ...openThread, isResolved: true }] })
+      const s = yield* conversationScene(openActivity, [queueMerges])
+      s.click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .subscription('refetch-signals', PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(resolvedActivity) }))
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .expect(fixAllProblem)
+        .toHaveText('No open remark is left on this pull request.')
+        .expect(fixAllButton)
+        .toBeAbsent()
+        .subscription('refetch-signals', PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(openActivity) }))
+        .expect(fixAllButton)
+        .toExist()
+        .expect(fixAllProblem)
+        .toBeAbsent()
+        .expect(Locator.inside(fixAllArea, HtmlLocator.role('alert')))
+        .toBeAbsent()
+        .expectNone()
+    }),
+  )
+
+  it.effect('hides the no-open-remark message and brings the button back when the remark is reopened on the page', () =>
+    Effect.gen(function* () {
+      const openThread = remarkThread('thread-1', 'src/queue.ts', 'Why open?')
+      const openActivity = makePullRequestActivity({ threads: [openThread] })
+      const resolvedActivity = makePullRequestActivity({ threads: [{ ...openThread, isResolved: true }] })
+      const reopen = { _tag: 'SetThreadResolved', threadId: 'thread-1', resolved: false } as const
+      const s = yield* conversationScene(openActivity, [queueMerges])
+      const afterAnswer = s
+        .click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .subscription('refetch-signals', PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(resolvedActivity) }))
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .expect(fixAllProblem)
+        .toHaveText('No open remark is left on this pull request.')
+        .expect(fixAllButton)
+        .toBeAbsent()
+      afterAnswer
+        .click(inThread('thread-1', Locator.attr('aria-expanded')))
+        .expect(inThread('thread-1', button('Reopen')))
+        .toExist()
+        .click(inThread('thread-1', button('Reopen')))
+        .expectExact(written(reopen))
+        .resolve(WritePullRequestReview, accepted(reopen))
+      settleConversationAgain(afterAnswer, openActivity)
+        .expect(fixAllButton)
+        .toExist()
+        .expect(fixAllProblem)
+        .toBeAbsent()
+        .expect(Locator.inside(fixAllArea, HtmlLocator.role('alert')))
+        .toBeAbsent()
+        .expectNone()
+    }),
+  )
+
+  it.effect('keeps another problem under Fix all remarks while an open remark is on the page', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({ threads: [remarkThread('thread-1', 'src/queue.ts', 'Why open?')] })
+      const failure = new PullRequestLinkedThreadsUnreadable({ message: 'away' })
+      const s = yield* conversationScene(activity, [queueMerges])
+      s.click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.FailedReadPullRequestLinkedThreads({ failure }))
+        .expect(fixAllButton)
+        .toExist()
+        .expect(fixAllProblem)
+        .toHaveText('The linked threads could not be read: away')
+        .expect(fixAllProblem)
+        .toHaveAttribute('role', 'alert')
+        .expectNone()
+      expect(s.current.emitted).toEqual([])
+    }),
+  )
+
+  it.effect('says under Fix all remarks that nothing was added when the answer arrives behind another dialog', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({ threads: [remarkThread('thread-1', 'src/queue.ts', 'Why open?')] })
+      const s = yield* conversationScene(activity, [queueMerges])
+      const dialog = Locator.attr('data-pr-merge-dialog')
+      s.click(fixAllButton).expectExact(readLinkedThreads)
+      s.click(button('Merge')).expect(dialog).toExist()
+      s.resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .expect(fixAllButton)
+        .toExist()
+        .expect(fixAllProblem)
+        .toHaveText('Nothing was added, because another dialog was open. Press the button again.')
+        .expect(fixAllProblem)
+        .toHaveAttribute('role', 'alert')
+        .expect(dialog)
+        .toExist()
+        .expect(chooser)
+        .toBeAbsent()
+        .expectNone()
+      expect(s.current.emitted).toEqual([])
+    }),
+  )
+
+  it.effect('hides the whole area when the last remark is resolved after another dialog blocked the handover and closed', () =>
+    Effect.gen(function* () {
+      const openThread = remarkThread('thread-1', 'src/queue.ts', 'Why open?')
+      const openActivity = makePullRequestActivity({ threads: [openThread] })
+      const resolvedActivity = makePullRequestActivity({ threads: [{ ...openThread, isResolved: true }] })
+      const s = yield* conversationScene(openActivity, [queueMerges])
+      const dialog = Locator.attr('data-pr-merge-dialog')
+      s.click(fixAllButton).expectExact(readLinkedThreads)
+      s.click(button('Merge')).expect(dialog).toExist()
+      s.resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .expect(fixAllProblem)
+        .toHaveText('Nothing was added, because another dialog was open. Press the button again.')
+        .expect(fixAllArea)
+        .toExist()
+        .expect(fixAllButton)
+        .toExist()
+        .expect(dialog)
+        .toExist()
+      s.click(Locator.attr('data-pr-merge-cancel')).expect(dialog).toBeAbsent().expectNone()
+      s.subscription('refetch-signals', PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(resolvedActivity) }))
+        .expect(fixAllArea)
+        .toBeAbsent()
+        .expect(fixAllProblem)
+        .toBeAbsent()
+        .expect(fixAllButton)
+        .toBeAbsent()
+        .expect(Locator.inside(fixAllArea, HtmlLocator.role('alert')))
+        .toBeAbsent()
+        .expectNone()
+    }),
+  )
+
+  it.effect('says in the note when fixing all open remarks was too long to hold everything', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({
+        threads: [
+          makeReviewThread({
+            comments: [makePullRequestComment({ id: 'thread-comment-1', body: '😀'.repeat(40_000) })],
+          }),
+        ],
+      })
+      const prompt = fixAllPromptOf(activity)
+      const s = yield* conversationScene(activity, [queueMerges])
+      s.click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .emitted(...threadHandoff(queueMerges, prompt))
+        .expect(Locator.inside(fixAllArea, HtmlLocator.role('status')))
+        .toHaveText(
+          'The open remarks were added to the message box of “Queue merges”: review them there, then send. It was too long to hold everything: it says what is missing.',
+        )
+        .expectNone()
+    }),
+  )
+
+  it.effect('says no open remark is left among those read when a read still leaves remarks missing before the linked threads answer', () =>
+    Effect.gen(function* () {
+      const openThread = remarkThread('thread-1', 'src/queue.ts', 'Why open?')
+      const openActivity = makePullRequestActivity({ threads: [openThread] })
+      const missingActivity = makePullRequestActivity({ threadsTruncated: true, threads: [] })
+      const s = yield* conversationScene(openActivity, [queueMerges])
+      s.click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .subscription('refetch-signals', PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(missingActivity) }))
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .expect(fixAllButton)
+        .toBeAbsent()
+        .expect(fixAllProblem)
+        .toHaveText('No open remark is left among those read from the forge. Some were not read: look for them on the pull request’s page.')
+        .expect(fixAllProblem)
+        .toHaveAttribute('role', 'alert')
+        .expect(Locator.inside(fixAllArea, HtmlLocator.role('status')))
+        .toBeAbsent()
+        .expectNone()
+      expect(s.current.emitted).toEqual([])
+    }),
+  )
+
+  it.effect('says no open remark is left among those read when a thread chosen in the dialog is the last and an unread discussion has nothing to quote', () =>
+    Effect.gen(function* () {
+      const openThread = remarkThread('thread-1', 'src/queue.ts', 'Why open?')
+      const openActivity = makePullRequestActivity({ threads: [openThread] })
+      const hiddenOnlyUnread = makePullRequestActivity({
+        threads: [
+          makeReviewThread({
+            id: 'hidden-only',
+            path: 'src/hidden.ts',
+            comments: [makePullRequestComment({ id: 'hidden-only-comment', body: 'Hidden remark', isHidden: true })],
+            nextCommentsCursor: 'more',
+          }),
+        ],
+      })
+      const s = yield* conversationScene(openActivity, [newestThread, queueMerges])
+      s.click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([newestThread, queueMerges]))
+        .expectMount(MoveFocusWithArrows({}))
+        .expect(chooser)
+        .toExist()
+        .subscription('refetch-signals', PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(hiddenOnlyUnread) }))
+        .click(Locator.inside(chooser, Locator.attr('data-pr-handoff-thread', 't2')))
+        .expect(chooser)
+        .toBeAbsent()
+        .expect(fixAllButton)
+        .toBeAbsent()
+        .expect(fixAllProblem)
+        .toHaveText('No open remark is left among those read from the forge. Some were not read: look for them on the pull request’s page.')
+        .expect(fixAllProblem)
+        .toHaveAttribute('role', 'alert')
+        .expect(Locator.inside(fixAllArea, HtmlLocator.role('status')))
+        .toBeAbsent()
+        .expectNone()
+      expect(s.current.emitted).toEqual([])
+    }),
+  )
+
+  it.effect('adds every open remark to a new thread’s message box from the conversation, opens the thread and names it in the note', () =>
+    Effect.gen(function* () {
+      const activity = activityWithOpenRemarks()
+      const prompt = fixAllPromptOf(activity)
+      const s = yield* conversationScene(activity)
+      s.expect(fixAllButton)
+        .toHaveText('Fix 2 open remarks in new thread')
+        .click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: startedThread }))
+        .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+        .emitted(...threadHandoff({ threadId: 't9', title: '#7 Add the merge queue' }, prompt))
+        .expect(Locator.inside(fixAllArea, HtmlLocator.role('status')))
+        .toHaveText('2 open remarks were added to the message box of “#7 Add the merge queue”: review them there, then send.')
+        .expect(HtmlLocator.role('alert'))
+        .toBeAbsent()
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([linkedThread('t9', '#7 Add the merge queue', '2026-12-13T09:00:00Z')]))
+        .expect(fixAllButton)
+        .toHaveText('Fix 2 open remarks in thread')
+    }),
+  )
+
+  it.effect('adds the open remarks to the one linked thread from the diff, with the singular count and the exact prompt', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({
+        threads: [remarkThread('thread-1', 'src/queue.ts', 'Why open?'), remarkThread('thread-3', 'src/old.ts', 'Resolved remark', { isResolved: true })],
+      })
+      const prompt = fixAllPromptOf(activity)
+      const s = yield* filesScene({ activity, threads: [queueMerges] })
+      s.expect(fixAllButton)
+        .toHaveText('Fix 1 open remark in thread')
+        .expect(fixAllButton)
+        .toHaveAttribute('data-tip', 'Puts the 1 open remark in the message box of “Queue merges”, for you to review and send')
+        .click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .emitted(...threadHandoff(queueMerges, prompt))
+        .expect(Locator.inside(fixAllArea, HtmlLocator.role('status')))
+        .toHaveText('1 open remark was added to the message box of “Queue merges”: review it there, then send.')
+        .expect(HtmlLocator.role('alert'))
+        .toBeAbsent()
+        .expectNone()
+    }),
+  )
+
+  it.effect('opens a chooser for several linked threads when fixing all open remarks and adds the prompt to the picked thread', () =>
+    Effect.gen(function* () {
+      const activity = activityWithOpenRemarks()
+      const prompt = fixAllPromptOf(activity)
+      const s = yield* conversationScene(activity, [newestThread, queueMerges])
+      s.expect(fixAllButton)
+        .toHaveText('Fix 2 open remarks in thread')
+        .expect(fixAllButton)
+        .toHaveAttribute('aria-haspopup', 'dialog')
+        .expect(fixAllButton)
+        .toHaveAttribute('data-tip', 'Choose which of the 2 linked threads gets the 2 open remarks')
+        .click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([newestThread, queueMerges]))
+        .expectMount(MoveFocusWithArrows({}))
+        .expect(chooser)
+        .toExist()
+        .click(Locator.inside(chooser, Locator.attr('data-pr-handoff-thread', 't2')))
+        .expect(chooser)
+        .toBeAbsent()
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([newestThread, queueMerges]))
+        .emitted(...threadHandoff(newestThread, prompt))
+        .expect(Locator.inside(fixAllArea, HtmlLocator.role('status')))
+        .toHaveText('2 open remarks were added to the message box of “Rework the queue”: review them there, then send.')
+        .expectNone()
+    }),
+  )
+
+  it.effect('creates no thread when Fix all remarks in thread is pressed and none is linked any more, and says so under the button', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({ threads: [remarkThread('thread-1', 'src/queue.ts', 'Why open?')] })
+      const s = yield* conversationScene(activity, [queueMerges])
+      s.click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
+        .expect(fixAllProblem)
+        .toHaveText('No thread is linked to this pull request any more. Press again to start one.')
+        .expect(fixAllButton)
+        .toHaveText('Fix 1 open remark in new thread')
+        .expectNone()
+      expect(s.current.emitted).toEqual([])
+    }),
+  )
+
+  it.effect('ignores a press on either Fix all remarks or a review handoff while the other runs', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({ threads: [makeReviewThread()] })
+      const allPrompt = fixAllPromptOf(activity)
+      const allFirst = yield* conversationScene(activity, [queueMerges])
+      allFirst
+        .click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .expect(inThread('thread-1', button('Fix in thread')))
+        .toHaveAttribute('aria-disabled', 'true')
+        .click(inThread('thread-1', button('Fix in thread')))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .emitted(...threadHandoff(queueMerges, allPrompt))
+
+      const findingFirst = yield* conversationScene(activity, [queueMerges])
+      findingFirst
+        .click(inThread('thread-1', button('Fix in thread')))
+        .expectExact(readLinkedThreads)
+        .expect(fixAllButton)
+        .toHaveAttribute('aria-disabled', 'true')
+        .click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .emitted(...threadHandoff(queueMerges, queueMergesPrompt))
+    }),
+  )
+
+  it.effect('says in the tip, prompt and note when remarks were not read from the forge, and says in the note when one finding is unread', () =>
+    Effect.gen(function* () {
+      const missingActivity = makePullRequestActivity({
+        threadsTruncated: true,
+        threads: [remarkThread('thread-1', 'src/queue.ts', 'Why open?')],
+      })
+      const missing = yield* conversationScene(missingActivity, [queueMerges])
+      missing
+        .expect(fixAllButton)
+        .toHaveAttribute(
+          'data-tip',
+          'Puts the 1 open remark in the message box of “Queue merges”, for you to review and send. Some remarks were not read from the forge; the message says so.',
+        )
+        .click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .emitted(...threadHandoff(queueMerges, fixAllPromptOf(missingActivity)))
+        .expect(Locator.inside(fixAllArea, HtmlLocator.role('status')))
+        .toHaveText('1 open remark was added to the message box of “Queue merges”: review it there, then send. It says what was not read from the forge.')
+        .expectNone()
+
+      const unreadActivity = makePullRequestActivity({
+        threads: [remarkThread('thread-1', 'src/queue.ts', 'Why open?', { nextCommentsCursor: 'c1' })],
+      })
+      const unread = yield* conversationScene(unreadActivity, [queueMerges])
+      unread
+        .expect(fixAllButton)
+        .toHaveAttribute('data-tip', 'Puts the 1 open remark in the message box of “Queue merges”, for you to review and send')
+        .click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .emitted(...threadHandoff(queueMerges, fixAllPromptOf(unreadActivity)))
+        .expect(Locator.inside(fixAllArea, HtmlLocator.role('status')))
+        .toHaveText('1 open remark was added to the message box of “Queue merges”: review it there, then send. It says what was not read from the forge.')
+        .expectNone()
+    }),
+  )
+})
+
 describe('Pull request panel: review of the diff', () => {
   it.effect('shows each thread under its line, and an outdated one apart', () =>
     Effect.gen(function* () {
@@ -1916,9 +2492,11 @@ describe('Pull request panel: review of the diff', () => {
         const conversation = settleActivityRead(panel.click(button('Conversation')), activity)
         conversation.expect(Locator.attr('data-pr-fix-finding')).toBeAbsent()
         conversation.expect(Locator.attr('data-pr-add-discussion')).toBeAbsent()
+        conversation.expect(fixAllButton).toBeAbsent()
         const diff = yield* filesScene({ detail, activity, threads: [queueMerges] })
         diff.expect(Locator.attr('data-pr-fix-finding')).toBeAbsent()
         diff.expect(Locator.attr('data-pr-add-discussion')).toBeAbsent()
+        diff.expect(fixAllButton).toBeAbsent()
       }
     }),
   )

@@ -40,7 +40,7 @@ import {
   threadHandoffEvents,
 } from '../pull-request-actions/thread-handoff.ts'
 import type { HandoffMessage } from '../pull-request-handoff/handoff-message.ts'
-import { discussionContext } from '../pull-request-handoff/handoff-messages.ts'
+import { discussionContext, fixAllFindingsPrompt, openFindingsOf } from '../pull-request-handoff/handoff-messages.ts'
 import {
   chosenThreadGoneMessageOf,
   handoffPressedOf,
@@ -50,7 +50,7 @@ import {
   idleHandoffState,
   PullRequestHandoffState,
 } from '../pull-request-handoff/handoff-state.ts'
-import type { HandoffSubject } from '../pull-request-handoff/handoff-state.ts'
+import type { HandoffProblem, HandoffSubject } from '../pull-request-handoff/handoff-state.ts'
 import { reviewFieldKey, ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
 import {
   afterActivityRead,
@@ -789,7 +789,10 @@ interface HandoffPrompt {
   readonly prompt: string
   readonly unread: boolean
   readonly cut: boolean
+  readonly remarks?: number
 }
+
+const remarksOf = (resolved: HandoffPrompt): { readonly remarks?: number } => (resolved.remarks === undefined ? {} : { remarks: resolved.remarks })
 
 const handoffPromptOf = (model: PullRequestDetailPanelModel, subject: HandoffSubject): HandoffPrompt | null => {
   switch (subject._tag) {
@@ -813,11 +816,48 @@ const handoffPromptOf = (model: PullRequestDetailPanelModel, subject: HandoffSub
       const message = discussionContext(read.found.detail, finding)
       return { prompt: message.text, unread: finding.unread, cut: message.cut }
     }
+    case 'OpenRemarks': {
+      const read = actionFactsOf(model)
+      const activity = displayPullRequestActivity(model.activity)
+      if (read === null || read.found.detail.state !== 'open' || activity._tag !== 'Found') {
+        return null
+      }
+      const open = openFindingsOf(activity.activity, model.review)
+      if (open.findings.length === 0) {
+        return null
+      }
+      const message = fixAllFindingsPrompt(read.found.detail, open.findings, { missing: open.missing })
+      return {
+        prompt: message.text,
+        unread: open.missing || open.findings.some(finding => finding.unread),
+        cut: message.cut,
+        remarks: open.findings.length,
+      }
+    }
   }
 }
 
 const NO_THREAD_LINKED_PROBLEM = 'No thread is linked to this pull request any more. Press again to start one.'
 const OTHER_DIALOG_OPEN_PROBLEM = 'Nothing was added, because another dialog was open. Press the button again.'
+const NO_OPEN_REMARK_LEFT_PROBLEM = 'No open remark is left on this pull request.'
+const NO_OPEN_REMARK_LEFT_AMONG_READ_PROBLEM =
+  'No open remark is left among those read from the forge. Some were not read: look for them on the pull request’s page.'
+
+const noOpenRemarkProblemOf = (model: PullRequestDetailPanelModel, subject: HandoffSubject): HandoffProblem | null => {
+  if (subject._tag !== 'OpenRemarks') {
+    return null
+  }
+  const activity = displayPullRequestActivity(model.activity)
+  const open = activity._tag === 'Found' ? openFindingsOf(activity.activity, model.review) : null
+  if (open !== null && open.findings.length > 0) {
+    return null
+  }
+  return {
+    subject,
+    kind: { _tag: 'NoOpenRemark' },
+    message: open?.missing === true ? NO_OPEN_REMARK_LEFT_AMONG_READ_PROBLEM : NO_OPEN_REMARK_LEFT_PROBLEM,
+  }
+}
 
 const handoffPressed = ($: PullRequestDetailPanelUpdate, subject: HandoffSubject): PullRequestDetailPanelStep => {
   const { target, handoff } = $.model
@@ -847,6 +887,12 @@ const linkedThreadsRead = ($: PullRequestDetailPanelUpdate, output: PullRequestL
     const answered = $.evolve({ linkedThreads: answeredWith(output), handoff: { ...handoff, running: null } })
     const resolved = handoffPromptOf(model, running.subject)
     if (resolved === null) {
+      if (running.subject._tag === 'OpenRemarks') {
+        const problem = noOpenRemarkProblemOf(model, running.subject)
+        if (problem !== null) {
+          return answered.evolve({ handoff: { ...handoff, running: null, problem } })
+        }
+      }
       return answered
     }
     if (model.mergeDialog !== null || model.review.dialog !== null) {
@@ -868,7 +914,13 @@ const linkedThreadsRead = ($: PullRequestDetailPanelUpdate, output: PullRequestL
             handoff: { ...handoff, running: null, chooser: null, problem: null },
             review: review => ({
               ...review,
-              handedOff: { subject: running.subject, threadTitle: chosen.title, unread: resolved.unread, cut: resolved.cut },
+              handedOff: {
+                subject: running.subject,
+                threadTitle: chosen.title,
+                unread: resolved.unread,
+                cut: resolved.cut,
+                ...remarksOf(resolved),
+              },
             }),
           })
           .emit(...threadHandoffEvents({ threadId: chosen.threadId, threadTitle: chosen.title, prompt: resolved.prompt }))
@@ -896,7 +948,14 @@ const linkedThreadsRead = ($: PullRequestDetailPanelUpdate, output: PullRequestL
             .evolve({
               handoff: {
                 ...handoff,
-                running: { _tag: 'Starting', subject: running.subject, prompt: resolved.prompt, unread: resolved.unread, cut: resolved.cut },
+                running: {
+                  _tag: 'Starting',
+                  subject: running.subject,
+                  prompt: resolved.prompt,
+                  unread: resolved.unread,
+                  cut: resolved.cut,
+                  ...remarksOf(resolved),
+                },
               },
             })
             .run(StartPullRequestThread.make({ pullRequest: target }))
@@ -916,7 +975,13 @@ const linkedThreadsRead = ($: PullRequestDetailPanelUpdate, output: PullRequestL
             handoff: { ...handoff, running: null },
             review: review => ({
               ...review,
-              handedOff: { subject: running.subject, threadTitle: thread.title, unread: resolved.unread, cut: resolved.cut },
+              handedOff: {
+                subject: running.subject,
+                threadTitle: thread.title,
+                unread: resolved.unread,
+                cut: resolved.cut,
+                ...remarksOf(resolved),
+              },
             }),
           })
           .emit(...threadHandoffEvents({ threadId: thread.threadId, threadTitle: thread.title, prompt: resolved.prompt }))
@@ -959,8 +1024,15 @@ const handoffThreadPicked = ($: PullRequestDetailPanelUpdate, threadId: string):
   if (thread === undefined) {
     return $.evolve({})
   }
-  if (target === null || handoffPromptOf(model, chooser.subject) === null) {
-    return $.evolve({ handoff: { ...handoff, chooser: null } })
+  const resolved = handoffPromptOf(model, chooser.subject)
+  if (target === null || resolved === null) {
+    return $.evolve({
+      handoff: {
+        ...handoff,
+        chooser: null,
+        problem: target === null ? null : noOpenRemarkProblemOf(model, chooser.subject),
+      },
+    })
   }
   return $.evolve({
     handoff: {
@@ -1090,7 +1162,7 @@ const succeededStartThread = PullRequestDetailPanelDef.update('SucceededStartPul
       threadStart: { starting: false, problem: output.linkFailure === null ? null : threadLinkFailureProblem(output.linkFailure) },
       review: review => ({
         ...review,
-        handedOff: { subject: running.subject, threadTitle: output.title, unread: running.unread, cut: running.cut },
+        handedOff: { subject: running.subject, threadTitle: output.title, unread: running.unread, cut: running.cut, ...remarksOf(running) },
       }),
     })
     const { target } = model

@@ -22,7 +22,9 @@ import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-reque
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
 import { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request-linked-threads.ts'
 import { makeFoundActivityPage, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
+import { initialReviewState } from '../pull-request-review/pull-request-review-state.ts'
 import { HandoffMessage } from './handoff-message.ts'
+import { fixAllFindingsPrompt, openFindingsOf } from './handoff-messages.ts'
 
 const target = makePullRequestTarget(7)
 const detail = makePullRequestDetail({ number: 7, title: 'Add the merge queue' })
@@ -194,6 +196,66 @@ describe('PullRequestDetailPanel handoff story', () => {
           IslandEvents.RunCommand({ command: 'composer.type', input: { text: prompt, append: true, paragraph: true, thread: 't9' } }),
         )
         .resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [queueMerges] } }))
+    }),
+  )
+
+  it.effect('drops a Fix all remarks press when no open remark is left before the linked threads answer', () =>
+    Effect.gen(function* () {
+      const openActivity = makePullRequestActivity({ threads: [makeReviewThread()] })
+      const resolvedActivity = makePullRequestActivity({ threads: [makeReviewThread({ isResolved: true })] })
+      const openSubject = { _tag: 'OpenRemarks' } as const
+      const pressedOpen = PullRequestDetailPanelMessage.GotHandoffMessage({ message: HandoffMessage.Pressed({ subject: openSubject }) })
+      const newest = { ...queueMerges, threadId: ThreadId.make('t2'), title: 'Rework the queue', linkedAt: DateTime.makeUnsafe('2026-12-13T11:00:00Z') }
+      for (const threads of [[], [queueMerges], [queueMerges, newest]]) {
+        const s = yield* storyWith(threads, openActivity)
+        s.send(pressedOpen).expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
+        s.send(PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(resolvedActivity) }))
+        s.resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads } }))
+        expect(s.model.handoff.running).toBeNull()
+        expect(s.model.handoff.chooser).toBeNull()
+        expect(s.model.handoff.problem).toEqual({
+          subject: openSubject,
+          kind: { _tag: 'NoOpenRemark' },
+          message: 'No open remark is left on this pull request.',
+        })
+        expect(s.model.review.handedOff).toBeNull()
+        s.expectNone()
+      }
+    }),
+  )
+
+  it.effect('works out the open remarks prompt from the screen when the linked threads answer arrives', () =>
+    Effect.gen(function* () {
+      const first = makeReviewThread({
+        id: 'thread-1',
+        path: 'src/queue.ts',
+        comments: [makePullRequestComment({ id: 'thread-1-comment', body: 'Why open?' })],
+      })
+      const second = makeReviewThread({
+        id: 'thread-2',
+        path: 'src/drain.ts',
+        comments: [makePullRequestComment({ id: 'thread-2-comment', body: 'Why drain?' })],
+      })
+      const both = makePullRequestActivity({ threads: [first, second] })
+      const firstResolved = makePullRequestActivity({ threads: [{ ...first, isResolved: true }, second] })
+      const open = openFindingsOf(firstResolved, initialReviewState)
+      const prompt = fixAllFindingsPrompt(detail, open.findings, { missing: open.missing }).text
+      const openSubject = { _tag: 'OpenRemarks' } as const
+      const s = yield* storyWith([queueMerges], both)
+      s.send(PullRequestDetailPanelMessage.GotHandoffMessage({ message: HandoffMessage.Pressed({ subject: openSubject }) })).expectExact(
+        ReadPullRequestLinkedThreads.make({ pullRequest: target }),
+      )
+      s.send(PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(firstResolved) }))
+      s.resolve(
+        ReadPullRequestLinkedThreads,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [queueMerges] } }),
+      ).emitted(
+        IslandEvents.OpenPanel({ kind: 'thread', params: { threadId: 't1' } }),
+        IslandEvents.RunCommand({ command: 'thread.open', input: { threadId: 't1', title: 'Queue merges' } }),
+        IslandEvents.RunCommand({ command: 'composer.type', input: { text: prompt, append: true, paragraph: true, thread: 't1' } }),
+      )
+      expect(s.model.review.handedOff).toEqual({ subject: openSubject, threadTitle: 'Queue merges', unread: false, cut: false, remarks: 1 })
+      expect(s.model.handoff.problem).toBeNull()
     }),
   )
 })

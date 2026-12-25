@@ -6,6 +6,7 @@ import { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request
 import {
   chosenThreadGoneMessageOf,
   discussionButtonWordsOf,
+  fixAllButtonWordsOf,
   handoffButtonWordsOf,
   handoffNoteTextOf,
   handoffProblemAfterLinksRead,
@@ -108,6 +109,54 @@ describe('handoff targets', () => {
       'The prompt was added to the message box of “Queue merges”: review it there, then send it. It was too long to hold everything: it says what is missing.',
     )
     expect(sameHandoffSubject({ _tag: 'Finding', subjectId: 'thread-1' }, { _tag: 'Discussion', subjectId: 'thread-1' })).toBe(false)
+  })
+
+  it('words the fix all button and tip for each target, count and missing remarks', () => {
+    const one = thread('t1', 'Queue merges', '2026-12-13T09:00:00Z')
+    expect(fixAllButtonWordsOf({ _tag: 'None' }, 1, false)).toEqual({
+      label: 'Fix 1 open remark in new thread',
+      tip: "Starts a thread on this pull request's branch and puts the 1 open remark in its message box, for you to review and send",
+      hasPopup: false,
+    })
+    expect(fixAllButtonWordsOf({ _tag: 'One', thread: one }, 3, false)).toEqual({
+      label: 'Fix 3 open remarks in thread',
+      tip: 'Puts the 3 open remarks in the message box of “Queue merges”, for you to review and send',
+      hasPopup: false,
+    })
+    expect(fixAllButtonWordsOf({ _tag: 'One', thread: thread('t2', '', '2026-12-13T09:00:00Z') }, 2, true)).toEqual({
+      label: 'Fix 2 open remarks in thread',
+      tip: 'Puts the 2 open remarks in the message box of the linked thread, for you to review and send. Some remarks were not read from the forge; the message says so.',
+      hasPopup: false,
+    })
+    expect(fixAllButtonWordsOf({ _tag: 'Several', threads: [one, thread('t2', 'Other', '2026-12-13T10:00:00Z')] }, 2, false)).toEqual({
+      label: 'Fix 2 open remarks in thread',
+      tip: 'Choose which of the 2 linked threads gets the 2 open remarks',
+      hasPopup: true,
+    })
+    expect(fixAllButtonWordsOf({ _tag: 'Reading' }, 4, false)).toEqual({
+      label: 'Fix 4 open remarks in thread',
+      tip: 'Reads the linked threads, then puts the 4 open remarks in a message box',
+      hasPopup: false,
+    })
+    expect(fixAllButtonWordsOf({ _tag: 'Unreadable' }, 4, false).label).toBe('Fix 4 open remarks in thread')
+  })
+
+  it('words the note of added open remarks for one and many, says when remarks were not read, and when it was too long', () => {
+    expect(handoffNoteTextOf({ subject: { _tag: 'OpenRemarks' }, threadTitle: 'Queue merges', unread: false, cut: false, remarks: 2 })).toBe(
+      '2 open remarks were added to the message box of “Queue merges”: review them there, then send.',
+    )
+    expect(handoffNoteTextOf({ subject: { _tag: 'OpenRemarks' }, threadTitle: null, unread: false, cut: false, remarks: 1 })).toBe(
+      '1 open remark was added to the message box of the thread: review it there, then send.',
+    )
+    expect(handoffNoteTextOf({ subject: { _tag: 'OpenRemarks' }, threadTitle: 'Queue merges', unread: true, cut: false, remarks: 2 })).toBe(
+      '2 open remarks were added to the message box of “Queue merges”: review them there, then send. It says what was not read from the forge.',
+    )
+    expect(handoffNoteTextOf({ subject: { _tag: 'OpenRemarks' }, threadTitle: 'Queue merges', unread: false, cut: true, remarks: 2 })).toBe(
+      'The open remarks were added to the message box of “Queue merges”: review them there, then send. It was too long to hold everything: it says what is missing.',
+    )
+    expect(handoffNoteTextOf({ subject: { _tag: 'OpenRemarks' }, threadTitle: 'Queue merges', unread: true, cut: true, remarks: 2 })).toBe(
+      'The open remarks were added to the message box of “Queue merges”: review them there, then send. It says what was not read from the forge. It was too long to hold everything: it says what is missing.',
+    )
   })
 
   it('names a thread without a title for the tip, the chooser and the note', () => {

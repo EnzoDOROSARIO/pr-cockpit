@@ -41,6 +41,7 @@ import { css } from '../design/css.ts'
 import { handoffButtonText, pullRequestActionControlOf } from '../pull-request-actions/pull-request-action-state.ts'
 import type { HandoffThread, MergeDialogState, PullRequestActionControl, PullRequestActionState } from '../pull-request-actions/pull-request-action-state.ts'
 import { MergePullRequestDialog, PullRequestActionPlace } from '../pull-request-actions/pull-request-action-view.ts'
+import { FixAllRemarks } from '../pull-request-handoff/fix-all-remarks.ts'
 import { HandoffChooserDialog } from '../pull-request-handoff/handoff-chooser-dialog.ts'
 import { handoffViewOf } from '../pull-request-handoff/handoff-state.ts'
 import type { HandoffTargets, PullRequestHandoffState } from '../pull-request-handoff/handoff-state.ts'
@@ -599,6 +600,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
       MaybeSentNotice(h, context, 'summary'),
       DraftStorageNotices(h, review),
       ViewSwitch(h, detail, options.view),
+      options.view !== 'summary' && FixAllRemarks(h, { activity: options.activity, context }),
       ShownView(h, options, context),
     ),
     options.mergeDialog !== null && MergePullRequestDialog(h, { id: 'pull-request-merge', dialog: options.mergeDialog, messages: mergeDialogMessages }),

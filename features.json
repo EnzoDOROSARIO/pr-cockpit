@@ -1809,6 +1809,140 @@
           "test": "says under the discussion button that nothing was added when the answer arrives behind another dialog"
         }
       ]
+    },
+    {
+      "id": "fix-all-open-remarks",
+      "title": "Fix every open review remark in one thread",
+      "summary": "On an open pull request whose conversation is read, one button above the conversation and the changed files reads Fix N open remarks in new thread or in thread, counting only unresolved review threads. A press reads the linked threads again, works out the prompt from the remarks on screen at that moment, opens, picks or starts the thread, and adds the prompt without sending; when no open remark is left on the page it creates or opens nothing and says so under the button, and if some remarks were not read from the forge it says that no open remark is left among those read from the forge and that some were not read. The tip says when remarks were not read from the forge; the prompt and the note also say when later comments of a remark were not read. When the message was too long to hold everything, the note says so without a number, and another open dialog stops a handover with a line under the button.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.activity", "prCockpit.pullRequests.linkedThreads", "prCockpit.pullRequests.startThread"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-messages.test.ts",
+          "test": "keeps unresolved review threads in conversation order, stops quoting hidden and empty comments, and leaves out resolved threads, general comments and review summaries"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-messages.test.ts",
+          "test": "numbers the open remarks and quotes each place, link, diff and comments, then asks to check each one, run the checks once and push"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-state.test.ts",
+          "test": "words the fix all button and tip for each target, count and missing remarks"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-state.test.ts",
+          "test": "words the note of added open remarks for one and many, says when remarks were not read, and when it was too long"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-messages.test.ts",
+          "test": "is false for whole remarks and a 30-line diff, and true when a remark is listed or cut"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-handoff/handoff.story.test.ts",
+          "test": "drops a Fix all remarks press when no open remark is left before the linked threads answer"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-handoff/handoff.story.test.ts",
+          "test": "works out the open remarks prompt from the screen when the linked threads answer arrives"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows Fix all open remarks above the conversation and the diff, counts only unresolved threads, and hides it on the summary, before the conversation is read and with no open remark"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "adds every open remark to a new thread’s message box from the conversation, opens the thread and names it in the note"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "adds the open remarks to the one linked thread from the diff, with the singular count and the exact prompt"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "opens a chooser for several linked threads when fixing all open remarks and adds the prompt to the picked thread"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "creates no thread when Fix all remarks in thread is pressed and none is linked any more, and says so under the button"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "ignores a press on either Fix all remarks or a review handoff while the other runs"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says in the tip, prompt and note when remarks were not read from the forge, and says in the note when one finding is unread"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "hides the handoff button on a merged or closed pull request in the conversation and the diff"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows the no-open-remark problem when the last thread is resolved after a choice and before the links read answers"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows under Fix all remarks that the chosen thread is gone and opens or types nothing"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "hides the no-open-remark message and brings the button back when a new activity read shows an open remark"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "hides the no-open-remark message and brings the button back when the remark is reopened on the page"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps another problem under Fix all remarks while an open remark is on the page"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says no open remark is left among those read when a read still leaves remarks missing before the linked threads answer"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says no open remark is left among those read when a thread chosen in the dialog is the last and an unread discussion has nothing to quote"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says in the note when fixing all open remarks was too long to hold everything"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says under Fix all remarks that nothing was added when the answer arrives behind another dialog"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "hides the whole area when the last remark is resolved after another dialog blocked the handover and closed"
+        }
+      ]
     }
   ]
 }

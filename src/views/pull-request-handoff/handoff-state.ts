@@ -7,6 +7,7 @@ import type { RemoteAnswer } from '../queries/remote-answer.ts'
 export const HandoffSubject = Schema.TaggedUnion({
   Finding: { subjectId: Schema.String },
   Discussion: { subjectId: Schema.String },
+  OpenRemarks: {},
 })
 export type HandoffSubject = typeof HandoffSubject.Type
 
@@ -16,6 +17,8 @@ export const handoffSubjectKey = (subject: HandoffSubject): string => {
       return `finding:${subject.subjectId}`
     case 'Discussion':
       return `discussion:${subject.subjectId}`
+    case 'OpenRemarks':
+      return 'open-remarks'
   }
 }
 
@@ -124,6 +127,29 @@ export const discussionButtonWordsOf = (targets: HandoffTargets): HandoffButtonW
   }
 }
 
+export const fixAllButtonWordsOf = (targets: HandoffTargets, openRemarks: number, missing: boolean): HandoffButtonWords => {
+  const remarks = `${openRemarks} open ${openRemarks === 1 ? 'remark' : 'remarks'}`
+  const label = `Fix ${remarks} in ${targets._tag === 'None' ? 'new thread' : 'thread'}`
+  const baseTip = (() => {
+    switch (targets._tag) {
+      case 'None':
+        return `Starts a thread on this pull request's branch and puts the ${remarks} in its message box, for you to review and send`
+      case 'One':
+        return `Puts the ${remarks} in the message box of ${handoffThreadLabelOf(targets.thread.title, 'the linked thread')}, for you to review and send`
+      case 'Several':
+        return `Choose which of the ${targets.threads.length} linked threads gets the ${remarks}`
+      case 'Reading':
+      case 'Unreadable':
+        return `Reads the linked threads, then puts the ${remarks} in a message box`
+    }
+  })()
+  return {
+    label,
+    tip: missing ? `${baseTip}. Some remarks were not read from the forge; the message says so.` : baseTip,
+    hasPopup: targets._tag === 'Several',
+  }
+}
+
 export const handoffPressedOf = (targets: HandoffTargets): HandoffPress => (targets._tag === 'None' ? { _tag: 'NewThread' } : { _tag: 'Thread' })
 
 export const handoffThreadLabelOf = (title: string | null, untitled: string, quoted = true): string => {
@@ -142,6 +168,7 @@ export interface HandoffNoteFacts {
   readonly threadTitle: string | null
   readonly unread: boolean
   readonly cut: boolean
+  readonly remarks?: number
 }
 
 const CUT_NOTE = ' It was too long to hold everything: it says what is missing.'
@@ -154,12 +181,27 @@ export const handoffNoteTextOf = (facts: HandoffNoteFacts): string => {
       return `The prompt was added to the message box of ${thread}: review it there, then send it.${ending}`
     case 'Discussion':
       return `The discussion was added to the message box of ${thread}: write your question there, then send it.${ending}`
+    case 'OpenRemarks': {
+      const count = facts.remarks ?? 0
+      const added = facts.cut
+        ? `The open remarks were added to the message box of ${thread}: review them there, then send.`
+        : count === 1
+          ? `1 open remark was added to the message box of ${thread}: review it there, then send.`
+          : `${count} open remarks were added to the message box of ${thread}: review them there, then send.`
+      return `${added}${facts.unread ? ' It says what was not read from the forge.' : ''}${facts.cut ? CUT_NOTE : ''}`
+    }
   }
 }
 
 export const HandoffRunning = Schema.TaggedUnion({
   Reading: { subject: HandoffSubject, pressed: HandoffPress },
-  Starting: { subject: HandoffSubject, prompt: Schema.String, unread: Schema.Boolean, cut: Schema.Boolean },
+  Starting: {
+    subject: HandoffSubject,
+    prompt: Schema.String,
+    unread: Schema.Boolean,
+    cut: Schema.Boolean,
+    remarks: Schema.optionalKey(Schema.Int),
+  },
 })
 export type HandoffRunning = typeof HandoffRunning.Type
 
@@ -169,6 +211,7 @@ export const HandoffProblemKind = Schema.TaggedUnion({
   StartFailed: {},
   ChosenGone: { threadId: Schema.String },
   OtherDialogOpen: {},
+  NoOpenRemark: {},
 })
 export type HandoffProblemKind = typeof HandoffProblemKind.Type
 
@@ -198,6 +241,7 @@ export const handoffProblemAfterLinksRead = (problem: HandoffProblem | null, tar
     }
     case 'StartFailed':
     case 'OtherDialogOpen':
+    case 'NoOpenRemark':
       return problem
   }
 }
@@ -238,5 +282,7 @@ export const handoffButtonBusyOf = (view: HandoffView, subject: HandoffSubject):
 
 export const handoffButtonBlockedBy = (view: HandoffView): boolean => view.running !== null || view.threadStarting
 
-export const handoffProblemMessageOf = (view: HandoffView, subject: HandoffSubject): string | null =>
-  view.problem !== null && sameHandoffSubject(view.problem.subject, subject) ? view.problem.message : null
+export const handoffProblemOf = (view: HandoffView, subject: HandoffSubject): HandoffProblem | null =>
+  view.problem !== null && sameHandoffSubject(view.problem.subject, subject) ? view.problem : null
+
+export const handoffProblemMessageOf = (view: HandoffView, subject: HandoffSubject): string | null => handoffProblemOf(view, subject)?.message ?? null
