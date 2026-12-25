@@ -1,3 +1,4 @@
+import type { View } from '@effect/ui'
 import { Html } from '@effect/ui/html'
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { COMMENT_MAX_LENGTH, isCommentBody } from '../../domain/pull-request-review.ts'
@@ -8,6 +9,7 @@ import { isTaskRunning, taskOf, unansweredWriteOf } from './pull-request-review-
 import type { ReviewTask } from './pull-request-review-state.ts'
 import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
+import type { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { MaybeSentNotice } from './review-notices.ts'
 
 export const SUBMIT_REVIEW_DIALOG_ID = 'pull-request-submit-review'
@@ -103,6 +105,7 @@ export interface ReviewFieldFormOptions {
   readonly submitting: string
   readonly about?: string
   readonly closes: boolean
+  readonly extra?: View.Input<PullRequestDetailPanelMessage>
 }
 
 export const ReviewFieldForm = (h: ReviewH, options: ReviewFieldFormOptions) => {
@@ -120,6 +123,7 @@ export const ReviewFieldForm = (h: ReviewH, options: ReviewFieldFormOptions) => 
       ReviewTextArea(h, options),
       TaskProblem(h, task),
       MaybeSentNotice(h, context, key),
+      options.extra,
       h.div.class(styles.actions).children(
         h.button
           .attr('type', 'submit')

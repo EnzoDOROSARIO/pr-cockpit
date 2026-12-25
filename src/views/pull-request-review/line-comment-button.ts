@@ -1,5 +1,6 @@
 import { iconMasks } from '@notrecode/web-plugin/icons'
 import { anchorLabel, anchorReaching, anchorSpanIn, diffLineRefOf, quotedLinesAt } from '../../domain/diff-placement.ts'
+import { reviewAnchorKey } from '../../domain/pull-request-review.ts'
 import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
 import type { PatchHunk, PatchLine } from '../../domain/unified-patch.ts'
 import { css } from '../design/css.ts'
@@ -36,7 +37,13 @@ const stretchTo = (hunk: PatchHunk, field: LineField, ref: ReviewAnchor['end']):
 
 export const LineCommentButton = (
   h: ReviewH,
-  options: { readonly path: string; readonly hunk: PatchHunk; readonly line: PatchLine; readonly writing: ReadonlyArray<LineField> },
+  options: {
+    readonly path: string
+    readonly hunk: PatchHunk
+    readonly line: PatchLine
+    readonly writing: ReadonlyArray<LineField>
+    readonly kept?: ReadonlyArray<ReviewAnchor>
+  },
 ) => {
   const { path, hunk, line } = options
   const ref = diffLineRefOf(line)
@@ -44,7 +51,8 @@ export const LineCommentButton = (
     return null
   }
   const anchor: ReviewAnchor = { path, start: null, end: ref }
-  const near = options.writing.findLast(field => anchorSpanIn(hunk.lines, field.anchor) !== null)
+  const kept = new Set((options.kept ?? []).map(reviewAnchorKey))
+  const near = options.writing.findLast(field => anchorSpanIn(hunk.lines, field.anchor) !== null && !kept.has(reviewAnchorKey(field.anchor)))
   const messageOfClick = (shift: boolean) => {
     const stretch = shift && near !== undefined ? stretchTo(hunk, near, ref) : null
     const quote = quotedLinesAt([hunk], anchor)

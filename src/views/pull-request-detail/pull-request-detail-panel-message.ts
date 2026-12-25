@@ -7,6 +7,7 @@ import { StartPullRequestThreadOutput } from '../../contracts/pull-request-start
 import { RefetchReason } from '../../contracts/pull-request-refresh-contracts.ts'
 import { MergeMethod } from '../../domain/forge-capabilities.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
+import { ChosenLinesMessage } from '../pull-request-handoff/chosen-lines-message.ts'
 import { HandoffMessage } from '../pull-request-handoff/handoff-message.ts'
 import { CommitsMessage } from '../pull-request-commits/commits-message.ts'
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
@@ -35,6 +36,7 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   FailedReadPullRequestActivity: { failure: PullRequestActivityUnreadable },
   GotReviewMessage: { message: ReviewMessage },
   GotHandoffMessage: { message: HandoffMessage },
+  GotChosenLinesMessage: { message: ChosenLinesMessage },
   GotCommitsMessage: { message: CommitsMessage },
   CompletedHighlightPullRequestFiles: { tones: PullRequestFileTones },
   ToggledFile: { path: Schema.String, open: Schema.Boolean },

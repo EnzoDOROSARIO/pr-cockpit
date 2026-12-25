@@ -2322,6 +2322,227 @@
           "test": "hides the whole area when the last remark is resolved after another dialog blocked the handover and closed"
         }
       ]
+    },
+    {
+      "id": "chosen-lines-to-thread",
+      "title": "Put chosen lines of a diff in a thread’s message box",
+      "summary": "In Files changed, a person chooses one line or several from a line number and puts them in a thread’s message box with the file, line numbers and commit. With review rights on all changes, the open line comment field gets the action for its lines and leaves the typed comment in place. Without comment access, choosing lines marks them and shows a bar under the last chosen one with the action, Line above, Line below and Clear. Linked threads are read fresh, several open a chooser, the subject keeps the lines and commit of the press, and the note names the thread and says when the text was cut.",
+      "surfaces": ["web"],
+      "operations": [
+        "prCockpit.pullRequests.files",
+        "prCockpit.pullRequests.commits",
+        "prCockpit.pullRequests.commitFiles",
+        "prCockpit.pullRequests.activity",
+        "prCockpit.pullRequests.linkedThreads",
+        "prCockpit.pullRequests.startThread"
+      ],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/chosen-lines-state.test.ts",
+          "test": "chooses one line, stretches down and up across a note line, and starts again without shift"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/chosen-lines-state.test.ts",
+          "test": "starts a new choice when shift is held for another path, commit or hunk"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/chosen-lines-state.test.ts",
+          "test": "adds the line above or below, skipping note lines and stopping at hunk edges"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/chosen-lines-state.test.ts",
+          "test": "clears the choice and leaves an empty state"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/chosen-lines-state.test.ts",
+          "test": "keeps only the choice made in the shown commit"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/chosen-lines-state.test.ts",
+          "test": "focuses the pressed line button while it stays enabled, and the add button once it is disabled"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/chosen-lines-state.test.ts",
+          "test": "finds a kept comment or an open line field at the place a stretch would reach"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/chosen-lines-state.test.ts",
+          "test": "names a line to choose and capitalizes an anchor label"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/chosen-lines-state.test.ts",
+          "test": "copies the shown commit, sides, anchor and lines into the subject, and returns null without a new side"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/chosen-lines-state.test.ts",
+          "test": "keys a lines subject by its mode, commit and anchor"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/chosen-lines-state.test.ts",
+          "test": "words the button and tip for none, one, several, reading and unreadable, in plural and singular"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/chosen-lines-state.test.ts",
+          "test": "words the note for one line or several, with the thread name and the cut sentence"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-messages.test.ts",
+          "test": "names the path, anchor label and full commit sha on one line, quotes the lines with their diff signs, says the diff is of the whole pull request, leaves a blank line, and asks for nothing"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-messages.test.ts",
+          "test": "names one line in the singular"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-messages.test.ts",
+          "test": "names the parent commit for removed lines on the diff of this commit alone, keeps paths with a backtick or a line break on their own line, and puts a minus sign on a removed line"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-messages.test.ts",
+          "test": "says the lines are from the diff of the whole pull request for removed lines there, with no parent commit sentence"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-messages.test.ts",
+          "test": "keeps a path or a line that holds a fence or a line break inside the quoted diff"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-messages.test.ts",
+          "test": "stops quoting lines at the first that does not fit, counts the rest missing, and says it was cut"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-messages.test.ts",
+          "test": "keeps a message at the limit whole, cuts one huge line with a line-cut note without splitting a surrogate pair, and cuts many lines whole, saying it was cut"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-handoff/chosen-lines.story.test.ts",
+          "test": "starts a thread when none is linked and types the chosen lines context into its message box exactly, sending nothing"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-handoff/chosen-lines.story.test.ts",
+          "test": "adds the chosen lines to the one linked thread with the exact composer.type command, without starting a thread"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-handoff/chosen-lines.story.test.ts",
+          "test": "opens the chooser for several linked threads, newest first, and adds the lines to the thread picked once the read confirms it"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-handoff/chosen-lines.story.test.ts",
+          "test": "adds nothing when the linked thread is gone by the fresh answer, and says so"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-handoff/chosen-lines.story.test.ts",
+          "test": "keeps the lines and commit of the press when the files are read again and another commit is chosen while the linked threads are read"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-handoff/chosen-lines.story.test.ts",
+          "test": "leaves the typed comment in its field while adding the chosen lines to a thread"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-handoff/chosen-lines.story.test.ts",
+          "test": "forgets the chosen lines when another pull request opens"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-handoff/chosen-lines.story.test.ts",
+          "test": "offers no choose action when the head commit of the shown diff is unknown"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-handoff/chosen-lines.scene.test.ts",
+          "test": "adds the lines of an open comment field to a linked thread, keeps the typed comment and field open, and shows the note"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-handoff/chosen-lines.scene.test.ts",
+          "test": "does not show a line button that would do nothing because a kept comment already holds its place"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-handoff/chosen-lines.scene.test.ts",
+          "test": "chooses lines on the page of one commit, stretches, marks them, adds them to a thread with the parent note, and follows the focus rules"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-handoff/chosen-lines.scene.test.ts",
+          "test": "chooses lines on all changes without review rights, says the lines are from the whole pull request, and shows the hint instead of the review bar"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-handoff/chosen-lines.scene.test.ts",
+          "test": "does not draw the bar when the diff is read again without the chosen anchor"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-handoff/chosen-lines.scene.test.ts",
+          "test": "offers no action or choose button when the new side commit of the shown diff is unknown"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-handoff/chosen-lines.scene.test.ts",
+          "test": "offers no choose button, hint or action on a merged pull request, while the comment field stays as it is"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/chosen-lines-state.test.ts",
+          "test": "keeps a choice to the view it was made in, whole pull request or one commit"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/chosen-lines-state.test.ts",
+          "test": "reads the chosen lines from the cached hunks of the same file"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/chosen-lines-state.test.ts",
+          "test": "focuses the pressed line button after the first pick, a stretch down, a stretch up and a pick in another file"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-handoff/chosen-lines.scene.test.ts",
+          "test": "shows neither line button on a kept comment being edited, keeps the add button working, and leaves the kept comment unchanged"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-handoff/chosen-lines.scene.test.ts",
+          "test": "does not show a choice from all changes on the same commit alone, and shows it again on all changes"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-handoff/chosen-lines.scene.test.ts",
+          "test": "does not offer choosing in all changes while the review rights are being read, then offers comment buttons with rights"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-handoff/chosen-lines.scene.test.ts",
+          "test": "offers choosing in all changes when the review rights read failed"
+        }
+      ]
     }
   ]
 }

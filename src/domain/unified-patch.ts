@@ -1,10 +1,13 @@
-export interface PatchLine {
+import { Schema } from 'effect'
+
+export const PatchLine = Schema.Struct({
   /** `note` is git's own remark on the line above, such as a missing newline at the end of the file. */
-  readonly kind: 'added' | 'removed' | 'context' | 'note'
-  readonly text: string
-  readonly oldLine: number | null
-  readonly newLine: number | null
-}
+  kind: Schema.Literals(['added', 'removed', 'context', 'note']),
+  text: Schema.String,
+  oldLine: Schema.NullOr(Schema.Int),
+  newLine: Schema.NullOr(Schema.Int),
+})
+export type PatchLine = typeof PatchLine.Type
 
 export interface PatchHunk {
   readonly header: string

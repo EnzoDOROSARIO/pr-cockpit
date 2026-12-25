@@ -428,7 +428,7 @@ const openedField = (review: PullRequestReviewState, field: ReviewField, text: s
 const stretchedLines = (review: PullRequestReviewState, from: ReviewAnchor, to: ReviewAnchor, quote: QuotedLines): ReviewStep => {
   const field: ReviewField = { _tag: 'Line', anchor: to, quote }
   const text = fieldTextOf(review, { _tag: 'Line', anchor: from, quote: '' })
-  const taken = review.drafts.comments.some(isAt(to)) || fieldTextOf(review, field) !== null
+  const taken = review.drafts.comments.some(isAt(to)) || review.drafts.comments.some(isAt(from)) || fieldTextOf(review, field) !== null
   if (text === null || taken) {
     return step(review)
   }

@@ -2,10 +2,10 @@ import type { View } from '@effect/ui'
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { iconMasks } from '@notrecode/web-plugin/icons'
 import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
+import { anchorInHunks } from '../../domain/diff-placement.ts'
 import { initiallyOpenPaths, missingPatchReasonOf } from '../../domain/pull-request-files.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
-import { parseUnifiedPatch } from '../../domain/unified-patch.ts'
-import type { PatchHunk } from '../../domain/unified-patch.ts'
+import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
 import { LineCounts } from '../components/pull-request-meta.ts'
 import { css } from '../design/css.ts'
 import { DraftsOffTheDiff, FileReviewLeftovers, fileReviewOf, hasFileReview, UnderLine } from '../pull-request-review/file-review-view.ts'
@@ -13,11 +13,14 @@ import type { FileReview } from '../pull-request-review/file-review-view.ts'
 import { LineCommentButton } from '../pull-request-review/line-comment-button.ts'
 import { headerOffersLoadNewCommits } from '../pull-request-review/quick-approval.ts'
 import { NewCommitsNotice } from '../pull-request-review/review-notices.ts'
+import { ChosenLinesBar, ChooseLineButton } from '../pull-request-handoff/chosen-lines-view.ts'
+import { chosenLinesInFileOf, shownCommitOf, visibleChosenLinesOf } from '../pull-request-handoff/chosen-lines-state.ts'
 import type { ActivityDisplay, ReviewContext, ReviewH } from '../pull-request-review/review-context.ts'
 import { commentCountLabel } from '../pull-request-review/review-thread-view.ts'
 import type { ReviewThread } from '../../domain/pull-request-activity.ts'
 import { DiffRow } from './diff-row.ts'
 import type { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
+import { parsedHunksOf } from './parsed-patch-hunks.ts'
 import { tokensOfLine } from './pull-request-file-tones.ts'
 import type { FileTones, PullRequestFileTones } from './pull-request-file-tones.ts'
 
@@ -67,18 +70,7 @@ const styles = {
   patch: css.class({ fontFamily: 'mono', fontSize: 'xs', lineHeight: 'code' }),
   hunkHeader: css.class({ paddingBlock: 0.25, paddingInline: 1, backgroundColor: 'accent-subtle', color: 'fg-muted', overflowWrap: 'anywhere' }),
   note: css.class({ margin: 0, paddingBlock: 1, paddingInline: 1.25, color: 'fg-muted', fontSize: 'sm' }),
-}
-
-const parsedPatches = new WeakMap<PullRequestFile, ReadonlyArray<PatchHunk>>()
-
-const hunksOf = (file: PullRequestFile, patch: string): ReadonlyArray<PatchHunk> => {
-  const held = parsedPatches.get(file)
-  if (held !== undefined) {
-    return held
-  }
-  const hunks = parseUnifiedPatch(patch)
-  parsedPatches.set(file, hunks)
-  return hunks
+  chooseHint: css.class({ margin: 0, color: 'fg-muted', fontSize: 'sm' }),
 }
 
 const missingPatchTexts = {
@@ -87,34 +79,62 @@ const missingPatchTexts = {
   'no-text': 'No text changes to show: a binary file, an empty file or a mode change.',
 } as const satisfies Record<ReturnType<typeof missingPatchReasonOf>, string>
 
-const FilePatch = (h: ReviewH, file: PullRequestFile, tones: FileTones | undefined, commentable: boolean) =>
-  DrawnPatch(h, { file, tones, commentable, review: null })
+const FilePatch = (h: ReviewH, file: PullRequestFile, tones: FileTones | undefined, commentable: boolean, chooseLines: boolean) =>
+  DrawnPatch(h, { file, tones, commentable, chooseLines, review: null, context: null, choiceAnchor: null })
 
 const DrawnPatch = (
   h: ReviewH,
-  options: { readonly file: PullRequestFile; readonly tones: FileTones | undefined; readonly commentable: boolean; readonly review: FileReview | null },
+  options: {
+    readonly file: PullRequestFile
+    readonly tones: FileTones | undefined
+    readonly commentable: boolean
+    readonly chooseLines: boolean
+    readonly review: FileReview | null
+    readonly context: ReviewContext | null
+    readonly choiceAnchor: ReviewAnchor | null
+  },
 ) => {
-  const { file, tones, commentable, review } = options
+  const { file, tones, commentable, chooseLines, review, context, choiceAnchor } = options
   return file.patch === null
     ? h.p.class(styles.note).attr('data-diff-missing', missingPatchReasonOf(file)).children(missingPatchTexts[missingPatchReasonOf(file)])
     : h.div
         .class(styles.patch)
         .attr('data-diff-patch', '')
         .children(
-          hunksOf(file, file.patch).map((hunk, index) =>
-            h.div.key(String(index)).children(
+          parsedHunksOf(file, file.patch).map((hunk, index) => {
+            const span = choiceAnchor === null ? null : anchorInHunks([hunk], choiceAnchor)
+            return h.div.key(String(index)).children(
               h.div.class(styles.hunkHeader).attr('data-diff-hunk', '').children(hunk.header),
-              hunk.lines.flatMap((line, lineIndex) => [
-                DiffRow(h, {
-                  line,
-                  tokens: tokensOfLine(tones, line),
-                  commented: review?.commented.has(line) ?? false,
-                  gutter: commentable ? LineCommentButton(h, { path: file.path, hunk, line, writing: review?.writing ?? [] }) : null,
-                }).key(String(lineIndex)),
-                review !== null && UnderLine(h, review, line),
-              ]),
-            ),
-          ),
+              hunk.lines.flatMap((line, lineIndex) => {
+                const chosen = span !== null && lineIndex >= span.first && lineIndex <= span.last
+                const bar =
+                  span !== null && lineIndex === span.last && context !== null && choiceAnchor !== null
+                    ? ChosenLinesBar(h, { context, hunk, anchor: choiceAnchor, lines: span.lines.slice(span.first, span.last + 1) })
+                    : null
+                const gutter = commentable
+                  ? LineCommentButton(h, {
+                      path: file.path,
+                      hunk,
+                      line,
+                      writing: review?.writing ?? [],
+                      kept: review?.context.review.drafts.comments.map(comment => comment.anchor) ?? [],
+                    })
+                  : chooseLines
+                    ? ChooseLineButton(h, { path: file.path, line, chosen })
+                    : null
+                return [
+                  DiffRow(h, {
+                    line,
+                    tokens: tokensOfLine(tones, line),
+                    commented: (review?.commented.has(line) ?? false) || chosen,
+                    gutter,
+                  }).key(String(lineIndex)),
+                  ...(bar === null ? [] : [bar]),
+                  review !== null && UnderLine(h, review, line),
+                ]
+              }),
+            )
+          }),
         )
 }
 
@@ -135,12 +155,17 @@ const ChangedFile = (
     readonly open: boolean
     readonly tones: FileTones | undefined
     readonly review: FilesReview | null
+    readonly context: ReviewContext
+    readonly commentable: boolean
+    readonly chooseLines: boolean
     readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
   },
 ) => {
-  const { file, open, tones, review } = options
-  const commentable = review !== null && review.context.permissions.verdicts.length > 0
-  const fileReview = review === null ? null : fileReviewOf({ path: file.path, hunks: file.patch === null ? [] : hunksOf(file, file.patch), ...review })
+  const { file, open, tones, review, context, commentable, chooseLines } = options
+  const visibleChoice = chooseLines ? visibleChosenLinesOf(context.chosenLines, context.shownDiff) : null
+  const holdsChoice = visibleChoice !== null && visibleChoice.anchor.path === file.path && chosenLinesInFileOf(file, visibleChoice.anchor) !== null
+  const choiceAnchor = holdsChoice && visibleChoice !== null ? visibleChoice.anchor : null
+  const fileReview = review === null ? null : fileReviewOf({ path: file.path, hunks: file.patch === null ? [] : parsedHunksOf(file, file.patch), ...review })
   return h.section
     .key(file.path)
     .class(styles.file)
@@ -164,9 +189,11 @@ const ChangedFile = (
           ),
       ),
       open &&
-        (fileReview !== null && hasFileReview(fileReview)
-          ? DrawnPatch(h, { file, tones, commentable, review: fileReview })
-          : h.lazy(FilePatch, file, tones, commentable)),
+        (holdsChoice
+          ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor })
+          : fileReview !== null && hasFileReview(fileReview)
+            ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor: null })
+            : h.lazy(FilePatch, file, tones, commentable, chooseLines)),
       open && fileReview !== null && FileReviewLeftovers(h, fileReview),
     )
 }
@@ -195,12 +222,15 @@ const FilesList = (
     readonly folds: FileFolds
     readonly tones: PullRequestFileTones
     readonly review: FilesReview | null
+    readonly context: ReviewContext
+    readonly commentable: boolean
+    readonly chooseLines: boolean
     readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
     readonly toggleAllFiles: (open: boolean) => PullRequestDetailPanelMessage
     readonly truncatedText?: string
   },
 ) => {
-  const { files, folds, tones, review } = options
+  const { files, folds, tones, review, context, commentable, chooseLines } = options
   const initiallyOpen = initiallyOpenPaths(files.files)
   const isOpen = (path: string) => folds[path] ?? initiallyOpen.has(path)
   const anyOpen = files.files.some(file => isOpen(file.path))
@@ -219,7 +249,9 @@ const FilesList = (
         .on('click', options.toggleAllFiles(!anyOpen))
         .children(anyOpen ? 'Collapse all' : 'Expand all'),
     ),
-    ...files.files.map(file => ChangedFile(h, { file, open: isOpen(file.path), tones: tones[file.path], review, toggleFile: options.toggleFile })),
+    ...files.files.map(file =>
+      ChangedFile(h, { file, open: isOpen(file.path), tones: tones[file.path], review, context, commentable, chooseLines, toggleFile: options.toggleFile }),
+    ),
     review !== null && DraftsOffTheDiff(h, new Set(files.files.map(file => file.path)), review.context),
   ]
 }
@@ -247,6 +279,9 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
     : activity._tag === 'Found'
       ? { context, threads: activity.activity.threads, allThreadsRead: !activity.activity.threadsTruncated }
       : { context, threads: [], allThreadsRead: false }
+  const commentable = review !== null && context.permissions.verdicts.length > 0
+  const chooseLines =
+    !commentable && context.handoffView !== null && shownCommitOf(context.shownDiff) !== null && (!options.showReview || activity._tag !== 'Loading')
   return h.section
     .class(styles.files)
     .attr('aria-label', 'Files changed')
@@ -263,6 +298,13 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
         h.p.class(styles.note).children('This conversation is longer than PR Cockpit reads: some threads may be missing from this diff.'),
       context.newCommits !== 'none' && !headerOffersLoadNewCommits(context.review, context.facts) && NewCommitsNotice(h, context.newCommits),
       review !== null && ReviewBar(h, context),
+      display._tag === 'Found' &&
+        display.files.files.length > 0 &&
+        chooseLines &&
+        h.p
+          .class(styles.chooseHint)
+          .attr('data-pr-choose-lines-hint', '')
+          .children('Choose a line from its number to add it to a thread. Shift-click another number to cover several lines.'),
       display._tag === 'Loading' && PanelParts.loading(h, { label: 'Loading the changed files', rows: 6, marker: 'data-pr-files-loading' }),
       display._tag === 'Failed' && PanelParts.error(h, { message: `${options.failedPrefix ?? 'The changed files could not be read'}: ${display.message}` }),
       display._tag === 'Failed' &&
@@ -282,6 +324,9 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
               folds: options.folds,
               tones: options.tones,
               review,
+              context,
+              commentable,
+              chooseLines,
               toggleFile: options.toggleFile,
               toggleAllFiles: options.toggleAllFiles,
               ...(options.truncatedText === undefined ? null : { truncatedText: options.truncatedText }),

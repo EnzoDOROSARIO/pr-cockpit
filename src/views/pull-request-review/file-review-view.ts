@@ -7,6 +7,8 @@ import { reviewAnchorKey } from '../../domain/pull-request-review.ts'
 import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
 import type { PatchHunk, PatchLine } from '../../domain/unified-patch.ts'
 import { css } from '../design/css.ts'
+import { ChosenLinesFieldAction } from '../pull-request-handoff/chosen-lines-view.ts'
+import { chosenLinesInFilesOf } from '../pull-request-handoff/chosen-lines-state.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
 import type { KeptComment, LineField } from './pull-request-review-message.ts'
 import { threadCommentsOf } from './pull-request-review-state.ts'
@@ -171,6 +173,8 @@ const KeptCommentCard = (h: ReviewH, comment: KeptComment, standing: DraftStandi
 const LineCommentForm = (h: ReviewH, context: ReviewContext, field: LineField, text: string) => {
   const key = reviewAnchorKey(field.anchor)
   const isKept = context.review.drafts.comments.some(({ anchor }) => reviewAnchorKey(anchor) === key)
+  const chosen = context.facts.diff._tag === 'Read' ? chosenLinesInFilesOf(context.facts.diff.files, field.anchor) : null
+  const extra = chosen === null ? null : ChosenLinesFieldAction(h, { context, field, hunk: chosen.hunk, lines: chosen.lines })
   return ReviewFieldForm(h, {
     field,
     context,
@@ -180,6 +184,7 @@ const LineCommentForm = (h: ReviewH, context: ReviewContext, field: LineField, t
     submit: isKept ? 'Update comment' : 'Add to review',
     submitting: 'Adding…',
     ...(field.anchor.start !== null && { about: `On ${anchorLabel(field.anchor)}` }),
+    ...(extra === null ? null : { extra }),
     closes: true,
   }).key(`writing:${key}`)
 }

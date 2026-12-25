@@ -198,7 +198,9 @@ export const discussionContext = (pullRequest: PullRequestForPrompt, finding: Fi
 
 export interface ChosenLines {
   readonly anchor: ReviewAnchor
-  readonly headSha: string
+  readonly wholePullRequest: boolean
+  readonly newSide: string
+  readonly oldSide: string | null
   readonly lines: ReadonlyArray<PatchLine>
 }
 
@@ -209,22 +211,25 @@ const CHOSEN_TRAILING = '\n\n'
 
 const lineSign = (line: PatchLine): string => (line.kind === 'added' ? '+' : line.kind === 'removed' ? '-' : line.kind === 'context' ? ' ' : '\\')
 
-export const chosenLinesContext = (pullRequest: PullRequestForPrompt, options: ChosenLines): string => {
-  const { anchor, headSha, lines } = options
+export const chosenLinesContext = (pullRequest: PullRequestForPrompt, options: ChosenLines): BuiltMessage => {
+  const { anchor, wholePullRequest, newSide, oldSide, lines } = options
   const header = pullRequestLine('Context from the chosen lines', pullRequest)
-  const lineBlock = `${oneLine(anchor.path)}, ${anchorLabel(anchor)}, at commit ${oneLine(headSha)}`
+  const parentNote =
+    oldSide !== null && lines.some(line => line.kind === 'removed') ? `\nRemoved lines are numbered as in its parent commit ${oneLine(oldSide)}.` : ''
+  const lineBlock = `${oneLine(anchor.path)}, ${anchorLabel(anchor)}, at commit ${oneLine(newSide)}${parentNote}`
   const notice = CONTEXT_LINES_NOTICE
   const all = lines.map(line => `${lineSign(line)}${line.text}`)
   const fence = fenceFor(all.join('\n'))
-  const prefix = `The lines, as shown in the diff:\n${fence}diff\n`
+  const before = wholePullRequest ? 'The lines, as shown in the diff of the whole pull request:' : 'The lines, as shown in the diff of this commit alone:'
+  const prefix = `${before}\n${fence}diff\n`
   const suffix = `\n${fence}`
   const diffBlock = (text: string, notes: ReadonlyArray<string>): string => `${prefix}${text}${suffix}${notes.map(note => `\n${note}`).join('')}`
   const fullBlocks = [header, lineBlock, diffBlock(all.join('\n'), []), notice]
   if (blocksLength(fullBlocks) + CHOSEN_TRAILING.length <= PROMPT_MAX_LENGTH) {
-    return joinBlocks(fullBlocks) + CHOSEN_TRAILING
+    return { text: joinBlocks(fullBlocks) + CHOSEN_TRAILING, cut: false }
   }
   if (all.length === 0) {
-    return joinBlocks(fullBlocks) + CHOSEN_TRAILING
+    return { text: joinBlocks(fullBlocks) + CHOSEN_TRAILING, cut: false }
   }
   const fixedLength = blocksLength([header, lineBlock, notice])
   const diffBudget = PROMPT_MAX_LENGTH - CHOSEN_TRAILING.length - fixedLength - 2
@@ -242,14 +247,14 @@ export const chosenLinesContext = (pullRequest: PullRequestForPrompt, options: C
       })
       const missingCount = all.length - keptLines.length
       const notes = missingCount > 0 ? [linesMissingNote(missingCount)] : []
-      return joinBlocks([header, lineBlock, diffBlock(keptLines.join('\n'), notes), notice]) + CHOSEN_TRAILING
+      return { text: joinBlocks([header, lineBlock, diffBlock(keptLines.join('\n'), notes), notice]) + CHOSEN_TRAILING, cut: missingCount > 0 }
     }
   }
   const missingNotes = maxMissing > 0 ? [linesMissingNote(maxMissing)] : []
   const cutReserve = 1 + CUT_LINE_NOTE.length + missingNotes.reduce((sum, note) => sum + 1 + note.length, 0)
   const available = contentBudget - cutReserve
   if (available <= 0) {
-    return joinBlocks([header, lineBlock, diffBlock('', [CUT_LINE_NOTE, ...missingNotes]), notice]) + CHOSEN_TRAILING
+    return { text: joinBlocks([header, lineBlock, diffBlock('', [CUT_LINE_NOTE, ...missingNotes]), notice]) + CHOSEN_TRAILING, cut: true }
   }
-  return joinBlocks([header, lineBlock, diffBlock(cutText(first, available), [CUT_LINE_NOTE, ...missingNotes]), notice]) + CHOSEN_TRAILING
+  return { text: joinBlocks([header, lineBlock, diffBlock(cutText(first, available), [CUT_LINE_NOTE, ...missingNotes]), notice]) + CHOSEN_TRAILING, cut: true }
 }

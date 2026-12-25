@@ -41,6 +41,7 @@ import { css } from '../design/css.ts'
 import { handoffButtonText, pullRequestActionControlOf } from '../pull-request-actions/pull-request-action-state.ts'
 import type { HandoffThread, MergeDialogState, PullRequestActionControl, PullRequestActionState } from '../pull-request-actions/pull-request-action-state.ts'
 import { MergePullRequestDialog, PullRequestActionPlace } from '../pull-request-actions/pull-request-action-view.ts'
+import type { ChosenLinesState } from '../pull-request-handoff/chosen-lines-state.ts'
 import { FixAllRemarks } from '../pull-request-handoff/fix-all-remarks.ts'
 import { HandoffChooserDialog } from '../pull-request-handoff/handoff-chooser-dialog.ts'
 import { handoffViewOf } from '../pull-request-handoff/handoff-state.ts'
@@ -489,6 +490,7 @@ export interface FoundPullRequestOptions {
   readonly handoffState: PullRequestHandoffState
   readonly view: PullRequestPanelView
   readonly commits: PullRequestCommitsState
+  readonly chosenLines: ChosenLinesState
   readonly checks: ChecksDisplay
   readonly files: FilesDisplay
   readonly fileFolds: FileFolds
@@ -573,6 +575,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
     review,
     facts: options.reviewFacts,
     shownDiff: shownDiffOf(options.commits.chosen, options.reviewFacts.headSha),
+    chosenLines: options.chosenLines,
     pullRequest: options.openedPullRequest,
     pullRequestUrl: detail.url,
     newCommits: options.reviewFacts.newCommits,

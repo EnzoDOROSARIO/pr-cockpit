@@ -1,6 +1,8 @@
 import { Schema } from 'effect'
 import type { PullRequestLinkedThreadsOutput } from '../../contracts/pull-request-linked-threads-contract.ts'
+import { ReviewAnchor, reviewAnchorKey } from '../../domain/pull-request-review.ts'
 import { LinkedThread } from '../../domain/thread-pull-request-link.ts'
+import { PatchLine } from '../../domain/unified-patch.ts'
 import type { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request-linked-threads.ts'
 import type { RemoteAnswer } from '../queries/remote-answer.ts'
 
@@ -8,6 +10,13 @@ export const HandoffSubject = Schema.TaggedUnion({
   Finding: { subjectId: Schema.String },
   Discussion: { subjectId: Schema.String },
   OpenRemarks: {},
+  Lines: {
+    anchor: ReviewAnchor,
+    wholePullRequest: Schema.Boolean,
+    newSide: Schema.String,
+    oldSide: Schema.NullOr(Schema.String),
+    lines: Schema.Array(PatchLine),
+  },
 })
 export type HandoffSubject = typeof HandoffSubject.Type
 
@@ -19,6 +28,8 @@ export const handoffSubjectKey = (subject: HandoffSubject): string => {
       return `discussion:${subject.subjectId}`
     case 'OpenRemarks':
       return 'open-remarks'
+    case 'Lines':
+      return `lines:${subject.wholePullRequest ? 'whole' : 'commit'}:${subject.newSide}:${reviewAnchorKey(subject.anchor)}`
   }
 }
 
@@ -189,6 +200,10 @@ export const handoffNoteTextOf = (facts: HandoffNoteFacts): string => {
           ? `1 open remark was added to the message box of ${thread}: review it there, then send.`
           : `${count} open remarks were added to the message box of ${thread}: review them there, then send.`
       return `${added}${facts.unread ? ' It says what was not read from the forge.' : ''}${facts.cut ? CUT_NOTE : ''}`
+    }
+    case 'Lines': {
+      const added = facts.subject.anchor.start === null ? 'The line was added' : 'The lines were added'
+      return `${added} to the message box of ${thread}: write your question there, then send it.${facts.cut ? CUT_NOTE : ''}`
     }
   }
 }

@@ -18,6 +18,7 @@ import type { StartPullRequestThreadOutput } from '../../contracts/pull-request-
 import type { RefetchReason } from '../../contracts/pull-request-refresh-contracts.ts'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import { headBranchLabelOf } from '../../domain/pull-request-branch-checkout.ts'
+import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import { PullRequestTarget, pullRequestTargetKey, samePullRequestTarget } from '../../domain/pull-request-target.ts'
 import { copyTextToClipboard } from '../components/copy-to-clipboard.ts'
@@ -40,7 +41,7 @@ import {
   threadHandoffEvents,
 } from '../pull-request-actions/thread-handoff.ts'
 import type { HandoffMessage } from '../pull-request-handoff/handoff-message.ts'
-import { discussionContext, fixAllFindingsPrompt, openFindingsOf } from '../pull-request-handoff/handoff-messages.ts'
+import { chosenLinesContext, discussionContext, fixAllFindingsPrompt, openFindingsOf } from '../pull-request-handoff/handoff-messages.ts'
 import {
   chosenThreadGoneMessageOf,
   handoffPressedOf,
@@ -51,6 +52,15 @@ import {
   PullRequestHandoffState,
 } from '../pull-request-handoff/handoff-state.ts'
 import type { HandoffProblem, HandoffSubject } from '../pull-request-handoff/handoff-state.ts'
+import type { ChosenLinesMessage } from '../pull-request-handoff/chosen-lines-message.ts'
+import { chosenLinesTransition, chosenLineButtonKey, ChosenLinesState, initialChosenLinesState } from '../pull-request-handoff/chosen-lines-state.ts'
+import {
+  CHOSEN_LINES_BAR_KEY,
+  ChosenLineButtonRef,
+  ChosenLinesAboveRef,
+  ChosenLinesActionRef,
+  ChosenLinesBelowRef,
+} from '../pull-request-handoff/chosen-lines-view.ts'
 import { HighlightPullRequestCommitFiles, ReadPullRequestCommitFiles, ReadPullRequestCommits } from '../pull-request-commits/commits-commands.ts'
 import type { CommitsMessage } from '../pull-request-commits/commits-message.ts'
 import {
@@ -60,6 +70,7 @@ import {
   initialCommitsState,
   PullRequestCommitsState,
   showAllChanges,
+  shownDiffOf,
   startCommitsListRead,
 } from '../pull-request-commits/commits-state.ts'
 import { reviewFieldKey, ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
@@ -437,6 +448,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   tabTitle: Schema.NullOr(Schema.String),
   view: PullRequestPanelView,
   commits: PullRequestCommitsState,
+  chosenLines: ChosenLinesState,
   fileFolds: Schema.Record(Schema.String, Schema.Boolean),
   fileTones: PullRequestFileTones,
   refreshing: Schema.Boolean,
@@ -521,6 +533,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     restored: true,
     target,
     commits: initialCommitsState,
+    chosenLines: initialChosenLinesState,
     loadFailure: null,
     detailReadAsked: false,
     review: resetQuickApproval($.model.review),
@@ -556,6 +569,16 @@ const shownFilesOf = (model: Pick<PullRequestDetailPanelModel, 'files'>) => {
 
 const allChangesOnScreen = (model: Pick<PullRequestDetailPanelModel, 'view' | 'commits' | 'files'>): boolean =>
   model.view === 'files' && model.commits.chosen._tag === 'AllChanges' && shownFilesOf(model) !== null
+
+const shownDiffInModel = (model: Pick<PullRequestDetailPanelModel, 'commits' | 'files'>) =>
+  shownDiffOf(model.commits.chosen, shownFilesOf(model)?.files.headSha ?? null)
+
+const chosenLinesFilesOf = (model: Pick<PullRequestDetailPanelModel, 'commits' | 'files'>): ReadonlyArray<PullRequestFile> =>
+  model.commits.chosen._tag === 'AllChanges'
+    ? (shownFilesOf(model)?.files.files ?? [])
+    : model.commits.chosen._tag === 'Found'
+      ? model.commits.chosen.files.files
+      : []
 
 const rereadCommitsList = (
   step: PullRequestDetailPanelStep,
@@ -963,6 +986,14 @@ const handoffPromptOf = (model: PullRequestDetailPanelModel, subject: HandoffSub
         remarks: open.findings.length,
       }
     }
+    case 'Lines': {
+      const read = actionFactsOf(model)
+      if (read === null || read.found.detail.state !== 'open') {
+        return null
+      }
+      const message = chosenLinesContext(read.found.detail, subject)
+      return { prompt: message.text, unread: false, cut: message.cut }
+    }
   }
 }
 
@@ -1189,6 +1220,30 @@ const settleQuickApprovalIn = (step: PullRequestDetailPanelStep): PullRequestDet
   return settled === review ? step : step.evolve({ review: settled })
 }
 
+const focusDone = () => reviewing(ReviewMessage.CompletedFocusField())
+
+const chosenLinesStepped = ($: PullRequestDetailPanelUpdate, message: ChosenLinesMessage): PullRequestDetailPanelStep => {
+  const transition = chosenLinesTransition($.model.chosenLines, message, {
+    shownDiff: shownDiffInModel($.model),
+    files: chosenLinesFilesOf($.model),
+  })
+  const next = $.evolve({ chosenLines: transition.state })
+  const focus = transition.focus
+  if (focus === null) {
+    return next
+  }
+  switch (focus._tag) {
+    case 'ChooseLine':
+      return next.run(HtmlCommand.focus(ChosenLineButtonRef.at(chosenLineButtonKey(focus.path, focus.ref)), focusDone))
+    case 'Action':
+      return next.run(HtmlCommand.focus(ChosenLinesActionRef.at(CHOSEN_LINES_BAR_KEY), focusDone))
+    case 'Above':
+      return next.run(HtmlCommand.focus(ChosenLinesAboveRef.at(CHOSEN_LINES_BAR_KEY), focusDone))
+    case 'Below':
+      return next.run(HtmlCommand.focus(ChosenLinesBelowRef.at(CHOSEN_LINES_BAR_KEY), focusDone))
+  }
+}
+
 const gotCommitsMessage = ($: PullRequestDetailPanelUpdate, message: CommitsMessage): PullRequestDetailPanelStep => {
   const { target } = $.model
   const before = $.model.commits
@@ -1401,6 +1456,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       tabTitle: null,
       view: 'summary',
       commits: initialCommitsState,
+      chosenLines: initialChosenLinesState,
       fileFolds: {},
       fileTones: {},
       refreshing: false,
@@ -1504,6 +1560,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     FailedReadPullRequestActivity: ($, { failure }) => settleQuickApprovalIn($.evolve({ activity: answer => failedWith(answer, failure) })),
     GotReviewMessage: gotReviewMessage,
     GotHandoffMessage: ($, { message }) => gotHandoffMessage($, message),
+    GotChosenLinesMessage: ($, { message }) => chosenLinesStepped($, message),
     GotCommitsMessage: ($, { message }) => gotCommitsMessage($, message),
     CompletedHighlightPullRequestFiles: ($, { tones }) => $.evolve({ fileTones: tones }),
     FailedReadPullRequestFiles: ($, { failure }) =>
@@ -1564,6 +1621,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           display: displayPullRequestDetail({ restored: model.restored, openedPullRequest: model.target, result: model.detail }),
           view: model.view,
           commits: model.commits,
+          chosenLines: model.chosenLines,
           checks: displayPullRequestChecks(model.checks),
           files: displayPullRequestFiles(model.files),
           fileFolds: model.fileFolds,
