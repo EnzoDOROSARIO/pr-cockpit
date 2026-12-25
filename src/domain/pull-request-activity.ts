@@ -35,6 +35,7 @@ export const SubmittedReview = Schema.Struct({
   ...Remark.fields,
   state: SubmittedReviewState,
   commitSha: Schema.NullOr(Schema.String),
+  viewerDidAuthor: Schema.optionalKey(Schema.Boolean),
 })
 export type SubmittedReview = typeof SubmittedReview.Type
 
@@ -83,6 +84,7 @@ export const PullRequestActivity = Schema.Struct({
   permissions: ReviewPermissions,
   truncated: Schema.Boolean,
   threadsTruncated: Schema.Boolean,
+  reviewsTruncated: Schema.Boolean,
 })
 export type PullRequestActivity = typeof PullRequestActivity.Type
 

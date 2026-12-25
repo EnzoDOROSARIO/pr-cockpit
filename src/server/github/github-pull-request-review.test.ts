@@ -6,6 +6,7 @@ import { makeReplayingGitHubPort } from '../../testing/replaying-github-port.ts'
 import type { GraphqlReplay, RestReplay } from '../../testing/replaying-github-port.ts'
 import { ForgeHost } from '../../domain/forge-repository.ts'
 import { GitHubRequestFailed } from './github-port.ts'
+import { GITHUB_PULL_REQUEST_ACTIVITY_QUERY } from './github-pull-request-activity.ts'
 import { makeGitHubStrategy } from './github-strategy.ts'
 
 const host = ForgeHost.make('github.com')
@@ -106,9 +107,9 @@ describe('GitHubStrategy.pullRequestActivity', () => {
           reviews: {
             pageInfo: lastPage,
             nodes: [
-              { ...remark('approval'), state: 'APPROVED', submittedAt: '2026-12-13T12:00:00Z', commit: { oid: head } },
-              { ...remark('gone'), state: 'CHANGES_REQUESTED', submittedAt: '2026-12-13T12:00:00Z', commit: null },
-              { ...remark('unsent'), state: 'PENDING', submittedAt: null, commit: { oid: head } },
+              { ...remark('approval'), state: 'APPROVED', submittedAt: '2026-12-13T12:00:00Z', commit: { oid: head }, viewerDidAuthor: true },
+              { ...remark('gone'), state: 'CHANGES_REQUESTED', submittedAt: '2026-12-13T12:00:00Z', commit: null, viewerDidAuthor: false },
+              { ...remark('unsent'), state: 'PENDING', submittedAt: null, commit: { oid: head }, viewerDidAuthor: true },
             ],
           },
           reviewThreads: {
@@ -126,18 +127,39 @@ describe('GitHubStrategy.pullRequestActivity', () => {
       expect(activity.headSha).toBe(head)
       expect(activity.truncated).toBe(false)
       expect(activity.threadsTruncated).toBe(false)
+      expect(activity.reviewsTruncated).toBe(false)
       expect(activity.reactions).toEqual([{ content: 'rocket', count: 2, viewerHasReacted: true }])
       expect(activity.comments.map(({ id, isHidden, viewerCanEdit, author }) => [id, isHidden, viewerCanEdit, author?.login ?? null])).toEqual([
         ['own', false, true, 'grace'],
         ['hidden', true, false, null],
       ])
-      expect(activity.reviews.map(({ id, state, commitSha }) => [id, state, commitSha])).toEqual([
-        ['approval', 'approved', head],
-        ['gone', 'changes-requested', null],
+      expect(activity.reviews.map(({ id, state, commitSha, viewerDidAuthor }) => [id, state, commitSha, viewerDidAuthor])).toEqual([
+        ['approval', 'approved', head, true],
+        ['gone', 'changes-requested', null, false],
       ])
       expect(activity.threads).toMatchObject([
         { id: 't1', path: 'src/queue.ts', side: 'old', line: 12, startLine: 10, isResolved: true, viewerCanToggleResolved: false },
       ])
+    }),
+  )
+
+  it.effect('asks GitHub for viewerDidAuthor on reviews and maps it into the activity', () =>
+    Effect.gen(function* () {
+      const reviews = GITHUB_PULL_REQUEST_ACTIVITY_QUERY.slice(
+        GITHUB_PULL_REQUEST_ACTIVITY_QUERY.indexOf('reviews(first: 100'),
+        GITHUB_PULL_REQUEST_ACTIVITY_QUERY.indexOf('reviewThreads'),
+      )
+      expect(reviews).toContain('viewerDidAuthor')
+      const { strategy } = yield* replaying([
+        activityAnswer({
+          reviews: {
+            pageInfo: lastPage,
+            nodes: [{ ...remark('mine'), state: 'APPROVED', submittedAt: '2026-12-13T12:00:00Z', commit: { oid: head }, viewerDidAuthor: true }],
+          },
+        }),
+      ])
+      const activity = yield* strategy.pullRequestActivity(target)
+      expect(activity.reviews).toMatchObject([{ id: 'mine', viewerDidAuthor: true }])
     }),
   )
 
@@ -169,6 +191,21 @@ describe('GitHubStrategy.pullRequestActivity', () => {
 
       expect(activity.truncated).toBe(true)
       expect(activity.threadsTruncated).toBe(false)
+      expect(activity.reviewsTruncated).toBe(false)
+      expect(port.graphqlCalls()).toHaveLength(5)
+    }),
+  )
+
+  it.effect('says the reviews are cut when a review is left at its page limit', () =>
+    Effect.gen(function* () {
+      const page = activityAnswer({ reviews: { pageInfo: { hasNextPage: true, endCursor: 'more-reviews' }, nodes: [] } })
+      const { strategy, port } = yield* replaying([page, page, page, page, page])
+
+      const activity = yield* strategy.pullRequestActivity(target)
+
+      expect(activity.truncated).toBe(true)
+      expect(activity.threadsTruncated).toBe(false)
+      expect(activity.reviewsTruncated).toBe(true)
       expect(port.graphqlCalls()).toHaveLength(5)
     }),
   )
@@ -182,6 +219,7 @@ describe('GitHubStrategy.pullRequestActivity', () => {
 
       expect(activity.truncated).toBe(true)
       expect(activity.threadsTruncated).toBe(true)
+      expect(activity.reviewsTruncated).toBe(false)
       expect(port.graphqlCalls()).toHaveLength(5)
     }),
   )

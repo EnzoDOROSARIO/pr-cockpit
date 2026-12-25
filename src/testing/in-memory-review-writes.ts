@@ -132,7 +132,13 @@ export const applyInMemoryReviewWrite = (
       return accepted({
         reviews: [
           ...activity.reviews,
-          { ...written, url: `https://forge.example/reviews/${written.id}`, state: submittedStates[write.verdict], commitSha: write.expectedHeadSha },
+          {
+            ...written,
+            url: `https://forge.example/reviews/${written.id}`,
+            state: submittedStates[write.verdict],
+            commitSha: write.expectedHeadSha,
+            viewerDidAuthor: true,
+          },
         ],
         threads: [...activity.threads, ...write.comments.map(threadOf)],
       })

@@ -51,7 +51,7 @@ export const TaskProblem = (h: ReviewH, task: ReviewTask | null, refusalNamesLoa
     .children(
       failure._tag === 'HeadMoved'
         ? task?.key === 'summary' && refusalNamesLoaded
-          ? 'This review was not sent: new commits arrived while it was being sent. The diff now shows them: read it, then submit again.'
+          ? 'This review was not sent: new commits arrived while it was being sent. They are loaded now: read them, then submit again.'
           : 'New commits were pushed since you read this diff.'
         : failure.message,
     )

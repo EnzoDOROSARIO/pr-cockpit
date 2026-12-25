@@ -115,6 +115,7 @@ const emptyActivity: PullRequestActivity = {
   permissions: { comment: true, verdicts: ['comment', 'approve', 'request-changes'], requestReviewers: true, approvalCounts: true },
   truncated: false,
   threadsTruncated: false,
+  reviewsTruncated: false,
 }
 
 const asTeamReviewRequest = (entry: PullRequestListEntry, request: PullRequestSearchRequest): PullRequestListEntry => ({

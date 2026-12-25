@@ -28,11 +28,18 @@ import {
   verdictInForce,
 } from './pull-request-review-state.ts'
 import type { PullRequestReviewState, ReviewAsk, ReviewFacts } from './pull-request-review-state.ts'
+import { cancelQuickApprovalArmed, quickApprovalStandingOf, settleQuickApproval } from './quick-approval.ts'
 
 const facts: ReviewFacts = {
   headSha: 'aaaa',
   shownHeadSha: 'aaaa',
   newestHeadSha: null,
+  detailHeadSha: 'aaaa',
+  detailReading: false,
+  pullRequestOpen: true,
+  dialogOpen: false,
+  loadingNewCommits: false,
+  viewerApproved: false,
   diffOnScreen: false,
   verdicts: ['comment', 'approve', 'request-changes'],
   diff: { _tag: 'Read', files: [makePullRequestFile()] },
@@ -927,11 +934,22 @@ describe('the rule for the commits shown when the window opens, walked over ever
       headSha: state.diff,
       shownHeadSha: diffOnScreen ? state.diff : state.detail,
       newestHeadSha: state.newest,
+      detailHeadSha: state.detail,
+      detailReading: false,
+      pullRequestOpen: true,
+      dialogOpen: state.review.dialog !== null,
+      loadingNewCommits: state.loadingNewCommits,
+      viewerApproved: false,
       diffOnScreen,
       verdicts: ['comment', 'approve', 'request-changes'],
       diff: newCommits === 'loading' || state.diff === null ? { _tag: 'Reading' } : { _tag: 'Read', files: [makePullRequestFile()] },
       newCommits,
     }
+  }
+
+  const settledNext = (next: WalkState): WalkState => {
+    const settled = settleQuickApproval(next.review, factsOf(next))
+    return settled === next.review ? next : { ...next, review: settled }
   }
 
   const stepsOf = (state: WalkState): ReadonlyArray<{ readonly name: string; readonly next: WalkState }> => {
@@ -973,10 +991,13 @@ describe('the rule for the commits shown when the window opens, walked over ever
       })
     }
     if (state.pushes < 2) {
-      steps.push({ name: `push ${state.pushes === 0 ? 'B' : 'C'}`, next: { ...state, newest: state.pushes === 0 ? B : C, pushes: state.pushes + 1 } })
+      steps.push({
+        name: `push ${state.pushes === 0 ? 'B' : 'C'}`,
+        next: settledNext({ ...state, newest: state.pushes === 0 ? B : C, pushes: state.pushes + 1 }),
+      })
     }
     if (state.detail !== state.newest) {
-      steps.push({ name: 'read detail', next: { ...state, detail: state.newest } })
+      steps.push({ name: 'read detail', next: settledNext({ ...state, detail: state.newest }) })
     }
     if (state.pendingDiff !== null) {
       const diff = state.newest
@@ -984,30 +1005,30 @@ describe('the rule for the commits shown when the window opens, walked over ever
       const nextReview = diffOnScreen && review.dialog !== 'submit' ? { ...review, shownShas: shownShasWithDiffOnScreen(review, true) } : review
       steps.push({
         name: 'diff arrives',
-        next: {
+        next: settledNext({
           ...state,
           diff,
           loadingNewCommits: false,
           pendingDiff: null,
           review: nextReview,
           seenDiffInFilesSinceClose: state.seenDiffInFilesSinceClose || (state.closedOnce && diffOnScreen && nextReview.dialog !== 'submit'),
-        },
+        }),
       })
     }
     if (state.tab !== 'summary' && !open) {
-      steps.push({ name: 'go summary', next: { ...state, tab: 'summary' } })
+      steps.push({ name: 'go summary', next: { ...state, tab: 'summary', review: cancelQuickApprovalArmed(review) } })
     }
     if (state.tab !== 'files' && !open) {
-      const nextReview = state.diff === null ? review : { ...review, shownShas: shownShasWithDiffOnScreen(review, true) }
+      const shown = state.diff === null ? review : { ...review, shownShas: shownShasWithDiffOnScreen(review, true) }
       steps.push({
         name: 'go files',
-        next: {
+        next: settledNext({
           ...state,
           tab: 'files',
           pendingDiff: state.diff === null && state.pendingDiff === null ? 'first' : state.pendingDiff,
-          review: nextReview,
+          review: cancelQuickApprovalArmed(shown),
           seenDiffInFilesSinceClose: state.seenDiffInFilesSinceClose || (state.closedOnce && state.diff !== null),
-        },
+        }),
       })
     }
     const approving = { ...review, verdict: 'approve' as const }
@@ -1025,17 +1046,17 @@ describe('the rule for the commits shown when the window opens, walked over ever
     if (facts.newCommits === 'waiting' && (open || state.tab === 'files')) {
       steps.push({
         name: 'load new commits',
-        next: {
+        next: settledNext({
           ...state,
           loadingNewCommits: true,
           pendingDiff: 'load',
           review: reviewAfter(review, ReviewMessage.ClickedLoadNewCommits(), facts).review,
           opening: opening === null ? null : { ...opening, loaded: true },
-        },
+        }),
       })
     }
     if (state.pendingDiff === 'load') {
-      steps.push({ name: 'load fails', next: { ...state, pendingDiff: null, loadingNewCommits: false } })
+      steps.push({ name: 'load fails', next: settledNext({ ...state, pendingDiff: null, loadingNewCommits: false }) })
     }
     const unansweredReview = unansweredWriteOf(review, 'summary')
     if (unansweredReview !== null && unansweredReview._tag === 'SubmitReview') {
@@ -1094,14 +1115,16 @@ describe('the rule for the commits shown when the window opens, walked over ever
     const runningWrite = isTaskRunning(taskOf(review, 'summary')) ? review.drafts.unanswered.find(write => write._tag === 'SubmitReview') : undefined
     if (runningWrite !== undefined) {
       const acceptedReview = reviewAfter(review, ReviewMessage.SucceededWriteReview({ write: runningWrite, output: { _tag: 'Done' } }), facts).review
+      const acceptedCloses = open && acceptedReview.dialog !== 'submit'
       steps.push(
         {
           name: 'send accepted',
           next: {
             ...state,
             review: acceptedReview,
+            submitted: { body: runningWrite.body, comments: runningWrite.comments },
             needsVerdictPick: false,
-            ...(open
+            ...(acceptedCloses
               ? {
                   opening: null,
                   closedOnce: true,
@@ -1115,9 +1138,54 @@ describe('the rule for the commits shown when the window opens, walked over ever
           next: {
             ...state,
             review: reviewAfter(review, ReviewMessage.FailedWriteReview({ write: runningWrite, message: 'The connection closed' }), facts).review,
+            submitted: { body: runningWrite.body, comments: runningWrite.comments },
           },
         },
       )
+    }
+    if (
+      !open &&
+      review.dialog === null &&
+      state.tab === 'summary' &&
+      review.approvalArmedOn === null &&
+      quickApprovalStandingOf(review, facts)._tag === 'Ready'
+    ) {
+      const pressed = reviewAfter(review, ReviewMessage.ClickedQuickApproval(), facts)
+      if (pressed.review !== review) {
+        steps.push({ name: 'press quick approve', next: { ...state, review: pressed.review } })
+      }
+    }
+    if (!open && review.dialog === null && review.approvalArmedOn !== null) {
+      if (!review.approvalConfirmable) {
+        const guarded = reviewAfter(review, ReviewMessage.QuickApprovalCanConfirm({ commit: review.approvalArmedOn }), facts)
+        if (guarded.review !== review) {
+          steps.push({ name: 'quick approval guard passes', next: { ...state, review: guarded.review } })
+        }
+      }
+      const pressed = reviewAfter(review, ReviewMessage.ClickedQuickApproval(), facts)
+      const sentApproval = pressed.asks.find(ask => ask._tag === 'Write' && ask.write._tag === 'SubmitReview')
+      if (sentApproval !== undefined && sentApproval._tag === 'Write' && sentApproval.write._tag === 'SubmitReview') {
+        const sentWrite = sentApproval.write
+        if (
+          sentWrite.expectedHeadSha !== facts.detailHeadSha ||
+          sentWrite.expectedHeadSha !== review.approvalArmedOn ||
+          sentWrite.verdict !== 'approve' ||
+          sentWrite.body !== '' ||
+          sentWrite.comments.length !== 0
+        ) {
+          throw new Error('Quick approval sent to another commit than the one the first press showed')
+        }
+      }
+      if (pressed.review !== review) {
+        steps.push({
+          name: 'press quick approve again',
+          next: {
+            ...state,
+            review: pressed.review,
+            submitted: sentApproval === undefined ? state.submitted : { body: '', comments: [] },
+          },
+        })
+      }
     }
     if (state.needsVerdictPick) {
       if (open && review.verdict !== 'approve') {
@@ -1153,6 +1221,18 @@ describe('the rule for the commits shown when the window opens, walked over ever
 
   const check = (state: WalkState, sequence: ReadonlyArray<string>) => {
     const facts = factsOf(state)
+    if (
+      state.review.approvalArmedOn !== null &&
+      (state.review.approvalArmedOn !== facts.detailHeadSha || quickApprovalStandingOf(state.review, facts)._tag !== 'Ready')
+    ) {
+      throw new Error(`Confirmation stayed armed after the commit changed or a block appeared after ${sequence.join(' > ')}`)
+    }
+    if (state.review.approvalSentOn !== null) {
+      const sent = state.review.drafts.unanswered.find(write => write._tag === 'SubmitReview')
+      if (sent !== undefined && sent.expectedHeadSha !== state.review.approvalSentOn) {
+        throw new Error(`Quick approval sent to another commit than it was armed on after ${sequence.join(' > ')}`)
+      }
+    }
     const failed = taskOf(state.review, 'summary')?.failure ?? null
     if (failed !== null) {
       if (state.submitted.body !== '' && !state.review.drafts.texts.some(({ field, text }) => field._tag === 'Summary' && text === state.submitted.body)) {
@@ -1283,6 +1363,6 @@ describe('the rule for the commits shown when the window opens, walked over ever
         [],
       )
     }
-    expect(walked).toBe(99_326)
+    expect(walked).toBe(101_365)
   })
 })

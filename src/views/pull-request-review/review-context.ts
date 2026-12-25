@@ -16,6 +16,7 @@ export const reviewing = (message: ReviewMessage) => PullRequestDetailPanelMessa
 export interface ReviewContext {
   readonly handoffView: HandoffView | null
   readonly review: PullRequestReviewState
+  readonly facts: ReviewFacts
   readonly pullRequest: PullRequestTarget
   readonly pullRequestUrl: string
   readonly newCommits: ReviewFacts['newCommits']

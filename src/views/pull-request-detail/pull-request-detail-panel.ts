@@ -5,7 +5,7 @@ import type { IslandModule } from '@notrecode/web-plugin'
 import { KernelClient } from '@notrecode/web-plugin/client'
 import { explainError } from '@notrecode/web-plugin/errors'
 import { panelClasses } from '@notrecode/web-plugin/panel'
-import { Duration, Effect, Option, Schema, Stream } from 'effect'
+import { Duration, Effect, Option, Queue, Schema, Stream } from 'effect'
 import type { DateTime } from 'effect'
 import { prCockpitPullRequestsRunAction } from '../../contracts/pull-request-action-contract.ts'
 import { prCockpitPullRequestsThreadComments } from '../../contracts/pull-request-activity-contract.ts'
@@ -55,6 +55,7 @@ import { reviewFieldKey, ReviewMessage } from '../pull-request-review/pull-reque
 import {
   afterActivityRead,
   initialReviewState,
+  loadedHeadShaOf,
   PullRequestReviewState,
   refusalNamesLoadedCommit,
   reviewAfter,
@@ -64,8 +65,20 @@ import type { ReviewAsk, ReviewFacts, ReviewStep } from '../pull-request-review/
 import { displayPullRequestActivity, reviewing } from '../pull-request-review/review-context.ts'
 import { missingDraftsFromKept, noReviewDrafts, unansweredMissingFromKept } from '../pull-request-review/review-drafts-change.ts'
 import { keepReviewDrafts, readReviewDrafts, reviewDraftsChanges } from '../pull-request-review/review-drafts-storage.ts'
+import { FocusQuickApprovalIfFree } from '../pull-request-review/focus-quick-approval.ts'
 import { ReviewFieldRef } from '../pull-request-review/review-field-view.ts'
 import { findingOf } from '../pull-request-review/review-finding.ts'
+import {
+  QUICK_APPROVAL_CONFIRM_MILLIS,
+  QUICK_APPROVAL_EXPIRED_SUBSCRIPTION,
+  QUICK_APPROVAL_GUARD_MILLIS,
+  QUICK_APPROVAL_GUARD_SUBSCRIPTION,
+  cancelQuickApprovalArmed,
+  clearAcceptedReview,
+  resetQuickApproval,
+  settleQuickApproval,
+  viewerApprovalOf,
+} from '../pull-request-review/quick-approval.ts'
 import { PullRequestActivityPage, PullRequestActivityUnreadable, readPullRequestActivity } from '../queries/get-pull-request-activity.ts'
 import {
   PullRequestChecksPage,
@@ -415,6 +428,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   fileFolds: Schema.Record(Schema.String, Schema.Boolean),
   fileTones: PullRequestFileTones,
   refreshing: Schema.Boolean,
+  detailReadAsked: Schema.Boolean,
   refreshFailure: Schema.NullOr(Schema.String),
   loadFailure: Schema.NullOr(Schema.String),
   linkCopy: LinkCopy,
@@ -483,12 +497,12 @@ const readPullRequestAgain = (step: PullRequestDetailPanelStep | PullRequestDeta
   const reading = step
     .evolve({ detail: readingAnswer, checks: readingAnswer, linkedThreads: readingAnswer })
     .run(ReadPullRequestDetail.make({ pullRequest }), ReadPullRequestChecks.make({ pullRequest }), ReadPullRequestLinkedThreads.make({ pullRequest }))
-  return readShownAgain(reading, pullRequest)
+  return settleQuickApprovalIn(readShownAgain(reading, pullRequest))
 }
 
 const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullRequestPanelParams', ($, { params }) => {
   const target = Option.getOrNull(readPullRequestPanelParams(params))
-  const restored = $.evolve({ restored: true, target, loadFailure: null })
+  const restored = $.evolve({ restored: true, target, loadFailure: null, detailReadAsked: false, review: resetQuickApproval($.model.review) })
   return target === null ? restored : readPullRequestAgain(restored, target)
 })
 
@@ -496,6 +510,9 @@ const newestHeadOf = (known: HeardHead | null, sha: string | null, readAt: DateT
   sha === null || sha === '' || (known !== null && known.readAtMillis > readAt.epochMilliseconds) ? known : { sha, readAtMillis: readAt.epochMilliseconds }
 
 const hasCommit = (sha: string | null): sha is string => sha !== null && sha !== ''
+
+const shownShasAfterLoad = (review: PullRequestReviewState, commit: string | null): ReadonlyArray<string> =>
+  review.dialog === 'submit' && hasCommit(commit) ? [commit] : []
 
 const newestHeadAfter = (
   model: Pick<PullRequestDetailPanelModel, 'newestHead' | 'heldHead'>,
@@ -529,11 +546,41 @@ const changedBetween = (known: PullRequestDetailPage | null, page: PullRequestDe
 const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDetail', ($, { page }) => {
   const { target, view, activity, files } = $.model
   const { answer } = page
+  const heldPage = latestValueOf($.model.detail)
+  const heldFailure =
+    answer._tag === 'ForgeRequestFailed' && foundDetailOf(heldPage) !== null ? new PullRequestDetailUnreadable({ message: readFailureMessage(answer) }) : null
+  const clearsStaleLoadFailure = answer._tag === 'Found' && shownFilesOf($.model) === null && answer.detail.headSha !== headShaOf(heldPage)
   const heard =
     answer._tag === 'Found' ? newestHeadAfter($.model, answer.detail.headSha, answer.fetchedAt) : { newestHead: $.model.newestHead, heldHead: $.model.heldHead }
-  const pageRead = $.evolve({ detail: answeredWith(page), ...heard })
-  const answered =
-    answer._tag === 'Found' && answer.detail.state === 'open' ? pageRead : pageRead.evolve({ handoff: handoff => ({ ...handoff, chooser: null }) })
+  const pageRead =
+    heldFailure !== null ? $.evolve({ detail: answer => failedWith(answer, heldFailure), ...heard }) : $.evolve({ detail: answeredWith(page), ...heard })
+  const cleared =
+    heldFailure !== null || (answer._tag === 'Found' && answer.detail.state === 'open')
+      ? pageRead
+      : pageRead.evolve({ handoff: handoff => ({ ...handoff, chooser: null }) })
+  const loadAnswer = $.model.loadingNewCommits && !$.model.refreshing && shownFilesOf($.model) === null
+  const loadedWithoutDiff = loadAnswer && answer._tag === 'Found'
+  const failedWithoutDiff = loadAnswer && answer._tag !== 'Found'
+  const detailReadAsked = $.model.refreshing && $.model.detailReadAsked
+  const answered = cleared.evolve({
+    detailReadAsked,
+    ...(loadedWithoutDiff
+      ? {
+          loadingNewCommits: false,
+          loadFailure: null,
+          heldHead: null,
+          review: {
+            ...$.model.review,
+            shownShas: shownShasAfterLoad($.model.review, headShaOf(page)),
+            tasks: $.model.review.tasks.filter(task => task.failure?._tag !== 'HeadMoved'),
+          },
+        }
+      : failedWithoutDiff
+        ? { loadingNewCommits: false, loadFailure: readFailureMessage(answer) }
+        : clearsStaleLoadFailure
+          ? { loadFailure: null }
+          : null),
+  })
   const changed = target !== null && changedBetween(latestValueOf($.model.detail), page)
   const rereadsActivity = changed && latestValueOf(activity) !== null && !activity.waiting
   const withActivity = rereadsActivity ? answered.evolve({ activity: readingAnswer }).run(ReadPullRequestActivity.make({ pullRequest: target })) : answered
@@ -541,21 +588,23 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
     changed && files._tag !== 'Initial' && !files.waiting && ((view === 'files' && shownFilesOf($.model) === null) || filesOutsideView($.model))
   const read = rereadsFiles ? withActivity.evolve({ files: readingAnswer }).run(ReadPullRequestFiles.make({ pullRequest: target })) : withActivity
   const tabTitle = tabTitleOf(page)
-  return tabTitle === null || tabTitle === $.model.tabTitle ? read : read.evolve({ tabTitle }).emit(IslandEvents.TitleChanged({ title: tabTitle }))
+  return settleQuickApprovalIn(
+    tabTitle === null || tabTitle === $.model.tabTitle ? read : read.evolve({ tabTitle }).emit(IslandEvents.TitleChanged({ title: tabTitle })),
+  )
 })
 
 const checksRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestChecks', ($, { page }) => {
   const { answer } = page
   const heard =
     answer._tag === 'Found' ? newestHeadAfter($.model, answer.checks.headSha, answer.fetchedAt) : { newestHead: $.model.newestHead, heldHead: $.model.heldHead }
-  return $.evolve({ checks: answeredWith(page), ...heard })
+  return settleQuickApprovalIn($.evolve({ checks: answeredWith(page), ...heard }))
 })
 
 const refreshRequested = PullRequestDetailPanelDef.update($ => {
   const { target } = $.model
   return $.model.refreshing || target === null
     ? $.model
-    : $.evolve({ refreshing: true, refreshFailure: null }).run(RefreshPullRequest.make({ pullRequest: target }))
+    : settleQuickApprovalIn($.evolve({ refreshing: true, detailReadAsked: true, refreshFailure: null }).run(RefreshPullRequest.make({ pullRequest: target })))
 })
 
 const signalledRefetch = PullRequestDetailPanelDef.update('SignalledRefetch', ($, signal) => {
@@ -564,8 +613,8 @@ const signalledRefetch = PullRequestDetailPanelDef.update('SignalledRefetch', ($
 })
 
 const windowFocused = PullRequestDetailPanelDef.update('FocusedWindow', $ => {
-  const { detail } = $.model
-  return detail._tag === 'Success' && !detail.waiting ? $.run(CheckPullRequestDetailAge.make({ receivedAtMillis: detail.value.receivedAtMillis })) : $.model
+  const held = latestValueOf($.model.detail)
+  return held !== null && !$.model.detail.waiting ? $.run(CheckPullRequestDetailAge.make({ receivedAtMillis: held.receivedAtMillis })) : $.model
 })
 
 const detailAgeChecked = PullRequestDetailPanelDef.update('CompletedCheckPullRequestDetailAge', ($, { stale }) => {
@@ -575,7 +624,9 @@ const detailAgeChecked = PullRequestDetailPanelDef.update('CompletedCheckPullReq
 
 const detailTimerTicked = PullRequestDetailPanelDef.update('TickedDetailTimer', $ => {
   const { target } = $.model
-  return target === null || $.model.detail.waiting ? $.model : $.evolve({ detail: readingAnswer }).run(ReadPullRequestDetail.make({ pullRequest: target }))
+  return target === null || $.model.detail.waiting
+    ? $.model
+    : settleQuickApprovalIn($.evolve({ detail: readingAnswer }).run(ReadPullRequestDetail.make({ pullRequest: target })))
 })
 
 const checksTimerTicked = PullRequestDetailPanelDef.update('TickedChecksTimer', $ => {
@@ -588,9 +639,9 @@ const selectedView = PullRequestDetailPanelDef.update('SelectedView', ($, { view
   if (view === $.model.view) {
     return $.model
   }
-  const shown = $.evolve({ view })
+  const shown = $.evolve({ view, review: cancelQuickApprovalArmed($.model.review) })
   const settled = view === 'files' && shownFilesOf($.model) !== null ? shown.evolve({ review: review => settleReviewShownShas(review, true) }) : shown
-  return target === null ? settled : readShownAgain(settled, target, true)
+  return settleQuickApprovalIn(target === null ? settled : readShownAgain(settled, target, true))
 })
 
 const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFiles', ($, { output }) => {
@@ -599,7 +650,9 @@ const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFile
   const loadAnswer = model.loadingNewCommits && !model.refreshing
   const loadingNewCommits = loadAnswer ? false : model.loadingNewCommits
   const settled = (next: PullRequestDetailPanelStep) =>
-    next.model.view === 'files' && shownFilesOf(next.model) !== null ? next.evolve({ review: review => settleReviewShownShas(review, true) }) : next
+    settleQuickApprovalIn(
+      next.model.view === 'files' && shownFilesOf(next.model) !== null ? next.evolve({ review: review => settleReviewShownShas(review, true) }) : next,
+    )
   if (output._tag !== 'Found') {
     const message = readFailureMessage(output)
     const loadFailure = loadAnswer ? message : model.loadFailure
@@ -629,7 +682,7 @@ const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFile
   const loadedNewFiles = loadAnswer && hasCommit(headSha) && headSha !== shownHead
   const settledHead = loadedNewFiles ? { newestHead: { sha: headSha, readAtMillis: output.fetchedAt.epochMilliseconds }, heldHead: null } : heard
   const withoutRefusal = { ...model.review, tasks: model.review.tasks.filter(task => task.failure?._tag !== 'HeadMoved') }
-  const review = !loadAnswer ? model.review : { ...withoutRefusal, shownShas: model.review.dialog === 'submit' && hasCommit(headSha) ? [headSha] : [] }
+  const review = !loadAnswer ? model.review : { ...withoutRefusal, shownShas: shownShasAfterLoad(model.review, headSha) }
   const answered = $.evolve({
     files: answeredWith({ ...output, files: { ...output.files, headSha } }),
     ...settledHead,
@@ -682,7 +735,7 @@ const clickedMerge = PullRequestDetailPanelDef.update('ClickedMerge', $ => {
     methods: read.facts.permitted.mergeMethods,
     defaultMethod: detail.merge.defaultMergeMethod,
   })
-  return dialog === null ? $.model : $.evolve({ mergeDialog: dialog, action: idlePullRequestActionState })
+  return dialog === null ? $.model : $.evolve({ mergeDialog: dialog, action: idlePullRequestActionState, review: cancelQuickApprovalArmed($.model.review) })
 })
 
 const selectedMergeMethod = PullRequestDetailPanelDef.update('SelectedMergeMethod', ($, { method }) => {
@@ -729,6 +782,7 @@ const clickedReviewNewCommits = PullRequestDetailPanelDef.update('ClickedReviewN
           action: idlePullRequestActionState,
           loadingNewCommits: shownFilesOf($.model) !== null,
           loadFailure: null,
+          detailReadAsked: true,
         }),
         target,
       )
@@ -768,11 +822,20 @@ const reviewFactsOf = (model: PullRequestDetailPanelModel): ReviewFacts => {
   const newCommits = newCommitsOf(model)
   const unread = model.files._tag === 'Initial' || model.files.waiting
   const diffOnScreen = model.view === 'files' && shown !== null
-  const shownHeadSha = diffOnScreen ? shown.files.headSha : headShaOf(latestValueOf(model.detail))
+  const latestDetail = latestValueOf(model.detail)
+  const detailHeadSha = headShaOf(latestDetail)
+  const newestHeadSha = model.newestHead?.sha ?? null
+  const shownHeadSha = diffOnScreen ? shown.files.headSha : detailHeadSha
   return {
     headSha: shown?.files.headSha ?? null,
     shownHeadSha,
-    newestHeadSha: model.newestHead?.sha ?? null,
+    newestHeadSha,
+    detailHeadSha,
+    detailReading: model.detailReadAsked,
+    pullRequestOpen: foundDetailOf(latestDetail)?.state === 'open',
+    dialogOpen: model.review.dialog !== null || model.mergeDialog !== null || model.handoff.chooser !== null,
+    loadingNewCommits: model.loadingNewCommits,
+    viewerApproved: activity._tag === 'Found' && viewerApprovalOf(activity.activity, newestHeadSha) !== null,
     diffOnScreen,
     verdicts: activity._tag === 'Found' ? activity.activity.permissions.verdicts : [],
     diff:
@@ -1054,6 +1117,12 @@ const gotHandoffMessage = ($: PullRequestDetailPanelUpdate, message: HandoffMess
   }
 }
 
+const settleQuickApprovalIn = (step: PullRequestDetailPanelStep): PullRequestDetailPanelStep => {
+  const review = step.model.review
+  const settled = settleQuickApproval(review, reviewFactsOf(step.model))
+  return settled === review ? step : step.evolve({ review: settled })
+}
+
 const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullRequest: PullRequestTarget): PullRequestDetailPanelStep => {
   switch (ask._tag) {
     case 'Write':
@@ -1077,11 +1146,18 @@ const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullReque
       return shownFilesOf(shown.model) !== null ? shown.evolve({ review: review => settleReviewShownShas(review, true) }) : shown
     }
     case 'LoadNewCommits': {
-      const loading = step.evolve({ loadingNewCommits: true, loadFailure: null })
+      const loading = step.evolve({ loadingNewCommits: true, detailReadAsked: true, loadFailure: null })
       return step.model.refreshing ? loading : loading.evolve({ refreshing: true, refreshFailure: null }).run(RefreshPullRequest.make({ pullRequest }))
     }
     case 'ReadAgain':
       return readPullRequestAgain(step, pullRequest)
+    case 'FocusQuickApproval':
+      return step.model.review.acceptedReview?.verdict !== 'approve' ||
+        step.model.review.dialog !== null ||
+        step.model.mergeDialog !== null ||
+        step.model.handoff.chooser !== null
+        ? step
+        : step.run(FocusQuickApprovalIfFree.make().pipe(Command.map(() => reviewing(ReviewMessage.CompletedFocusField()))))
   }
 }
 
@@ -1101,10 +1177,10 @@ const gotReviewMessage = PullRequestDetailPanelDef.update('GotReviewMessage', ($
   const known = $.model.newestHead
   const facts = reviewFactsOf($.model)
   const refusal = message._tag === 'SucceededWriteReview' && message.output._tag === 'HeadMoved' && hasCommit(message.output.headSha) ? message.output : null
-  const moved = refusal !== null && !refusalNamesLoadedCommit(refusal, facts.headSha) ? refusal.headSha : null
+  const moved = refusal !== null && !refusalNamesLoadedCommit(refusal, loadedHeadShaOf(facts)) ? refusal.headSha : null
   const newestHead = moved !== null ? movedHeadOf(known, moved) : known
   const heldHead = moved ?? $.model.heldHead
-  return reviewStepped($.evolve({ newestHead, heldHead }), reviewAfter($.model.review, message, facts), target)
+  return settleQuickApprovalIn(reviewStepped($.evolve({ newestHead, heldHead }), reviewAfter($.model.review, message, facts), target))
 })
 
 const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestActivity', ($, { page }) => {
@@ -1112,15 +1188,19 @@ const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestA
   const { answer } = page
   if (answer._tag !== 'Found') {
     const hasFound = latestValueOf($.model.activity)?.answer._tag === 'Found'
-    return hasFound
-      ? $.evolve({
-          activity: current => failedWith(current, new PullRequestActivityUnreadable({ message: readFailureMessage(answer) })),
-        })
-      : $.evolve({ activity: answeredWith(page) })
+    return settleQuickApprovalIn(
+      hasFound
+        ? $.evolve({
+            activity: current => failedWith(current, new PullRequestActivityUnreadable({ message: readFailureMessage(answer) })),
+          })
+        : $.evolve({ activity: answeredWith(page) }),
+    )
   }
   const heard = newestHeadAfter($.model, answer.activity.headSha, answer.fetchedAt)
-  const answered = $.evolve({ activity: answeredWith(page), ...heard })
-  return target === null ? answered : reviewStepped(answered, afterActivityRead(review, answer.activity), target)
+  const kept = answer.activity.reviewsTruncated ? review : clearAcceptedReview(review)
+  const cleared = { ...kept, approvalSettledElsewhere: false }
+  const answered = $.evolve({ activity: answeredWith(page), ...heard, review: cleared })
+  return settleQuickApprovalIn(target === null ? answered : reviewStepped(answered, afterActivityRead(cleared, answer.activity), target))
 })
 
 const clickedStartThread = PullRequestDetailPanelDef.update('ClickedStartThread', $ => {
@@ -1194,6 +1274,14 @@ const failedStartThread = PullRequestDetailPanelDef.update('FailedStartPullReque
   return $.evolve({ threadStart: { starting: false, problem: message } })
 })
 
+const afterDelay = <Msg>(millis: number, message: Msg) =>
+  Stream.callback<Msg>(queue =>
+    Effect.acquireRelease(
+      Effect.sync(() => setTimeout(() => Queue.offerUnsafe(queue, message), millis)),
+      timer => Effect.sync(() => clearTimeout(timer)),
+    ),
+  )
+
 export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
   init: $ =>
     $.set({
@@ -1204,6 +1292,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       fileFolds: {},
       fileTones: {},
       refreshing: false,
+      detailReadAsked: false,
       refreshFailure: null,
       loadFailure: null,
       linkCopy: 'idle',
@@ -1228,11 +1317,31 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     }
     const key = pullRequestTargetKey(target)
     const checksEveryMillis = pullRequestChecksReadAgainMillis(latestValueOf($.model.checks))
+    const armedOn = review.approvalArmedOn
+    const quickApprovalSubscriptions =
+      armedOn === null
+        ? []
+        : [
+            HtmlSubscription.onDocument('keydown', ({ key: pressed }) =>
+              pressed === 'Escape' ? reviewing(ReviewMessage.CancelledQuickApproval()) : undefined,
+            ),
+            ...(review.approvalConfirmable
+              ? []
+              : [
+                  Subscription.make(QUICK_APPROVAL_GUARD_SUBSCRIPTION, [key, armedOn], () =>
+                    afterDelay(QUICK_APPROVAL_GUARD_MILLIS, reviewing(ReviewMessage.QuickApprovalCanConfirm({ commit: armedOn }))),
+                  ),
+                ]),
+            Subscription.make(QUICK_APPROVAL_EXPIRED_SUBSCRIPTION, [key, armedOn], () =>
+              afterDelay(QUICK_APPROVAL_CONFIRM_MILLIS, reviewing(ReviewMessage.QuickApprovalExpired({ commit: armedOn }))),
+            ),
+          ]
     return [
       Subscription.make('refetch-signals', refetchSignals),
       HtmlSubscription.onWindow('focus', () => PullRequestDetailPanelMessage.FocusedWindow()),
       readAgainEvery('pull-request-detail-timer', key, DETAIL_READ_AGAIN_EVERY_MILLIS, () => PullRequestDetailPanelMessage.TickedDetailTimer()),
       readAgainEvery('pull-request-checks-timer', [key, checksEveryMillis], checksEveryMillis, () => PullRequestDetailPanelMessage.TickedChecksTimer()),
+      ...quickApprovalSubscriptions,
       ...(review.restored
         ? [
             Subscription.make('review-drafts-changes', key, () =>
@@ -1263,26 +1372,37 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
   update: {
     CompletedReadPullRequestPanelParams: readParamsCompleted,
     SucceededReadPullRequestDetail: detailRead,
-    FailedReadPullRequestDetail: ($, { failure }) => $.evolve({ detail: answer => failedWith(answer, failure) }),
+    FailedReadPullRequestDetail: ($, { failure }) => {
+      const loadedWithoutDiff = $.model.loadingNewCommits && !$.model.refreshing && shownFilesOf($.model) === null
+      return settleQuickApprovalIn(
+        $.evolve({
+          detail: answer => failedWith(answer, failure),
+          detailReadAsked: $.model.refreshing && $.model.detailReadAsked,
+          ...(loadedWithoutDiff ? { loadingNewCommits: false, loadFailure: failure.message } : null),
+        }),
+      )
+    },
     SucceededReadPullRequestChecks: checksRead,
-    FailedReadPullRequestChecks: ($, { failure }) => $.evolve({ checks: answer => failedWith(answer, failure) }),
-    SucceededReadPullRequestLinkedThreads: ($, { output }) => linkedThreadsRead($, output),
+    FailedReadPullRequestChecks: ($, { failure }) => settleQuickApprovalIn($.evolve({ checks: answer => failedWith(answer, failure) })),
+    SucceededReadPullRequestLinkedThreads: ($, { output }) => settleQuickApprovalIn(linkedThreadsRead($, output)),
     FailedReadPullRequestLinkedThreads: ($, { failure }) => linkedThreadsReadFailed($, failure),
     SelectedView: selectedView,
     SucceededReadPullRequestFiles: filesRead,
     SucceededReadPullRequestActivity: activityRead,
-    FailedReadPullRequestActivity: ($, { failure }) => $.evolve({ activity: answer => failedWith(answer, failure) }),
+    FailedReadPullRequestActivity: ($, { failure }) => settleQuickApprovalIn($.evolve({ activity: answer => failedWith(answer, failure) })),
     GotReviewMessage: gotReviewMessage,
     GotHandoffMessage: ($, { message }) => gotHandoffMessage($, message),
     CompletedHighlightPullRequestFiles: ($, { tones }) => $.evolve({ fileTones: tones }),
     FailedReadPullRequestFiles: ($, { failure }) =>
-      $.model.loadingNewCommits && !$.model.refreshing
-        ? $.evolve({
-            files: answer => failedWith(answer, failure),
-            loadingNewCommits: false,
-            loadFailure: failure.message,
-          })
-        : $.evolve({ files: answer => failedWith(answer, failure) }),
+      settleQuickApprovalIn(
+        $.model.loadingNewCommits && !$.model.refreshing
+          ? $.evolve({
+              files: answer => failedWith(answer, failure),
+              loadingNewCommits: false,
+              loadFailure: failure.message,
+            })
+          : $.evolve({ files: answer => failedWith(answer, failure) }),
+      ),
     ToggledFile: ($, { path, open }) => $.evolve({ fileFolds: folds => ({ ...folds, [path]: open }) }),
     ToggledAllFiles: toggledAllFiles,
     TickedDetailTimer: detailTimerTicked,

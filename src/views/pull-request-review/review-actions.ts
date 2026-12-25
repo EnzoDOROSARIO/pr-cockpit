@@ -6,10 +6,12 @@ import { isTaskRunning, taskOf } from './pull-request-review-state.ts'
 import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
 import { TaskProblem } from './review-field-view.ts'
+import { QuickApproval } from './quick-approval-view.ts'
 
 const styles = {
   group: css.class({ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }),
-  actions: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }),
+  actions: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, minWidth: 0 }),
+  control: css.class({ minWidth: 0, maxWidth: '100%', whiteSpace: 'normal', overflowWrap: 'anywhere' }),
 }
 
 export const ReviewActions = (h: ReviewH, context: ReviewContext, inSummary: boolean) => {
@@ -27,11 +29,12 @@ export const ReviewActions = (h: ReviewH, context: ReviewContext, inSummary: boo
         .children(
           h.button
             .attr('type', 'button')
-            .class(buttonClasses.secondarySm)
+            .class(`${buttonClasses.secondarySm} ${styles.control}`)
             .attr('aria-haspopup', 'dialog')
             .attr('aria-busy', String(running))
             .on('click', reviewing(ReviewMessage.OpenedDialog({ dialog: 'submit' })))
             .children(label),
+          QuickApproval(h, context),
         ),
       problem,
     )

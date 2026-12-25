@@ -255,6 +255,27 @@ describe('PullRequestDetailPanel story', () => {
     }),
   )
 
+  it.effect('checks the held page’s age on focus after a background ForgeRequestFailed read', () =>
+    Effect.gen(function* () {
+      const empty = yield* Story.make(PullRequestDetailPanel, {})
+      empty.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: {} }))
+      empty.send(PullRequestDetailPanelMessage.FocusedWindow()).expectNone()
+
+      const s = yield* loadedStory()
+      s.send(PullRequestDetailPanelMessage.TickedDetailTimer()).expectExact(ReadPullRequestDetail.make({ pullRequest: target }))
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeDetailOutcomePage({ _tag: 'ForgeRequestFailed', host: target.host, forgeName: 'GitHub', message: 'answered 502' }),
+        }),
+      )
+      expect(s.model.detail).toMatchObject({ _tag: 'Failure', previous: makeFoundDetailPage(detail), waiting: false })
+      s.send(PullRequestDetailPanelMessage.FocusedWindow()).expectExact(CheckPullRequestDetailAge)
+      expect(s.pending[0]?.command.args).toEqual({ receivedAtMillis: PAGE_RECEIVED_AT })
+      s.resolve(CheckPullRequestDetailAge, PullRequestDetailPanelMessage.CompletedCheckPullRequestDetailAge({ stale: false }))
+    }),
+  )
+
   it.effect('copies the pull request’s address, and says whether it worked', () =>
     Effect.gen(function* () {
       const s = yield* loadedStory()

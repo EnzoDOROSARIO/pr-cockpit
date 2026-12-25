@@ -11,6 +11,7 @@ import type { KeptComment, ReviewField } from './pull-request-review-message.ts'
 import {
   fieldTextOf,
   isTaskRunning,
+  loadedHeadShaOf,
   newCommitsOfReview,
   refusalNamesLoadedCommit,
   submissionStandingOf,
@@ -22,6 +23,7 @@ import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
 import { ReviewTextArea, SUBMIT_REVIEW_DIALOG_ID, TaskProblem } from './review-field-view.ts'
 import { DraftStorageNotices, MaybeSentNotice, NewCommitsNotice } from './review-notices.ts'
+import { APPROVAL_DOES_NOT_COUNT_TEXT } from './quick-approval.ts'
 
 const styles = {
   form: css.class({ display: 'flex', flexDirection: 'column', gap: 1.5, margin: 0, minWidth: 0 }),
@@ -218,10 +220,7 @@ export const SubmitReviewDialog = (h: ReviewH, options: { readonly context: Revi
                   ),
                   verdict === 'approve' &&
                     !permissions.approvalCounts &&
-                    h.p
-                      .class(styles.note)
-                      .attr('data-pr-approval-advisory', '')
-                      .children('Your approval does not count toward the reviews this repository requires: you have no write access to it.'),
+                    h.p.class(styles.note).attr('data-pr-approval-advisory', '').children(APPROVAL_DOES_NOT_COUNT_TEXT),
                   ReviewTextArea(h, {
                     field: summary,
                     text: fieldTextOf(review, summary) ?? '',
@@ -244,7 +243,7 @@ export const SubmitReviewDialog = (h: ReviewH, options: { readonly context: Revi
                           ? 'One comment is still being written in the diff: it stays there.'
                           : `${unfinished} comments are still being written in the diff: they stay there.`,
                       ),
-                  TaskProblem(h, task, refusalNamesLoadedCommit(task?.failure ?? null, facts.headSha)),
+                  TaskProblem(h, task, refusalNamesLoadedCommit(task?.failure ?? null, loadedHeadShaOf(facts))),
                   newCommits !== 'none' && NewCommitsNotice(h, newCommits),
                   loadFailure !== null &&
                     h.p

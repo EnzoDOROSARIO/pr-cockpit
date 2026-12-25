@@ -189,6 +189,8 @@ const olderCommitText = (diffHeadSha: string, pageHeadSha: string) =>
 const otherNewerCommitText = (diffHeadSha: string, pageHeadSha: string) =>
   `The diff loaded here is on commit ${diffHeadSha.slice(0, 7)}, and newer commits were pushed. Load them first.`
 const thirdHead = `c0ffee${'0'.repeat(34)}`
+const forgeFailure = { _tag: 'ForgeRequestFailed' as const, host: target.host, forgeName: 'GitHub', message: 'answered 502' }
+const readAgainText = 'The pull request could not be read again: GitHub could not be read: answered 502'
 
 const keepDrafts = (s: PanelScene) => s.current.subscriptions().find(key => key.startsWith('keep-review-drafts:')) ?? ''
 
@@ -215,7 +217,7 @@ const loadNewCommits = (s: PanelScene, pressed: Locator.Locator, file: PullReque
 }
 
 const refusalProblemText = 'New commits were pushed since you read this diff.'
-const refusalLoadedProblemText = 'This review was not sent: new commits arrived while it was being sent. The diff now shows them: read it, then submit again.'
+const refusalLoadedProblemText = 'This review was not sent: new commits arrived while it was being sent. They are loaded now: read them, then submit again.'
 
 const refusedReviewWindow = (backgroundRead: boolean) =>
   Effect.gen(function* () {
@@ -2318,6 +2320,40 @@ describe('Pull request panel: fix all open remarks', () => {
     }),
   )
 
+  it.effect('hides quick approval and cancels its waiting confirmation behind the handoff chooser and merge dialog, sending nothing', () =>
+    Effect.gen(function* () {
+      const chooserScene = yield* conversationScene(activityWithOpenRemarks(), [newestThread, queueMerges])
+      chooserScene.click(button('Approve')).expectNone()
+      chooserScene.expect(button('Confirm approve?')).toExist()
+      chooserScene
+        .click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([newestThread, queueMerges]))
+        .expectMount(MoveFocusWithArrows({}))
+        .expect(chooser)
+        .toExist()
+        .expectNone()
+      chooserScene.expect(button('Confirm approve?')).toBeAbsent()
+      chooserScene.expect(button('Approve')).toBeAbsent()
+      chooserScene.expect(Locator.attr('data-pr-quick-approval')).toBeAbsent()
+      chooserScene.click(inHandoffChooser('button', 'Cancel')).expect(chooser).toBeAbsent().expectNone()
+      chooserScene.expect(button('Confirm approve?')).toBeAbsent()
+      chooserScene.expect(button('Approve')).toExist()
+
+      const mergeScene = yield* conversationScene(makePullRequestActivity(), [queueMerges])
+      const dialog = Locator.attr('data-pr-merge-dialog')
+      mergeScene.click(button('Approve')).expectNone()
+      mergeScene.expect(button('Confirm approve?')).toExist()
+      mergeScene.click(button('Merge')).expect(dialog).toExist().expectNone()
+      mergeScene.expect(button('Confirm approve?')).toBeAbsent()
+      mergeScene.expect(button('Approve')).toBeAbsent()
+      mergeScene.expect(Locator.attr('data-pr-quick-approval')).toBeAbsent()
+      mergeScene.click(Locator.attr('data-pr-merge-cancel')).expect(dialog).toBeAbsent().expectNone()
+      mergeScene.expect(button('Confirm approve?')).toBeAbsent()
+      mergeScene.expect(button('Approve')).toExist()
+    }),
+  )
+
   it.effect('opens a chooser for several linked threads when fixing all open remarks and adds the prompt to the picked thread', () =>
     Effect.gen(function* () {
       const activity = activityWithOpenRemarks()
@@ -3746,6 +3782,8 @@ describe('Pull request panel: review actions', () => {
         `review-drafts-changes:${JSON.stringify(pullRequestTargetKey(target))}`,
         reviewing(ReviewMessage.ChangedKeptDrafts({ change: { before: drafts, after: { ...drafts, unanswered: [] } } })),
       )
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: makePullRequestActivity() })
+      settleFilesRead(s)
       s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'VerdictToPick')
       s.expect(blocked).toHaveText('Your last review was settled in another panel: pick a verdict for this one.')
       expect(
@@ -4691,6 +4729,88 @@ describe('Pull request panel: review actions', () => {
       s.expect(blocked).toHaveText(olderCommitText(seenHead, thirdHead))
       s.expect(problem).toBeAbsent()
       s.expect(loadFailure).toBeAbsent()
+    }),
+  )
+
+  it.effect('keeps the Found page, its chooser and tab title when a background detail read answers ForgeRequestFailed, starting no reread', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({ threads: [makeReviewThread()] })
+      const s = yield* conversationScene(activity, [newestThread, queueMerges])
+      s.click(button('Fix in thread'))
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([newestThread, queueMerges]))
+        .expectMount(MoveFocusWithArrows({}))
+        .expect(chooser)
+        .toExist()
+      expect(s.current.emitted).toEqual([])
+      s.subscription(detailTimer, PullRequestDetailPanelMessage.TickedDetailTimer())
+      s.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeDetailOutcomePage(forgeFailure) }))
+      s.expect(chooser).toExist()
+      s.expect(HtmlLocator.role('heading', { level: 1 })).toHaveText('Add the merge queue')
+      s.expect(button(/^Files changed/u)).toExist()
+      s.expect(Locator.text(readAgainText, { exact: true })).toExist()
+      expect(s.current.pending.map(entry => entry.command.name)).toEqual([])
+      expect(s.current.emitted).toEqual([])
+    }),
+  )
+
+  it.effect('keeps a Found page only for ForgeRequestFailed, still replaces it for the other answers, and keeps the first-read failure screen', () =>
+    Effect.gen(function* () {
+      const kept = yield* panelScene()
+      kept.subscription(detailTimer, PullRequestDetailPanelMessage.TickedDetailTimer())
+      kept.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeDetailOutcomePage(forgeFailure) }))
+      kept.expect(button('Conversation')).toExist()
+      kept.expect(Locator.text(readAgainText, { exact: true })).toExist()
+
+      const missing = yield* panelScene()
+      missing.subscription(detailTimer, PullRequestDetailPanelMessage.TickedDetailTimer())
+      missing.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeDetailOutcomePage({ _tag: 'NotFound', message: 'GitHub shows no pull request github.com/octo-org/octo-repo#7' }),
+        }),
+      )
+      missing.expect(button('Conversation')).toBeAbsent()
+      missing.expect(Locator.attr('data-pr-not-found')).toExist()
+
+      const signedOut = yield* panelScene()
+      signedOut.subscription(detailTimer, PullRequestDetailPanelMessage.TickedDetailTimer())
+      signedOut.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeDetailOutcomePage({
+            _tag: 'SignInRequired',
+            host: target.host,
+            forgeName: 'GitHub',
+            reason: 'signed-out',
+            message: 'Nobody is signed in to GitHub with the GitHub CLI.',
+            hint: 'Run `gh auth login --hostname github.com`.',
+          }),
+        }),
+      )
+      signedOut.expect(button('Conversation')).toBeAbsent()
+      signedOut.expect(Locator.attr('data-pr-sign-in')).toExist()
+
+      const unsupported = yield* panelScene()
+      unsupported.subscription(detailTimer, PullRequestDetailPanelMessage.TickedDetailTimer())
+      unsupported.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeDetailOutcomePage({ _tag: 'UnsupportedHost', host: target.host, message: 'That forge is not supported.' }),
+        }),
+      )
+      unsupported.expect(button('Conversation')).toBeAbsent()
+      unsupported.expect(Locator.inside(HtmlLocator.role('alert'), Locator.attr('data-panel-error-message'))).toHaveText('That forge is not supported.')
+
+      const fresh = yield* HtmlScene.make(PullRequestDetailPanel, {})
+      fresh.resolve(
+        ReadPullRequestPanelParams,
+        PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }),
+      )
+      settleDetailReads(fresh, { detail: makeDetailOutcomePage(forgeFailure) })
+      fresh.expect(button('Conversation')).toBeAbsent()
+      fresh.expect(Locator.inside(HtmlLocator.role('alert'), Locator.attr('data-panel-error-message'))).toHaveText('GitHub could not be read: answered 502')
+      fresh.expect(HtmlLocator.role('button', { name: 'Retry' })).toExist()
     }),
   )
 })

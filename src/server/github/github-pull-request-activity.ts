@@ -30,7 +30,7 @@ export const GITHUB_PULL_REQUEST_ACTIVITY_QUERY = `query PrCockpitPullRequestAct
       ${GITHUB_REVIEW_STANDING_FIELDS}
       reactionGroups { content viewerHasReacted reactors { totalCount } }
       comments(first: 100, after: $commentsAfter) @include(if: $withComments) { pageInfo { hasNextPage endCursor } nodes { ${COMMENT_FIELDS} } }
-      reviews(first: 100, after: $reviewsAfter) @include(if: $withReviews) { pageInfo { hasNextPage endCursor } nodes { ${REMARK_FIELDS} state submittedAt commit { oid } } }
+      reviews(first: 100, after: $reviewsAfter) @include(if: $withReviews) { pageInfo { hasNextPage endCursor } nodes { ${REMARK_FIELDS} state submittedAt commit { oid } viewerDidAuthor } }
       reviewThreads(first: 50, after: $threadsAfter) @include(if: $withThreads) {
         pageInfo { hasNextPage endCursor }
         nodes {
@@ -117,6 +117,7 @@ const GitHubReview = Schema.Struct({
   state: Schema.Literals(['PENDING', 'COMMENTED', 'APPROVED', 'CHANGES_REQUESTED', 'DISMISSED']),
   submittedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   commit: Schema.NullOr(Schema.Struct({ oid: Schema.String })),
+  viewerDidAuthor: Schema.Boolean,
 })
 
 const GitHubThreadComments = connectionOf(Schema.Struct({ ...GitHubComment.fields, state: Schema.Literals(['PENDING', 'SUBMITTED']) }))
@@ -283,7 +284,15 @@ const reviewStates = {
 const submittedReviewsOf = (review: typeof GitHubReview.Type): ReadonlyArray<SubmittedReview> =>
   review.state === 'PENDING'
     ? []
-    : [{ ...remarkOf(review), createdAt: review.submittedAt ?? review.createdAt, state: reviewStates[review.state], commitSha: review.commit?.oid ?? null }]
+    : [
+        {
+          ...remarkOf(review),
+          createdAt: review.submittedAt ?? review.createdAt,
+          state: reviewStates[review.state],
+          commitSha: review.commit?.oid ?? null,
+          viewerDidAuthor: review.viewerDidAuthor,
+        },
+      ]
 
 const reviewThreadsOf = (thread: typeof GitHubReviewThread.Type): ReadonlyArray<ReviewThread> => {
   const page = threadCommentsPageOf(thread.comments)
@@ -307,7 +316,7 @@ const reviewThreadsOf = (thread: typeof GitHubReviewThread.Type): ReadonlyArray<
 }
 
 export interface GitHubActivityPage {
-  readonly activity: Omit<PullRequestActivity, 'truncated' | 'threadsTruncated'>
+  readonly activity: Omit<PullRequestActivity, 'truncated' | 'threadsTruncated' | 'reviewsTruncated'>
   readonly commentsAfter: string | null
   readonly reviewsAfter: string | null
   readonly threadsAfter: string | null

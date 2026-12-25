@@ -574,7 +574,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
 
   const pullRequestActivity = Effect.fn('GitHubStrategy.pullRequestActivity')(function* (pullRequest: PullRequestTarget) {
     const { owner, name } = repositoryOfTarget(pullRequest)
-    let activity: Omit<PullRequestActivity, 'truncated' | 'threadsTruncated'> | undefined
+    let activity: Omit<PullRequestActivity, 'truncated' | 'threadsTruncated' | 'reviewsTruncated'> | undefined
     let pending = { withComments: true, withReviews: true, withThreads: true }
     let after: { commentsAfter: string | null; reviewsAfter: string | null; threadsAfter: string | null } = {
       commentsAfter: null,
@@ -598,12 +598,12 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
       after = { commentsAfter: read.commentsAfter, reviewsAfter: read.reviewsAfter, threadsAfter: read.threadsAfter }
       pending = { withComments: after.commentsAfter !== null, withReviews: after.reviewsAfter !== null, withThreads: after.threadsAfter !== null }
       if (!pending.withComments && !pending.withReviews && !pending.withThreads) {
-        return { ...activity, truncated: false, threadsTruncated: false }
+        return { ...activity, truncated: false, threadsTruncated: false, reviewsTruncated: false }
       }
     }
     return activity === undefined
       ? yield* new ForgeRequestFailed({ host, message: 'GitHub conversation answer unreadable: no page read' })
-      : { ...activity, truncated: true, threadsTruncated: after.threadsAfter !== null }
+      : { ...activity, truncated: true, threadsTruncated: after.threadsAfter !== null, reviewsTruncated: after.reviewsAfter !== null }
   })
 
   const reviewThreadComments = Effect.fn('GitHubStrategy.reviewThreadComments')(function* (pullRequest: PullRequestTarget, threadId: string, cursor: string) {

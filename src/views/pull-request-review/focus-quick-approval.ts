@@ -1,0 +1,56 @@
+import { Command } from '@effect/ui'
+import { HtmlCommand } from '@effect/ui/html'
+import { Effect, Option } from 'effect'
+import { QuickApprovalResultRef } from './quick-approval.ts'
+
+export interface FocusQuickApprovalOutcome {
+  readonly found: boolean
+  readonly focused: boolean
+}
+
+interface FocusNode {
+  readonly shadowRoot?: { readonly activeElement: FocusNode | null } | null
+  readonly getRootNode?: () => object
+}
+
+interface FocusDocument {
+  readonly activeElement: FocusNode | null
+  readonly body: FocusNode | null
+}
+
+const deepestActive = (active: FocusNode | null): FocusNode | null => {
+  let current = active
+  while (current !== null) {
+    const inner = current.shadowRoot?.activeElement ?? null
+    if (inner === null) {
+      return current
+    }
+    current = inner
+  }
+  return null
+}
+
+export const quickApprovalFocusIsFree = (document: FocusDocument): boolean => {
+  const active = deepestActive(document.activeElement)
+  if (active === null) {
+    return true
+  }
+  const root = active.getRootNode?.()
+  const body: unknown = root !== undefined && root !== null && 'body' in root ? root.body : document.body
+  return active === document.body || active === body
+}
+
+export const FocusQuickApprovalIfFree = Command.make('pr-cockpit/FocusQuickApprovalIfFree', { args: {} }, () =>
+  Effect.gen(function* () {
+    const measured = yield* HtmlCommand.Measure.make({ ref: QuickApprovalResultRef }).effect
+    if (Option.isNone(measured)) {
+      return { found: false, focused: false }
+    }
+    const document = globalThis.document
+    if (document === undefined || !quickApprovalFocusIsFree(document)) {
+      return { found: true, focused: false }
+    }
+    const result = yield* HtmlCommand.Focus.make({ ref: QuickApprovalResultRef }).effect
+    return { found: result.found, focused: result.found }
+  }),
+)

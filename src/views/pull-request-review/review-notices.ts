@@ -29,18 +29,22 @@ const styles = {
 const ForgeLink = (h: ReviewH, context: ReviewContext) =>
   h.a.class(buttonClasses.ghostSm).attr('href', context.pullRequestUrl).attr('target', '_blank').attr('rel', 'noreferrer').children('Open on the forge')
 
-export const NewCommitsNotice = (h: ReviewH, newCommits: Exclude<ReviewFacts['newCommits'], 'none'>) => {
+export const NewCommitsNotice = (
+  h: ReviewH,
+  newCommits: Exclude<ReviewFacts['newCommits'], 'none'>,
+  options: { readonly message?: string | null; readonly marker?: string } = {},
+) => {
   const loading = newCommits === 'loading'
+  const message =
+    options.message === undefined
+      ? 'New commits were pushed since this diff was read. Your review is on the commits shown here; loading the new ones keeps your drafts and marks those whose lines changed.'
+      : options.message
   return h.div
     .class(styles.notice)
     .attr('role', 'status')
-    .attr('data-pr-new-commits', '')
+    .attr(options.marker ?? 'data-pr-new-commits', '')
     .children(
-      h.p
-        .class(styles.text)
-        .children(
-          'New commits were pushed since this diff was read. Your review is on the commits shown here; loading the new ones keeps your drafts and marks those whose lines changed.',
-        ),
+      message !== null && h.p.class(styles.text).children(message),
       h.div.class(styles.actions).children(
         h.button
           .attr('type', 'button')

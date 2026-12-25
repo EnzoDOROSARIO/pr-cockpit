@@ -54,7 +54,7 @@ import type { RemoteAnswer } from '../queries/remote-answer.ts'
 import { Conversation } from '../pull-request-review/conversation-view.ts'
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
 import type { PullRequestReviewState, ReviewFacts } from '../pull-request-review/pull-request-review-state.ts'
-import { refusalNamesLoadedCommit, taskOf } from '../pull-request-review/pull-request-review-state.ts'
+import { loadedHeadShaOf, refusalNamesLoadedCommit, taskOf } from '../pull-request-review/pull-request-review-state.ts'
 import { noReviewPermissions, reviewing } from '../pull-request-review/review-context.ts'
 import type { ActivityDisplay, ReviewContext } from '../pull-request-review/review-context.ts'
 import { ReviewerPickerDialog } from '../pull-request-review/reviewer-picker-dialog.ts'
@@ -559,6 +559,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
   const context: ReviewContext = {
     handoffView,
     review,
+    facts: options.reviewFacts,
     pullRequest: options.openedPullRequest,
     pullRequestUrl: detail.url,
     newCommits: options.reviewFacts.newCommits,
@@ -568,7 +569,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
     reviewRightsFailure: activity._tag === 'Failed' ? activity.message : null,
     loadFailure: options.loadFailure,
     diffFailure: options.files._tag === 'Failed' ? options.files.message : null,
-    refusalNamesLoadedCommit: refusalNamesLoadedCommit(taskOf(review, 'summary')?.failure ?? null, options.reviewFacts.headSha),
+    refusalNamesLoadedCommit: refusalNamesLoadedCommit(taskOf(review, 'summary')?.failure ?? null, loadedHeadShaOf(options.reviewFacts)),
   }
   return [
     PanelParts.header(h, {

@@ -15,6 +15,12 @@ import { ReviewDialog, ReviewDrafts, reviewFieldKey } from './pull-request-revie
 import { addedUnansweredKeys, matchesWrite, noReviewDrafts, shownDraftsAfterKeeping, storedDraftsAfter } from './review-drafts-change.ts'
 import { reactionTaskKey, threadCommentsTaskKey, writeTaskKey } from './review-task-keys.ts'
 import type { KeptComment, ReviewField, ReviewMessage } from './pull-request-review-message.ts'
+import { acceptedReviewAfterWrite, cancelQuickApprovalArmed, quickApprovalClickOf, quickApprovalWriteAccepted, settleQuickApproval } from './quick-approval.ts'
+
+const AcceptedReview = Schema.Struct({
+  verdict: Schema.Literals(['approve', 'request-changes']),
+  commitSha: Schema.NonEmptyString,
+})
 
 export const ReviewTask = Schema.Struct({ key: Schema.String, failure: Schema.NullOr(PullRequestWriteFailure) })
 export type ReviewTask = typeof ReviewTask.Type
@@ -57,6 +63,11 @@ export const PullRequestReviewState = Schema.Struct({
       remarks: Schema.optionalKey(Schema.Int),
     }),
   ),
+  approvalArmedOn: Schema.NullOr(Schema.String),
+  approvalConfirmable: Schema.Boolean,
+  approvalSentOn: Schema.NullOr(Schema.String),
+  acceptedReview: Schema.NullOr(AcceptedReview),
+  approvalSettledElsewhere: Schema.Boolean,
 })
 export type PullRequestReviewState = typeof PullRequestReviewState.Type
 
@@ -82,12 +93,23 @@ export const initialReviewState: PullRequestReviewState = {
   threadReadings: {},
   reviewerSearch: idleReviewerSearch,
   handedOff: null,
+  approvalArmedOn: null,
+  approvalConfirmable: false,
+  approvalSentOn: null,
+  acceptedReview: null,
+  approvalSettledElsewhere: false,
 }
 
 export interface ReviewFacts {
   readonly headSha: string | null
   readonly shownHeadSha: string | null
   readonly newestHeadSha: string | null
+  readonly detailHeadSha: string | null
+  readonly detailReading: boolean
+  readonly pullRequestOpen: boolean
+  readonly dialogOpen: boolean
+  readonly loadingNewCommits: boolean
+  readonly viewerApproved: boolean
   readonly diffOnScreen: boolean
   readonly verdicts: ReadonlyArray<ReviewVerdict>
   readonly diff: { readonly _tag: 'Reading' } | { readonly _tag: 'Unreadable' } | { readonly _tag: 'Read'; readonly files: ReadonlyArray<PullRequestFile> }
@@ -104,6 +126,7 @@ export type ReviewAsk =
   | { readonly _tag: 'LoadNewCommits' }
   | { readonly _tag: 'ReadDiff' }
   | { readonly _tag: 'ShowFiles' }
+  | { readonly _tag: 'FocusQuickApproval' }
 
 export interface ReviewStep {
   readonly review: PullRequestReviewState
@@ -140,6 +163,8 @@ export const isTaskRunning = (task: ReviewTask | null): boolean => task !== null
 
 const hasCommit = (sha: string | null): sha is string => sha !== null && sha !== ''
 
+export const loadedHeadShaOf = (facts: Pick<ReviewFacts, 'headSha' | 'detailHeadSha'>): string | null => facts.headSha ?? facts.detailHeadSha
+
 export const refusalNamesLoadedCommit = (refusal: { readonly _tag: string; readonly headSha?: string } | null, loadedHeadSha: string | null): boolean =>
   refusal?._tag === 'HeadMoved' && refusal.headSha !== undefined && hasCommit(refusal.headSha) && refusal.headSha === loadedHeadSha
 
@@ -148,7 +173,8 @@ export const newCommitsOfReview = (
   facts: ReviewFacts,
 ): { readonly newCommits: ReviewFacts['newCommits']; readonly newestHeadSha: string | null } => {
   const failure = taskOf(review, 'summary')?.failure ?? null
-  return facts.newCommits === 'none' && failure?._tag === 'HeadMoved' && !refusalNamesLoadedCommit(failure, facts.headSha)
+  const loadedHeadSha = loadedHeadShaOf(facts)
+  return facts.newCommits === 'none' && failure?._tag === 'HeadMoved' && !refusalNamesLoadedCommit(failure, loadedHeadSha)
     ? { newCommits: 'waiting', newestHeadSha: failure.headSha === '' ? facts.newestHeadSha : failure.headSha }
     : { newCommits: facts.newCommits, newestHeadSha: facts.newestHeadSha }
 }
@@ -425,11 +451,24 @@ const draftsAfter = (drafts: ReviewDrafts, write: PullRequestReviewWrite): Revie
 const writeTaken = (review: PullRequestReviewState, write: PullRequestReviewWrite, shownShas: ReadonlyArray<string> = []): ReviewStep => {
   const taken = { ...review, tasks: withoutTask(review, writeTaskKey(write)), drafts: draftsAfter(review.drafts, write) }
   switch (write._tag) {
-    case 'SubmitReview':
-      return step(
-        { ...taken, verdict: null, verdictToPick: false, dialog: review.dialog === 'submit' ? null : review.dialog, shownShas },
-        { _tag: 'ReadAgain' },
-      )
+    case 'SubmitReview': {
+      const quick = quickApprovalWriteAccepted(review, write)
+      if (quick !== null) {
+        return step(quick, { _tag: 'ReadAgain' }, { _tag: 'FocusQuickApproval' })
+      }
+      const next = {
+        ...taken,
+        verdict: null,
+        verdictToPick: false,
+        dialog: review.dialog === 'submit' ? null : review.dialog,
+        shownShas,
+        approvalArmedOn: null,
+        approvalConfirmable: false,
+        approvalSentOn: null,
+        acceptedReview: acceptedReviewAfterWrite(review, write),
+      }
+      return step(next, { _tag: 'ReadAgain' })
+    }
     case 'SetReviewerRequested':
       return review.dialog === 'reviewers'
         ? step(taken, { _tag: 'ReadAgain' }, { _tag: 'FindReviewers', query: review.reviewerSearch.query })
@@ -474,7 +513,11 @@ const toldWhetherSent = (review: PullRequestReviewState, taskKey: string, arrive
     return step({ ...review, drafts: withTextBack(review, write), tasks: withoutTask(review, taskKey) })
   }
   const shownShas = write._tag === 'SubmitReview' && review.dialog === 'submit' ? shownShasWhenClosed(review, facts) : review.shownShas
-  return writeTaken(review, write, shownShas)
+  const taken = writeTaken(review, write, shownShas)
+  const asks = taken.asks.filter(ask => ask._tag !== 'FocusQuickApproval')
+  return write._tag === 'SubmitReview' && write.verdict === 'approve' && review.dialog === null
+    ? { ...taken, asks: [...asks, { _tag: 'FocusQuickApproval' }] }
+    : { ...taken, asks }
 }
 
 const restoredDrafts = (review: PullRequestReviewState, kept: ReviewDrafts): ReviewDrafts => ({
@@ -502,7 +545,33 @@ const shownShasWhenClosed = (review: PullRequestReviewState, facts: ReviewFacts)
       ? []
       : review.shownShas
 
-export const reviewAfter = (review: PullRequestReviewState, message: ReviewMessage, facts: ReviewFacts): ReviewStep => {
+const clickedQuickApproval = (review: PullRequestReviewState, facts: ReviewFacts): ReviewStep => {
+  const click = quickApprovalClickOf(review, facts)
+  switch (click._tag) {
+    case 'Arm':
+      return step({ ...review, approvalArmedOn: click.commit, approvalConfirmable: false })
+    case 'Send': {
+      const sentStep = sent(review, { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: click.commit })
+      return sentStep.asks.length === 0
+        ? step({ ...review, approvalArmedOn: null, approvalConfirmable: false })
+        : step(
+            {
+              ...sentStep.review,
+              approvalArmedOn: null,
+              approvalConfirmable: false,
+              approvalSentOn: click.commit,
+            },
+            ...sentStep.asks,
+          )
+    }
+    case 'Cancel':
+      return step(cancelQuickApprovalArmed(review))
+    case 'Ignore':
+      return step(review)
+  }
+}
+
+const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessage, facts: ReviewFacts): ReviewStep => {
   switch (message._tag) {
     case 'TypedText':
       return step({ ...review, drafts: withFieldText(review.drafts, message.field, message.text) })
@@ -545,13 +614,14 @@ export const reviewAfter = (review: PullRequestReviewState, message: ReviewMessa
           )
     }
     case 'OpenedDialog': {
+      const opened = cancelQuickApprovalArmed(review)
       if (message.dialog === 'reviewers') {
-        return searchedReviewers({ ...review, dialog: 'reviewers', reviewerSearch: idleReviewerSearch }, '')
+        return searchedReviewers({ ...opened, dialog: 'reviewers', reviewerSearch: idleReviewerSearch }, '')
       }
       const shownShas = facts.diffOnScreen ? (hasCommit(facts.headSha) ? [facts.headSha] : []) : addingShownShas(review.shownShas, facts.shownHeadSha)
       return facts.diff._tag === 'Read'
-        ? step({ ...review, dialog: 'submit', shownShas })
-        : step({ ...review, dialog: 'submit', shownShas }, { _tag: 'ReadDiff' })
+        ? step({ ...opened, dialog: 'submit', shownShas })
+        : step({ ...opened, dialog: 'submit', shownShas }, { _tag: 'ReadDiff' })
     }
     case 'ClosedDialog': {
       if (review.dialog === 'reviewers') {
@@ -560,7 +630,7 @@ export const reviewAfter = (review: PullRequestReviewState, message: ReviewMessa
       return step({ ...review, dialog: null, shownShas: shownShasWhenClosed(review, facts) })
     }
     case 'ClickedSeeChanges':
-      return step({ ...review, dialog: null, shownShas: [] }, { _tag: 'ShowFiles' })
+      return step(cancelQuickApprovalArmed({ ...review, dialog: null, shownShas: [] }), { _tag: 'ShowFiles' })
     case 'ClickedReviewOtherCommit': {
       const diffHeadSha = facts.headSha
       return step({
@@ -576,10 +646,18 @@ export const reviewAfter = (review: PullRequestReviewState, message: ReviewMessa
       return sent(review, { _tag: 'SetReviewerRequested', reviewer: message.reviewer, requested: message.requested })
     case 'ClickedLoadNewCommits':
       return step(review, { _tag: 'LoadNewCommits' })
+    case 'ClickedQuickApproval':
+      return clickedQuickApproval(review, facts)
+    case 'CancelledQuickApproval':
+      return step(cancelQuickApprovalArmed(review))
+    case 'QuickApprovalCanConfirm':
+      return step(review.approvalArmedOn === message.commit ? { ...review, approvalConfirmable: true } : review)
+    case 'QuickApprovalExpired':
+      return step(review.approvalArmedOn === message.commit ? cancelQuickApprovalArmed(review) : review)
     case 'ClickedGoToComment': {
       const { anchor } = message
       return step(
-        { ...review, dialog: null, shownShas: [], fieldToFocusOnClose: reviewFieldKey({ _tag: 'Line', anchor, quote: '' }) },
+        cancelQuickApprovalArmed({ ...review, dialog: null, shownShas: [], fieldToFocusOnClose: reviewFieldKey({ _tag: 'Line', anchor, quote: '' }) }),
         { _tag: 'ShowFile', path: anchor.path },
         { _tag: 'FocusField', field: { _tag: 'Line', anchor, quote: '' } },
       )
@@ -613,7 +691,13 @@ export const reviewAfter = (review: PullRequestReviewState, message: ReviewMessa
       const gone = new Set(goneWrites.map(writeTaskKey))
       const tasks = review.tasks.filter(task => task.failure === null || !gone.has(task.key))
       const pickedAway = goneWrites.some(write => write._tag === 'SubmitReview') && review.verdict !== null
-      return step({
+      const removedApproval = goneWrites.some(write => write._tag === 'SubmitReview' && write.verdict === 'approve')
+      const removedSubmitReview =
+        goneWrites.some(write => write._tag === 'SubmitReview') ||
+        change.before.unanswered.some(
+          write => write._tag === 'SubmitReview' && !change.after.unanswered.some(kept => writeTaskKey(kept) === writeTaskKey(write)),
+        )
+      const next = {
         ...review,
         kept: storedDraftsAfter(review.kept, change),
         drafts,
@@ -621,7 +705,10 @@ export const reviewAfter = (review: PullRequestReviewState, message: ReviewMessa
         tasks,
         verdict: pickedAway ? null : review.verdict,
         verdictToPick: pickedAway ? true : review.verdictToPick,
-      })
+        ...(removedSubmitReview ? { approvalArmedOn: null, approvalConfirmable: false } : null),
+        approvalSettledElsewhere: review.approvalSettledElsewhere || removedApproval,
+      }
+      return removedApproval ? step(next, { _tag: 'ReadAgain' }) : step(next)
     }
     case 'SucceededWriteReview':
       return writeAnswered(review, message.write, message.output)
@@ -656,4 +743,10 @@ export const reviewAfter = (review: PullRequestReviewState, message: ReviewMessa
     case 'CompletedFocusField':
       return step(review)
   }
+}
+
+export const reviewAfter = (review: PullRequestReviewState, message: ReviewMessage, facts: ReviewFacts): ReviewStep => {
+  const current = message._tag === 'ClickedQuickApproval' ? review : settleQuickApproval(review, facts)
+  const result = reviewMessageAfter(current, message, facts)
+  return { review: settleQuickApproval(result.review, facts), asks: result.asks }
 }

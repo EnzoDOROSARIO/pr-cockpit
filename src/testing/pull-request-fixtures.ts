@@ -140,7 +140,14 @@ export const makePullRequestComment = (overrides: RemarkOverrides<PullRequestCom
 
 export const makeSubmittedReview = (overrides: RemarkOverrides<SubmittedReview> = {}): SubmittedReview => {
   const { id = 'review-1', createdAt = '2026-12-13T11:00:00Z', editedAt = null, ...fields } = overrides
-  return SubmittedReview.make({ ...remarkFields(id, createdAt, editedAt), body: 'Looks good.', state: 'approved', commitSha: FIXTURE_HEAD_SHA, ...fields })
+  return SubmittedReview.make({
+    ...remarkFields(id, createdAt, editedAt),
+    body: 'Looks good.',
+    state: 'approved',
+    commitSha: FIXTURE_HEAD_SHA,
+    viewerDidAuthor: false,
+    ...fields,
+  })
 }
 
 export const makeReviewThread = (overrides: Partial<ReviewThread> = {}): ReviewThread =>
@@ -170,5 +177,6 @@ export const makePullRequestActivity = (overrides: Partial<PullRequestActivity> 
     permissions: { comment: true, verdicts: ['comment', 'approve', 'request-changes'], requestReviewers: true, approvalCounts: true },
     truncated: false,
     threadsTruncated: false,
+    reviewsTruncated: false,
     ...overrides,
   })
