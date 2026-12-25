@@ -18,7 +18,7 @@ import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidate
 import { PullRequestTarget as PullRequestTargetSchema, pullRequestTargetKey, pullRequestTargetOf } from '../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../domain/pull-request-target.ts'
 import type { PullRequestAuthor, PullRequestLabel, PullRequestListEntry } from '../domain/pull-request.ts'
-import { ForgePullRequestNotFound, ForgeRepositoryNotFound, ForgeRequestFailed } from '../server/forge/forge-strategy.ts'
+import { ForgeCommitNotFound, ForgePullRequestNotFound, ForgeRepositoryNotFound, ForgeRequestFailed } from '../server/forge/forge-strategy.ts'
 import type {
   BranchPullRequestAnswer,
   BranchPullRequestRequest,
@@ -31,6 +31,8 @@ import type {
   PullRequestSearchRequest,
   RepositoryLookup,
 } from '../server/forge/forge-strategy.ts'
+import { noInMemoryPullRequestCommits, readInMemoryPullRequestCommitFiles, readInMemoryPullRequestCommits } from './in-memory-pull-request-commits.ts'
+import type { InMemoryCommit, InMemoryPullRequestCommits } from './in-memory-pull-request-commits.ts'
 import { applyInMemoryReviewWrite } from './in-memory-review-writes.ts'
 
 export interface InMemoryForgeOptions {
@@ -51,6 +53,11 @@ export interface InMemoryForgeOptions {
   readonly details?: ReadonlyArray<PullRequestDetail>
   readonly checks?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly checks: ReadonlyArray<PullRequestCheck> }>
   readonly files?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly files: ReadonlyArray<PullRequestFile> }>
+  readonly commits?: ReadonlyArray<{
+    readonly pullRequest: PullRequestTarget
+    readonly commits: ReadonlyArray<InMemoryCommit>
+    readonly truncated?: boolean
+  }>
   readonly activities?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly activity: PullRequestActivity }>
   readonly laterThreadComments?: ReadonlyArray<{ readonly threadId: string; readonly comments: ReadonlyArray<PullRequestComment> }>
   readonly images?: ReadonlyArray<PullRequestImageRef & { readonly pullRequest: PullRequestTarget; readonly image: PullRequestImage }>
@@ -73,6 +80,11 @@ export interface InMemoryActionRun {
   readonly action: PullRequestAction
 }
 
+export interface InMemoryCommitFilesRead {
+  readonly pullRequest: PullRequestTarget
+  readonly sha: string
+}
+
 export interface InMemoryForgeStrategy {
   readonly strategy: ForgeStrategy
   readonly searches: () => ReadonlyArray<PullRequestSearchRequest>
@@ -80,6 +92,8 @@ export interface InMemoryForgeStrategy {
   readonly detailReads: () => ReadonlyArray<PullRequestTarget>
   readonly checksReads: () => ReadonlyArray<PullRequestTarget>
   readonly filesReads: () => ReadonlyArray<PullRequestTarget>
+  readonly commitsReads: () => ReadonlyArray<PullRequestTarget>
+  readonly commitFilesReads: () => ReadonlyArray<InMemoryCommitFilesRead>
   readonly branchLookups: () => ReadonlyArray<BranchPullRequestRequest>
   readonly updateDetail: (detail: PullRequestDetail) => void
   readonly updateChecks: (pullRequest: PullRequestTarget, checks: ReadonlyArray<PullRequestCheck>) => void
@@ -225,7 +239,12 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
   const details = new Map((options.details ?? []).map(detail => [pullRequestTargetKey(pullRequestTargetOf(detail)), detail]))
   const checks = new Map((options.checks ?? []).map(entry => [pullRequestTargetKey(entry.pullRequest), entry.checks]))
   const files = new Map((options.files ?? []).map(entry => [pullRequestTargetKey(entry.pullRequest), entry.files]))
+  const commits = new Map<string, InMemoryPullRequestCommits>(
+    (options.commits ?? []).map(entry => [pullRequestTargetKey(entry.pullRequest), { commits: entry.commits, truncated: entry.truncated ?? false }]),
+  )
   const filesReads: Array<PullRequestTarget> = []
+  const commitsReads: Array<PullRequestTarget> = []
+  const commitFilesReads: Array<InMemoryCommitFilesRead> = []
   const detailReads: Array<PullRequestTarget> = []
   const checksReads: Array<PullRequestTarget> = []
 
@@ -257,6 +276,31 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
         truncated: false,
         headSha: detail.headSha,
       }))
+    })
+
+  const pullRequestCommits = (pullRequest: PullRequestTarget) =>
+    Effect.suspend(() => {
+      commitsReads.push(pullRequest)
+      return Effect.map(findDetail(pullRequest), detail =>
+        readInMemoryPullRequestCommits(commits.get(pullRequestTargetKey(pullRequest)) ?? noInMemoryPullRequestCommits, detail.headSha),
+      )
+    })
+
+  const pullRequestCommitFiles = (pullRequest: PullRequestTarget, sha: string) =>
+    Effect.suspend(() => {
+      commitFilesReads.push({ pullRequest, sha })
+      return Effect.flatMap(findDetail(pullRequest), () => {
+        const found = readInMemoryPullRequestCommitFiles(commits.get(pullRequestTargetKey(pullRequest)) ?? noInMemoryPullRequestCommits, sha)
+        return found === null
+          ? Effect.fail(
+              new ForgeCommitNotFound({
+                pullRequest,
+                sha,
+                message: `In-memory forge shows no commit ${sha} of pull request ${pullRequestTargetKey(pullRequest)}`,
+              }),
+            )
+          : Effect.succeed(found)
+      })
     })
 
   const branchLookups: Array<BranchPullRequestRequest> = []
@@ -443,6 +487,8 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     pullRequestDetail,
     pullRequestChecks,
     pullRequestFiles,
+    pullRequestCommits,
+    pullRequestCommitFiles,
     pullRequestForBranch,
     pullRequestTargetFromUrl,
     runAction,
@@ -459,6 +505,8 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     detailReads: () => [...detailReads],
     checksReads: () => [...checksReads],
     filesReads: () => [...filesReads],
+    commitsReads: () => [...commitsReads],
+    commitFilesReads: () => [...commitFilesReads],
     branchLookups: () => [...branchLookups],
     updateDetail: detail => {
       details.set(pullRequestTargetKey(pullRequestTargetOf(detail)), detail)

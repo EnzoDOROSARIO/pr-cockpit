@@ -125,6 +125,15 @@ export const quickApprovalStandingOf = (review: PullRequestReviewState, facts: R
   return { _tag: 'Ready', commit }
 }
 
+export const headerOffersLoadNewCommits = (review: PullRequestReviewState, facts: ReviewFacts): boolean => {
+  const standing = quickApprovalStandingOf(review, facts)
+  if (standing._tag !== 'Blocked') {
+    return false
+  }
+  const block = standing.block
+  return (block._tag === 'NewCommits' || block._tag === 'DiffOnOtherCommit') && !(facts.diffOnScreen && facts.newCommits !== 'none')
+}
+
 export const quickApprovalClickOf = (review: PullRequestReviewState, facts: ReviewFacts): QuickApprovalClick => {
   const standing = quickApprovalStandingOf(review, facts)
   if (review.approvalArmedOn !== null) {

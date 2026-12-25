@@ -11,7 +11,7 @@ export const gitHubPullRequestFilesPath = (pullRequest: PullRequestTarget, page:
   `/repos/${pullRequest.repository}/pulls/${pullRequest.number}/files?per_page=${GITHUB_FILES_PAGE_SIZE}&page=${page}`
 
 /** GitHub leaves `patch` out of a binary file, a file whose text did not change and one whose diff is too large. */
-const GitHubPullRequestFile = Schema.Struct({
+export const GitHubPullRequestFile = Schema.Struct({
   filename: Schema.String,
   previous_filename: Schema.optionalKey(Schema.String),
   status: Schema.Literals(['added', 'removed', 'modified', 'renamed', 'copied', 'changed', 'unchanged']),

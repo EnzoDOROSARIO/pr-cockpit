@@ -1,6 +1,7 @@
 import { Cache, Context, DateTime, Duration, Effect, Exit, Layer, Option, Ref } from 'effect'
 import type { PullRequestActivityOutput } from '../../contracts/pull-request-activity-contract.ts'
 import type { PullRequestChecksOutput } from '../../contracts/pull-request-checks-contract.ts'
+import type { PullRequestCommitFilesInput, PullRequestCommitFilesOutput, PullRequestCommitsOutput } from '../../contracts/pull-request-commits-contract.ts'
 import type { PullRequestDetailOutput } from '../../contracts/pull-request-detail-contract.ts'
 import type { PullRequestFilesOutput } from '../../contracts/pull-request-files-contract.ts'
 import type { RefetchSignal } from '../../contracts/pull-request-refresh-contracts.ts'
@@ -18,12 +19,24 @@ const DETAIL_TIME_TO_LIVE = Duration.seconds(60)
 const MERGED_DETAIL_TIME_TO_LIVE = Duration.minutes(10)
 const CHECKS_TIME_TO_LIVE = Duration.seconds(15)
 const FILES_TIME_TO_LIVE = Duration.seconds(60)
+const COMMITS_TIME_TO_LIVE = Duration.seconds(60)
+const COMMIT_FILES_TIME_TO_LIVE = Duration.seconds(60)
 const ACTIVITY_TIME_TO_LIVE = Duration.seconds(60)
 
 const caseFoldedTarget = (target: PullRequestTarget): PullRequestTarget => ({
   host: target.host,
   repository: target.repository.toLowerCase(),
   number: target.number,
+})
+
+interface CommitFilesKey {
+  readonly pullRequest: PullRequestTarget
+  readonly sha: string
+}
+
+const commitFilesKeyOf = (pullRequest: PullRequestTarget, sha: string): CommitFilesKey => ({
+  pullRequest: caseFoldedTarget(pullRequest),
+  sha,
 })
 
 export type PullRequestReadFailure = Exclude<PullRequestDetailOutput, { readonly _tag: 'Found' }>
@@ -64,6 +77,8 @@ export interface PullRequestDetailsShape {
   readonly readFreshDetail: (target: PullRequestTarget) => Effect.Effect<PullRequestDetailOutput>
   readonly checks: (target: PullRequestTarget) => Effect.Effect<PullRequestChecksOutput>
   readonly files: (target: PullRequestTarget) => Effect.Effect<PullRequestFilesOutput>
+  readonly commits: (target: PullRequestTarget) => Effect.Effect<PullRequestCommitsOutput>
+  readonly commitFiles: (input: PullRequestCommitFilesInput) => Effect.Effect<PullRequestCommitFilesOutput>
   readonly activity: (target: PullRequestTarget) => Effect.Effect<PullRequestActivityOutput>
   readonly invalidate: (target: Option.Option<PullRequestTarget>) => Effect.Effect<{ readonly invalidatedAt: DateTime.Utc }>
 }
@@ -95,6 +110,44 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
     timeToLive: exit => (Exit.isSuccess(exit) && exit.value._tag === 'Found' ? FILES_TIME_TO_LIVE : Duration.zero),
   })
 
+  const readCommits = Effect.fn('PullRequestDetails.readCommits')(function* (target: PullRequestTarget) {
+    const strategy = registry.strategyFor(target.host)
+    if (Option.isNone(strategy)) {
+      return unsupportedHost(target.host)
+    }
+    const read = yield* Effect.result(strategy.value.pullRequestCommits(target))
+    if (read._tag === 'Failure') {
+      return pullRequestReadFailureOf(strategy.value, read.failure)
+    }
+    const found: PullRequestCommitsOutput = { _tag: 'Found', commits: read.success, fetchedAt: yield* DateTime.now }
+    return found
+  })
+
+  const commits = yield* Cache.makeWith(readCommits, {
+    capacity: 20,
+    timeToLive: exit => (Exit.isSuccess(exit) && exit.value._tag === 'Found' ? COMMITS_TIME_TO_LIVE : Duration.zero),
+  })
+
+  const readCommitFiles = Effect.fn('PullRequestDetails.readCommitFiles')(function* ({ pullRequest, sha }: CommitFilesKey) {
+    const strategy = registry.strategyFor(pullRequest.host)
+    if (Option.isNone(strategy)) {
+      return unsupportedHost(pullRequest.host)
+    }
+    const read = yield* Effect.result(strategy.value.pullRequestCommitFiles(pullRequest, sha))
+    if (read._tag === 'Failure') {
+      return read.failure._tag === 'ForgeCommitNotFound'
+        ? ({ _tag: 'CommitNotFound', message: read.failure.message } satisfies PullRequestCommitFilesOutput)
+        : pullRequestReadFailureOf(strategy.value, read.failure)
+    }
+    const found: PullRequestCommitFilesOutput = { _tag: 'Found', commitFiles: read.success, fetchedAt: yield* DateTime.now }
+    return found
+  })
+
+  const commitFiles = yield* Cache.makeWith(readCommitFiles, {
+    capacity: 10,
+    timeToLive: exit => (Exit.isSuccess(exit) && exit.value._tag === 'Found' ? COMMIT_FILES_TIME_TO_LIVE : Duration.zero),
+  })
+
   const readActivity = Effect.fn('PullRequestDetails.readActivity')(function* (target: PullRequestTarget) {
     const strategy = registry.strategyFor(target.host)
     if (Option.isNone(strategy)) {
@@ -118,6 +171,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
     yield* Ref.update(lastListFacts, known => new Map([...known, [factsKey, facts]]))
     if (previous !== undefined && previous !== facts) {
       yield* Cache.invalidate(files, caseFoldedTarget(target))
+      yield* Cache.invalidate(commits, caseFoldedTarget(target))
       yield* Cache.invalidate(activity, caseFoldedTarget(target))
       yield* pullRequestList.forgetAnswers
       const signal: RefetchSignal = { reason: 'pull-request-changed', at: yield* DateTime.now, pullRequest: target }
@@ -173,6 +227,17 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
     timeToLive: exit => (Exit.isSuccess(exit) && exit.value._tag === 'Found' ? CHECKS_TIME_TO_LIVE : Duration.zero),
   })
 
+  const forgetCommitFiles = (pullRequest: PullRequestTarget) =>
+    Effect.gen(function* () {
+      const wanted = pullRequestTargetKey(pullRequest)
+      const keys = [...(yield* Cache.keys(commitFiles))]
+      yield* Effect.forEach(
+        keys.filter(key => pullRequestTargetKey(key.pullRequest) === wanted),
+        key => Cache.invalidate(commitFiles, key),
+        { discard: true },
+      )
+    })
+
   const invalidate = (target: Option.Option<PullRequestTarget>) =>
     Option.match(target, {
       onNone: () =>
@@ -180,6 +245,8 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
           yield* Cache.invalidateAll(details)
           yield* Cache.invalidateAll(checks)
           yield* Cache.invalidateAll(files)
+          yield* Cache.invalidateAll(commits)
+          yield* Cache.invalidateAll(commitFiles)
           yield* Cache.invalidateAll(activity)
           return yield* pullRequestList.invalidate
         }),
@@ -188,6 +255,8 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
           yield* Cache.invalidate(details, caseFoldedTarget(pullRequest))
           yield* Cache.invalidate(checks, caseFoldedTarget(pullRequest))
           yield* Cache.invalidate(files, caseFoldedTarget(pullRequest))
+          yield* Cache.invalidate(commits, caseFoldedTarget(pullRequest))
+          yield* forgetCommitFiles(pullRequest)
           yield* Cache.invalidate(activity, caseFoldedTarget(pullRequest))
           const invalidatedAt = yield* DateTime.now
           const signal: RefetchSignal = { reason: 'invalidated', at: invalidatedAt, pullRequest }
@@ -204,6 +273,8 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
       ),
     checks: target => Cache.get(checks, caseFoldedTarget(target)),
     files: target => Cache.get(files, caseFoldedTarget(target)),
+    commits: target => Cache.get(commits, caseFoldedTarget(target)),
+    commitFiles: input => Cache.get(commitFiles, commitFilesKeyOf(input.pullRequest, input.sha)),
     activity: target => Cache.get(activity, caseFoldedTarget(target)),
     invalidate,
   })

@@ -45,6 +45,9 @@ import { FixAllRemarks } from '../pull-request-handoff/fix-all-remarks.ts'
 import { HandoffChooserDialog } from '../pull-request-handoff/handoff-chooser-dialog.ts'
 import { handoffViewOf } from '../pull-request-handoff/handoff-state.ts'
 import type { HandoffTargets, PullRequestHandoffState } from '../pull-request-handoff/handoff-state.ts'
+import { shownDiffOf } from '../pull-request-commits/commits-state.ts'
+import type { PullRequestCommitsState } from '../pull-request-commits/commits-state.ts'
+import { CommitChooserDialog, FilesChangedWithCommits } from '../pull-request-commits/commits-view.ts'
 import type { PullRequestChecksPage, PullRequestChecksUnreadable } from '../queries/get-pull-request-checks.ts'
 import type { PullRequestDetailPage, PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import type { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts'
@@ -63,7 +66,6 @@ import { MaybeSentNotice, DraftStorageNotices } from '../pull-request-review/rev
 import { SubmitReviewDialog } from '../pull-request-review/submit-review-dialog.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import type { PullRequestPanelView } from './pull-request-detail-panel-message.ts'
-import { FilesChanged } from './pull-request-files-view.ts'
 import type { PullRequestFileTones } from './pull-request-file-tones.ts'
 import type { FileFolds, FilesDisplay } from './pull-request-files-view.ts'
 
@@ -486,6 +488,7 @@ export interface FoundPullRequestOptions {
   readonly handoffTargets: HandoffTargets
   readonly handoffState: PullRequestHandoffState
   readonly view: PullRequestPanelView
+  readonly commits: PullRequestCommitsState
   readonly checks: ChecksDisplay
   readonly files: FilesDisplay
   readonly fileFolds: FileFolds
@@ -546,7 +549,16 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
     case 'conversation':
       return [ReviewersSection(h, detail.reviewers, context.newestHeadSha, context.permissions.requestReviewers), Conversation(h, options.activity, context)]
     case 'files':
-      return [FilesChanged(h, { display: options.files, folds: options.fileFolds, tones: options.fileTones, activity: options.activity, context })]
+      return [
+        FilesChangedWithCommits(h, {
+          display: options.files,
+          folds: options.fileFolds,
+          tones: options.fileTones,
+          activity: options.activity,
+          context,
+          commits: options.commits,
+        }),
+      ]
   }
 }
 
@@ -560,6 +572,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
     handoffView,
     review,
     facts: options.reviewFacts,
+    shownDiff: shownDiffOf(options.commits.chosen, options.reviewFacts.headSha),
     pullRequest: options.openedPullRequest,
     pullRequestUrl: detail.url,
     newCommits: options.reviewFacts.newCommits,
@@ -608,6 +621,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
     review.dialog === 'submit' && SubmitReviewDialog(h, { context, facts: options.reviewFacts }),
     review.dialog === 'reviewers' && ReviewerPickerDialog(h, review),
     handoffView !== null && handoffView.chooser !== null && HandoffChooserDialog(h, { chooser: handoffView.chooser, nowMillis: context.nowMillis }),
+    options.commits.dialogOpen && CommitChooserDialog(h, { state: options.commits, nowMillis: context.nowMillis }),
   ]
 }
 

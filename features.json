@@ -525,7 +525,7 @@
     {
       "id": "pull-request-diffs",
       "title": "Read a pull request's diffs without leaving its panel",
-      "summary": "Files changed, beside Summary in the Pull request panel, shows every changed file's unified diff with its line numbers, status and counts, its lines coloured by NOTREcode's own syntax highlighter (a removed line in its old side's grammar, a language it has no grammar for left plain). Each file folds on its own or all at once; large files, and those past 1,500 changed lines, start folded. A file without text to show says why (binary, moved without changes, too large), and past 300 files the panel says it stopped. The diffs are read only once the view is opened, then again on Refresh. When new commits are pushed, the diff on screen stays until Load new commits is pressed.",
+      "summary": "Files changed, beside Summary in the Pull request panel, shows every changed file's unified diff with its line numbers, status and counts, its lines coloured by NOTREcode's own syntax highlighter (a removed line in its old side's grammar, a language it has no grammar for left plain). Each file folds on its own or all at once; large files, and those past 1,500 changed lines, start folded. A file without text to show says why (binary, moved without changes, too large), and past 300 files the panel says it stopped. The pull request’s own diffs are read only once the view is opened, then again on Refresh. When new commits are pushed, the diff on screen stays until Load new commits is pressed.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.files"],
       "proof": [
@@ -563,6 +563,65 @@
           "kind": "unit",
           "file": "src/server/pull-requests/pull-request-details.test.ts",
           "test": "answers the changed files, shared for 60 seconds and read again once the pull request is seen to change"
+        }
+      ]
+    },
+    {
+      "id": "pull-request-commit-diff",
+      "title": "Read what one commit of a pull request changed",
+      "summary": "In Files changed, a button sized to its text names what is on screen (`All changes`, or the short commit and first line of its message) and opens a chooser that reads the pull request’s commits only when opened: newest first, the current choice marked with a check and focused, each with author, relative date and a Merge chip, and says when only the newest 300 are listed. A list read keeps the previous list while loading again and, after a failure, shows the error and Try again under it; opening clears the notice, and a notice that arrives while the chooser is open is shown after closing. Choosing a commit reads only its files, showing a loading state and never another choice’s files or name; it says when the commit is a merge compared with its first parent, a root commit, empty, or truncated at 300 files. Its folds and colours are its own. The list is read again when the pull request changed, new commits load or Refresh is pressed; a commit missing from a full list or a CommitNotFound returns to all changes with a notice (keeping the chooser open if it was open), while a truncated list, a failed list read or another failure keeps the chosen commit, and Refresh reads the files again only when that read failed. No comment control, thread, kept comment or form appears there, only a sentence naming the commit with All changes; Go to the comment and See the changes lead to all changes, and nothing written is lost. Reading one commit does not count as the diff on screen: the review window and quick approval go to the newest head, never the chosen commit’s sha, add that they cover all the changes of the pull request, not only that commit, and new commits show the header Load new commits notice, or the Files changed notice when the header does not offer it. The choice stays across tabs and is forgotten when another pull request opens or the page reloads.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.commits", "prCockpit.pullRequests.commitFiles"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-commits/commits-state.test.ts",
+          "test": "keeps the chosen commit folds and colours apart and expands or folds them together"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-commits/commits-state.test.ts",
+          "test": "goes back to all changes on CommitNotFound, keeps another failure for Try again, and ignores stale answers"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-commits/pull-request-commits.scene.test.ts",
+          "test": "reads the list only when the chooser opens, newest first, with the choice on screen marked and focused"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-commits/pull-request-commits.scene.test.ts",
+          "test": "chooses a commit, shows only its files with its own fold and colours, says what is a merge, and goes back to all changes"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-commits/pull-request-commits.scene.test.ts",
+          "test": "keeps the chosen commit after a normal push, in a truncated list and after a failed list read, and goes back after a force-push"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-commits/pull-request-commits.scene.test.ts",
+          "test": "hides every comment control, thread, kept comment and form on one commit, and brings them back with their text on all changes"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-commits/pull-request-commits.scene.test.ts",
+          "test": "sends the review window and quick approval to the newest head from one commit, never to the chosen commit, and adds the coverage sentence"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-commits/pull-request-commits.scene.test.ts",
+          "test": "shows the new-commits notice in the header only while one commit is on screen, and loads new commits keeping the chosen commit that still exists"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-commits/commits.story.test.ts",
+          "test": "never puts the chosen commit sha into the review state and keeps the chosen diff off the review"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-commits/commits.story.test.ts",
+          "test": "forgets the chosen commit when another pull request opens"
         }
       ]
     },
@@ -1813,7 +1872,7 @@
         {
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
-          "test": "puts a prompt about one thread in the linked thread’s message box, sending nothing"
+          "test": "puts a prompt about one thread in the linked thread\u2019s message box, sending nothing"
         },
         {
           "kind": "scene",

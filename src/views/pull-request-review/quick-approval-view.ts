@@ -1,3 +1,4 @@
+import { oneCommitCoverageTextOf } from '../pull-request-commits/commits-state.ts'
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { css } from '../design/css.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
@@ -8,6 +9,7 @@ import { handoffButtonStyle } from '../pull-request-handoff/handoff-button-style
 import { NewCommitsNotice } from './review-notices.ts'
 import {
   APPROVAL_DOES_NOT_COUNT_TEXT,
+  headerOffersLoadNewCommits,
   QuickApprovalResultRef,
   quickApprovalBlockText,
   quickApprovalCommitText,
@@ -67,6 +69,7 @@ export const QuickApproval = (h: ReviewH, context: ReviewContext) => {
     )
   }
   const running = isTaskRunning(taskOf(review, 'summary'))
+  const coverage = oneCommitCoverageTextOf(context.shownDiff)
   const sending = review.approvalSentOn !== null && running
   const armed = standing._tag === 'Ready' && review.approvalArmedOn === standing.commit
   const label = sending ? 'Approving…' : armed ? 'Confirm approve?' : 'Approve'
@@ -86,8 +89,7 @@ export const QuickApproval = (h: ReviewH, context: ReviewContext) => {
     })
     .children(label)
   const block = standing._tag === 'Blocked' ? standing.block : null
-  const loadable =
-    block !== null && (block._tag === 'NewCommits' || block._tag === 'DiffOnOtherCommit') && !(facts.diffOnScreen && context.newCommits !== 'none')
+  const loadable = headerOffersLoadNewCommits(review, facts)
   const loadLoading = block?._tag === 'NewCommits' ? block.loading : facts.loadingNewCommits || facts.newCommits === 'loading'
   const loadFailure =
     block !== null && (block._tag === 'NewCommits' || block._tag === 'DiffOnOtherCommit') && context.loadFailure !== null
@@ -105,7 +107,11 @@ export const QuickApproval = (h: ReviewH, context: ReviewContext) => {
           .attr('data-pr-quick-approval-status', '')
           .children(`Sending the approval to commit ${review.approvalSentOn.slice(0, 7)}.`)
       : armed && standing._tag === 'Ready'
-        ? h.p.class(styles.sentence).attr('role', 'status').attr('data-pr-quick-approval-status', '').children(quickApprovalCommitText(standing.commit))
+        ? h.p
+            .class(styles.sentence)
+            .attr('role', 'status')
+            .attr('data-pr-quick-approval-status', '')
+            .children(`${quickApprovalCommitText(standing.commit)}${coverage === null ? '' : ` ${coverage}`}`)
         : block !== null && block._tag !== 'ReviewBusy'
           ? h.p.class(styles.sentence).attr('role', 'status').attr('data-pr-quick-approval-status', '').children(quickApprovalBlockText(block))
           : null

@@ -5,6 +5,7 @@ import type { ReviewVerdict } from '../../domain/pull-request-activity.ts'
 import { anchorLabel, draftStandingIn } from '../../domain/diff-placement.ts'
 import type { DraftStanding } from '../../domain/diff-placement.ts'
 import { reviewAnchorKey } from '../../domain/pull-request-review.ts'
+import { oneCommitCoverageTextOf } from '../pull-request-commits/commits-state.ts'
 import { css } from '../design/css.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
 import type { KeptComment, ReviewField } from './pull-request-review-message.ts'
@@ -101,11 +102,24 @@ const blockText = (block: SubmissionBlock, diffFailure: string | null): string =
 
 const BLOCK_ID = 'pull-request-submit-blocked'
 
-const SubmissionStatus = (h: ReviewH, options: { readonly running: boolean; readonly standing: SubmissionStanding; readonly diffFailure: string | null }) => {
-  const { running, standing, diffFailure } = options
+const SubmissionStatus = (
+  h: ReviewH,
+  options: {
+    readonly running: boolean
+    readonly standing: SubmissionStanding
+    readonly diffFailure: string | null
+    readonly coverageText: string | null
+  },
+) => {
+  const { running, standing, diffFailure, coverageText } = options
   const block = !running && standing._tag === 'Blocked' ? standing.block : null
   const commit = !running && standing._tag === 'Ready' ? standing.submission.expectedHeadSha : null
-  const text = block !== null ? blockText(block, diffFailure) : commit !== null ? `This review goes to commit ${commit.slice(0, 7)}.` : ''
+  const text =
+    block !== null
+      ? blockText(block, diffFailure)
+      : commit !== null
+        ? `This review goes to commit ${commit.slice(0, 7)}.${coverageText === null ? '' : ` ${coverageText}`}`
+        : ''
   return h.div.class(text === '' ? styles.empty : styles.blocked).children(
     h.p
       .class(styles.note)
@@ -253,7 +267,12 @@ export const SubmitReviewDialog = (h: ReviewH, options: { readonly context: Revi
                       .children(`The new commits could not be loaded: ${loadFailure}`),
                   MaybeSentNotice(h, options.context, 'summary'),
                   DraftStorageNotices(h, review),
-                  SubmissionStatus(h, { running, standing, diffFailure: options.context.diffFailure }),
+                  SubmissionStatus(h, {
+                    running,
+                    standing,
+                    diffFailure: options.context.diffFailure,
+                    coverageText: oneCommitCoverageTextOf(options.context.shownDiff),
+                  }),
                   h.div.class(dialogClasses.actions).children(
                     h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', close).children('Cancel'),
                     h.button

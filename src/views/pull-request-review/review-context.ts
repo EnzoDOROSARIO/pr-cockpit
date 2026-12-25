@@ -1,6 +1,7 @@
 import type { Html } from '@effect/ui/html'
 import type { PullRequestActivity, ReviewPermissions } from '../../domain/pull-request-activity.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
+import type { ShownDiff } from '../../domain/shown-diff.ts'
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import type { HandoffView } from '../pull-request-handoff/handoff-state.ts'
 import type { PullRequestActivityPage, PullRequestActivityUnreadable } from '../queries/get-pull-request-activity.ts'
@@ -17,6 +18,7 @@ export interface ReviewContext {
   readonly handoffView: HandoffView | null
   readonly review: PullRequestReviewState
   readonly facts: ReviewFacts
+  readonly shownDiff: ShownDiff
   readonly pullRequest: PullRequestTarget
   readonly pullRequestUrl: string
   readonly newCommits: ReviewFacts['newCommits']

@@ -5,18 +5,22 @@ import { ForgeHost } from '../../domain/forge-repository.ts'
 import type { ProjectRef } from '../../domain/forge-repository.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { makeInMemoryForgeStrategy } from '../../testing/in-memory-forge-strategy.ts'
-import type { InMemoryForgeStrategy } from '../../testing/in-memory-forge-strategy.ts'
 import {
   makePullRequestCheck,
+  makePullRequestCommit,
   makePullRequestDetail,
   makePullRequestFile,
   makePullRequestListEntry,
   makePullRequestTarget,
   makeRepositoryRef,
 } from '../../testing/pull-request-fixtures.ts'
+import { makeReplayingGitHubPort } from '../../testing/replaying-github-port.ts'
+import { GitHubRequestFailed } from '../github/github-port.ts'
+import { makeGitHubStrategy } from '../github/github-strategy.ts'
 import { ForgeRateLimits, makeForgeRateLimits } from '../forge/forge-rate-limits.ts'
 import { makeForgeRegistry, ForgeRegistry } from '../forge/forge-registry.ts'
 import { ForgeRequestFailed, ForgeSignInRequired } from '../forge/forge-strategy.ts'
+import type { ForgeStrategy } from '../forge/forge-strategy.ts'
 import { ProjectDirectory } from '../projects/project-directory.ts'
 import { Repositories } from '../repositories/repositories.ts'
 import { makePullRequestDetails } from './pull-request-details.ts'
@@ -28,7 +32,7 @@ const project: ProjectRef = { path: '/work/octo-repo', name: 'octo-repo' }
 const target = makePullRequestTarget(7)
 const openDetail = makePullRequestDetail({ number: 7, title: 'Add the merge queue', checksState: 'pending' })
 
-const makeHarness = (forges: ReadonlyArray<InMemoryForgeStrategy>) =>
+const makeHarness = (forges: ReadonlyArray<{ readonly strategy: ForgeStrategy }>) =>
   Effect.gen(function* () {
     const refetchSignals = yield* makeRefetchSignals
     const registry = makeForgeRegistry(forges.map(forge => forge.strategy))
@@ -253,6 +257,181 @@ describe('PullRequestDetails.files', () => {
 
       expect(yield* service.files(target)).toMatchObject({ _tag: 'NotFound' })
       expect(yield* service.files(PullRequestTarget.make({ ...target, host: ForgeHost.make('forge.example') }))).toMatchObject({ _tag: 'UnsupportedHost' })
+    }),
+  )
+})
+
+describe('PullRequestDetails.commits', () => {
+  const olderSha = '1234567890abcdef1234567890abcdef12345678'
+
+  it.effect('answers the commits shared for 60 seconds, and drops them when the pull request changed or is refreshed', () =>
+    Effect.gen(function* () {
+      const older = makePullRequestCommit({ sha: olderSha, message: 'Earlier commit' })
+      const newer = makePullRequestCommit()
+      const forge = forgeWith({ commits: [{ pullRequest: target, commits: [older, newer] }] })
+      const { service } = yield* makeHarness([forge])
+
+      const first = yield* service.commits(target)
+      yield* service.detail(target)
+      yield* service.commits(target)
+
+      expect(first).toMatchObject({
+        _tag: 'Found',
+        commits: { headSha: openDetail.headSha, commits: [older, newer], truncated: false },
+      })
+      expect(first).toHaveProperty('fetchedAt')
+      expect(forge.commitsReads()).toHaveLength(1)
+
+      yield* TestClock.adjust('59 seconds')
+      yield* service.commits(target)
+      expect(forge.commitsReads()).toHaveLength(1)
+
+      yield* TestClock.adjust('2 seconds')
+      yield* service.commits(target)
+      expect(forge.commitsReads()).toHaveLength(2)
+
+      const pushed = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567'
+      forge.updateDetail({ ...openDetail, headSha: pushed })
+      yield* service.detail(target)
+      expect(yield* service.commits(target)).toMatchObject({ _tag: 'Found', commits: { headSha: pushed } })
+      expect(forge.commitsReads()).toHaveLength(3)
+
+      yield* service.invalidate(Option.some(target))
+      expect(yield* service.commits(target)).toMatchObject({ _tag: 'Found', commits: { headSha: pushed } })
+      expect(forge.commitsReads()).toHaveLength(4)
+    }),
+  )
+
+  it.effect('does not keep failed commits reads, and answers an unsupported host', () =>
+    Effect.gen(function* () {
+      const forge = forgeWith({ details: [] })
+      const { service } = yield* makeHarness([forge])
+
+      expect(yield* service.commits(target)).toMatchObject({ _tag: 'NotFound' })
+      expect(yield* service.commits(target)).toMatchObject({ _tag: 'NotFound' })
+      expect(forge.commitsReads()).toHaveLength(2)
+      expect(yield* service.commits(PullRequestTarget.make({ ...target, host: ForgeHost.make('forge.example') }))).toEqual({
+        _tag: 'UnsupportedHost',
+        host: 'forge.example',
+        message: 'No forge PR Cockpit knows serves forge.example',
+      })
+    }),
+  )
+})
+
+describe('PullRequestDetails.commitFiles', () => {
+  const olderSha = '1234567890abcdef1234567890abcdef12345678'
+
+  it.effect('answers one commit’s files shared for 60 seconds, keeps them on a new push, and drops them on an explicit refresh', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile()
+      const commit = { ...makePullRequestCommit(), parentSha: olderSha, files: [file] }
+      const forge = forgeWith({ commits: [{ pullRequest: target, commits: [commit] }] })
+      const { service } = yield* makeHarness([forge])
+      const input = { pullRequest: target, sha: commit.sha }
+
+      const first = yield* service.commitFiles(input)
+      yield* service.detail(target)
+      yield* service.commitFiles(input)
+
+      expect(first).toMatchObject({
+        _tag: 'Found',
+        commitFiles: { sha: commit.sha, parentSha: olderSha, isMerge: false, files: [file], truncated: false },
+      })
+      expect(first).toHaveProperty('fetchedAt')
+      expect(forge.commitFilesReads()).toHaveLength(1)
+
+      yield* TestClock.adjust('59 seconds')
+      yield* service.commitFiles(input)
+      expect(forge.commitFilesReads()).toHaveLength(1)
+
+      yield* TestClock.adjust('2 seconds')
+      yield* service.commitFiles(input)
+      expect(forge.commitFilesReads()).toHaveLength(2)
+
+      forge.updateDetail({ ...openDetail, headSha: '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567' })
+      yield* service.detail(target)
+      expect(yield* service.commitFiles(input)).toMatchObject({ _tag: 'Found', commitFiles: { sha: commit.sha } })
+      expect(forge.commitFilesReads()).toHaveLength(2)
+
+      yield* service.invalidate(Option.some(target))
+      yield* service.commitFiles(input)
+      expect(forge.commitFilesReads()).toHaveLength(3)
+
+      yield* service.invalidate(Option.none())
+      yield* service.commitFiles(input)
+      expect(forge.commitFilesReads()).toHaveLength(4)
+    }),
+  )
+
+  it.effect('answers commit not found as its own outcome, keeps pull request not found apart, and does not keep failures', () =>
+    Effect.gen(function* () {
+      const commit = makePullRequestCommit()
+      const forge = forgeWith({ commits: [{ pullRequest: target, commits: [commit] }] })
+      const { service } = yield* makeHarness([forge])
+      const missingSha = 'ffffffffffffffffffffffffffffffffffffffff'
+
+      const missingCommit = yield* service.commitFiles({ pullRequest: target, sha: missingSha })
+      expect(missingCommit).toMatchObject({ _tag: 'CommitNotFound', message: expect.stringContaining('no commit') })
+      yield* service.commitFiles({ pullRequest: target, sha: missingSha })
+      expect(forge.commitFilesReads()).toHaveLength(2)
+
+      expect(yield* service.commitFiles({ pullRequest: makePullRequestTarget(99), sha: missingSha })).toMatchObject({ _tag: 'NotFound' })
+      expect(
+        yield* service.commitFiles({
+          pullRequest: PullRequestTarget.make({ ...target, host: ForgeHost.make('forge.example') }),
+          sha: missingSha,
+        }),
+      ).toEqual({
+        _tag: 'UnsupportedHost',
+        host: 'forge.example',
+        message: 'No forge PR Cockpit knows serves forge.example',
+      })
+    }),
+  )
+
+  it.effect('answers a missing commit, an unreachable pull request and a too-large diff from GitHub as their own outcomes', () =>
+    Effect.gen(function* () {
+      const noCommitSha = '1111111111111111111111111111111111111111'
+      const goneSha = '2222222222222222222222222222222222222222'
+      const tooLargeSha = '3333333333333333333333333333333333333333'
+      const restFailure = (status: number, refusal?: string) => ({
+        _tag: 'Failure' as const,
+        error: new GitHubRequestFailed({ host: target.host, status, message: `answered ${status}`, ...(refusal === undefined ? null : { refusal }) }),
+      })
+      const replaying = makeReplayingGitHubPort({
+        viewer: 'ada',
+        answer: () => ({ _tag: 'Failure', error: new GitHubRequestFailed({ host: target.host, status: null, message: 'unexpected query' }) }),
+        answerRest: request => {
+          if (request.path.includes(goneSha) || request.path.includes('/pulls/7/files')) {
+            return restFailure(404)
+          }
+          if (request.path.includes(noCommitSha)) {
+            return restFailure(422, `No commit found for SHA: ${noCommitSha}`)
+          }
+          if (request.path.includes(tooLargeSha)) {
+            return restFailure(422, 'The diff is too large')
+          }
+          return restFailure(500)
+        },
+      })
+      const strategy = yield* makeGitHubStrategy(replaying.port)
+      const { service } = yield* makeHarness([{ strategy }])
+
+      expect(yield* service.commitFiles({ pullRequest: target, sha: noCommitSha })).toMatchObject({
+        _tag: 'CommitNotFound',
+        message: expect.stringContaining('no longer shows'),
+      })
+      expect(yield* service.commitFiles({ pullRequest: target, sha: tooLargeSha })).toMatchObject({
+        _tag: 'ForgeRequestFailed',
+        host: 'github.com',
+        forgeName: 'GitHub',
+        message: expect.stringContaining('answered 422'),
+      })
+      const goneCommit = yield* service.commitFiles({ pullRequest: target, sha: goneSha })
+      const goneFiles = yield* service.files(target)
+      expect(goneCommit).toMatchObject({ _tag: 'NotFound', message: 'GitHub shows no pull request github.com/octo-org/octo-repo#7' })
+      expect(goneCommit).toEqual(goneFiles)
     }),
   )
 })

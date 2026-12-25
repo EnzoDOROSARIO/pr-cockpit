@@ -8,6 +8,7 @@ import { ForgeSignInReason } from '../../domain/forge-sign-in.ts'
 import type { PullRequestAction, PullRequestActionResult } from '../../domain/pull-request-action.ts'
 import type { PullRequestActivity, ReviewThreadCommentsPage } from '../../domain/pull-request-activity.ts'
 import type { PullRequestChecks } from '../../domain/pull-request-checks.ts'
+import type { PullRequestCommitFiles, PullRequestCommits } from '../../domain/pull-request-commits.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import type { PullRequestFiles } from '../../domain/pull-request-files.ts'
 import type { PullRequestFilterOptionKind, PullRequestFilterOptions } from '../../domain/pull-request-filter-options.ts'
@@ -36,6 +37,12 @@ export class ForgeRepositoryNotFound extends Schema.TaggedError<ForgeRepositoryN
 
 export class ForgePullRequestNotFound extends Schema.TaggedError<ForgePullRequestNotFound, { readonly brand: unique symbol }>()('ForgePullRequestNotFound', {
   pullRequest: PullRequestTarget,
+  message: Schema.String,
+}) {}
+
+export class ForgeCommitNotFound extends Schema.TaggedError<ForgeCommitNotFound, { readonly brand: unique symbol }>()('ForgeCommitNotFound', {
+  pullRequest: PullRequestTarget,
+  sha: Schema.String,
   message: Schema.String,
 }) {}
 
@@ -108,6 +115,11 @@ export interface ForgeStrategy {
   readonly pullRequestDetail: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestDetail, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestChecks: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestChecks, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestFiles: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestFiles, ForgeError | ForgePullRequestNotFound>
+  readonly pullRequestCommits: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestCommits, ForgeError | ForgePullRequestNotFound>
+  readonly pullRequestCommitFiles: (
+    pullRequest: PullRequestTarget,
+    sha: string,
+  ) => Effect.Effect<PullRequestCommitFiles, ForgeError | ForgePullRequestNotFound | ForgeCommitNotFound>
   readonly pullRequestForBranch: (request: BranchPullRequestRequest) => Effect.Effect<BranchPullRequestAnswer, ForgeError | ForgeRepositoryNotFound>
   readonly pullRequestTargetFromUrl: (url: URL) => Option.Option<PullRequestTarget>
   readonly runAction: (

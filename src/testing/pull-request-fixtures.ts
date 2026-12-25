@@ -2,6 +2,7 @@ import { DateTime } from 'effect'
 import { ForgeHost, RepositoryRef } from '../domain/forge-repository.ts'
 import { PullRequestActivity, PullRequestComment, ReviewThread, SubmittedReview } from '../domain/pull-request-activity.ts'
 import { PullRequestCheck } from '../domain/pull-request-checks.ts'
+import { PullRequestCommit } from '../domain/pull-request-commits.ts'
 import { PullRequestDetail } from '../domain/pull-request-detail.ts'
 import { PullRequestFile } from '../domain/pull-request-files.ts'
 import { PullRequestTarget, pullRequestTargetOf } from '../domain/pull-request-target.ts'
@@ -117,6 +118,22 @@ export const makePullRequestFile = (overrides: Partial<PullRequestFile> = {}): P
     patch: '@@ -1,2 +1,2 @@ export const queue\n const size = 1\n-const open = false\n+const open = true',
     ...overrides,
   })
+
+export type PullRequestCommitOverrides = Partial<Omit<PullRequestCommit, 'committedAt'>> & {
+  readonly committedAt?: string
+}
+
+export const makePullRequestCommit = (overrides: PullRequestCommitOverrides = {}): PullRequestCommit => {
+  const { committedAt = '2026-12-10T09:00:00Z', ...fields } = overrides
+  return PullRequestCommit.make({
+    sha: FIXTURE_HEAD_SHA,
+    message: 'Add the commit picker',
+    author: 'ada',
+    isMerge: false,
+    ...fields,
+    committedAt: DateTime.makeUnsafe(committedAt),
+  })
+}
 
 type RemarkOverrides<Remark extends { readonly createdAt: unknown; readonly editedAt: unknown }> = Partial<Omit<Remark, 'createdAt' | 'editedAt'>> & {
   readonly createdAt?: string

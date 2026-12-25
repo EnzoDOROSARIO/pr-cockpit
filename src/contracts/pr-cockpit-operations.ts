@@ -3,6 +3,7 @@ import { prCockpitProjectsList } from './projects-list-contract.ts'
 import { prCockpitPullRequestsRunAction } from './pull-request-action-contract.ts'
 import { prCockpitPullRequestsActivity, prCockpitPullRequestsThreadComments } from './pull-request-activity-contract.ts'
 import { prCockpitPullRequestsChecks } from './pull-request-checks-contract.ts'
+import { prCockpitPullRequestsCommitFiles, prCockpitPullRequestsCommits } from './pull-request-commits-contract.ts'
 import { prCockpitPullRequestsDetail } from './pull-request-detail-contract.ts'
 import { prCockpitPullRequestsFiles } from './pull-request-files-contract.ts'
 import { prCockpitPullRequestsFilterOptions } from './pull-request-filter-options-contract.ts'
@@ -27,6 +28,8 @@ export const prCockpitOperations = [
   prCockpitPullRequestsDetail,
   prCockpitPullRequestsChecks,
   prCockpitPullRequestsFiles,
+  prCockpitPullRequestsCommits,
+  prCockpitPullRequestsCommitFiles,
   prCockpitPullRequestsActivity,
   prCockpitPullRequestsThreadComments,
   prCockpitPullRequestsImage,

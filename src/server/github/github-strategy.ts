@@ -73,6 +73,8 @@ import {
   toAuthorOptions,
   toLabelOptions,
 } from './github-filter-options.ts'
+import { readPullRequestCommitFiles, readPullRequestCommits } from './github-pull-request-commits.ts'
+import type { GitHubPullRequestCommitsDependencies } from './github-pull-request-commits.ts'
 import {
   GITHUB_FILES_PAGE_LIMIT,
   GITHUB_FILES_PAGE_SIZE,
@@ -379,6 +381,15 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
         })
   }
 
+  const commitsDependencies: GitHubPullRequestCommitsDependencies = {
+    runReadQuery,
+    rest: request => port.rest(request),
+    missingPullRequest,
+    unreadableAnswer,
+    toForgeError,
+    isGitHubTimeout,
+  }
+
   const pullRequestDetail = Effect.fn('GitHubStrategy.pullRequestDetail')(function* (pullRequest: PullRequestTarget) {
     const login = (yield* viewerLogin).trim()
     const { owner, name } = repositoryOfTarget(pullRequest)
@@ -458,6 +469,14 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     }
     const found: PullRequestFiles = { files: withinPatchLimit(files), truncated, headSha }
     return found
+  })
+
+  const pullRequestCommits = Effect.fn('GitHubStrategy.pullRequestCommits')(function* (pullRequest: PullRequestTarget) {
+    return yield* readPullRequestCommits(pullRequest, commitsDependencies)
+  })
+
+  const pullRequestCommitFiles = Effect.fn('GitHubStrategy.pullRequestCommitFiles')(function* (pullRequest: PullRequestTarget, sha: string) {
+    return yield* readPullRequestCommitFiles(pullRequest, sha, commitsDependencies)
   })
 
   const pullRequestForBranch = Effect.fn('GitHubStrategy.pullRequestForBranch')(function* (request: BranchPullRequestRequest) {
@@ -766,6 +785,8 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     pullRequestDetail,
     pullRequestChecks,
     pullRequestFiles,
+    pullRequestCommits,
+    pullRequestCommitFiles,
     pullRequestForBranch,
     pullRequestTargetFromUrl: url => gitHubPullRequestTargetFromUrl(host, url),
     runAction,

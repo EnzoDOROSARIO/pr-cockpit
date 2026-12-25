@@ -1,8 +1,9 @@
+import type { View } from '@effect/ui'
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { iconMasks } from '@notrecode/web-plugin/icons'
 import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
 import { initiallyOpenPaths, missingPatchReasonOf } from '../../domain/pull-request-files.ts'
-import type { PullRequestFile, PullRequestFiles } from '../../domain/pull-request-files.ts'
+import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import { parseUnifiedPatch } from '../../domain/unified-patch.ts'
 import type { PatchHunk } from '../../domain/unified-patch.ts'
 import { LineCounts } from '../components/pull-request-meta.ts'
@@ -10,18 +11,24 @@ import { css } from '../design/css.ts'
 import { DraftsOffTheDiff, FileReviewLeftovers, fileReviewOf, hasFileReview, UnderLine } from '../pull-request-review/file-review-view.ts'
 import type { FileReview } from '../pull-request-review/file-review-view.ts'
 import { LineCommentButton } from '../pull-request-review/line-comment-button.ts'
+import { headerOffersLoadNewCommits } from '../pull-request-review/quick-approval.ts'
 import { NewCommitsNotice } from '../pull-request-review/review-notices.ts'
 import type { ActivityDisplay, ReviewContext, ReviewH } from '../pull-request-review/review-context.ts'
 import { commentCountLabel } from '../pull-request-review/review-thread-view.ts'
 import type { ReviewThread } from '../../domain/pull-request-activity.ts'
 import { DiffRow } from './diff-row.ts'
-import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
+import type { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { tokensOfLine } from './pull-request-file-tones.ts'
 import type { FileTones, PullRequestFileTones } from './pull-request-file-tones.ts'
 
+export interface FilesListing {
+  readonly files: ReadonlyArray<PullRequestFile>
+  readonly truncated: boolean
+}
+
 export type FilesDisplay =
   | { readonly _tag: 'Loading' }
-  | { readonly _tag: 'Found'; readonly files: PullRequestFiles; readonly refetchFailure: string | null }
+  | { readonly _tag: 'Found'; readonly files: FilesListing; readonly refetchFailure: string | null }
   | { readonly _tag: 'Failed'; readonly message: string }
 
 /** What the person opened (`true`) or folded (`false`), by path; every other file is as `initiallyOpenPaths` has it. */
@@ -123,12 +130,17 @@ interface FilesReview {
 
 const ChangedFile = (
   h: ReviewH,
-  options: { readonly file: PullRequestFile; readonly open: boolean; readonly tones: FileTones | undefined; readonly review: FilesReview },
+  options: {
+    readonly file: PullRequestFile
+    readonly open: boolean
+    readonly tones: FileTones | undefined
+    readonly review: FilesReview | null
+    readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
+  },
 ) => {
-  const { file, open, tones } = options
-  const { context } = options.review
-  const commentable = context.permissions.verdicts.length > 0
-  const review = fileReviewOf({ path: file.path, hunks: file.patch === null ? [] : hunksOf(file, file.patch), ...options.review })
+  const { file, open, tones, review } = options
+  const commentable = review !== null && review.context.permissions.verdicts.length > 0
+  const fileReview = review === null ? null : fileReviewOf({ path: file.path, hunks: file.patch === null ? [] : hunksOf(file, file.patch), ...review })
   return h.section
     .key(file.path)
     .class(styles.file)
@@ -140,19 +152,22 @@ const ChangedFile = (
           .attr('type', 'button')
           .class(styles.fileHead)
           .attr('aria-expanded', open ? 'true' : 'false')
-          .on('click', PullRequestDetailPanelMessage.ToggledFile({ path: file.path, open: !open }))
+          .on('click', options.toggleFile(file.path, !open))
           .children(
             h.span.class(open ? iconMasks.chevronDown : iconMasks.chevron).attr('aria-hidden', 'true'),
             h.span
               .class(styles.filePath)
               .children(file.previousPath !== null && h.span.class(styles.previousPath).children(`${file.previousPath} → `), file.path),
             file.status !== 'modified' && h.span.class(panelClasses.chip).attr('data-diff-status', file.status).children(file.status),
-            CommentCount(h, review),
+            fileReview !== null && CommentCount(h, fileReview),
             LineCounts(h, file),
           ),
       ),
-      open && (hasFileReview(review) ? DrawnPatch(h, { file, tones, commentable, review }) : h.lazy(FilePatch, file, tones, commentable)),
-      open && FileReviewLeftovers(h, review),
+      open &&
+        (fileReview !== null && hasFileReview(fileReview)
+          ? DrawnPatch(h, { file, tones, commentable, review: fileReview })
+          : h.lazy(FilePatch, file, tones, commentable)),
+      open && fileReview !== null && FileReviewLeftovers(h, fileReview),
     )
 }
 
@@ -175,7 +190,15 @@ const ReviewBar = (h: ReviewH, context: ReviewContext) => {
 
 const FilesList = (
   h: ReviewH,
-  options: { readonly files: PullRequestFiles; readonly folds: FileFolds; readonly tones: PullRequestFileTones; readonly review: FilesReview },
+  options: {
+    readonly files: FilesListing
+    readonly folds: FileFolds
+    readonly tones: PullRequestFileTones
+    readonly review: FilesReview | null
+    readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
+    readonly toggleAllFiles: (open: boolean) => PullRequestDetailPanelMessage
+    readonly truncatedText?: string
+  },
 ) => {
   const { files, folds, tones, review } = options
   const initiallyOpen = initiallyOpenPaths(files.files)
@@ -187,17 +210,17 @@ const FilesList = (
         .attr('data-pr-files-listed', String(files.files.length))
         .children(
           files.truncated
-            ? `The first ${files.files.length} files. Open the pull request on its forge to see the rest.`
+            ? (options.truncatedText ?? `The first ${files.files.length} files. Open the pull request on its forge to see the rest.`)
             : `${files.files.length} ${files.files.length === 1 ? 'file' : 'files'}`,
         ),
       h.button
         .attr('type', 'button')
         .class(buttonClasses.ghostSm)
-        .on('click', PullRequestDetailPanelMessage.ToggledAllFiles({ open: !anyOpen }))
+        .on('click', options.toggleAllFiles(!anyOpen))
         .children(anyOpen ? 'Collapse all' : 'Expand all'),
     ),
-    ...files.files.map(file => ChangedFile(h, { file, open: isOpen(file.path), tones: tones[file.path], review })),
-    DraftsOffTheDiff(h, new Set(files.files.map(file => file.path)), review.context),
+    ...files.files.map(file => ChangedFile(h, { file, open: isOpen(file.path), tones: tones[file.path], review, toggleFile: options.toggleFile })),
+    review !== null && DraftsOffTheDiff(h, new Set(files.files.map(file => file.path)), review.context),
   ]
 }
 
@@ -207,35 +230,61 @@ export interface FilesChangedOptions {
   readonly tones: PullRequestFileTones
   readonly activity: ActivityDisplay
   readonly context: ReviewContext
+  readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
+  readonly toggleAllFiles: (open: boolean) => PullRequestDetailPanelMessage
+  readonly header?: View.Input<PullRequestDetailPanelMessage>
+  readonly showReview: boolean
+  readonly emptyText?: string
+  readonly failedPrefix?: string
+  readonly failedRetry?: { readonly label: string; readonly message: PullRequestDetailPanelMessage }
+  readonly truncatedText?: string
 }
 
 export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
   const { display, activity, context } = options
-  const review: FilesReview =
-    activity._tag === 'Found'
+  const review: FilesReview | null = !options.showReview
+    ? null
+    : activity._tag === 'Found'
       ? { context, threads: activity.activity.threads, allThreadsRead: !activity.activity.threadsTruncated }
       : { context, threads: [], allThreadsRead: false }
   return h.section
     .class(styles.files)
     .attr('aria-label', 'Files changed')
     .children(
-      activity._tag === 'Failed' && PanelParts.error(h, { message: `The review comments could not be read: ${activity.message}` }),
-      activity._tag === 'Found' &&
+      options.header,
+      review !== null && activity._tag === 'Failed' && PanelParts.error(h, { message: `The review comments could not be read: ${activity.message}` }),
+      review !== null &&
+        activity._tag === 'Found' &&
         activity.refetchFailure !== null &&
         PanelParts.error(h, { message: `The review comments could not be read again: ${activity.refetchFailure}` }),
-      activity._tag === 'Found' &&
+      review !== null &&
+        activity._tag === 'Found' &&
         activity.activity.truncated &&
         h.p.class(styles.note).children('This conversation is longer than PR Cockpit reads: some threads may be missing from this diff.'),
-      context.newCommits !== 'none' && NewCommitsNotice(h, context.newCommits),
-      ReviewBar(h, context),
+      context.newCommits !== 'none' && !headerOffersLoadNewCommits(context.review, context.facts) && NewCommitsNotice(h, context.newCommits),
+      review !== null && ReviewBar(h, context),
       display._tag === 'Loading' && PanelParts.loading(h, { label: 'Loading the changed files', rows: 6, marker: 'data-pr-files-loading' }),
-      display._tag === 'Failed' && PanelParts.error(h, { message: `The changed files could not be read: ${display.message}` }),
+      display._tag === 'Failed' && PanelParts.error(h, { message: `${options.failedPrefix ?? 'The changed files could not be read'}: ${display.message}` }),
+      display._tag === 'Failed' &&
+        options.failedRetry !== undefined &&
+        h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', options.failedRetry.message).children(options.failedRetry.label),
       display._tag === 'Found' &&
         display.refetchFailure !== null &&
         PanelParts.error(h, { message: `The changed files could not be read again: ${display.refetchFailure}` }),
       display._tag === 'Found' &&
         (display.files.files.length === 0
-          ? h.p.class(styles.note).children('This pull request changes no files.')
-          : FilesList(h, { files: display.files, folds: options.folds, tones: options.tones, review })),
+          ? h.p
+              .class(styles.note)
+              .attr('data-pr-files-empty', '')
+              .children(options.emptyText ?? 'This pull request changes no files.')
+          : FilesList(h, {
+              files: display.files,
+              folds: options.folds,
+              tones: options.tones,
+              review,
+              toggleFile: options.toggleFile,
+              toggleAllFiles: options.toggleAllFiles,
+              ...(options.truncatedText === undefined ? null : { truncatedText: options.truncatedText }),
+            })),
     )
 }

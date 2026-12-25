@@ -8,7 +8,9 @@ import { makeInMemoryForgeStrategy } from '../../testing/in-memory-forge-strateg
 import {
   makePullRequestActivity,
   makePullRequestComment,
+  makePullRequestCommit,
   makePullRequestDetail,
+  makePullRequestFile,
   makePullRequestTarget,
   makeRepositoryRef,
   makeReviewThread,
@@ -286,6 +288,108 @@ describe('the in-memory forge answers review writes as the GitHub strategy does'
       }).toEqual({
         outcome: { _tag: 'NotPermitted', message: 'In-memory forge lets nobody approve their own pull request.' },
         activity: activityBefore,
+      })
+    }),
+  )
+})
+
+describe('the in-memory forge answers commits and commit files as the GitHub strategy does', () => {
+  const baseSha = 'abcdefabcdefabcdefabcdefabcdefabcdefabcd'
+  const missingSha = 'ffffffffffffffffffffffffffffffffffffffff'
+
+  const commitParity = () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile()
+      const commit = { ...makePullRequestCommit({ sha: seenHead, message: 'Add the commit picker' }), parentSha: baseSha, files: [file] }
+      const rawFile = {
+        filename: file.path,
+        status: file.status,
+        additions: file.additions,
+        deletions: file.deletions,
+        ...(file.patch === null ? null : { patch: file.patch }),
+      }
+      const port = makeReplayingGitHubPort({
+        viewer: 'ada',
+        answer: ({ operationName }) =>
+          operationName === 'PrCockpitPullRequestCommits'
+            ? {
+                _tag: 'Answer',
+                data: {
+                  repository: {
+                    pullRequest: {
+                      headRefOid: seenHead,
+                      commits: {
+                        pageInfo: { hasPreviousPage: false, startCursor: null },
+                        nodes: [
+                          {
+                            commit: {
+                              oid: seenHead,
+                              messageHeadline: 'Add the commit picker',
+                              committedDate: '2026-12-10T09:00:00Z',
+                              author: { name: 'Ada', user: { login: 'ada' } },
+                              parents: { totalCount: 1 },
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
+              }
+            : { _tag: 'Failure', error: new GitHubRequestFailed({ host: target.host, status: null, message: `Unexpected query ${operationName}` }) },
+        answerRest: request =>
+          request.path.includes(missingSha)
+            ? {
+                _tag: 'Failure',
+                error: new GitHubRequestFailed({
+                  host: target.host,
+                  status: 422,
+                  message: 'answered 422',
+                  refusal: `No commit found for SHA: ${missingSha}`,
+                }),
+              }
+            : { _tag: 'Answer', body: { sha: seenHead, parents: [{ sha: baseSha }], files: [rawFile] } },
+      })
+      const gitHubStrategy = yield* makeGitHubStrategy(port.port)
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        details: [makePullRequestDetail({ number: 7, headSha: seenHead })],
+        commits: [{ pullRequest: target, commits: [commit] }],
+      })
+      return { gitHubStrategy, forge }
+    })
+
+  it.effect('answers the same commits and the same files of one commit', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile()
+      const expectedCommits = {
+        headSha: seenHead,
+        commits: [makePullRequestCommit({ sha: seenHead, message: 'Add the commit picker' })],
+        truncated: false,
+      }
+      const expectedFiles = { sha: seenHead, parentSha: baseSha, isMerge: false, files: [file], truncated: false }
+      const { gitHubStrategy, forge } = yield* commitParity()
+
+      const gitHubCommits = yield* gitHubStrategy.pullRequestCommits(target)
+      const inMemoryCommits = yield* forge.strategy.pullRequestCommits(target)
+      const gitHubFiles = yield* gitHubStrategy.pullRequestCommitFiles(target, seenHead)
+      const inMemoryFiles = yield* forge.strategy.pullRequestCommitFiles(target, seenHead)
+
+      expect({ gitHubCommits, inMemoryCommits }).toEqual({ gitHubCommits: expectedCommits, inMemoryCommits: expectedCommits })
+      expect({ gitHubFiles, inMemoryFiles }).toEqual({ gitHubFiles: expectedFiles, inMemoryFiles: expectedFiles })
+    }),
+  )
+
+  it.effect('answers an unknown commit as ForgeCommitNotFound', () =>
+    Effect.gen(function* () {
+      const { gitHubStrategy, forge } = yield* commitParity()
+
+      const gitHubMissing = yield* Effect.flip(gitHubStrategy.pullRequestCommitFiles(target, missingSha))
+      const inMemoryMissing = yield* Effect.flip(forge.strategy.pullRequestCommitFiles(target, missingSha))
+
+      expect({ gitHub: gitHubMissing._tag, inMemory: inMemoryMissing._tag }).toEqual({
+        gitHub: 'ForgeCommitNotFound',
+        inMemory: 'ForgeCommitNotFound',
       })
     }),
   )
