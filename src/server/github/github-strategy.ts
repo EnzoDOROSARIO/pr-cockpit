@@ -15,6 +15,7 @@ import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import type { PullRequestImageRef, PullRequestImageText } from '../../domain/pull-request-image.ts'
 import { pullRequestReviewWriteRefusal } from '../../domain/pull-request-review.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
+import type { PullRequestFileViewedWrite } from '../../domain/pull-request-viewed-files.ts'
 import { pullRequestTargetKey, pullRequestTargetOf, repositoryOfTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
@@ -106,6 +107,8 @@ import {
   subjectIdOf,
 } from './github-review-mutations.ts'
 import { batchRepositoriesForGitHubSearch, gitHubSearchCanMatch, gitHubSearchQueryFor } from './github-search-query.ts'
+import { readGitHubViewedFiles, setGitHubFileViewed } from './github-viewed-files.ts'
+import type { GitHubViewedFilesContext } from './github-viewed-files.ts'
 
 const GITHUB_FORGE_NAME = 'GitHub'
 
@@ -537,6 +540,8 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     return outcome._tag === 'Unconfirmed' ? yield* new ForgeRequestFailed({ host, message: outcome.message }) : outcome
   })
 
+  const viewedFilesContext: GitHubViewedFilesContext = { runReadQuery, sendMutation, readActionTarget, unreadableAnswer, missingPullRequest }
+
   const markReady = Effect.fnUntraced(function* (pullRequest: PullRequestTarget) {
     const found = yield* readActionTarget(pullRequest)
     if (!found.isDraft) {
@@ -742,6 +747,17 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
       }),
     )
 
+  const pullRequestViewedFiles = Effect.fn('GitHubStrategy.pullRequestViewedFiles')(function* (pullRequest: PullRequestTarget) {
+    return yield* readGitHubViewedFiles(pullRequest, viewedFilesContext)
+  })
+
+  const setPullRequestFileViewed = Effect.fn('GitHubStrategy.setPullRequestFileViewed')(function* (
+    pullRequest: PullRequestTarget,
+    write: PullRequestFileViewedWrite,
+  ) {
+    return yield* setGitHubFileViewed(pullRequest, write, viewedFilesContext)
+  })
+
   const runReviewWrite = Effect.fn('GitHubStrategy.runReviewWrite')(function* (pullRequest: PullRequestTarget, write: PullRequestReviewWrite) {
     const target = yield* readReviewTarget(pullRequest, subjectIdOf(write))
     const refusal = pullRequestReviewWriteRefusal(write, { permissions: target.permissions, forgeName: GITHUB_FORGE_NAME, number: pullRequest.number })
@@ -787,6 +803,8 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     pullRequestFiles,
     pullRequestCommits,
     pullRequestCommitFiles,
+    pullRequestViewedFiles,
+    setPullRequestFileViewed,
     pullRequestForBranch,
     pullRequestTargetFromUrl: url => gitHubPullRequestTargetFromUrl(host, url),
     runAction,

@@ -14,6 +14,7 @@ import type { PullRequestFiles } from '../../domain/pull-request-files.ts'
 import type { PullRequestFilterOptionKind, PullRequestFilterOptions } from '../../domain/pull-request-filter-options.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidates } from '../../domain/pull-request-review.ts'
+import type { PullRequestFileViewedResult, PullRequestFileViewedWrite, PullRequestViewedFiles } from '../../domain/pull-request-viewed-files.ts'
 import type { PullRequestImageRef, PullRequestImageResult } from '../../domain/pull-request-image.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
@@ -120,6 +121,11 @@ export interface ForgeStrategy {
     pullRequest: PullRequestTarget,
     sha: string,
   ) => Effect.Effect<PullRequestCommitFiles, ForgeError | ForgePullRequestNotFound | ForgeCommitNotFound>
+  readonly pullRequestViewedFiles: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestViewedFiles, ForgeError | ForgePullRequestNotFound>
+  readonly setPullRequestFileViewed: (
+    pullRequest: PullRequestTarget,
+    write: PullRequestFileViewedWrite,
+  ) => Effect.Effect<PullRequestFileViewedResult, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestForBranch: (request: BranchPullRequestRequest) => Effect.Effect<BranchPullRequestAnswer, ForgeError | ForgeRepositoryNotFound>
   readonly pullRequestTargetFromUrl: (url: URL) => Option.Option<PullRequestTarget>
   readonly runAction: (

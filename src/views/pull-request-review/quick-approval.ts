@@ -134,6 +134,14 @@ export const headerOffersLoadNewCommits = (review: PullRequestReviewState, facts
   return (block._tag === 'NewCommits' || block._tag === 'DiffOnOtherCommit') && !(facts.diffOnScreen && facts.newCommits !== 'none')
 }
 
+export const quickApprovalShowsLoadFailure = (review: PullRequestReviewState, facts: ReviewFacts, loadFailure: string | null): boolean => {
+  if (loadFailure === null) {
+    return false
+  }
+  const standing = quickApprovalStandingOf(review, facts)
+  return standing._tag === 'Blocked' && (standing.block._tag === 'NewCommits' || standing.block._tag === 'DiffOnOtherCommit')
+}
+
 export const quickApprovalClickOf = (review: PullRequestReviewState, facts: ReviewFacts): QuickApprovalClick => {
   const standing = quickApprovalStandingOf(review, facts)
   if (review.approvalArmedOn !== null) {

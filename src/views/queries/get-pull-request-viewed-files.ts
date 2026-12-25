@@ -1,0 +1,19 @@
+import { KernelClient } from '@notrecode/web-plugin/client'
+import { explainError } from '@notrecode/web-plugin/errors'
+import { Effect, Schema } from 'effect'
+import { prCockpitPullRequestsViewedFiles } from '../../contracts/pull-request-viewed-files-contract.ts'
+import type { PullRequestViewedFilesOutput } from '../../contracts/pull-request-viewed-files-contract.ts'
+import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
+
+export class PullRequestViewedFilesUnreadable extends Schema.TaggedError<PullRequestViewedFilesUnreadable, { readonly brand: unique symbol }>()(
+  'PullRequestViewedFilesUnreadable',
+  { message: Schema.String },
+) {}
+
+export const readPullRequestViewedFiles = Effect.fn('readPullRequestViewedFiles')(function* (target: PullRequestTarget, afterWrite: number) {
+  const client = yield* KernelClient
+  const answer: PullRequestViewedFilesOutput = yield* client
+    .invoke(prCockpitPullRequestsViewedFiles, { ...target, afterWrite })
+    .pipe(Effect.mapError(error => new PullRequestViewedFilesUnreadable({ message: explainError(error).text })))
+  return answer
+})

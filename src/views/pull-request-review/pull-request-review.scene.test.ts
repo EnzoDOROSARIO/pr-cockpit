@@ -4,7 +4,7 @@ import { Dialog, DialogEvents } from '@effect/ui-kit'
 import { Locator } from '@effect/ui/testing'
 import { afterEach, describe, expect, it } from '@effect/vitest'
 import { IslandEvents } from '@notrecode/web-plugin'
-import { DateTime, Effect } from 'effect'
+import { DateTime, Effect, Schema } from 'effect'
 import { vi } from 'vitest'
 import { parseUnifiedPatch } from '../../domain/unified-patch.ts'
 import { quotedLinesAt } from '../../domain/diff-placement.ts'
@@ -13,7 +13,7 @@ import type { PullRequestActivity, ReviewThread } from '../../domain/pull-reques
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import type { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
-import { pullRequestTargetKey } from '../../domain/pull-request-target.ts'
+import { PullRequestTarget, pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import { ThreadId } from '../../domain/thread-pull-request-link.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
 import {
@@ -52,6 +52,8 @@ import { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts
 import { PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import type { PullRequestDetailPage } from '../queries/get-pull-request-detail.ts'
 import { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request-linked-threads.ts'
+import { ReadPullRequestViewedFiles } from '../pull-request-viewed-files/viewed-files-commands.ts'
+import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
 import {
   makeDetailOutcomePage,
   makeFoundActivityPage,
@@ -148,10 +150,38 @@ const filesReadAt = (headSha: string, files: ReadonlyArray<PullRequestFile>) => 
   return PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output })
 }
 
+const ViewedReadArgs = Schema.Struct({ pullRequest: PullRequestTarget, readSeq: Schema.Int, afterWrite: Schema.Int })
+
+const settleViewedReadOnly = (s: PanelScene, headSha = seenHead) => {
+  const entry = s.current.pending.find(each => each.command.name === 'pr-cockpit/ReadPullRequestViewedFiles')
+  if (entry === undefined) {
+    return s
+  }
+  const args = Schema.decodeUnknownSync(ViewedReadArgs)(entry.command.args)
+  return s.resolve(
+    ReadPullRequestViewedFiles.make(args),
+    PullRequestDetailPanelMessage.GotViewedFilesMessage({
+      message: ViewedFilesMessage.LoadedViewedFiles({
+        pullRequest: args.pullRequest,
+        readSeq: args.readSeq,
+        afterWrite: args.afterWrite,
+        output: {
+          _tag: 'Found',
+          viewedFiles: { headSha, states: {}, truncated: false },
+          fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
+        },
+      }),
+    }),
+  )
+}
+
 const settleFilesRead = (s: PanelScene, files: ReadonlyArray<PullRequestFile> = [makePullRequestFile()], headSha = seenHead) =>
-  s
-    .resolve(ReadPullRequestFiles, filesReadAt(headSha, files))
-    .resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: {} }))
+  settleViewedReadOnly(
+    s
+      .resolve(ReadPullRequestFiles, filesReadAt(headSha, files))
+      .resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: {} })),
+    headSha,
+  )
 
 const filesScene = (
   options: {
@@ -204,9 +234,12 @@ const settleDetailTimer = (s: PanelScene, page: PullRequestDetailPage) =>
     .resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page }))
 
 const settlePushRead = (s: PanelScene) =>
-  settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }).resolve(
-    ReadPullRequestFiles,
-    filesReadAt(pushedHead, [pushedFile]),
+  settleViewedReadOnly(
+    settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }).resolve(
+      ReadPullRequestFiles,
+      filesReadAt(pushedHead, [pushedFile]),
+    ),
+    pushedHead,
   )
 
 const loadNewCommits = (s: PanelScene, pressed: Locator.Locator, file: PullRequestFile = pushedFile) => {
@@ -2699,7 +2732,8 @@ describe('Pull request panel: review of the diff', () => {
         .toHaveText('The changed files could not be read again: GitHub could not be read: answered 502')
         .expect(Locator.attr('data-diff-line', 'added'))
         .toHaveText(/open = true$/u)
-        .click(button('Submit review'))
+      settleViewedReadOnly(s)
+      s.click(button('Submit review'))
         .change(Locator.attr('value', 'approve'), { checked: true })
         .submit(submitForm)
         .expectExact(written(approval))
@@ -2767,6 +2801,8 @@ describe('Pull request panel: review of the diff', () => {
 
       const unread = yield* panelScene()
       settleActivityRead(unread.click(button(/^Files changed/u)))
+      settleViewedReadOnly(unread)
+      unread
         .click(button('Submit review'))
         .change(Locator.attr('value', 'approve'), { checked: true })
         .expect(blocked)
@@ -2882,6 +2918,7 @@ describe('Pull request panel: review actions', () => {
       s.expect(failureMarker).toBeAbsent()
       s.resolve(ReadPullRequestActivity, failure)
       s.resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.FailedReadPullRequestFiles({ failure: new PullRequestFilesUnreadable({ message }) }))
+      settleViewedReadOnly(s)
       s.click(button('Summary')).expectExact(ReadPullRequestActivity.make({ pullRequest: target }))
       settleActivityRead(s)
       s.expect(failureMarker).toBeAbsent()
@@ -2936,6 +2973,7 @@ describe('Pull request panel: review actions', () => {
       s.change(Locator.attr('value', 'approve'), { checked: true }).type(inSubmitDialog('textbox', 'Review summary'), 'Ship it.')
       s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
       s.click(inSubmitDialog('button', 'See the changes')).expect(Locator.attr('data-pr-submit-review')).toBeAbsent()
+      settleViewedReadOnly(s, pushedHead)
       s.expect(Locator.attr('data-diff-file', 'src/queue.ts')).toExist()
       s.click(button('Submit review'))
       s.expect(inSubmitDialog('textbox', 'Review summary')).toHaveValue('Ship it.')
@@ -3524,6 +3562,7 @@ describe('Pull request panel: review actions', () => {
         .resolve(...focused)
         .expect(Locator.attr('data-pr-submit-review'))
         .toBeAbsent()
+      settleViewedReadOnly(s)
       s.expect(Locator.attr('data-diff-file', 'src/queue.ts')).toExist()
       s.expect(textbox('Comment on line 2')).toHaveValue('Why open by default?')
     }),
@@ -3930,6 +3969,7 @@ describe('Pull request panel: review actions', () => {
       s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
       s.expect(blocked).toHaveText(olderCommitText(seenHead, thirdHead))
       s.expect(loadFailure).toHaveText('The new commits could not be loaded: the connection dropped')
+      s.expect(Locator.attr('data-pr-files-load-failure')).toBeAbsent()
       s.expect(inSubmitDialog('button', 'Load new commits')).toExist()
       s.expect(inSubmitDialog('button', `Review ${seenHead.slice(0, 7)}`)).toBeAbsent()
       s.expect(inSubmitDialog('button', 'See the changes')).toBeAbsent()
@@ -4105,6 +4145,7 @@ describe('Pull request panel: review actions', () => {
         }),
       )
       s.resolve(ReadPullRequestFiles, filesReadAt(pushedHead, [pushedFile]))
+      settleViewedReadOnly(s, pushedHead)
       s.expect(problem).toHaveText(refusalProblemText)
       s.expect(inSubmitDialog('button', 'Load new commits')).toExist()
       s.expect(Locator.attr('data-diff-file', 'src/queue.ts')).toExist()
@@ -4166,6 +4207,7 @@ describe('Pull request panel: review actions', () => {
         }),
       )
       s.resolve(ReadPullRequestFiles, filesReadAt(pushedHead, [pushedFile]))
+      settleViewedReadOnly(s, pushedHead)
       s.expect(problem).toHaveText(refusalProblemText)
       s.expect(loadFailure).toHaveText('The new commits could not be loaded: the connection dropped')
       s.expect(blocked).toHaveText(olderCommitText(seenHead, thirdHead))

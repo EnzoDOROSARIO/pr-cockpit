@@ -13,6 +13,7 @@ import {
   QuickApprovalResultRef,
   quickApprovalBlockText,
   quickApprovalCommitText,
+  quickApprovalShowsLoadFailure,
   quickApprovalStandingOf,
 } from './quick-approval.ts'
 
@@ -91,14 +92,13 @@ export const QuickApproval = (h: ReviewH, context: ReviewContext) => {
   const block = standing._tag === 'Blocked' ? standing.block : null
   const loadable = headerOffersLoadNewCommits(review, facts)
   const loadLoading = block?._tag === 'NewCommits' ? block.loading : facts.loadingNewCommits || facts.newCommits === 'loading'
-  const loadFailure =
-    block !== null && (block._tag === 'NewCommits' || block._tag === 'DiffOnOtherCommit') && context.loadFailure !== null
-      ? h.p
-          .class(styles.problem)
-          .attr('role', 'alert')
-          .attr('data-pr-quick-approval-load-failure', '')
-          .children(`The new commits could not be loaded: ${context.loadFailure}`)
-      : null
+  const loadFailure = quickApprovalShowsLoadFailure(review, facts, context.loadFailure)
+    ? h.p
+        .class(styles.problem)
+        .attr('role', 'alert')
+        .attr('data-pr-quick-approval-load-failure', '')
+        .children(`The new commits could not be loaded: ${context.loadFailure}`)
+    : null
   const status =
     sending && review.approvalSentOn !== null
       ? h.p

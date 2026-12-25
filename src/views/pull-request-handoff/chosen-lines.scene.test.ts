@@ -11,6 +11,7 @@ import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import { parseUnifiedPatch } from '../../domain/unified-patch.ts'
 import type { PatchLine } from '../../domain/unified-patch.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
+import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
 import { ThreadId } from '../../domain/thread-pull-request-link.ts'
 import {
@@ -56,6 +57,9 @@ import { chosenLineButtonKey } from './chosen-lines-state.ts'
 import { chosenLinesContext } from './handoff-messages.ts'
 import { CommitsMessage } from '../pull-request-commits/commits-message.ts'
 import { PullRequestActivityUnreadable } from '../queries/get-pull-request-activity.ts'
+import { gotViewedFilesMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
+import { ReadPullRequestViewedFiles, WritePullRequestFileViewed } from '../pull-request-viewed-files/viewed-files-commands.ts'
+import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
 import { HighlightPullRequestCommitFiles, ReadPullRequestCommitFiles, ReadPullRequestCommits } from '../pull-request-commits/commits-commands.ts'
 
 const target = makePullRequestTarget(7)
@@ -111,6 +115,60 @@ const panelScene = (
     })
   })
 
+const ViewedReadArgs = Schema.Struct({
+  pullRequest: PullRequestTarget,
+  readSeq: Schema.Int,
+  afterWrite: Schema.Int,
+})
+
+const settleViewedRead = (s: Effect.Success<ReturnType<typeof panelScene>>, headSha = seenHead) => {
+  const entry = s.current.pending.find(each => each.command.name === 'pr-cockpit/ReadPullRequestViewedFiles')
+  if (entry === undefined) {
+    return s
+  }
+  const args = Schema.decodeUnknownSync(ViewedReadArgs)(entry.command.args)
+  return s.resolve(
+    ReadPullRequestViewedFiles.make(args),
+    PullRequestDetailPanelMessage.GotViewedFilesMessage({
+      message: ViewedFilesMessage.LoadedViewedFiles({
+        pullRequest: args.pullRequest,
+        readSeq: args.readSeq,
+        afterWrite: args.afterWrite,
+        output: { _tag: 'Found', viewedFiles: { headSha, states: {}, truncated: false }, fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT) },
+      }),
+    }),
+  )
+}
+
+const ViewedWriteArgs = Schema.Struct({
+  pullRequest: PullRequestTarget,
+  path: Schema.NonEmptyString,
+  viewed: Schema.Boolean,
+  expectedHeadSha: Schema.NonEmptyString,
+  writeId: Schema.Int,
+})
+
+const toggleFileViewed = (s: Effect.Success<ReturnType<typeof panelScene>>, path: string, viewed: boolean) => {
+  s.click(button(`Mark ${path} as viewed`)).resolve(...focused)
+  const entry = s.current.pending.find(each => each.command.name === 'pr-cockpit/WritePullRequestFileViewed')
+  if (entry === undefined) {
+    throw new Error(`expected a viewed write for ${path}`)
+  }
+  const args = Schema.decodeUnknownSync(ViewedWriteArgs)(entry.command.args)
+  expect(args).toMatchObject({ path, viewed })
+  return s.resolve(
+    WritePullRequestFileViewed.make(args),
+    gotViewedFilesMessage(
+      ViewedFilesMessage.SucceededWriteFile({
+        pullRequest: args.pullRequest,
+        write: { path: args.path, viewed: args.viewed, expectedHeadSha: args.expectedHeadSha },
+        writeId: args.writeId,
+        output: { _tag: 'Done' },
+      }),
+    ),
+  )
+}
+
 const filesScene = (
   options: {
     readonly detail?: PullRequestDetail
@@ -123,9 +181,11 @@ const filesScene = (
   Effect.map(panelScene(options), s => {
     const activity = options.activity ?? makePullRequestActivity()
     const read = settleActivityRead(s.click(button(/^Files changed/u)), activity)
-    return read
-      .resolve(ReadPullRequestFiles, filesReadAt(options.files ?? [makePullRequestFile()]))
-      .resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: {} }))
+    return settleViewedRead(
+      read
+        .resolve(ReadPullRequestFiles, filesReadAt(options.files ?? [makePullRequestFile()]))
+        .resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: {} })),
+    )
   })
 
 const commit1 = makePullRequestCommit({ sha: sha1, message: 'First commit', author: 'ada', committedAt: '2026-12-10T09:00:00Z' })
@@ -509,6 +569,7 @@ describe('Pull request panel: chosen lines', () => {
       s.expect(bar).toBeAbsent()
       s.expect(Locator.attr('data-diff-commented')).toBeAbsent()
       s.click(button('All changes'))
+      settleViewedRead(s)
       s.expect(bar).toExist()
       s.expect(inBar(Locator.attr('data-pr-chosen-lines-label'))).toHaveText('Removed line 2')
       s.expect(Locator.attr('data-diff-line', 'removed')).toHaveAttribute('data-diff-commented', '')
@@ -525,6 +586,7 @@ describe('Pull request panel: chosen lines', () => {
       settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: noReviewRights, linkedThreads: [] })
       s.resolve(ReadPullRequestFiles, filesReadAt([makePullRequestFile({ patch: '@@ -1 +1 @@\n const only = 1' })]))
       s.resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: {} }))
+      settleViewedRead(s)
       s.expect(bar).toBeAbsent()
       s.expect(Locator.attr('data-diff-commented')).toBeAbsent()
     }),
@@ -536,6 +598,7 @@ describe('Pull request panel: chosen lines', () => {
       s.click(button(/^Files changed/u))
       s.resolve(ReadPullRequestFiles, filesReadAt([makePullRequestFile()]))
       s.resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: {} }))
+      settleViewedRead(s)
       s.expect(button(/^Choose /u)).toBeAbsent()
       s.expect(hint).toBeAbsent()
       s.expect(button('Comment on line 2')).toBeAbsent()
@@ -555,6 +618,7 @@ describe('Pull request panel: chosen lines', () => {
       s.click(button(/^Files changed/u))
       s.resolve(ReadPullRequestFiles, filesReadAt([makePullRequestFile()]))
       s.resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: {} }))
+      settleViewedRead(s)
       s.expect(button(/^Choose /u)).toBeAbsent()
       s.expect(hint).toBeAbsent()
       s.expect(button('Comment on line 2')).toBeAbsent()
@@ -594,6 +658,74 @@ describe('Pull request panel: chosen lines', () => {
       withRights.expect(button('Line above')).toBeAbsent()
       withRights.expect(button('Line below')).toBeAbsent()
       withRights.expect(textbox('Comment on line 2')).toExist()
+    }),
+  )
+
+  it.effect('marking and unmarking a file as viewed keep chosen lines, the hint, the new-commits notice and the viewed count, sending nothing', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene({ activity: noReviewRights, linkedThreads: [queueMerges] })
+      s.click(button('Choose removed line 2')).resolve(...focused)
+      s.expect(bar).toExist()
+      s.expect(inBar(Locator.attr('data-pr-chosen-lines-label'))).toHaveText('Removed line 2')
+      s.expect(hint).toHaveText('Choose a line from its number to add it to a thread. Shift-click another number to cover several lines.')
+      s.expect(Locator.attr('data-pr-files-viewed')).toHaveText('0 of 1 files viewed')
+      s.subscription('pull-request-detail-timer:"github.com/octo-org/octo-repo#7"', PullRequestDetailPanelMessage.TickedDetailTimer()).resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage({ ...detail, headSha: sha2 }, PAGE_RECEIVED_AT + 1000) }),
+      )
+      settleActivityRead(s, noReviewRights)
+      s.expect(Locator.attr('data-pr-new-commits')).toExist()
+      s.expect(button('Load new commits')).toExist()
+
+      toggleFileViewed(s, 'src/queue.ts', true)
+      s.expect(Locator.inside(Locator.attr('data-diff-file', 'src/queue.ts'), Locator.attr('aria-expanded'))).toHaveAttribute('aria-expanded', 'false')
+      s.expect(Locator.attr('data-pr-files-viewed')).toHaveText('1 of 1 files viewed')
+      s.expect(hint).toExist()
+      s.expect(Locator.attr('data-pr-new-commits')).toExist()
+      s.expect(bar).toBeAbsent()
+
+      toggleFileViewed(s, 'src/queue.ts', false)
+      s.expect(Locator.attr('data-pr-files-viewed')).toHaveText('0 of 1 files viewed')
+      s.expect(hint).toExist()
+      s.expect(Locator.attr('data-pr-new-commits')).toExist()
+      s.expect(bar).toExist()
+      s.expect(inBar(Locator.attr('data-pr-chosen-lines-label'))).toHaveText('Removed line 2')
+      expect(s.current.pending.some(entry => entry.command.name === 'pr-cockpit/WritePullRequestReview')).toBe(false)
+      expect(s.current.pending.some(entry => entry.command.name === 'pr-cockpit/ReadPullRequestLinkedThreads')).toBe(false)
+      expect(s.current.pending.some(entry => entry.command.name === 'pr-cockpit/StartPullRequestThread')).toBe(false)
+      expect(s.current.emitted.some(event => event._tag === 'RunCommand' || event._tag === 'OpenPanel')).toBe(false)
+    }),
+  )
+
+  it.effect('marking and unmarking a file as viewed keep a line comment being written, the new-commits notice and the viewed count, sending nothing', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene({ linkedThreads: [queueMerges] })
+      s.expect(hint).toBeAbsent()
+      s.click(button('Comment on line 2'))
+        .resolve(...focused)
+        .type(textbox('Comment on line 2'), 'Why open?')
+      s.subscription('pull-request-detail-timer:"github.com/octo-org/octo-repo#7"', PullRequestDetailPanelMessage.TickedDetailTimer()).resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage({ ...detail, headSha: sha2 }, PAGE_RECEIVED_AT + 1000) }),
+      )
+      settleActivityRead(s)
+      s.expect(Locator.attr('data-pr-new-commits')).toExist()
+      s.expect(Locator.attr('data-pr-files-viewed')).toHaveText('0 of 1 files viewed')
+
+      toggleFileViewed(s, 'src/queue.ts', true)
+      s.expect(Locator.attr('data-pr-files-viewed')).toHaveText('1 of 1 files viewed')
+      s.expect(Locator.attr('data-pr-new-commits')).toExist()
+      s.expect(textbox('Comment on line 2')).toBeAbsent()
+
+      toggleFileViewed(s, 'src/queue.ts', false)
+      s.expect(Locator.attr('data-pr-files-viewed')).toHaveText('0 of 1 files viewed')
+      s.expect(Locator.attr('data-pr-new-commits')).toExist()
+      s.expect(textbox('Comment on line 2')).toExist()
+      s.expect(textbox('Comment on line 2')).toHaveValue('Why open?')
+      expect(s.current.pending.some(entry => entry.command.name === 'pr-cockpit/WritePullRequestReview')).toBe(false)
+      expect(s.current.pending.some(entry => entry.command.name === 'pr-cockpit/ReadPullRequestLinkedThreads')).toBe(false)
+      expect(s.current.pending.some(entry => entry.command.name === 'pr-cockpit/StartPullRequestThread')).toBe(false)
+      expect(s.current.emitted.some(event => event._tag === 'RunCommand' || event._tag === 'OpenPanel')).toBe(false)
     }),
   )
 })

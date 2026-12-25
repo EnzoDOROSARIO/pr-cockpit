@@ -32,7 +32,7 @@ const ForgeLink = (h: ReviewH, context: ReviewContext) =>
 export const NewCommitsNotice = (
   h: ReviewH,
   newCommits: Exclude<ReviewFacts['newCommits'], 'none'>,
-  options: { readonly message?: string | null; readonly marker?: string } = {},
+  options: { readonly message?: string | null; readonly marker?: string; readonly loadFailure?: string | null } = {},
 ) => {
   const loading = newCommits === 'loading'
   const message =
@@ -45,6 +45,13 @@ export const NewCommitsNotice = (
     .attr(options.marker ?? 'data-pr-new-commits', '')
     .children(
       message !== null && h.p.class(styles.text).children(message),
+      options.loadFailure !== undefined &&
+        options.loadFailure !== null &&
+        h.p
+          .class(styles.warning)
+          .attr('role', 'status')
+          .attr('data-pr-files-load-failure', '')
+          .children(`The new commits could not be loaded: ${options.loadFailure}`),
       h.div.class(styles.actions).children(
         h.button
           .attr('type', 'button')

@@ -16,6 +16,8 @@ import type { PullRequestFileTones } from '../pull-request-detail/pull-request-f
 import { choiceListClasses } from '../pull-requests/choice-list.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import type { ActivityDisplay, ReviewContext, ReviewH } from '../pull-request-review/review-context.ts'
+import { viewedFilesHereOf } from '../pull-request-viewed-files/viewed-files-state.ts'
+import type { ViewedFilesState } from '../pull-request-viewed-files/viewed-files-state.ts'
 import { CommitsMessage } from './commits-message.ts'
 import { latestCommitsOf, shownDiffOf } from './commits-state.ts'
 import type { PullRequestCommitsState } from './commits-state.ts'
@@ -168,6 +170,7 @@ export interface FilesChangedWithCommitsOptions {
   readonly tones: PullRequestFileTones
   readonly activity: ActivityDisplay
   readonly context: ReviewContext
+  readonly viewedFiles: ViewedFilesState
 }
 
 export const FilesChangedWithCommits = (h: ReviewH, options: FilesChangedWithCommitsOptions) => {
@@ -216,12 +219,14 @@ export const FilesChangedWithCommits = (h: ReviewH, options: FilesChangedWithCom
               files: { files: chosen.files.files, truncated: chosen.files.truncated },
               refetchFailure: null,
             }
+  const viewed = allChanges ? viewedFilesHereOf(options.viewedFiles, context.facts.headSha) : null
   return FilesChanged(h, {
     display,
     folds: allChanges ? options.folds : chosen._tag === 'Found' ? chosen.folds : {},
     tones: allChanges ? options.tones : chosen._tag === 'Found' ? chosen.tones : {},
     activity: options.activity,
     context,
+    ...(viewed === null ? null : { viewed }),
     toggleFile: allChanges
       ? (path, open) => PullRequestDetailPanelMessage.ToggledFile({ path, open })
       : (path, open) => commitsMessage(CommitsMessage.ToggledCommitFile({ path, open })),

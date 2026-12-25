@@ -30,6 +30,8 @@ import {
 } from './pull-request-detail-panel.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { highlightToneSources, toneSourcesOf } from './pull-request-file-tones.ts'
+import { ReadPullRequestViewedFiles } from '../pull-request-viewed-files/viewed-files-commands.ts'
+import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
 import { readPullRequestPanelParams, writePullRequestPanelParams } from './pull-request-panel-params.ts'
 
 const target = makePullRequestTarget(7)
@@ -314,18 +316,41 @@ describe('PullRequestDetailPanel story', () => {
       const sources = toneSourcesOf([makePullRequestFile()])
       const highlight = HighlightPullRequestFiles.make({ sources })
       const toned = PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: yield* highlightToneSources(sources) })
+      const viewedLoaded = (readSeq: number, afterWrite: number, headSha: string) =>
+        PullRequestDetailPanelMessage.GotViewedFilesMessage({
+          message: ViewedFilesMessage.LoadedViewedFiles({
+            pullRequest: target,
+            readSeq,
+            afterWrite,
+            output: {
+              _tag: 'Found',
+              viewedFiles: { headSha, states: {}, truncated: false },
+              fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
+            },
+          }),
+        })
       settleActivityRead(readDetailAt('aaaa')).expectNone()
 
-      s.send(PullRequestDetailPanelMessage.SelectedView({ view: 'files' })).expectExact(readActivity, readFiles)
+      s.send(PullRequestDetailPanelMessage.SelectedView({ view: 'files' })).expectExact(
+        readActivity,
+        readFiles,
+        ReadPullRequestViewedFiles.make({ pullRequest: target, readSeq: 1, afterWrite: 0 }),
+      )
       settleActivityRead(s)
-      s.resolve(ReadPullRequestFiles, files).expectExact(highlight)
+      s.resolve(ReadPullRequestFiles, files).expectExact(ReadPullRequestViewedFiles.make({ pullRequest: target, readSeq: 1, afterWrite: 0 }), highlight)
+      s.resolve(ReadPullRequestViewedFiles, viewedLoaded(1, 0, 'aaaa'))
       s.resolve(HighlightPullRequestFiles, toned)
       readDetailAt('aaaa').expectNone()
       settleActivityRead(readDetailAt('bbbb').expectExact(readActivity))
 
-      s.send(PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target })).expectExact(...reads, readFiles)
+      s.send(PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target })).expectExact(
+        ...reads,
+        readFiles,
+        ReadPullRequestViewedFiles.make({ pullRequest: target, readSeq: 2, afterWrite: 0 }),
+      )
       settleActivityRead(s)
       s.resolve(ReadPullRequestFiles, files).resolve(HighlightPullRequestFiles, toned)
+      s.resolve(ReadPullRequestViewedFiles, viewedLoaded(2, 0, 'bbbb'))
       settleDetailReads(s, { detail: makeFoundDetailPage({ ...detail, headSha: 'bbbb' }) })
     }),
   )

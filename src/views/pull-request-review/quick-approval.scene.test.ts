@@ -3,13 +3,13 @@ import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Locator } from '@effect/ui/testing'
 import { Subscription } from '@effect/ui'
 import { afterEach, describe, expect, it } from '@effect/vitest'
-import { DateTime, Effect } from 'effect'
+import { DateTime, Effect, Schema } from 'effect'
 import { vi } from 'vitest'
 import type { PullRequestActivity } from '../../domain/pull-request-activity.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import type { PullRequestReviewWrite, ReviewSubmission } from '../../domain/pull-request-review.ts'
-import { pullRequestTargetKey } from '../../domain/pull-request-target.ts'
+import { PullRequestTarget, pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import { quotedLinesAt } from '../../domain/diff-placement.ts'
 import { parseUnifiedPatch } from '../../domain/unified-patch.ts'
 import {
@@ -36,6 +36,8 @@ import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-reque
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
 import { PullRequestActivityUnreadable } from '../queries/get-pull-request-activity.ts'
 import { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts'
+import { ReadPullRequestViewedFiles } from '../pull-request-viewed-files/viewed-files-commands.ts'
+import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
 import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
 import { useBrowserPage } from '../testing/browser-page.ts'
 import { handoffButtonStyle } from '../pull-request-handoff/handoff-button-style.ts'
@@ -131,8 +133,14 @@ const conversationOf = (options: SceneOptions = {}) =>
     return settleActivityRead(s, activity)
   })
 
-const settleFilesRead = (s: Effect.Success<ReturnType<typeof sceneOf>>, files: ReadonlyArray<PullRequestFile> = [makePullRequestFile()], headSha = seenHead) =>
-  s
+const ReadArgs = Schema.Struct({ pullRequest: PullRequestTarget, readSeq: Schema.Int, afterWrite: Schema.Int })
+
+const settleFilesRead = (
+  s: Effect.Success<ReturnType<typeof sceneOf>>,
+  files: ReadonlyArray<PullRequestFile> = [makePullRequestFile()],
+  headSha = seenHead,
+) => {
+  const read = s
     .resolve(
       ReadPullRequestFiles,
       PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({
@@ -140,6 +148,27 @@ const settleFilesRead = (s: Effect.Success<ReturnType<typeof sceneOf>>, files: R
       }),
     )
     .resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: {} }))
+  const entry = read.current.pending.find(each => each.command.name === 'pr-cockpit/ReadPullRequestViewedFiles')
+  if (entry === undefined) {
+    return read
+  }
+  const args = Schema.decodeUnknownSync(ReadArgs)(entry.command.args)
+  return read.resolve(
+    ReadPullRequestViewedFiles.make(args),
+    PullRequestDetailPanelMessage.GotViewedFilesMessage({
+      message: ViewedFilesMessage.LoadedViewedFiles({
+        pullRequest: args.pullRequest,
+        readSeq: args.readSeq,
+        afterWrite: args.afterWrite,
+        output: {
+          _tag: 'Found',
+          viewedFiles: { headSha, states: {}, truncated: false },
+          fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
+        },
+      }),
+    }),
+  )
+}
 
 const filesOf = (options: SceneOptions & { readonly files?: ReadonlyArray<PullRequestFile>; readonly filesHead?: string } = {}) =>
   Effect.gen(function* () {

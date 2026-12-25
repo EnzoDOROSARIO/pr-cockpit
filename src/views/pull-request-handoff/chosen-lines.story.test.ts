@@ -2,11 +2,12 @@ import { HtmlCommand } from '@effect/ui/html'
 import { Story } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
 import { IslandEvents } from '@notrecode/web-plugin'
-import { DateTime, Effect } from 'effect'
+import { DateTime, Effect, Schema } from 'effect'
 import type { PullRequestActivity } from '../../domain/pull-request-activity.ts'
 import type { PullRequestCommit, PullRequestCommitFiles } from '../../domain/pull-request-commits.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
+import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
 import { ThreadId } from '../../domain/thread-pull-request-link.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
@@ -42,6 +43,8 @@ import { chosenLinesSubjectOf } from './chosen-lines-state.ts'
 import { HandoffMessage } from './handoff-message.ts'
 import { chosenLinesContext } from './handoff-messages.ts'
 import { chosenThreadGoneMessageOf } from './handoff-state.ts'
+import { ReadPullRequestViewedFiles } from '../pull-request-viewed-files/viewed-files-commands.ts'
+import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
 
 const target = makePullRequestTarget(7)
 const otherTarget = makePullRequestTarget(8)
@@ -97,7 +100,9 @@ const addedSubject = (wholePullRequest = true, newSide = seenHead, oldSide: stri
   return subject
 }
 
-const filesStory = (
+const ViewedReadArgs = Schema.Struct({ pullRequest: PullRequestTarget, readSeq: Schema.Int, afterWrite: Schema.Int })
+
+const baseFilesStory = (
   options: {
     readonly detail?: PullRequestDetail
     readonly activity?: PullRequestActivity
@@ -123,6 +128,29 @@ const filesStory = (
     }
     return s
   })
+
+type StoryScene = Effect.Success<ReturnType<typeof baseFilesStory>>
+
+const settleViewedRead = (s: StoryScene, headSha = seenHead): StoryScene => {
+  const entry = s.pending.find(each => each.command.name === 'pr-cockpit/ReadPullRequestViewedFiles')
+  if (entry === undefined) {
+    return s
+  }
+  const args = Schema.decodeUnknownSync(ViewedReadArgs)(entry.command.args)
+  return s.resolve(
+    ReadPullRequestViewedFiles.make(args),
+    PullRequestDetailPanelMessage.GotViewedFilesMessage({
+      message: ViewedFilesMessage.LoadedViewedFiles({
+        pullRequest: args.pullRequest,
+        readSeq: args.readSeq,
+        afterWrite: args.afterWrite,
+        output: { _tag: 'Found', viewedFiles: { headSha, states: {}, truncated: false }, fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT) },
+      }),
+    }),
+  )
+}
+
+const filesStory = (options: Parameters<typeof baseFilesStory>[0] = {}) => Effect.map(baseFilesStory(options), settleViewedRead)
 
 describe('Pull request panel: chosen lines story', () => {
   it.effect('starts a thread when none is linked and types the chosen lines context into its message box exactly, sending nothing', () =>
@@ -313,6 +341,7 @@ describe('Pull request panel: chosen lines story', () => {
       if (s.pending.some(entry => entry.command.name === 'pr-cockpit/HighlightPullRequestFiles')) {
         s.resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: {} }))
       }
+      settleViewedRead(s)
     }),
   )
 
@@ -329,6 +358,7 @@ describe('Pull request panel: chosen lines story', () => {
       if (s.pending.some(entry => entry.command.name === 'pr-cockpit/HighlightPullRequestFiles')) {
         s.resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: {} }))
       }
+      settleViewedRead(s)
       settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity, linkedThreads: [] })
       expect(s.model.files).toMatchObject({ _tag: 'Success', value: { _tag: 'Found', files: { headSha: null } } })
       expect(s.model.commits.chosen).toEqual({ _tag: 'AllChanges' })

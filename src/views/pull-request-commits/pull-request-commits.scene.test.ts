@@ -36,7 +36,9 @@ import {
   WritePullRequestReview,
 } from '../pull-request-detail/pull-request-detail-panel.ts'
 import { HighlightPullRequestCommitFiles, ReadPullRequestCommitFiles, ReadPullRequestCommits } from './commits-commands.ts'
-import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
+import { gotViewedFilesMessage, PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
+import { ReadPullRequestViewedFiles } from '../pull-request-viewed-files/viewed-files-commands.ts'
+import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
 import { highlightToneSources, toneSourcesOf } from '../pull-request-detail/pull-request-file-tones.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
@@ -155,12 +157,29 @@ const filesScene = (options: SceneOptions = {}) =>
       }),
     )
     const sources = toneSourcesOf(files)
-    return sources.length === 0
-      ? read
-      : read.resolve(
-          HighlightPullRequestFiles,
-          PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: yield* highlightToneSources(sources) }),
-        )
+    const highlighted =
+      sources.length === 0
+        ? read
+        : read.resolve(
+            HighlightPullRequestFiles,
+            PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: yield* highlightToneSources(sources) }),
+          )
+    const headSha = options.filesHead ?? shown.headSha
+    return highlighted.resolve(
+      ReadPullRequestViewedFiles,
+      gotViewedFilesMessage(
+        ViewedFilesMessage.LoadedViewedFiles({
+          pullRequest: target,
+          readSeq: 1,
+          afterWrite: 0,
+          output: {
+            _tag: 'Found',
+            viewedFiles: { headSha, states: {}, truncated: false },
+            fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
+          },
+        }),
+      ),
+    )
   })
 
 type Scene = Effect.Success<ReturnType<typeof filesScene>>
@@ -220,6 +239,23 @@ const detailReadAt = (s: Scene, shown: PullRequestDetail, activity: PullRequestA
 
 const focused = [HtmlCommand.Focus, { found: true }] as const
 const quickFocused = [FocusQuickApprovalIfFree, { found: true, focused: true }] as const
+
+const settleViewedRead = (s: Effect.Success<ReturnType<typeof filesScene>>, readSeq = 2, afterWrite = 0) =>
+  s.resolve(
+    ReadPullRequestViewedFiles.make({ pullRequest: target, readSeq, afterWrite }),
+    gotViewedFilesMessage(
+      ViewedFilesMessage.LoadedViewedFiles({
+        pullRequest: target,
+        readSeq,
+        afterWrite,
+        output: {
+          _tag: 'Found',
+          viewedFiles: { headSha: shaHead, states: {}, truncated: false },
+          fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
+        },
+      }),
+    ),
+  )
 const submitForm = Locator.inside(Locator.attr('data-pr-submit-review'), Locator.tag('form'))
 const inSubmitDialog = (role: 'button' | 'textbox', name: string) =>
   Locator.inside(Locator.attr('data-pr-submit-review'), HtmlLocator.role(role, { name, hidden: true }))
@@ -373,7 +409,8 @@ describe('Pull request panel: commits of a pull request', () => {
 
       s.click(Locator.inside(Locator.attr('data-diff-file', 'src/commit-change.ts'), Locator.attr('aria-expanded'))).expectNone()
       s.expect(Locator.inside(Locator.attr('data-diff-file', 'src/commit-change.ts'), Locator.attr('aria-expanded'))).toHaveAttribute('aria-expanded', 'false')
-      s.click(button('All changes')).expectNone()
+      s.click(button('All changes')).expectHas(ReadPullRequestViewedFiles.make({ pullRequest: target, readSeq: 2, afterWrite: 0 }))
+      settleViewedRead(s)
       s.expect(chooserButton).toHaveText('All changes')
       s.expect(Locator.attr('data-diff-file', 'src/queue.ts')).toExist()
       s.expect(Locator.inside(Locator.attr('data-diff-file', 'src/queue.ts'), Locator.attr('aria-expanded'))).toHaveAttribute('aria-expanded', 'false')
@@ -515,6 +552,7 @@ describe('Pull request panel: commits of a pull request', () => {
       openWithList(notFound)
       notFound.click(commitChoice(sha2)).expectExact(ReadPullRequestCommitFiles.make({ pullRequest: target, sha: sha2 }))
       notFound.resolve(ReadPullRequestCommitFiles, loadedCommitFilesMessage(sha2, { _tag: 'CommitNotFound', message: 'GitHub no longer shows this commit' }))
+      settleViewedRead(notFound)
       notFound.expect(chooserButton).toHaveText('All changes')
       notFound.expect(status).toHaveText('Commit 2222222 could not be found any more: all changes are shown.')
       notFound.expect(status).toHaveAttribute('role', 'status')
@@ -526,7 +564,8 @@ describe('Pull request panel: commits of a pull request', () => {
       openWithList(back)
       back.click(commitChoice(sha2)).expectExact(ReadPullRequestCommitFiles.make({ pullRequest: target, sha: sha2 }))
       back.resolve(ReadPullRequestCommitFiles, gotCommits(CommitsMessage.FailedReadCommitFiles({ pullRequest: target, sha: sha2, message: 'away' })))
-      back.click(button('All changes')).expectNone()
+      back.click(button('All changes')).expectHas(ReadPullRequestViewedFiles.make({ pullRequest: target, readSeq: 2, afterWrite: 0 }))
+      settleViewedRead(back)
       back.expect(chooserButton).toHaveText('All changes')
       back.expect(Locator.attr('data-diff-file', 'src/queue.ts')).toExist()
     }),
@@ -557,6 +596,7 @@ describe('Pull request panel: commits of a pull request', () => {
           s.expect(Locator.attr('data-diff-file', 'src/commit-change.ts')).toExist()
           s.expect(status).toBeAbsent()
         } else {
+          settleViewedRead(s)
           s.expect(chooserButton).toHaveText('All changes')
           s.expect(status).toHaveText('Commit 2222222 is no longer part of this pull request: all changes are shown.')
           s.expect(status).toHaveAttribute('role', 'status')
@@ -589,7 +629,8 @@ describe('Pull request panel: commits of a pull request', () => {
         'Only what commit 2222222 changed. To comment on lines, go back to all changes.',
       )
 
-      s.click(button('All changes')).expectNone()
+      s.click(button('All changes')).expectHas(ReadPullRequestViewedFiles.make({ pullRequest: target, readSeq: 2, afterWrite: 0 }))
+      settleViewedRead(s)
       s.expect(Locator.attr('data-pr-review-bar')).toExist()
       s.expect(Locator.attr('data-pr-kept-comment')).toHaveText(/Why open\?/u)
       s.expect(Locator.attr('data-pr-thread')).toExist()
@@ -609,6 +650,7 @@ describe('Pull request panel: commits of a pull request', () => {
         .resolve(...focused)
         .expect(Locator.attr('data-pr-submit-review'))
         .toBeAbsent()
+      settleViewedRead(s)
       s.expect(chooserButton).toHaveText('All changes')
       s.expect(Locator.attr('data-diff-file', 'src/queue.ts')).toExist()
       s.expect(HtmlLocator.role('textbox', { name: 'Comment on line 2' })).toHaveValue('Why open by default?')
@@ -757,6 +799,76 @@ describe('Pull request panel: commits of a pull request', () => {
         s.expect(Locator.attr('data-diff-file', 'src/commit-change.ts')).toExist()
         expect(s.all(Locator.attr('data-pr-new-commits')).length).toBe(0)
       }
+    }),
+  )
+
+  it.effect('says on one commit that the review covers all changes, and keeps the all-changes text', () =>
+    Effect.gen(function* () {
+      const authorActivity = makePullRequestActivity({
+        permissions: { comment: true, verdicts: ['comment'], requestReviewers: false, approvalCounts: true },
+      })
+      const oneCommitText =
+        'New commits were pushed; your review covers all the changes of the pull request, not only this commit; loading the new ones keeps your drafts and the commit on screen.'
+      const allChangesText =
+        'New commits were pushed since this diff was read. Your review is on the commits shown here; loading the new ones keeps your drafts and marks those whose lines changed.'
+      const notice = Locator.inside(filesSection, Locator.attr('data-pr-new-commits'))
+
+      const chosen = yield* newCommitsOnChosen({ activity: authorActivity })
+      chosen.expect(Locator.inside(notice, Locator.tag('p'))).toHaveText(oneCommitText)
+
+      const all = yield* filesScene({ activity: authorActivity })
+      detailReadAt(all, pushedDetail, pushedActivity)
+      all.expect(Locator.inside(notice, Locator.tag('p'))).toHaveText(allChangesText)
+    }),
+  )
+
+  it.effect('shows a failed load under the Files changed notice once and leaves the header and review window their own', () =>
+    Effect.gen(function* () {
+      const authorActivity = makePullRequestActivity({
+        permissions: { comment: true, verdicts: ['comment'], requestReviewers: false, approvalCounts: true },
+      })
+      const authorActivityAtPushed = makePullRequestActivity({ ...authorActivity, headSha: pushedHead })
+      const plain = makePullRequestFile({ patch: null, additions: 0, deletions: 0 })
+      const loadFailure = 'the connection dropped'
+      const notice = Locator.inside(filesSection, Locator.attr('data-pr-new-commits'))
+      const failureInNotice = Locator.inside(notice, Locator.attr('data-pr-files-load-failure'))
+      const failedLoad = ($: Scene, activityAtPushed: PullRequestActivity) => {
+        $.click(button('Load new commits')).expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        $.resolve(RefreshPullRequest, PullRequestDetailPanelMessage.FailedRefreshPullRequest({ message: loadFailure }))
+        settleDetailReads($, { detail: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000), activity: activityAtPushed })
+        $.resolve(
+          ReadPullRequestFiles,
+          PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({
+            output: { _tag: 'Found', files: { headSha: shaHead, files: [plain], truncated: false }, fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT) },
+          }),
+        )
+        $.resolve(
+          ReadPullRequestDetail,
+          PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000) }),
+        )
+      }
+
+      const chosen = yield* newCommitsOnChosen({ activity: authorActivity })
+      failedLoad(chosen, authorActivityAtPushed)
+      chosen.resolve(ReadPullRequestCommits, loadedCommitsMessage([commit1, commit2, pushedCommit]))
+      expect(chosen.all(Locator.attr('data-pr-new-commits')).length).toBe(1)
+      expect(chosen.all(Locator.attr('data-pr-files-load-failure')).length).toBe(1)
+      chosen.expect(failureInNotice).toHaveText(`The new commits could not be loaded: ${loadFailure}`)
+
+      const all = yield* filesScene({ activity: authorActivity })
+      detailReadAt(all, pushedDetail, pushedActivity)
+      failedLoad(all, authorActivityAtPushed)
+      settleViewedRead(all)
+      all.expect(failureInNotice).toHaveText(`The new commits could not be loaded: ${loadFailure}`)
+      expect(all.all(Locator.attr('data-pr-files-load-failure')).length).toBe(1)
+
+      const quick = yield* filesScene()
+      detailReadAt(quick, pushedDetail, pushedActivity)
+      failedLoad(quick, pushedActivity)
+      settleViewedRead(quick)
+      quick.expect(Locator.attr('data-pr-quick-approval-load-failure')).toHaveText(`The new commits could not be loaded: ${loadFailure}`)
+      expect(quick.all(Locator.attr('data-pr-new-commits')).length).toBe(1)
+      expect(quick.all(Locator.attr('data-pr-files-load-failure')).length).toBe(0)
     }),
   )
 
@@ -1036,6 +1148,7 @@ describe('Pull request panel: commits of a pull request', () => {
       s.expect(commitChoice(sha2)).toExist()
       s.expect(commitChoice(sha2)).toHaveAttribute('autofocus', '')
       s.resolve(ReadPullRequestCommits, loadedCommitsMessage([commit1, commitHead]))
+      settleViewedRead(s)
       s.expect(chooser).toExist()
       s.expect(commitChoice(sha2)).toBeAbsent()
       s.expect(hiddenButton('All changes')).toHaveAttribute('aria-current', 'true')
@@ -1064,6 +1177,7 @@ describe('Pull request panel: commits of a pull request', () => {
       other.expectMount(MoveFocusWithArrows({}))
       other.expect(commitChoice(sha2)).toHaveAttribute('autofocus', '')
       other.resolve(ReadPullRequestCommitFiles, loadedCommitFilesMessage(sha2, { _tag: 'CommitNotFound', message: 'raw server words' }))
+      settleViewedRead(other)
       other.expect(chooser).toExist()
       other.expect(commitChoice(sha2)).toExist()
       expect(other.all(inChooser(Locator.attr('aria-current', 'true'))).map(node => Locator.textOf(node))).toEqual(['All changes'])

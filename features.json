@@ -1872,7 +1872,7 @@
         {
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
-          "test": "puts a prompt about one thread in the linked thread\u2019s message box, sending nothing"
+          "test": "puts a prompt about one thread in the linked thread’s message box, sending nothing"
         },
         {
           "kind": "scene",
@@ -2541,6 +2541,60 @@
           "kind": "scene",
           "file": "src/views/pull-request-handoff/chosen-lines.scene.test.ts",
           "test": "offers choosing in all changes when the review rights read failed"
+        }
+      ]
+    },
+    {
+      "id": "pull-request-viewed-files",
+      "title": "Mark the files of a pull request as viewed",
+      "summary": "In Files changed, on all changes, each file's heading has a Viewed toggle beside the fold button and the toolbar counts the files viewed; a file changed since it was viewed says so and is not counted. Marks are read from GitHub only when the all-changes view shows (entering the tab, returning from one commit, Refresh, a refresh signal of the pull request, new commits loaded), never before: without an answer no toggle state or count is invented, a failed read leaves the files usable with Try again, and a truncated read says only part of the files were read. When the files answer puts another head on screen or a marks answer is accepted for another head while that diff is newest known, the marks are read once more for the head on screen, at most once per head put on screen and never over a pending write; a normal opening reads them once. A viewed file starts folded on the first read unless folded by hand; marking folds it and unmarking opens it when GitHub accepts the write, busy and each refusal or failure stay on the file, a failed call counts as Unconfirmed and every Unconfirmed reads the marks again and clears its reason only when the read for the same head shows the requested state, HeadMoved normally moves newest and held head, offers Load new commits and settles quick approval while a late refusal leaves no message and reads the marks again, and marks from another head or another pull request are not used. A mark waits for Done and sends the head of the all-changes diff on screen; pressing Viewed while Approve waits for its confirmation cancels that confirmation because the focus leaves the button, as pressing anything else does, while Done changes nothing else in the review being written or quick approval; a marks answer naming another head moves the newest head so the new-commits notice explains the missing marks, an older marks answer does not move it back, and names that are object properties are treated as plain paths; one commit shows no marks.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.viewedFiles", "prCockpit.pullRequests.setFileViewed"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-viewed-files/viewed-files-state.test.ts",
+          "test": "asks for a new read when GitHub did not confirm, keeps the old marks until it answers and drops its message then"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-viewed-files/pull-request-viewed-files.scene.test.ts",
+          "test": "reads the marks only when Files changed opens, and claims nothing before the answer"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-viewed-files/pull-request-viewed-files.scene.test.ts",
+          "test": "marks a file only when Done comes back, shows busy, folds on marking, opens on unmarking and keeps focus on the toggle"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-viewed-files/pull-request-viewed-files.scene.test.ts",
+          "test": "writes two files pressed one right after the other, and settles their answers in either order"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-viewed-files/pull-request-viewed-files.scene.test.ts",
+          "test": "on HeadMoved loads new commits and reads the marks again, then shows the file changed since it was viewed"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-viewed-files/pull-request-viewed-files.scene.test.ts",
+          "test": "keeps the files usable when reading the marks fails, offers Try again, and keeps marks already read when a new read fails"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-viewed-files/pull-request-viewed-files.scene.test.ts",
+          "test": "hides every toggle, count and message on one commit, and brings them back when returning to all changes"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-viewed-files/viewed-files.story.test.ts",
+          "test": "forgets marks and messages when another pull request opens and drops the late answer of its write"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-viewed-files/viewed-files.story.test.ts",
+          "test": "leaves the review being written alone for Done, while HeadMoved takes the newest and held head and leaves Done quick approval alone"
         }
       ]
     }

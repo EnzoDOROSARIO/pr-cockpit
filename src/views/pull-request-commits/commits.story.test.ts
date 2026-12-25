@@ -18,7 +18,9 @@ import {
   ReadPullRequestPanelParams,
 } from '../pull-request-detail/pull-request-detail-panel.ts'
 import { HighlightPullRequestCommitFiles, ReadPullRequestCommitFiles, ReadPullRequestCommits } from './commits-commands.ts'
-import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
+import { gotViewedFilesMessage, PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
+import { ReadPullRequestViewedFiles } from '../pull-request-viewed-files/viewed-files-commands.ts'
+import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
 import { highlightToneSources, toneSourcesOf } from '../pull-request-detail/pull-request-file-tones.ts'
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
@@ -82,6 +84,21 @@ const filesStory = () =>
     if (sources.length > 0) {
       s.resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: yield* highlightToneSources(sources) }))
     }
+    s.resolve(
+      ReadPullRequestViewedFiles,
+      gotViewedFilesMessage(
+        ViewedFilesMessage.LoadedViewedFiles({
+          pullRequest: target,
+          readSeq: 1,
+          afterWrite: 0,
+          output: {
+            _tag: 'Found',
+            viewedFiles: { headSha: shaHead, states: {}, truncated: false },
+            fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
+          },
+        }),
+      ),
+    )
     s.send(gotCommits(CommitsMessage.OpenedChooser())).expectExact(ReadPullRequestCommits.make({ pullRequest: target }))
     s.resolve(ReadPullRequestCommits, loadedCommitsMessage())
     return s
@@ -155,6 +172,21 @@ describe('Pull request panel: commit choice story', () => {
       yield* chooseCommit(s, sha2, commitFiles(sha2))
       expect(s.model.commits.chosen).toMatchObject({ _tag: 'Found', files: { sha: sha2 } })
       s.send(PullRequestDetailPanelMessage.GotReviewMessage({ message: ReviewMessage.ClickedSeeChanges() }))
+      s.resolve(
+        ReadPullRequestViewedFiles,
+        gotViewedFilesMessage(
+          ViewedFilesMessage.LoadedViewedFiles({
+            pullRequest: target,
+            readSeq: 2,
+            afterWrite: 0,
+            output: {
+              _tag: 'Found',
+              viewedFiles: { headSha: shaHead, states: {}, truncated: false },
+              fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
+            },
+          }),
+        ),
+      )
       expect(s.model.commits.chosen).toEqual({ _tag: 'AllChanges' })
       expect(s.model.commits.notice).toBeNull()
       expect(s.model.view).toBe('files')
@@ -178,6 +210,21 @@ describe('Pull request panel: commit choice story', () => {
       if (sources.length > 0) {
         s.resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: yield* highlightToneSources(sources) }))
       }
+      s.resolve(
+        ReadPullRequestViewedFiles,
+        gotViewedFilesMessage(
+          ViewedFilesMessage.LoadedViewedFiles({
+            pullRequest: otherTarget,
+            readSeq: 2,
+            afterWrite: 0,
+            output: {
+              _tag: 'Found',
+              viewedFiles: { headSha: shaHead, states: {}, truncated: false },
+              fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
+            },
+          }),
+        ),
+      )
       expect(s.model.commits.chosen).toEqual({ _tag: 'AllChanges' })
       expect(s.model.commits.dialogOpen).toBe(false)
       expect(s.model.commits.notice).toBeNull()

@@ -11,12 +11,20 @@ import { css } from '../design/css.ts'
 import { DraftsOffTheDiff, FileReviewLeftovers, fileReviewOf, hasFileReview, UnderLine } from '../pull-request-review/file-review-view.ts'
 import type { FileReview } from '../pull-request-review/file-review-view.ts'
 import { LineCommentButton } from '../pull-request-review/line-comment-button.ts'
-import { headerOffersLoadNewCommits } from '../pull-request-review/quick-approval.ts'
+import { headerOffersLoadNewCommits, quickApprovalShowsLoadFailure } from '../pull-request-review/quick-approval.ts'
 import { NewCommitsNotice } from '../pull-request-review/review-notices.ts'
 import { ChosenLinesBar, ChooseLineButton } from '../pull-request-handoff/chosen-lines-view.ts'
 import { chosenLinesInFileOf, shownCommitOf, visibleChosenLinesOf } from '../pull-request-handoff/chosen-lines-state.ts'
 import type { ActivityDisplay, ReviewContext, ReviewH } from '../pull-request-review/review-context.ts'
 import { commentCountLabel } from '../pull-request-review/review-thread-view.ts'
+import {
+  ViewedFileAside,
+  ViewedFileToggle,
+  ViewedFilesCount,
+  ViewedFilesReadProblem,
+  ViewedFilesTruncatedNote,
+} from '../pull-request-viewed-files/viewed-files-view.ts'
+import type { ViewedFilesHere } from '../pull-request-viewed-files/viewed-files-state.ts'
 import type { ReviewThread } from '../../domain/pull-request-activity.ts'
 import { DiffRow } from './diff-row.ts'
 import type { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
@@ -48,17 +56,26 @@ const styles = {
     borderRadius: 'md',
     overflow: 'hidden',
   }),
-  fileHeading: css.class({ margin: 0, fontSize: 'sm', fontWeight: 'normal' }),
+  fileHeading: css.class({
+    margin: 0,
+    display: 'flex',
+    alignItems: 'center',
+    gap: 0.75,
+    minWidth: 0,
+    backgroundColor: 'bg-muted',
+    fontSize: 'sm',
+    fontWeight: 'normal',
+  }),
   fileHead: css.class({
     display: 'flex',
     alignItems: 'center',
     gap: 0.75,
-    width: '100%',
+    flex: '1 1 auto',
     minWidth: 0,
     paddingBlock: 0.75,
     paddingInline: 1,
     borderWidth: '0',
-    backgroundColor: 'bg-muted',
+    backgroundColor: 'transparent',
     color: 'fg',
     fontSize: 'sm',
     textAlign: 'start',
@@ -158,10 +175,11 @@ const ChangedFile = (
     readonly context: ReviewContext
     readonly commentable: boolean
     readonly chooseLines: boolean
+    readonly viewed: ViewedFilesHere | undefined
     readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
   },
 ) => {
-  const { file, open, tones, review, context, commentable, chooseLines } = options
+  const { file, open, tones, review, context, commentable, chooseLines, viewed } = options
   const visibleChoice = chooseLines ? visibleChosenLinesOf(context.chosenLines, context.shownDiff) : null
   const holdsChoice = visibleChoice !== null && visibleChoice.anchor.path === file.path && chosenLinesInFileOf(file, visibleChoice.anchor) !== null
   const choiceAnchor = holdsChoice && visibleChoice !== null ? visibleChoice.anchor : null
@@ -187,7 +205,9 @@ const ChangedFile = (
             fileReview !== null && CommentCount(h, fileReview),
             LineCounts(h, file),
           ),
+        ViewedFileToggle(h, { file, viewed }),
       ),
+      ViewedFileAside(h, { file, viewed }),
       open &&
         (holdsChoice
           ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor })
@@ -225,12 +245,13 @@ const FilesList = (
     readonly context: ReviewContext
     readonly commentable: boolean
     readonly chooseLines: boolean
+    readonly viewed?: ViewedFilesHere
     readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
     readonly toggleAllFiles: (open: boolean) => PullRequestDetailPanelMessage
     readonly truncatedText?: string
   },
 ) => {
-  const { files, folds, tones, review, context, commentable, chooseLines } = options
+  const { files, folds, tones, review, context, commentable, chooseLines, viewed } = options
   const initiallyOpen = initiallyOpenPaths(files.files)
   const isOpen = (path: string) => folds[path] ?? initiallyOpen.has(path)
   const anyOpen = files.files.some(file => isOpen(file.path))
@@ -243,14 +264,26 @@ const FilesList = (
             ? (options.truncatedText ?? `The first ${files.files.length} files. Open the pull request on its forge to see the rest.`)
             : `${files.files.length} ${files.files.length === 1 ? 'file' : 'files'}`,
         ),
+      viewed !== undefined && ViewedFilesCount(h, { files: files.files, viewed }),
       h.button
         .attr('type', 'button')
         .class(buttonClasses.ghostSm)
         .on('click', options.toggleAllFiles(!anyOpen))
         .children(anyOpen ? 'Collapse all' : 'Expand all'),
     ),
+    viewed !== undefined && ViewedFilesTruncatedNote(h, { viewed }),
     ...files.files.map(file =>
-      ChangedFile(h, { file, open: isOpen(file.path), tones: tones[file.path], review, context, commentable, chooseLines, toggleFile: options.toggleFile }),
+      ChangedFile(h, {
+        file,
+        open: isOpen(file.path),
+        tones: tones[file.path],
+        review,
+        context,
+        commentable,
+        chooseLines,
+        viewed,
+        toggleFile: options.toggleFile,
+      }),
     ),
     review !== null && DraftsOffTheDiff(h, new Set(files.files.map(file => file.path)), review.context),
   ]
@@ -262,6 +295,7 @@ export interface FilesChangedOptions {
   readonly tones: PullRequestFileTones
   readonly activity: ActivityDisplay
   readonly context: ReviewContext
+  readonly viewed?: ViewedFilesHere
   readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
   readonly toggleAllFiles: (open: boolean) => PullRequestDetailPanelMessage
   readonly header?: View.Input<PullRequestDetailPanelMessage>
@@ -271,6 +305,9 @@ export interface FilesChangedOptions {
   readonly failedRetry?: { readonly label: string; readonly message: PullRequestDetailPanelMessage }
   readonly truncatedText?: string
 }
+
+const ONE_COMMIT_NEW_COMMITS_MESSAGE =
+  'New commits were pushed; your review covers all the changes of the pull request, not only this commit; loading the new ones keeps your drafts and the commit on screen.'
 
 export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
   const { display, activity, context } = options
@@ -282,6 +319,14 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
   const commentable = review !== null && context.permissions.verdicts.length > 0
   const chooseLines =
     !commentable && context.handoffView !== null && shownCommitOf(context.shownDiff) !== null && (!options.showReview || activity._tag !== 'Loading')
+  const showsNewCommits = context.newCommits !== 'none' && !headerOffersLoadNewCommits(context.review, context.facts)
+  const loadFailure =
+    showsNewCommits &&
+    context.loadFailure !== null &&
+    context.review.dialog !== 'submit' &&
+    !quickApprovalShowsLoadFailure(context.review, context.facts, context.loadFailure)
+      ? context.loadFailure
+      : null
   return h.section
     .class(styles.files)
     .attr('aria-label', 'Files changed')
@@ -296,7 +341,11 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
         activity._tag === 'Found' &&
         activity.activity.truncated &&
         h.p.class(styles.note).children('This conversation is longer than PR Cockpit reads: some threads may be missing from this diff.'),
-      context.newCommits !== 'none' && !headerOffersLoadNewCommits(context.review, context.facts) && NewCommitsNotice(h, context.newCommits),
+      showsNewCommits &&
+        NewCommitsNotice(h, context.newCommits, {
+          ...(options.showReview ? null : { message: ONE_COMMIT_NEW_COMMITS_MESSAGE }),
+          loadFailure,
+        }),
       review !== null && ReviewBar(h, context),
       display._tag === 'Found' &&
         display.files.files.length > 0 &&
@@ -305,6 +354,7 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
           .class(styles.chooseHint)
           .attr('data-pr-choose-lines-hint', '')
           .children('Choose a line from its number to add it to a thread. Shift-click another number to cover several lines.'),
+      options.viewed !== undefined && ViewedFilesReadProblem(h, { viewed: options.viewed }),
       display._tag === 'Loading' && PanelParts.loading(h, { label: 'Loading the changed files', rows: 6, marker: 'data-pr-files-loading' }),
       display._tag === 'Failed' && PanelParts.error(h, { message: `${options.failedPrefix ?? 'The changed files could not be read'}: ${display.message}` }),
       display._tag === 'Failed' &&
@@ -327,6 +377,7 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
               context,
               commentable,
               chooseLines,
+              ...(options.viewed === undefined ? null : { viewed: options.viewed }),
               toggleFile: options.toggleFile,
               toggleAllFiles: options.toggleAllFiles,
               ...(options.truncatedText === undefined ? null : { truncatedText: options.truncatedText }),

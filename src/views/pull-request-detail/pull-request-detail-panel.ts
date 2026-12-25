@@ -114,7 +114,23 @@ import { PullRequestLinkedThreadsUnreadable, readPullRequestLinkedThreads } from
 import { readFailureMessage } from '../queries/read-failure-message.ts'
 import { readAgainEvery } from '../queries/read-again-every.ts'
 import { answeredWith, failedWith, latestValueOf, notAskedAnswer, readingAnswer, RemoteAnswer } from '../queries/remote-answer.ts'
-import { PullRequestDetailPanelMessage, PullRequestPanelView } from './pull-request-detail-panel-message.ts'
+import { ReadPullRequestViewedFiles, WritePullRequestFileViewed } from '../pull-request-viewed-files/viewed-files-commands.ts'
+import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
+import {
+  beginViewedRead,
+  forgottenViewedFilesState,
+  initialViewedFilesState,
+  pressViewedFile,
+  readMarksAfterAnswer,
+  readMarksAfterFiles,
+  receiveViewedFiles,
+  seedViewedFoldsOf,
+  settleViewedWrite,
+  takePendingViewedRead,
+  ViewedFilesState,
+} from '../pull-request-viewed-files/viewed-files-state.ts'
+import { ViewedFileToggleRef } from '../pull-request-viewed-files/viewed-files-view.ts'
+import { gotViewedFilesMessage, PullRequestDetailPanelMessage, PullRequestPanelView } from './pull-request-detail-panel-message.ts'
 import { highlightToneSources, PullRequestFileTones, ToneSource, toneSourcesOf } from './pull-request-file-tones.ts'
 import {
   detailActionFactsOf,
@@ -451,6 +467,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   chosenLines: ChosenLinesState,
   fileFolds: Schema.Record(Schema.String, Schema.Boolean),
   fileTones: PullRequestFileTones,
+  viewedFiles: ViewedFilesState,
   refreshing: Schema.Boolean,
   detailReadAsked: Schema.Boolean,
   refreshFailure: Schema.NullOr(Schema.String),
@@ -488,6 +505,8 @@ type PullRequestPanelCommands =
   | ReadPullRequestChecks
   | ReadPullRequestLinkedThreads
   | ReadPullRequestFiles
+  | ReadPullRequestViewedFiles
+  | WritePullRequestFileViewed
   | ReadPullRequestCommits
   | ReadPullRequestCommitFiles
   | ReadPullRequestActivity
@@ -534,11 +553,13 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     target,
     commits: initialCommitsState,
     chosenLines: initialChosenLinesState,
+    fileFolds: {},
+    viewedFiles: forgottenViewedFilesState($.model.viewedFiles),
     loadFailure: null,
     detailReadAsked: false,
     review: resetQuickApproval($.model.review),
   })
-  return target === null ? restored : readPullRequestAgain(restored, target)
+  return target === null ? restored : seedViewedFolds(startViewedReadWhenShown(readPullRequestAgain(restored, target), target))
 })
 
 const newestHeadOf = (known: HeardHead | null, sha: string | null, readAt: DateTime.Utc): HeardHead | null =>
@@ -579,6 +600,134 @@ const chosenLinesFilesOf = (model: Pick<PullRequestDetailPanelModel, 'commits' |
     : model.commits.chosen._tag === 'Found'
       ? model.commits.chosen.files.files
       : []
+
+const allChangesView = (model: Pick<PullRequestDetailPanelModel, 'view' | 'commits'>): boolean =>
+  model.view === 'files' && model.commits.chosen._tag === 'AllChanges'
+
+const startViewedReadWhenShown = (step: PullRequestDetailPanelStep, target: PullRequestTarget | null): PullRequestDetailPanelStep => {
+  if (target === null || !allChangesView(step.model)) {
+    return step
+  }
+  const started = beginViewedRead(step.model.viewedFiles, target)
+  return step.evolve({ viewedFiles: started.state }).run(ReadPullRequestViewedFiles.make(started.request))
+}
+
+const startPendingViewedRead = (step: PullRequestDetailPanelStep, target: PullRequestTarget | null): PullRequestDetailPanelStep => {
+  if (target === null || !allChangesView(step.model)) {
+    return step
+  }
+  const pending = takePendingViewedRead(step.model.viewedFiles, target)
+  return pending === null ? step : step.evolve({ viewedFiles: pending.state }).run(ReadPullRequestViewedFiles.make(pending.request))
+}
+
+const seedViewedFolds = (step: PullRequestDetailPanelStep): PullRequestDetailPanelStep => {
+  const { model } = step
+  if (!allChangesView(model)) {
+    return step
+  }
+  const shown = shownFilesOf(model)
+  if (shown === null) {
+    return step
+  }
+  const seeded = seedViewedFoldsOf(model.viewedFiles, shown.files.files, shown.files.headSha)
+  if (seeded.state === model.viewedFiles) {
+    return step
+  }
+  const folds = { ...model.fileFolds }
+  for (const path of seeded.foldedPaths) {
+    if (!Object.hasOwn(folds, path)) {
+      folds[path] = false
+    }
+  }
+  return step.evolve({ viewedFiles: seeded.state, fileFolds: folds })
+}
+
+const viewedFilesMessageReceived = ($: PullRequestDetailPanelUpdate, message: ViewedFilesMessage): PullRequestDetailPanelStep => {
+  const { model } = $
+  const { target } = model
+  switch (message._tag) {
+    case 'ClickedToggle': {
+      if (target === null || !allChangesOnScreen(model)) {
+        return $.evolve({})
+      }
+      const shown = shownFilesOf(model)
+      const pressed = pressViewedFile(model.viewedFiles, { path: message.path, shownHeadSha: shown?.files.headSha ?? null })
+      if (pressed === null) {
+        return $.evolve({})
+      }
+      return $.evolve({ viewedFiles: pressed.state })
+        .run(
+          WritePullRequestFileViewed.make({
+            pullRequest: target,
+            path: pressed.request.write.path,
+            viewed: pressed.request.write.viewed,
+            expectedHeadSha: pressed.request.write.expectedHeadSha,
+            writeId: pressed.request.writeId,
+          }),
+        )
+        .run(HtmlCommand.focus(ViewedFileToggleRef.at(message.path), () => gotViewedFilesMessage(ViewedFilesMessage.CompletedFocusToggle())))
+    }
+    case 'RetriedRead': {
+      if (target === null || !allChangesView(model)) {
+        return $.evolve({})
+      }
+      const started = beginViewedRead(model.viewedFiles, target)
+      return $.evolve({ viewedFiles: started.state }).run(ReadPullRequestViewedFiles.make(started.request))
+    }
+    case 'LoadedViewedFiles':
+    case 'FailedReadViewedFiles': {
+      if (target === null) {
+        return $.evolve({})
+      }
+      const received = receiveViewedFiles(model.viewedFiles, message, target)
+      if (received === model.viewedFiles) {
+        return $.evolve({})
+      }
+      const found = message._tag === 'LoadedViewedFiles' && message.output._tag === 'Found'
+      const heard = found
+        ? newestHeadAfter(model, message.output.viewedFiles.headSha, message.output.fetchedAt)
+        : { newestHead: model.newestHead, heldHead: model.heldHead }
+      const updated = $.evolve({ viewedFiles: received, ...heard })
+      const seeded = seedViewedFolds(found ? settleQuickApprovalIn(updated) : updated)
+      if (!found || !allChangesOnScreen(seeded.model)) {
+        return seeded
+      }
+      const shownHeadSha = shownFilesOf(seeded.model)?.files.headSha ?? null
+      const after = readMarksAfterAnswer(seeded.model.viewedFiles, {
+        shownHeadSha,
+        noNotice: newCommitsOf(seeded.model) === 'none',
+      })
+      if (!after.read) {
+        return after.state === seeded.model.viewedFiles ? seeded : seeded.evolve({ viewedFiles: after.state })
+      }
+      return startPendingViewedRead(seeded.evolve({ viewedFiles: after.state }), target)
+    }
+    case 'SucceededWriteFile':
+    case 'FailedWriteFile': {
+      if (target === null) {
+        return $.evolve({})
+      }
+      const shownHeadSha = allChangesOnScreen(model) ? (shownFilesOf(model)?.files.headSha ?? null) : null
+      const settled = settleViewedWrite(model.viewedFiles, message, target, shownHeadSha)
+      if (settled === null) {
+        return $.evolve({})
+      }
+      const moved = settled.headMove
+      const newestHead = moved?._tag === 'Moved' ? movedHeadOf(model.newestHead, moved.headSha) : model.newestHead
+      const heldHead = moved?._tag === 'Moved' ? moved.headSha : model.heldHead
+      const step: PullRequestDetailPanelStep = $.evolve({
+        viewedFiles: settled.state,
+        newestHead,
+        heldHead,
+        ...(settled.fold === null ? null : { fileFolds: { ...model.fileFolds, [settled.fold.path]: settled.fold.open } }),
+      })
+      const withApproval = moved?._tag === 'Moved' ? settleQuickApprovalIn(step) : step
+      return seedViewedFolds(startPendingViewedRead(withApproval, target))
+    }
+    case 'CompletedFocusToggle':
+      return $.evolve({})
+  }
+}
 
 const rereadCommitsList = (
   step: PullRequestDetailPanelStep,
@@ -689,7 +838,9 @@ const refreshRequested = PullRequestDetailPanelDef.update($ => {
 
 const signalledRefetch = PullRequestDetailPanelDef.update('SignalledRefetch', ($, signal) => {
   const { target } = $.model
-  return $.model.refreshing || target === null || !signalConcernsPullRequest(signal, target) ? $.model : readPullRequestAgain($, target)
+  return $.model.refreshing || target === null || !signalConcernsPullRequest(signal, target)
+    ? $.model
+    : seedViewedFolds(startViewedReadWhenShown(readPullRequestAgain($, target), target))
 })
 
 const windowFocused = PullRequestDetailPanelDef.update('FocusedWindow', $ => {
@@ -721,7 +872,8 @@ const selectedView = PullRequestDetailPanelDef.update('SelectedView', ($, { view
   }
   const chosen = $.evolve({ view, review: cancelQuickApprovalArmed($.model.review) })
   const settled = allChangesOnScreen(chosen.model) ? chosen.evolve({ review: review => settleReviewShownShas(review, true) }) : chosen
-  return settleQuickApprovalIn(target === null ? settled : readShownAgain(settled, target, true))
+  const reading = target === null ? settled : readShownAgain(settled, target, true)
+  return settleQuickApprovalIn(seedViewedFolds(startViewedReadWhenShown(reading, target)))
 })
 
 const settleFilesRead = (next: PullRequestDetailPanelStep): PullRequestDetailPanelStep =>
@@ -772,7 +924,15 @@ const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFile
   })
   const sources = toneSourcesOf(output.files.files)
   const finished = settled(readingDetail(sources.length === 0 ? answered : answered.run(HighlightPullRequestFiles.make({ sources }))))
-  return loadedNewFiles && target !== null ? rereadCommitsList(finished, target, { freshForHead: headSha }) : finished
+  const withFolds = seedViewedFolds(finished)
+  const withCommits = loadedNewFiles && target !== null ? rereadCommitsList(withFolds, target, { freshForHead: headSha }) : withFolds
+  const putAnotherHeadOnScreen = hasCommit(headSha) && (shown === null || shown.files.headSha !== headSha)
+  if (target === null || !putAnotherHeadOnScreen || !allChangesOnScreen(withCommits.model)) {
+    return withCommits
+  }
+  const after = readMarksAfterFiles(withCommits.model.viewedFiles, headSha)
+  const evolved = after.state === withCommits.model.viewedFiles ? withCommits : withCommits.evolve({ viewedFiles: after.state })
+  return after.read ? startPendingViewedRead(evolved, target) : evolved
 })
 
 const toggledAllFiles = PullRequestDetailPanelDef.update('ToggledAllFiles', ($, { open }) => {
@@ -1281,7 +1441,8 @@ const gotCommitsMessage = ($: PullRequestDetailPanelUpdate, message: CommitsMess
       }
     }
   }
-  return next
+  const withViewed = returnedToAll ? startViewedReadWhenShown(next, target) : next
+  return seedViewedFolds(withViewed)
 }
 
 const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullRequest: PullRequestTarget): PullRequestDetailPanelStep => {
@@ -1295,20 +1456,24 @@ const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullReque
     case 'FocusField':
       return step.run(HtmlCommand.focus(ReviewFieldRef.at(reviewFieldKey(ask.field)), () => reviewing(ReviewMessage.CompletedFocusField())))
     case 'ShowFile': {
+      const entered = step.model.view !== 'files' || step.model.commits.chosen._tag !== 'AllChanges'
       const shown = step.evolve({
         view: 'files',
         commits: commits => showAllChanges(commits),
         fileFolds: folds => ({ ...folds, [ask.path]: true }),
       })
-      return allChangesOnScreen(shown.model) ? shown.evolve({ review: review => settleReviewShownShas(review, true) }) : shown
+      const settled = allChangesOnScreen(shown.model) ? shown.evolve({ review: review => settleReviewShownShas(review, true) }) : shown
+      return seedViewedFolds(entered ? startViewedReadWhenShown(settled, pullRequest) : settled)
     }
     case 'ReadDiff':
       return step.model.files.waiting || shownFilesOf(step.model) !== null
         ? step
         : step.evolve({ files: readingAnswer }).run(ReadPullRequestFiles.make({ pullRequest }))
     case 'ShowFiles': {
+      const entered = step.model.view !== 'files' || step.model.commits.chosen._tag !== 'AllChanges'
       const shown = step.evolve({ view: 'files', commits: commits => showAllChanges(commits) })
-      return allChangesOnScreen(shown.model) ? shown.evolve({ review: review => settleReviewShownShas(review, true) }) : shown
+      const settled = allChangesOnScreen(shown.model) ? shown.evolve({ review: review => settleReviewShownShas(review, true) }) : shown
+      return seedViewedFolds(entered ? startViewedReadWhenShown(settled, pullRequest) : settled)
     }
     case 'LoadNewCommits': {
       const loading = step.evolve({ loadingNewCommits: true, detailReadAsked: true, loadFailure: null })
@@ -1459,6 +1624,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       chosenLines: initialChosenLinesState,
       fileFolds: {},
       fileTones: {},
+      viewedFiles: initialViewedFilesState,
       refreshing: false,
       detailReadAsked: false,
       refreshFailure: null,
@@ -1562,6 +1728,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     GotHandoffMessage: ($, { message }) => gotHandoffMessage($, message),
     GotChosenLinesMessage: ($, { message }) => chosenLinesStepped($, message),
     GotCommitsMessage: ($, { message }) => gotCommitsMessage($, message),
+    GotViewedFilesMessage: ($, { message }) => viewedFilesMessageReceived($, message),
     CompletedHighlightPullRequestFiles: ($, { tones }) => $.evolve({ fileTones: tones }),
     FailedReadPullRequestFiles: ($, { failure }) =>
       settleQuickApprovalIn(
@@ -1579,17 +1746,26 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     TickedChecksTimer: checksTimerTicked,
     ClickedRefresh: refreshRequested,
     ClickedRetry: refreshRequested,
-    SucceededRefreshPullRequest: $ => readAfterRefresh($.evolve({ refreshing: false, heldHead: null }), $.model.target),
-    FailedRefreshPullRequest: ($, { message }) =>
-      readAfterRefresh(
-        $.evolve({
-          refreshing: false,
-          refreshFailure: message,
-          loadingNewCommits: false,
-          loadFailure: $.model.loadingNewCommits ? message : $.model.loadFailure,
-        }),
-        $.model.target,
-      ),
+    SucceededRefreshPullRequest: $ => {
+      const target = $.model.target
+      const reading = seedViewedFolds(readAfterRefresh($.evolve({ refreshing: false, heldHead: null }), target))
+      return reading.model.loadingNewCommits ? reading : startViewedReadWhenShown(reading, target)
+    },
+    FailedRefreshPullRequest: ($, { message }) => {
+      const target = $.model.target
+      const reading = seedViewedFolds(
+        readAfterRefresh(
+          $.evolve({
+            refreshing: false,
+            refreshFailure: message,
+            loadingNewCommits: false,
+            loadFailure: $.model.loadingNewCommits ? message : $.model.loadFailure,
+          }),
+          target,
+        ),
+      )
+      return startViewedReadWhenShown(reading, target)
+    },
     ClickedCopyLink: ($, { url }) => $.evolve({ linkCopy: 'idle' }).run(CopyPullRequestLink.make({ url })),
     SucceededCopyPullRequestLink: $ => $.evolve({ linkCopy: 'copied' }),
     FailedCopyPullRequestLink: $ => $.evolve({ linkCopy: 'failed' }),
@@ -1626,6 +1802,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           files: displayPullRequestFiles(model.files),
           fileFolds: model.fileFolds,
           fileTones: model.fileTones,
+          viewedFiles: model.viewedFiles,
           activity: displayPullRequestActivity(model.activity),
           review: model.review,
           reviewFacts: reviewFactsOf(model),
@@ -1652,6 +1829,8 @@ export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
       ReadPullRequestDetail.layer,
       ReadPullRequestChecks.layer,
       ReadPullRequestFiles.layer,
+      ReadPullRequestViewedFiles.layer,
+      WritePullRequestFileViewed.layer,
       ReadPullRequestCommits.layer,
       ReadPullRequestCommitFiles.layer,
       ReadPullRequestActivity.layer,

@@ -15,6 +15,7 @@ import { matchesPullRequestFilters } from '../domain/pull-request-filters.ts'
 import type { PullRequestImage, PullRequestImageRef, PullRequestImageText } from '../domain/pull-request-image.ts'
 import { pullRequestReviewWriteRefusal } from '../domain/pull-request-review.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidate } from '../domain/pull-request-review.ts'
+import type { PullRequestFileViewedWrite, ViewedFileState } from '../domain/pull-request-viewed-files.ts'
 import { PullRequestTarget as PullRequestTargetSchema, pullRequestTargetKey, pullRequestTargetOf } from '../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../domain/pull-request-target.ts'
 import type { PullRequestAuthor, PullRequestLabel, PullRequestListEntry } from '../domain/pull-request.ts'
@@ -34,6 +35,7 @@ import type {
 import { noInMemoryPullRequestCommits, readInMemoryPullRequestCommitFiles, readInMemoryPullRequestCommits } from './in-memory-pull-request-commits.ts'
 import type { InMemoryCommit, InMemoryPullRequestCommits } from './in-memory-pull-request-commits.ts'
 import { applyInMemoryReviewWrite } from './in-memory-review-writes.ts'
+import { applyInMemoryFileViewedWrite, noInMemoryViewedFiles, readInMemoryViewedFiles } from './in-memory-viewed-files.ts'
 
 export interface InMemoryForgeOptions {
   readonly host?: string
@@ -58,6 +60,12 @@ export interface InMemoryForgeOptions {
     readonly commits: ReadonlyArray<InMemoryCommit>
     readonly truncated?: boolean
   }>
+  readonly viewedFiles?: ReadonlyArray<{
+    readonly pullRequest: PullRequestTarget
+    readonly states: Readonly<Record<string, ViewedFileState>>
+    readonly truncated?: boolean
+  }>
+  readonly viewedFileWriteRefusal?: string
   readonly activities?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly activity: PullRequestActivity }>
   readonly laterThreadComments?: ReadonlyArray<{ readonly threadId: string; readonly comments: ReadonlyArray<PullRequestComment> }>
   readonly images?: ReadonlyArray<PullRequestImageRef & { readonly pullRequest: PullRequestTarget; readonly image: PullRequestImage }>
@@ -94,6 +102,7 @@ export interface InMemoryForgeStrategy {
   readonly filesReads: () => ReadonlyArray<PullRequestTarget>
   readonly commitsReads: () => ReadonlyArray<PullRequestTarget>
   readonly commitFilesReads: () => ReadonlyArray<InMemoryCommitFilesRead>
+  readonly viewedFilesReads: () => ReadonlyArray<PullRequestTarget>
   readonly branchLookups: () => ReadonlyArray<BranchPullRequestRequest>
   readonly updateDetail: (detail: PullRequestDetail) => void
   readonly updateChecks: (pullRequest: PullRequestTarget, checks: ReadonlyArray<PullRequestCheck>) => void
@@ -242,9 +251,13 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
   const commits = new Map<string, InMemoryPullRequestCommits>(
     (options.commits ?? []).map(entry => [pullRequestTargetKey(entry.pullRequest), { commits: entry.commits, truncated: entry.truncated ?? false }]),
   )
+  const viewedFiles = new Map(
+    (options.viewedFiles ?? []).map(entry => [pullRequestTargetKey(entry.pullRequest), { states: { ...entry.states }, truncated: entry.truncated ?? false }]),
+  )
   const filesReads: Array<PullRequestTarget> = []
   const commitsReads: Array<PullRequestTarget> = []
   const commitFilesReads: Array<InMemoryCommitFilesRead> = []
+  const viewedFilesReads: Array<PullRequestTarget> = []
   const detailReads: Array<PullRequestTarget> = []
   const checksReads: Array<PullRequestTarget> = []
 
@@ -303,6 +316,27 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       })
     })
 
+  const pullRequestViewedFiles = (pullRequest: PullRequestTarget) =>
+    Effect.suspend(() => {
+      viewedFilesReads.push(pullRequest)
+      return Effect.map(findDetail(pullRequest), detail =>
+        readInMemoryViewedFiles(viewedFiles.get(pullRequestTargetKey(pullRequest)) ?? noInMemoryViewedFiles, detail.headSha),
+      )
+    })
+
+  const setPullRequestFileViewed = (pullRequest: PullRequestTarget, write: PullRequestFileViewedWrite) =>
+    Effect.suspend(() =>
+      Effect.map(findDetail(pullRequest), detail => {
+        const key = pullRequestTargetKey(pullRequest)
+        const current = viewedFiles.get(key) ?? noInMemoryViewedFiles
+        const written = applyInMemoryFileViewedWrite(current, write, {
+          headSha: detail.headSha,
+          refusal: options.viewedFileWriteRefusal ?? null,
+        })
+        viewedFiles.set(key, written.files)
+        return written.result
+      }),
+    )
   const branchLookups: Array<BranchPullRequestRequest> = []
 
   const pullRequestForBranch = (request: BranchPullRequestRequest) =>
@@ -489,6 +523,8 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     pullRequestFiles,
     pullRequestCommits,
     pullRequestCommitFiles,
+    pullRequestViewedFiles,
+    setPullRequestFileViewed,
     pullRequestForBranch,
     pullRequestTargetFromUrl,
     runAction,
@@ -507,6 +543,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     filesReads: () => [...filesReads],
     commitsReads: () => [...commitsReads],
     commitFilesReads: () => [...commitFilesReads],
+    viewedFilesReads: () => [...viewedFilesReads],
     branchLookups: () => [...branchLookups],
     updateDetail: detail => {
       details.set(pullRequestTargetKey(pullRequestTargetOf(detail)), detail)

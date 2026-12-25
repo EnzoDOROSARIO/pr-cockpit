@@ -27,6 +27,8 @@ import {
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { writePullRequestPanelParams } from './pull-request-panel-params.ts'
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
+import { ReadPullRequestViewedFiles } from '../pull-request-viewed-files/viewed-files-commands.ts'
+import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
 
 const target = makePullRequestTarget(7)
 const head = 'f3c2a1b0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4'
@@ -151,6 +153,21 @@ describe('PullRequestDetailPanel actions story', () => {
         PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(makePullRequestActivity({ headSha: head })) }),
       )
       s.resolve(ReadPullRequestFiles, filesPage(head))
+      s.resolve(
+        ReadPullRequestViewedFiles,
+        PullRequestDetailPanelMessage.GotViewedFilesMessage({
+          message: ViewedFilesMessage.LoadedViewedFiles({
+            pullRequest: target,
+            readSeq: 1,
+            afterWrite: 0,
+            output: {
+              _tag: 'Found',
+              viewedFiles: { headSha: head, states: {}, truncated: false },
+              fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
+            },
+          }),
+        }),
+      )
       s.send(
         PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
           page: makeFoundDetailPage({ ...green, headSha: pushed }, PAGE_RECEIVED_AT + 1000),

@@ -1,5 +1,6 @@
 import { Component, Mount } from '@effect/ui'
 import { Effect } from 'effect'
+import { keepCommitListFocus } from '../pull-request-commits/commit-list-focus.ts'
 
 export const rowAfterKey = (key: string, row: number, rows: number): number | null => {
   if (rows === 0) {
@@ -19,17 +20,27 @@ export const rowAfterKey = (key: string, row: number, rows: number): number | nu
   }
 }
 
+export const watchMenuKeys = (menu: HTMLElement): (() => void) => {
+  const onKeyDown = (event: KeyboardEvent) => {
+    const buttons = [...menu.querySelectorAll('button')]
+    const focused = buttons.findIndex(button => button.matches(':focus'))
+    const next = event.altKey || event.ctrlKey || event.metaKey ? null : rowAfterKey(event.key, focused, buttons.length)
+    if (next !== null) {
+      event.preventDefault()
+      buttons[next]?.focus()
+    }
+  }
+  menu.addEventListener('keydown', onKeyDown)
+  const stopCommitFocus = menu.querySelector('[data-pr-commit-all-changes]') !== null ? keepCommitListFocus(menu) : null
+  return () => {
+    menu.removeEventListener('keydown', onKeyDown)
+    stopCommitFocus?.()
+  }
+}
+
 export const MoveFocusWithArrows = Mount.make('MoveFocusWithArrows', { args: {} }, (menu: HTMLElement) =>
-  Effect.sync(() => {
-    menu.addEventListener('keydown', event => {
-      const buttons = [...menu.querySelectorAll('button')]
-      const focused = buttons.findIndex(button => button.matches(':focus'))
-      const next = event.altKey || event.ctrlKey || event.metaKey ? null : rowAfterKey(event.key, focused, buttons.length)
-      if (next !== null) {
-        event.preventDefault()
-        buttons[next]?.focus()
-      }
-    })
-    return Component.noop
-  }),
+  Effect.acquireRelease(
+    Effect.sync(() => watchMenuKeys(menu)),
+    stop => Effect.sync(stop),
+  ).pipe(Effect.as(Component.noop)),
 )

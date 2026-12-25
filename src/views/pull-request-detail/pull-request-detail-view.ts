@@ -49,6 +49,7 @@ import type { HandoffTargets, PullRequestHandoffState } from '../pull-request-ha
 import { shownDiffOf } from '../pull-request-commits/commits-state.ts'
 import type { PullRequestCommitsState } from '../pull-request-commits/commits-state.ts'
 import { CommitChooserDialog, FilesChangedWithCommits } from '../pull-request-commits/commits-view.ts'
+import type { ViewedFilesState } from '../pull-request-viewed-files/viewed-files-state.ts'
 import type { PullRequestChecksPage, PullRequestChecksUnreadable } from '../queries/get-pull-request-checks.ts'
 import type { PullRequestDetailPage, PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import type { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts'
@@ -495,6 +496,7 @@ export interface FoundPullRequestOptions {
   readonly files: FilesDisplay
   readonly fileFolds: FileFolds
   readonly fileTones: PullRequestFileTones
+  readonly viewedFiles: ViewedFilesState
   readonly activity: ActivityDisplay
   readonly review: PullRequestReviewState
   readonly reviewFacts: ReviewFacts
@@ -559,6 +561,7 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
           activity: options.activity,
           context,
           commits: options.commits,
+          viewedFiles: options.viewedFiles,
         }),
       ]
   }

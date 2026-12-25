@@ -1,12 +1,15 @@
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Locator } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
-import { DateTime, Effect } from 'effect'
+import { DateTime, Effect, Schema } from 'effect'
 import type { PullRequestFilesOutput } from '../../contracts/pull-request-files-contract.ts'
 import { ForgeHost } from '../../domain/forge-repository.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
+import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { makePullRequestDetail, makePullRequestFile, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
 import { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts'
+import { ReadPullRequestViewedFiles } from '../pull-request-viewed-files/viewed-files-commands.ts'
+import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
 import { makeFoundDetailPage, settleActivityRead, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
 import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
 import {
@@ -37,11 +40,38 @@ const summaryScene = Effect.gen(function* () {
 
 const filesButton = HtmlLocator.role('button', { name: 'Files changed (5)' })
 
+type Scene = Effect.Success<typeof summaryScene>
+
+const ReadArgs = Schema.Struct({ pullRequest: PullRequestTarget, readSeq: Schema.Int, afterWrite: Schema.Int })
+
+const settleViewedRead = (s: Scene) => {
+  const entry = s.current.pending.find(each => each.command.name === 'pr-cockpit/ReadPullRequestViewedFiles')
+  if (entry === undefined) {
+    throw new Error('expected a pending viewed-files read')
+  }
+  const args = Schema.decodeUnknownSync(ReadArgs)(entry.command.args)
+  return s.resolve(
+    ReadPullRequestViewedFiles.make(args),
+    PullRequestDetailPanelMessage.GotViewedFilesMessage({
+      message: ViewedFilesMessage.LoadedViewedFiles({
+        pullRequest: args.pullRequest,
+        readSeq: args.readSeq,
+        afterWrite: args.afterWrite,
+        output: {
+          _tag: 'Found',
+          viewedFiles: { headSha: detail.headSha, states: {}, truncated: false },
+          fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
+        },
+      }),
+    }),
+  )
+}
+
 /** What the page's highlighter (its test stand-in) answers for `files`. */
 const tonedFiles = (files: ReadonlyArray<PullRequestFile>) =>
   Effect.map(highlightToneSources(toneSourcesOf(files)), tones => PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones }))
 
-const openedFilesScene = Effect.map(summaryScene, s => settleActivityRead(s.click(filesButton)))
+const openedFilesScene = Effect.map(summaryScene, s => settleViewedRead(settleActivityRead(s.click(filesButton))))
 
 const filesScene = (files: ReadonlyArray<PullRequestFile>, truncated = false) =>
   Effect.gen(function* () {
@@ -58,7 +88,11 @@ describe('Pull request panel: files changed', () => {
       const s = yield* summaryScene
       s.expect(HtmlLocator.role('heading', { name: 'Description' })).toExist()
 
-      s.click(filesButton).expectExact(ReadPullRequestActivity.make({ pullRequest: target }), ReadPullRequestFiles.make({ pullRequest: target }))
+      s.click(filesButton).expectExact(
+        ReadPullRequestActivity.make({ pullRequest: target }),
+        ReadPullRequestFiles.make({ pullRequest: target }),
+        ReadPullRequestViewedFiles.make({ pullRequest: target, readSeq: 1, afterWrite: 0 }),
+      )
       settleActivityRead(s)
         .expect(HtmlLocator.role('status', { name: 'Loading the changed files' }))
         .toExist()
@@ -66,6 +100,7 @@ describe('Pull request panel: files changed', () => {
         .toBeAbsent()
         .resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output: foundFiles([makePullRequestFile()]) }))
         .resolve(HighlightPullRequestFiles, yield* tonedFiles([makePullRequestFile()]))
+      settleViewedRead(s)
 
       expect(s.all(inFile('src/queue.ts', Locator.attr('data-diff-line'))).map(node => [node.attrs?.['data-diff-line'], Locator.textOf(node)])).toEqual([
         ['context', '11const size = 1'],
@@ -134,6 +169,7 @@ describe('Pull request panel: files changed', () => {
         ReadPullRequestFiles,
         PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output: foundFiles([pushed]) }),
       )
+      settleViewedRead(s)
       expect(s.all(Locator.inside(added, Locator.attr('data-tone')))).toEqual([])
       s.expect(added).toHaveText('2+let open = null')
 
@@ -154,7 +190,7 @@ describe('Pull request panel: files changed', () => {
         true,
       )
 
-      s.expect(inFile('new.ts', Locator.tag('button')))
+      s.expect(inFile('new.ts', Locator.attr('aria-expanded')))
         .toHaveText('old.ts → new.tsrenamed+0−0')
         .expect(inFile('new.ts', Locator.attr('data-diff-status')))
         .toHaveText('renamed')
@@ -184,6 +220,7 @@ describe('Pull request panel: files changed', () => {
         .toHaveText('The changed files could not be read again: NOTREcode is not reachable')
         .expect(inFile('src/queue.ts', Locator.attr('data-diff-patch')))
         .toExist()
+      settleViewedRead(s)
     }),
   )
 

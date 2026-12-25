@@ -14,6 +14,7 @@ import { prCockpitPullRequestsList } from './contracts/pull-request-list-contrac
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
 import { prCockpitPullRequestsReviewerCandidates, prCockpitPullRequestsWriteReview } from './contracts/pull-request-review-contracts.ts'
 import { prCockpitPullRequestsStartThread } from './contracts/pull-request-start-thread-contract.ts'
+import { prCockpitPullRequestsSetFileViewed, prCockpitPullRequestsViewedFiles } from './contracts/pull-request-viewed-files-contract.ts'
 import { prCockpitReviewRequestCount } from './contracts/review-request-count-contract.ts'
 import {
   prCockpitThreadsLinkPullRequest,
@@ -35,6 +36,12 @@ export const prCockpitViewExposures: ReadonlyArray<ViewExposure> = [
   { _tag: 'View', operation: prCockpitPullRequestsFiles.id, reason: 'The PR Cockpit Pull request panel draws the diffs it reads.' },
   { _tag: 'View', operation: prCockpitPullRequestsCommits.id, reason: 'The PR Cockpit Pull request panel lists the commits it reads.' },
   { _tag: 'View', operation: prCockpitPullRequestsCommitFiles.id, reason: 'The PR Cockpit Pull request panel draws the files of one commit it reads.' },
+  { _tag: 'View', operation: prCockpitPullRequestsViewedFiles.id, reason: 'The PR Cockpit Files changed list reads which files are marked as viewed.' },
+  {
+    _tag: 'View',
+    operation: prCockpitPullRequestsSetFileViewed.id,
+    reason: 'The PR Cockpit Files changed list’s viewed mark, pressed by a person; never an agent tool, so no agent marks files as viewed through it.',
+  },
   { _tag: 'View', operation: prCockpitPullRequestsActivity.id, reason: 'The PR Cockpit Pull request panel shows the review conversation it reads.' },
   { _tag: 'View', operation: prCockpitPullRequestsThreadComments.id, reason: 'The PR Cockpit Pull request panel’s Load more comments button.' },
   { _tag: 'View', operation: prCockpitPullRequestsImage.id, reason: 'The PR Cockpit Pull request panel shows the images of the texts it draws.' },

@@ -3,6 +3,7 @@ import { Effect } from 'effect'
 import type { ForgeAction } from '../../domain/forge-capabilities.ts'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
+import type { PullRequestFileViewedWrite } from '../../domain/pull-request-viewed-files.ts'
 import type { PullRequestState } from '../../domain/pull-request.ts'
 import { makeInMemoryForgeStrategy } from '../../testing/in-memory-forge-strategy.ts'
 import {
@@ -393,6 +394,113 @@ describe('the in-memory forge answers commits and commit files as the GitHub str
       })
     }),
   )
+})
+
+interface ViewedWriteScenario {
+  readonly name: string
+  readonly write: PullRequestFileViewedWrite
+  readonly expected: string
+  readonly exists: boolean
+  readonly headMoved: boolean
+  readonly permitted: boolean
+}
+
+const viewedWriteScenarios: ReadonlyArray<ViewedWriteScenario> = [
+  {
+    name: 'accepted',
+    write: { path: 'src/a.ts', viewed: true, expectedHeadSha: seenHead },
+    expected: 'Done',
+    exists: true,
+    headMoved: false,
+    permitted: true,
+  },
+  {
+    name: 'removed',
+    write: { path: 'src/a.ts', viewed: false, expectedHeadSha: seenHead },
+    expected: 'Done',
+    exists: true,
+    headMoved: false,
+    permitted: true,
+  },
+  {
+    name: 'head moved',
+    write: { path: 'src/a.ts', viewed: true, expectedHeadSha: seenHead },
+    expected: 'HeadMoved',
+    exists: true,
+    headMoved: true,
+    permitted: true,
+  },
+  {
+    name: 'refused',
+    write: { path: 'src/a.ts', viewed: true, expectedHeadSha: seenHead },
+    expected: 'NotPermitted',
+    exists: true,
+    headMoved: false,
+    permitted: false,
+  },
+  {
+    name: 'not found',
+    write: { path: 'src/a.ts', viewed: true, expectedHeadSha: seenHead },
+    expected: 'ForgePullRequestNotFound',
+    exists: false,
+    headMoved: false,
+    permitted: true,
+  },
+]
+
+const settledViewedTag = (strategy: ForgeStrategy, write: PullRequestFileViewedWrite) =>
+  Effect.map(Effect.result(strategy.setPullRequestFileViewed(target, write)), settled =>
+    settled._tag === 'Success' ? settled.success._tag : settled.failure._tag,
+  )
+
+const gitHubViewedWriteAnswer = (scenario: ViewedWriteScenario) =>
+  Effect.gen(function* () {
+    const id = 'PR_kwDOAbCdEf5xYz12'
+    const headRefOid = scenario.headMoved ? pushedHead : seenHead
+    const replaying = makeReplayingGitHubPort({
+      viewer: 'ada',
+      answer: ({ operationName }) => {
+        if (operationName === 'PrCockpitPullRequestActionTarget') {
+          return scenario.exists
+            ? { _tag: 'Answer', data: { repository: { pullRequest: { id, state: 'OPEN', isDraft: false, headRefOid } } } }
+            : {
+                _tag: 'Answer',
+                data: { repository: null },
+                errors: [{ type: 'NOT_FOUND', message: 'Could not resolve to a PullRequest' }],
+              }
+        }
+        if (!scenario.permitted) {
+          const field = operationName === 'PrCockpitUnmarkFileAsViewed' ? 'unmarkFileAsViewed' : 'markFileAsViewed'
+          return { _tag: 'Answer', data: { [field]: null }, errors: [{ type: 'FORBIDDEN', message: 'ada may not mark files as viewed' }] }
+        }
+        return operationName === 'PrCockpitUnmarkFileAsViewed'
+          ? { _tag: 'Answer', data: { unmarkFileAsViewed: { clientMutationId: null } } }
+          : { _tag: 'Answer', data: { markFileAsViewed: { pullRequest: { headRefOid } } } }
+      },
+    })
+    return yield* settledViewedTag(yield* makeGitHubStrategy(replaying.port), scenario.write)
+  })
+
+const inMemoryViewedWriteAnswer = (scenario: ViewedWriteScenario) => {
+  const forge = makeInMemoryForgeStrategy({
+    viewer: 'ada',
+    details: scenario.exists ? [makePullRequestDetail({ number: 7, headSha: scenario.headMoved ? pushedHead : seenHead })] : [],
+    ...(scenario.permitted ? null : { viewedFileWriteRefusal: 'In-memory forge: the viewer may not mark files as viewed' }),
+  })
+  return settledViewedTag(forge.strategy, scenario.write)
+}
+
+describe('the in-memory forge answers viewed-file writes as the GitHub strategy does', () => {
+  for (const scenario of viewedWriteScenarios) {
+    it.effect(`${scenario.name}: same outcome as GitHub`, () =>
+      Effect.gen(function* () {
+        const gitHub = yield* gitHubViewedWriteAnswer(scenario)
+        const inMemory = yield* inMemoryViewedWriteAnswer(scenario)
+
+        expect({ gitHub, inMemory }).toEqual({ gitHub: scenario.expected, inMemory: scenario.expected })
+      }),
+    )
+  }
 })
 
 describe('the in-memory forge answers filter options as the GitHub strategy does', () => {

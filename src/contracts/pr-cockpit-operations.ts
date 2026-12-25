@@ -13,6 +13,7 @@ import { prCockpitPullRequestsList } from './pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './pull-request-refresh-contracts.ts'
 import { prCockpitPullRequestsReviewerCandidates, prCockpitPullRequestsWriteReview } from './pull-request-review-contracts.ts'
 import { prCockpitPullRequestsStartThread } from './pull-request-start-thread-contract.ts'
+import { prCockpitPullRequestsSetFileViewed, prCockpitPullRequestsViewedFiles } from './pull-request-viewed-files-contract.ts'
 import { prCockpitReviewRequestCount } from './review-request-count-contract.ts'
 import {
   prCockpitThreadsLinkPullRequest,
@@ -30,6 +31,8 @@ export const prCockpitOperations = [
   prCockpitPullRequestsFiles,
   prCockpitPullRequestsCommits,
   prCockpitPullRequestsCommitFiles,
+  prCockpitPullRequestsViewedFiles,
+  prCockpitPullRequestsSetFileViewed,
   prCockpitPullRequestsActivity,
   prCockpitPullRequestsThreadComments,
   prCockpitPullRequestsImage,

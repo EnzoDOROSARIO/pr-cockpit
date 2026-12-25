@@ -13,6 +13,7 @@ import { layerPullRequestFilterChoices } from './pull-requests/pull-request-filt
 import { layerPullRequestList } from './pull-requests/pull-request-list.ts'
 import { layerPullRequestReviews } from './pull-requests/pull-request-reviews.ts'
 import { layerPullRequestThreadStart } from './pull-requests/pull-request-thread-start.ts'
+import { layerPullRequestViewedFiles } from './pull-requests/pull-request-viewed-files.ts'
 import { layerRefetchSignals } from './pull-requests/refetch-signals.ts'
 import { layerGitRepositories } from './repositories/repositories.ts'
 import { layerThreadLinkSweep } from './thread-links/thread-link-sweep.ts'
@@ -43,6 +44,7 @@ export const layerPrCockpitServer = Layer.mergeAll(
   layerPullRequestFilterChoices,
   layerPullRequestReviews,
   layerPullRequestThreadStart,
+  layerPullRequestViewedFiles,
 ).pipe(
   Layer.provideMerge(layerThreadLinks),
   Layer.provideMerge(layerPullRequestDetails),

@@ -22,6 +22,7 @@ import { prCockpitPullRequestsList } from './contracts/pull-request-list-contrac
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
 import { prCockpitPullRequestsReviewerCandidates, prCockpitPullRequestsWriteReview } from './contracts/pull-request-review-contracts.ts'
 import { prCockpitPullRequestsStartThread } from './contracts/pull-request-start-thread-contract.ts'
+import { prCockpitPullRequestsSetFileViewed, prCockpitPullRequestsViewedFiles } from './contracts/pull-request-viewed-files-contract.ts'
 import { prCockpitReviewRequestCount } from './contracts/review-request-count-contract.ts'
 import {
   prCockpitThreadsLinkPullRequest,
@@ -42,6 +43,7 @@ import { readPullRequestImage } from './server/pull-requests/pull-request-image.
 import { PullRequestList } from './server/pull-requests/pull-request-list.ts'
 import { PullRequestReviews } from './server/pull-requests/pull-request-reviews.ts'
 import { PullRequestThreadStart } from './server/pull-requests/pull-request-thread-start.ts'
+import { PullRequestViewedFiles } from './server/pull-requests/pull-request-viewed-files.ts'
 import { RefetchSignals } from './server/pull-requests/refetch-signals.ts'
 import { ThreadLinkSweep } from './server/thread-links/thread-link-sweep.ts'
 import { ThreadPullRequests } from './server/thread-links/thread-pull-requests.ts'
@@ -96,6 +98,7 @@ export default definePlugin({
     const pullRequestFilterChoices = Context.get(services, PullRequestFilterChoices)
     const pullRequestActions = Context.get(services, PullRequestActions)
     const pullRequestReviews = Context.get(services, PullRequestReviews)
+    const pullRequestViewedFiles = Context.get(services, PullRequestViewedFiles)
     const threadPullRequests = Context.get(services, ThreadPullRequests)
     const threadLinkSweep = Context.get(services, ThreadLinkSweep)
     const pullRequestThreadStart = Context.get(services, PullRequestThreadStart)
@@ -119,6 +122,8 @@ export default definePlugin({
       contribute(prCockpitPullRequestsFiles).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.files(input) }),
       contribute(prCockpitPullRequestsCommits).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.commits(input) }),
       contribute(prCockpitPullRequestsCommitFiles).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.commitFiles(input) }),
+      contribute(prCockpitPullRequestsViewedFiles).impl({ name: 'pr-cockpit', run: input => pullRequestViewedFiles.viewedFiles(input) }),
+      contribute(prCockpitPullRequestsSetFileViewed).impl({ name: 'pr-cockpit', run: input => pullRequestViewedFiles.setFileViewed(input) }),
       contribute(prCockpitPullRequestsActivity).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.activity(input) }),
       contribute(prCockpitPullRequestsThreadComments).impl({ name: 'pr-cockpit', run: input => pullRequestReviews.threadComments(input) }),
       contribute(prCockpitPullRequestsImage).impl({ name: 'pr-cockpit', run: input => readPullRequestImage(registry, input) }),
