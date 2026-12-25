@@ -9,7 +9,7 @@ import { DiffRow } from '../pull-request-detail/diff-row.ts'
 import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
 import type { ReviewField } from './pull-request-review-message.ts'
 import { fieldTextOf, isTaskRunning, taskOf, threadCommentsOf } from './pull-request-review-state.ts'
-import { FixFindingButton, HandoffNote, Remark } from './remark-view.ts'
+import { AddDiscussionButton, FixFindingButton, HandoffNote, Remark } from './remark-view.ts'
 import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
 import { ReviewFieldForm, TaskProblem } from './review-field-view.ts'
@@ -148,6 +148,7 @@ export const ThreadCard = (h: ReviewH, options: { readonly thread: ReviewThread;
                 .on('click', reviewing(ReviewMessage.ClickedSetThreadResolved({ threadId: thread.id, resolved: !thread.isResolved })))
                 .children(thread.isResolved ? 'Reopen' : 'Resolve'),
             FixFindingButton(h, thread.id, context),
+            AddDiscussionButton(h, thread.id, context),
           ),
           TaskProblem(h, resolving),
           HandoffNote(h, thread.id, context),

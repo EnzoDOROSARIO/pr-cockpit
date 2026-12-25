@@ -48,7 +48,7 @@ export const PullRequestReviewState = Schema.Struct({
   laterComments: Schema.Record(Schema.String, ReviewThreadCommentsPage),
   threadReadings: Schema.Record(Schema.String, ThreadCommentsReading),
   reviewerSearch: ReviewerSearch,
-  handedOff: Schema.NullOr(Schema.Struct({ subject: HandoffSubject, threadTitle: Schema.NullOr(Schema.String), unread: Schema.Boolean })),
+  handedOff: Schema.NullOr(Schema.Struct({ subject: HandoffSubject, threadTitle: Schema.NullOr(Schema.String), unread: Schema.Boolean, cut: Schema.Boolean })),
 })
 export type PullRequestReviewState = typeof PullRequestReviewState.Type
 

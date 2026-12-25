@@ -6,6 +6,7 @@ import type { RemoteAnswer } from '../queries/remote-answer.ts'
 
 export const HandoffSubject = Schema.TaggedUnion({
   Finding: { subjectId: Schema.String },
+  Discussion: { subjectId: Schema.String },
 })
 export type HandoffSubject = typeof HandoffSubject.Type
 
@@ -13,6 +14,8 @@ export const handoffSubjectKey = (subject: HandoffSubject): string => {
   switch (subject._tag) {
     case 'Finding':
       return `finding:${subject.subjectId}`
+    case 'Discussion':
+      return `discussion:${subject.subjectId}`
   }
 }
 
@@ -91,6 +94,36 @@ export const handoffButtonWordsOf = (targets: HandoffTargets): HandoffButtonWord
   }
 }
 
+export const discussionButtonWordsOf = (targets: HandoffTargets): HandoffButtonWords => {
+  switch (targets._tag) {
+    case 'None':
+      return {
+        label: 'Add to new thread',
+        tip: "Starts a thread on this pull request's branch and puts this discussion in its message box as context, for you to ask your question",
+        hasPopup: false,
+      }
+    case 'One':
+      return {
+        label: 'Add to thread',
+        tip: `Puts this discussion in the message box of ${handoffThreadLabelOf(targets.thread.title, 'the linked thread')} as context, for you to ask your question`,
+        hasPopup: false,
+      }
+    case 'Several':
+      return {
+        label: 'Add to thread',
+        tip: `Choose which of the ${targets.threads.length} linked threads gets this discussion`,
+        hasPopup: true,
+      }
+    case 'Reading':
+    case 'Unreadable':
+      return {
+        label: 'Add to thread',
+        tip: 'Reads the linked threads, then puts this discussion in a message box',
+        hasPopup: false,
+      }
+  }
+}
+
 export const handoffPressedOf = (targets: HandoffTargets): HandoffPress => (targets._tag === 'None' ? { _tag: 'NewThread' } : { _tag: 'Thread' })
 
 export const handoffThreadLabelOf = (title: string | null, untitled: string, quoted = true): string => {
@@ -104,9 +137,29 @@ export const handoffThreadLabelOf = (title: string | null, untitled: string, quo
 export const chosenThreadGoneMessageOf = (title: string): string =>
   `${handoffThreadLabelOf(title, 'The chosen thread')} is no longer linked to this pull request, so nothing was added. Press the button again.`
 
+export interface HandoffNoteFacts {
+  readonly subject: HandoffSubject
+  readonly threadTitle: string | null
+  readonly unread: boolean
+  readonly cut: boolean
+}
+
+const CUT_NOTE = ' It was too long to hold everything: it says what is missing.'
+
+export const handoffNoteTextOf = (facts: HandoffNoteFacts): string => {
+  const thread = handoffThreadLabelOf(facts.threadTitle, 'the thread')
+  const ending = `${facts.unread ? ' It says that later comments of this thread are not in it.' : ''}${facts.cut ? CUT_NOTE : ''}`
+  switch (facts.subject._tag) {
+    case 'Finding':
+      return `The prompt was added to the message box of ${thread}: review it there, then send it.${ending}`
+    case 'Discussion':
+      return `The discussion was added to the message box of ${thread}: write your question there, then send it.${ending}`
+  }
+}
+
 export const HandoffRunning = Schema.TaggedUnion({
   Reading: { subject: HandoffSubject, pressed: HandoffPress },
-  Starting: { subject: HandoffSubject, prompt: Schema.String, unread: Schema.Boolean },
+  Starting: { subject: HandoffSubject, prompt: Schema.String, unread: Schema.Boolean, cut: Schema.Boolean },
 })
 export type HandoffRunning = typeof HandoffRunning.Type
 

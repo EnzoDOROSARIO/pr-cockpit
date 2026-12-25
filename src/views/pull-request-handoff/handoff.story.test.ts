@@ -159,7 +159,7 @@ describe('PullRequestDetailPanel handoff story', () => {
         .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
         .resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }))
         .expectExact(StartPullRequestThread.make({ pullRequest: target }))
-      expect(s.model.handoff.running).toEqual({ _tag: 'Starting', subject, prompt: unreadPrompt, unread: true })
+      expect(s.model.handoff.running).toEqual({ _tag: 'Starting', subject, prompt: unreadPrompt, unread: true, cut: false })
 
       s.send(PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(makePullRequestActivity()) }))
       s.resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: startedThread }))
@@ -169,7 +169,7 @@ describe('PullRequestDetailPanel handoff story', () => {
           IslandEvents.RunCommand({ command: 'composer.type', input: { text: unreadPrompt, append: true, paragraph: true, thread: 't9' } }),
         )
         .resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [queueMerges] } }))
-      expect(s.model.review.handedOff).toEqual({ subject, threadTitle: '#7 Add the merge queue', unread: true })
+      expect(s.model.review.handedOff).toEqual({ subject, threadTitle: '#7 Add the merge queue', unread: true, cut: false })
     }),
   )
 
@@ -185,7 +185,7 @@ describe('PullRequestDetailPanel handoff story', () => {
       s.send(pressed)
         .send(PullRequestDetailPanelMessage.ClickedStartThread())
         .expectExact(StartPullRequestThread.make({ pullRequest: target }))
-      expect(s.model.handoff.running).toEqual({ _tag: 'Starting', subject, prompt, unread: false })
+      expect(s.model.handoff.running).toEqual({ _tag: 'Starting', subject, prompt, unread: false, cut: false })
 
       s.resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: startedThread }))
         .emitted(

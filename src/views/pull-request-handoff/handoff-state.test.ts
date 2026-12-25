@@ -5,7 +5,9 @@ import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
 import { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request-linked-threads.ts'
 import {
   chosenThreadGoneMessageOf,
+  discussionButtonWordsOf,
   handoffButtonWordsOf,
+  handoffNoteTextOf,
   handoffProblemAfterLinksRead,
   handoffTargetsOf,
   handoffTargetsOfThreads,
@@ -57,6 +59,57 @@ describe('handoff targets', () => {
     expect(handoffButtonWordsOf({ _tag: 'Unreadable' }).label).toBe('Fix in thread')
   })
 
+  it('words the add discussion button and tip for each known target', () => {
+    expect(discussionButtonWordsOf({ _tag: 'None' })).toEqual({
+      label: 'Add to new thread',
+      tip: "Starts a thread on this pull request's branch and puts this discussion in its message box as context, for you to ask your question",
+      hasPopup: false,
+    })
+    const one = thread('t1', 'Queue merges', '2026-12-13T09:00:00Z')
+    expect(discussionButtonWordsOf({ _tag: 'One', thread: one })).toEqual({
+      label: 'Add to thread',
+      tip: 'Puts this discussion in the message box of “Queue merges” as context, for you to ask your question',
+      hasPopup: false,
+    })
+    expect(discussionButtonWordsOf({ _tag: 'One', thread: thread('t3', '  ', '2026-12-13T09:00:00Z') }).tip).toBe(
+      'Puts this discussion in the message box of the linked thread as context, for you to ask your question',
+    )
+    expect(discussionButtonWordsOf({ _tag: 'Several', threads: [one, thread('t2', 'Other', '2026-12-13T10:00:00Z')] })).toEqual({
+      label: 'Add to thread',
+      tip: 'Choose which of the 2 linked threads gets this discussion',
+      hasPopup: true,
+    })
+    expect(discussionButtonWordsOf({ _tag: 'Reading' })).toEqual({
+      label: 'Add to thread',
+      tip: 'Reads the linked threads, then puts this discussion in a message box',
+      hasPopup: false,
+    })
+    expect(discussionButtonWordsOf({ _tag: 'Unreadable' })).toEqual({
+      label: 'Add to thread',
+      tip: 'Reads the linked threads, then puts this discussion in a message box',
+      hasPopup: false,
+    })
+  })
+
+  it('words the note of an added discussion and leaves out a find with the same id', () => {
+    expect(handoffNoteTextOf({ subject: { _tag: 'Discussion', subjectId: 'thread-1' }, threadTitle: 'Queue merges', unread: false, cut: false })).toBe(
+      'The discussion was added to the message box of “Queue merges”: write your question there, then send it.',
+    )
+    expect(handoffNoteTextOf({ subject: { _tag: 'Discussion', subjectId: 'thread-1' }, threadTitle: null, unread: true, cut: false })).toBe(
+      'The discussion was added to the message box of the thread: write your question there, then send it. It says that later comments of this thread are not in it.',
+    )
+    expect(handoffNoteTextOf({ subject: { _tag: 'Finding', subjectId: 'thread-1' }, threadTitle: 'Queue merges', unread: false, cut: false })).toBe(
+      'The prompt was added to the message box of “Queue merges”: review it there, then send it.',
+    )
+    expect(handoffNoteTextOf({ subject: { _tag: 'Discussion', subjectId: 'thread-1' }, threadTitle: 'Queue merges', unread: true, cut: true })).toBe(
+      'The discussion was added to the message box of “Queue merges”: write your question there, then send it. It says that later comments of this thread are not in it. It was too long to hold everything: it says what is missing.',
+    )
+    expect(handoffNoteTextOf({ subject: { _tag: 'Finding', subjectId: 'thread-1' }, threadTitle: 'Queue merges', unread: false, cut: true })).toBe(
+      'The prompt was added to the message box of “Queue merges”: review it there, then send it. It was too long to hold everything: it says what is missing.',
+    )
+    expect(sameHandoffSubject({ _tag: 'Finding', subjectId: 'thread-1' }, { _tag: 'Discussion', subjectId: 'thread-1' })).toBe(false)
+  })
+
   it('names a thread without a title for the tip, the chooser and the note', () => {
     expect(handoffThreadLabelOf('Queue merges', 'the linked thread')).toBe('“Queue merges”')
     expect(handoffThreadLabelOf('', 'the linked thread')).toBe('the linked thread')
@@ -68,7 +121,7 @@ describe('handoff targets', () => {
   it('shows the running handoff, its problem and the chooser in the view', () => {
     const subject = { _tag: 'Finding', subjectId: 'thread-1' } as const
     const state = {
-      running: { _tag: 'Starting' as const, subject, prompt: 'Fix it', unread: true },
+      running: { _tag: 'Starting' as const, subject, prompt: 'Fix it', unread: true, cut: false },
       problem: { subject, kind: { _tag: 'StartFailed' as const }, message: 'Could not' },
       chooser: { subject, threads: [thread('t1', 'Queue merges', '2026-12-13T09:00:00Z')] },
     }

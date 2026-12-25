@@ -1446,7 +1446,7 @@
     {
       "id": "fix-review-finding",
       "title": "Hand a review comment to a thread, linked or new",
-      "summary": "On every open pull request's comments, reviews and discussions in the conversation and its threads in the diff, the button reads Fix in new thread when none is linked, Fix in thread naming the one linked thread, and Fix in thread with a chooser when several are linked; it is hidden on a closed or merged pull request. Each press reads the linked threads again: none starts a thread only if the button said Fix in new thread (otherwise it says none is linked any more), one uses that thread, several open the chooser newest link first with titles and link times (Cancel or Escape changes nothing; choosing there reads the linked threads again and hands over only if the chosen thread is still linked, otherwise says under the row that it is no longer linked and nothing was added), and a failed read says so under the row. The button is busy, and handing over another remark and Start thread are ignored, while its read or start runs. The prompt is added after what the message box holds, with the thread named, and nothing is sent; it quotes the comments with their place and diff and asks to weigh them before fixing. A new thread that could not be linked still gets its prompt, and the status note says the prompt was added to the message box.",
+      "summary": "On every open pull request's comments, reviews and discussions in the conversation and its threads in the diff, the button reads Fix in new thread when none is linked, Fix in thread naming the one linked thread, and Fix in thread with a chooser when several are linked; it is hidden on a closed or merged pull request. Each press reads the linked threads again: none starts a thread only if the button said Fix in new thread (otherwise it says none is linked any more), one uses that thread, several open the chooser newest link first with titles and link times (Cancel or Escape changes nothing; choosing there reads the linked threads again and hands over only if the chosen thread is still linked, otherwise says under the row that it is no longer linked and nothing was added), and a failed read says so under the row. The button is busy, and handing over another remark and Start thread are ignored, while its read or start runs. The prompt is added after what the message box holds, with the thread named, and nothing is sent; it quotes the comments with their place and diff and asks to weigh them before fixing. A new thread that could not be linked still gets its prompt, and the status note says the prompt was added to the message box, or that it was too long to hold everything; a comment hidden on the forge is labelled in the quoted text.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.activity", "prCockpit.pullRequests.linkedThreads", "prCockpit.pullRequests.startThread"],
       "proof": [
@@ -1503,12 +1503,12 @@
         {
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
-          "test": "labels the handoff button for none, one, several, and unreadable linked threads"
+          "test": "labels the handoff and add discussion buttons for none, one, several, and unreadable linked threads"
         },
         {
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
-          "test": "shows the handoff button on comments, reviews and discussions in the conversation"
+          "test": "shows the handoff and add discussion buttons on comments, reviews and discussions in the conversation"
         },
         {
           "kind": "scene",
@@ -1656,6 +1656,26 @@
           "test": "says the links could not be read after the choice, opening and typing nothing"
         },
         {
+          "kind": "unit",
+          "file": "src/views/pull-request-actions/thread-handoff.test.ts",
+          "test": "stops quoting comments at the first that does not fit and counts the rest missing"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-actions/thread-handoff.test.ts",
+          "test": "labels a comment hidden on the forge in the author line, whole and when its body is cut"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-actions/thread-handoff.test.ts",
+          "test": "reports cut false for a whole remark and a 30-line diff, and true when a comment or diff is shortened"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says in the note when a fix handoff was too long to hold everything"
+        },
+        {
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
           "test": "closes the chooser when the detail is read again as merged or not found, and keeps it closed when the pull request is open again"
@@ -1693,6 +1713,100 @@
           "kind": "scene",
           "file": "src/views/components/pull-request-image.scene.test.ts",
           "test": "keeps the alternative text until the image is ready, then shows it in the link to the original"
+        }
+      ]
+    },
+    {
+      "id": "add-review-discussion",
+      "title": "Ask a question about a review discussion in a thread",
+      "summary": "Beside Fix on every review comment, review and discussion in the conversation and the diff, Add to new thread or Add to thread puts the discussion into a thread's message box as context for your own question, sending nothing. Linked threads are read again at each press: none starts a new thread from Add to new thread, one uses it, several open a chooser, and a failed read or a thread gone meanwhile says so under the row. The panel names the thread in a status note, or says what was not read from the forge, and hides the button on a closed or merged pull request. A comment hidden on the forge is labelled in the prompt, and the note says when the message was too long to hold everything.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.activity", "prCockpit.pullRequests.linkedThreads", "prCockpit.pullRequests.startThread"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-state.test.ts",
+          "test": "words the add discussion button and tip for each known target"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-state.test.ts",
+          "test": "words the note of an added discussion and leaves out a find with the same id"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows the handoff and add discussion buttons on comments, reviews and discussions in the conversation"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "labels the handoff and add discussion buttons for none, one, several, and unreadable linked threads"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "adds a comment’s discussion to a new thread, with the context in its message box and the note beside the comment"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "adds a thread’s discussion to the one linked thread, naming it in the note and saying when later comments are left out"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "chooses which of several linked threads gets a discussion and adds it to the picked thread’s message box"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "creates no thread when Add to thread is pressed and none is linked any more, says so beside the comment, and starts one on the next press"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "ignores a press on one handoff button while the other runs, in either order"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows the add discussion button on resolved discussions and hides it on an empty comment"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "lets a thread in the diff add its discussion to its linked thread, adding the context to its message box"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "hides the handoff button on a merged or closed pull request in the conversation and the diff"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows that the chosen thread is gone beside the discussion and opens or types nothing"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-messages.test.ts",
+          "test": "labels a comment hidden on the forge in the author line, whole and cut, and keeps it from the activity"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/handoff-messages.test.ts",
+          "test": "reports cut false for a whole discussion and a 30-line diff, and true when a comment or diff is shortened"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says in the note when a discussion handoff was too long to hold everything"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says under the discussion button that nothing was added when the answer arrives behind another dialog"
         }
       ]
     }

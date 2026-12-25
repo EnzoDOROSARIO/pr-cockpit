@@ -12,12 +12,13 @@ import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-reque
 import { HandoffMessage } from '../pull-request-handoff/handoff-message.ts'
 import { handoffButtonStyle } from '../pull-request-handoff/handoff-button-style.ts'
 import {
+  discussionButtonWordsOf,
   handoffButtonBlockedBy,
   handoffButtonBusyOf,
   handoffButtonWordsOf,
+  handoffNoteTextOf,
   handoffProblemMessageOf,
-  handoffSubjectKey,
-  handoffThreadLabelOf,
+  sameHandoffSubject,
 } from '../pull-request-handoff/handoff-state.ts'
 import type { HandoffSubject } from '../pull-request-handoff/handoff-state.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
@@ -148,22 +149,52 @@ export const FixFindingButton = (h: ReviewH, subjectId: string, context: ReviewC
     .children(words.label)
 }
 
-export const HandoffNote = (h: ReviewH, subjectId: string, context: ReviewContext) => {
-  const subject: HandoffSubject = { _tag: 'Finding', subjectId }
-  const problem = context.handoffView === null ? null : handoffProblemMessageOf(context.handoffView, subject)
-  if (problem !== null) {
-    return h.p.class(styles.handoffProblem).attr('role', 'alert').attr('data-pr-handoff-problem', subjectId).children(problem)
+export const AddDiscussionButton = (h: ReviewH, subjectId: string, context: ReviewContext) => {
+  const view = context.handoffView
+  if (view === null) {
+    return null
   }
-  const { handedOff } = context.review
-  return handedOff !== null && handoffSubjectKey(handedOff.subject) === handoffSubjectKey(subject)
-    ? h.p
-        .class(styles.handedOff)
-        .attr('role', 'status')
-        .children(
-          `The prompt was added to the message box of ${handoffThreadLabelOf(handedOff.threadTitle, 'the thread')}: review it there, then send it.${handedOff.unread ? ' It says that later comments of this thread are not in it.' : ''}`,
-        )
+  const subject: HandoffSubject = { _tag: 'Discussion', subjectId }
+  const words = discussionButtonWordsOf(view.targets)
+  const busy = handoffButtonBusyOf(view, subject)
+  const blocked = handoffButtonBlockedBy(view)
+  return h.button
+    .attr('type', 'button')
+    .class(`${buttonClasses.ghostXs} ${handoffButtonStyle}`)
+    .attr('data-tip', words.tip)
+    .attr('aria-description', words.tip)
+    .attr('data-pr-add-discussion', subjectId)
+    .attr('aria-haspopup', words.hasPopup ? 'dialog' : undefined)
+    .attr('aria-busy', String(busy))
+    .attr('aria-disabled', blocked ? 'true' : undefined)
+    .on('click', PullRequestDetailPanelMessage.GotHandoffMessage({ message: HandoffMessage.Pressed({ subject }) }))
+    .children(words.label)
+}
+
+const HandoffFeedbackAt = (h: ReviewH, subjects: ReadonlyArray<HandoffSubject>, marker: string, context: ReviewContext) => {
+  const { handoffView, review } = context
+  const problem = handoffView === null ? null : subjects.reduce<string | null>((found, subject) => found ?? handoffProblemMessageOf(handoffView, subject), null)
+  if (problem !== null) {
+    return h.p.class(styles.handoffProblem).attr('role', 'alert').attr('data-pr-handoff-problem', marker).children(problem)
+  }
+  const { handedOff } = review
+  return handedOff !== null && subjects.some(subject => sameHandoffSubject(handedOff.subject, subject))
+    ? h.p.class(styles.handedOff).attr('role', 'status').children(handoffNoteTextOf(handedOff))
     : null
 }
+
+export const HandoffFeedback = (h: ReviewH, subject: HandoffSubject, marker: string, context: ReviewContext) => HandoffFeedbackAt(h, [subject], marker, context)
+
+export const HandoffNote = (h: ReviewH, subjectId: string, context: ReviewContext) =>
+  HandoffFeedbackAt(
+    h,
+    [
+      { _tag: 'Finding', subjectId },
+      { _tag: 'Discussion', subjectId },
+    ],
+    subjectId,
+    context,
+  )
 
 const RemarkBody = (h: ReviewH, remark: PullRequestComment | SubmittedReview, pullRequest: PullRequestTarget) =>
   Markdown(h, { document: parseMarkdown(remark.body), baseUrl: remark.url, pullRequest, subjectId: remark.id }).attr('data-pr-remark-body', '')
@@ -207,6 +238,7 @@ export const Remark = (h: ReviewH, options: RemarkOptions) => {
               .on('click', reviewing(ReviewMessage.OpenedField({ field: edit, text: remark.body })))
               .children('Edit'),
           options.fixable && written && FixFindingButton(h, remark.id, context),
+          options.fixable && written && AddDiscussionButton(h, remark.id, context),
           h.a
             .class(buttonClasses.ghostXs)
             .attr('href', remark.url)
