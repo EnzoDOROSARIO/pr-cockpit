@@ -94,6 +94,7 @@ describe('handoff targets', () => {
     expect(handoffProblemAfterLinksRead(problem({ _tag: 'NoThreadLinked' }), { _tag: 'None' })).toEqual(problem({ _tag: 'NoThreadLinked' }))
     expect(handoffProblemAfterLinksRead(problem({ _tag: 'NoThreadLinked' }), { _tag: 'One', thread: one })).toBeNull()
     expect(handoffProblemAfterLinksRead(problem({ _tag: 'StartFailed' }), { _tag: 'One', thread: one })).toEqual(problem({ _tag: 'StartFailed' }))
+    expect(handoffProblemAfterLinksRead(problem({ _tag: 'OtherDialogOpen' }), { _tag: 'None' })).toEqual(problem({ _tag: 'OtherDialogOpen' }))
     const gone = problem({ _tag: 'ChosenGone', threadId: 't2' })
     expect(handoffProblemAfterLinksRead(gone, { _tag: 'None' })).toEqual(gone)
     expect(handoffProblemAfterLinksRead(gone, { _tag: 'One', thread: one })).toEqual(gone)

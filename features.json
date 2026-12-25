@@ -1654,6 +1654,21 @@
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
           "test": "says the links could not be read after the choice, opening and typing nothing"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "closes the chooser when the detail is read again as merged or not found, and keeps it closed when the pull request is open again"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "hands nothing over when the linked-threads answer arrives behind the submit dialog, for none, one, several or a chosen thread, then works on the next press"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "hands nothing over when the linked-threads answer arrives behind the merge dialog, then works on the next press"
         }
       ]
     },

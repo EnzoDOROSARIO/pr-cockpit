@@ -530,7 +530,9 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
   const { answer } = page
   const heard =
     answer._tag === 'Found' ? newestHeadAfter($.model, answer.detail.headSha, answer.fetchedAt) : { newestHead: $.model.newestHead, heldHead: $.model.heldHead }
-  const answered = $.evolve({ detail: answeredWith(page), ...heard })
+  const pageRead = $.evolve({ detail: answeredWith(page), ...heard })
+  const answered =
+    answer._tag === 'Found' && answer.detail.state === 'open' ? pageRead : pageRead.evolve({ handoff: handoff => ({ ...handoff, chooser: null }) })
   const changed = target !== null && changedBetween(latestValueOf($.model.detail), page)
   const rereadsActivity = changed && latestValueOf(activity) !== null && !activity.waiting
   const withActivity = rereadsActivity ? answered.evolve({ activity: readingAnswer }).run(ReadPullRequestActivity.make({ pullRequest: target })) : answered
@@ -797,6 +799,7 @@ const handoffPromptOf = (model: PullRequestDetailPanelModel, subject: HandoffSub
 }
 
 const NO_THREAD_LINKED_PROBLEM = 'No thread is linked to this pull request any more. Press again to start one.'
+const OTHER_DIALOG_OPEN_PROBLEM = 'Nothing was added, because another dialog was open. Press the button again.'
 
 const handoffPressed = ($: PullRequestDetailPanelUpdate, subject: HandoffSubject): PullRequestDetailPanelStep => {
   const { target, handoff } = $.model
@@ -827,6 +830,15 @@ const linkedThreadsRead = ($: PullRequestDetailPanelUpdate, output: PullRequestL
     const resolved = handoffPromptOf(model, running.subject)
     if (resolved === null) {
       return answered
+    }
+    if (model.mergeDialog !== null || model.review.dialog !== null) {
+      return answered.evolve({
+        handoff: {
+          ...handoff,
+          running: null,
+          problem: { subject: running.subject, kind: { _tag: 'OtherDialogOpen' }, message: OTHER_DIALOG_OPEN_PROBLEM },
+        },
+      })
     }
     const targets = handoffTargetsOfThreads(output.threads)
     const pressed = running.pressed

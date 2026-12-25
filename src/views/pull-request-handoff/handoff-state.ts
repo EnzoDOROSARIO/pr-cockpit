@@ -115,6 +115,7 @@ export const HandoffProblemKind = Schema.TaggedUnion({
   NoThreadLinked: {},
   StartFailed: {},
   ChosenGone: { threadId: Schema.String },
+  OtherDialogOpen: {},
 })
 export type HandoffProblemKind = typeof HandoffProblemKind.Type
 
@@ -143,6 +144,7 @@ export const handoffProblemAfterLinksRead = (problem: HandoffProblem | null, tar
       return linked ? null : problem
     }
     case 'StartFailed':
+    case 'OtherDialogOpen':
       return problem
   }
 }
