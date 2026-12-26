@@ -91,6 +91,16 @@ const attachmentIdOf = (address: string): string | null => {
   return uuid !== undefined && UUID.test(uuid) ? uuid.toLowerCase() : null
 }
 
+const escapedMarkdownDestination = (address: string): string =>
+  address
+    .replaceAll('\\', String.raw`\\`)
+    .replaceAll('&', String.raw`\&`)
+    .replaceAll('<', String.raw`\<`)
+    .replaceAll('>', String.raw`\>`)
+    .replaceAll(/\p{Cc}/gu, character => encodeURIComponent(character))
+
+export const gitHubUnsentImageMarkdown = (address: string): string => `![](<${escapedMarkdownDestination(address)}>)`
+
 export const gitHubImageAddressOf = (images: ReadonlyArray<GitHubRenderedImage>, written: string): string | null => {
   const sought = normalized(written)
   const attachment = attachmentIdOf(written)

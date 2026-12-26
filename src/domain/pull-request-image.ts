@@ -18,6 +18,7 @@ export const isImagePath = (path: string): boolean => {
 export const PullRequestImageText = Schema.TaggedUnion({
   Description: {},
   Remark: { id: Schema.NonEmptyString.check(Schema.isMaxLength(200)) },
+  Unsent: {},
 })
 export type PullRequestImageText = typeof PullRequestImageText.Type
 

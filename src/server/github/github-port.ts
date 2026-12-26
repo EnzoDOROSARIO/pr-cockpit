@@ -67,10 +67,17 @@ export type GitHubGraphqlVariable = string | number | boolean | null | ReadonlyA
 
 export type GitHubGraphqlVariables = Readonly<Record<string, GitHubGraphqlVariable>>
 
+export interface GitHubMarkdownRequest {
+  readonly text: string
+  readonly mode: 'gfm'
+  readonly context: string
+}
+
 export interface GitHubPort {
   readonly host: ForgeHost
   readonly graphql: (query: string, variables: GitHubGraphqlVariables) => Effect.Effect<GitHubGraphqlResponse, GitHubPortError>
   readonly rest: (request: GitHubRestRequest) => Effect.Effect<GitHubRestResponse, GitHubPortError>
   readonly raw: (request: GitHubRawRequest) => Effect.Effect<GitHubRawResponse, GitHubPortError>
+  readonly markdown: (request: GitHubMarkdownRequest) => Effect.Effect<string, GitHubPortError>
   readonly viewerLogin: Effect.Effect<string, GitHubPortError>
 }

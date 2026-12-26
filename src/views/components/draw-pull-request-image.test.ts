@@ -6,7 +6,13 @@ import { makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
 import { answerOperation, makeFakeKernelClient } from '../testing/fake-kernel-client.ts'
 import { drawImageBytes, drawPullRequestImage } from './draw-pull-request-image.ts'
 
-const written = { pullRequest: makePullRequestTarget(7), subjectId: 'IC_1', address: 'https://example.com/a.png', width: null, height: null }
+const written = {
+  pullRequest: makePullRequestTarget(7),
+  imageText: { _tag: 'Remark' as const, id: 'IC_1' },
+  address: 'https://example.com/a.png',
+  width: null,
+  height: null,
+}
 
 const makePage = () => {
   const live = new Set<string>()
@@ -132,7 +138,10 @@ describe('drawPullRequestImage', () => {
     Effect.gen(function* () {
       const client = clientWith(null)
       const running = yield* Effect.forkChild(
-        drawPullRequestImage(document.createElement('span'), { ...written, subjectId: null }).pipe(Effect.scoped, Effect.provide(client.layer)),
+        drawPullRequestImage(document.createElement('span'), { ...written, imageText: { _tag: 'Description' } }).pipe(
+          Effect.scoped,
+          Effect.provide(client.layer),
+        ),
         { startImmediately: true },
       )
       page.scroll(true)

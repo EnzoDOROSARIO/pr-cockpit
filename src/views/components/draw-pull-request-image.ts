@@ -3,6 +3,7 @@ import { KernelClient } from '@notrecode/web-plugin/client'
 import { Effect, Schema } from 'effect'
 import { Base64 } from 'effect/encoding'
 import { prCockpitPullRequestsImage } from '../../contracts/pull-request-image-contract.ts'
+import { PullRequestImageText } from '../../domain/pull-request-image.ts'
 import type { PullRequestImage } from '../../domain/pull-request-image.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 
@@ -124,19 +125,18 @@ export const drawImageBytes = (image: PullRequestImage): Effect.Effect<DrawnImag
 
 const DrawPullRequestImageArgs = {
   pullRequest: PullRequestTarget,
-  subjectId: Schema.NullOr(Schema.String),
+  imageText: PullRequestImageText,
   address: Schema.String,
   width: Schema.NullOr(Schema.String),
   height: Schema.NullOr(Schema.String),
 }
 type DrawPullRequestImageArgs = Schema.Struct.Type<typeof DrawPullRequestImageArgs>
 
-export const drawPullRequestImage = (place: HTMLElement, { pullRequest, subjectId, address, width, height }: DrawPullRequestImageArgs) =>
+export const drawPullRequestImage = (place: HTMLElement, { pullRequest, imageText, address, width, height }: DrawPullRequestImageArgs) =>
   Effect.gen(function* () {
     yield* nearScreen(place)
     const client = yield* KernelClient
-    const text = subjectId === null ? ({ _tag: 'Description' } as const) : ({ _tag: 'Remark', id: subjectId } as const)
-    const answer = yield* client.invoke(prCockpitPullRequestsImage, { pullRequest, text, address })
+    const answer = yield* client.invoke(prCockpitPullRequestsImage, { pullRequest, text: imageText, address })
     if (answer._tag !== 'Found') {
       return null
     }

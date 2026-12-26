@@ -29,6 +29,7 @@ import {
 } from './pull-request-review-state.ts'
 import type { PullRequestReviewState, ReviewAsk, ReviewFacts } from './pull-request-review-state.ts'
 import { cancelQuickApprovalArmed, quickApprovalStandingOf, settleQuickApproval } from './quick-approval.ts'
+import { writingModeOf } from './writing-state.ts'
 
 const facts: ReviewFacts = {
   headSha: 'aaaa',
@@ -1522,5 +1523,114 @@ describe('reviewAfter: choosing several lines and choosing lines from the box', 
     const removed = afterMany(on.review, ReviewMessage.ChangedKeptDrafts({ change: { before: opened.review.drafts, after: noReviewDrafts } }))
     expect(removed.review.choosingLines).toBeNull()
     expect(removed.review.drafts.texts).toEqual([])
+  })
+})
+
+describe('writing modes follow the text and the dialog', () => {
+  it('returns to Write when a send succeeds after Preview was pressed while it was sending', () => {
+    const write = { _tag: 'Comment', body: 'Hello' } as const
+    const starting = after(
+      initialReviewState,
+      ReviewMessage.OpenedField({ field: comment, text: '' }),
+      ReviewMessage.TypedText({ field: comment, text: 'Hello' }),
+      ReviewMessage.SubmittedField({ field: comment }),
+    )
+    expect(isTaskRunning(taskOf(starting.review, 'comment'))).toBe(true)
+    const previewing = after(starting.review, ReviewMessage.SelectedWritingMode({ field: comment, mode: 'preview', focusTextarea: false }))
+    expect(writingModeOf(previewing.review.writing, reviewFieldKey(comment))).toBe('preview')
+    const sent = after(previewing.review, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } }))
+    expect(fieldTextOf(sent.review, comment)).toBeNull()
+    expect(writingModeOf(sent.review.writing, reviewFieldKey(comment))).toBe('write')
+  })
+
+  it('returns to Write when another panel removes the field text', () => {
+    const previewing = after(
+      initialReviewState,
+      ReviewMessage.OpenedField({ field: comment, text: '' }),
+      ReviewMessage.TypedText({ field: comment, text: 'Hello' }),
+      ReviewMessage.SelectedWritingMode({ field: comment, mode: 'preview', focusTextarea: false }),
+    )
+    const otherPanel = after(
+      previewing.review,
+      ReviewMessage.ChangedKeptDrafts({
+        change: { before: previewing.review.drafts, after: noReviewDrafts },
+      }),
+    )
+    expect(fieldTextOf(otherPanel.review, comment)).toBeNull()
+    expect(writingModeOf(otherPanel.review.writing, reviewFieldKey(comment))).toBe('write')
+  })
+
+  it('keeps Preview and the text when a send fails while Preview is shown', () => {
+    const write = { _tag: 'Comment', body: 'Hello' } as const
+    const previewing = after(
+      initialReviewState,
+      ReviewMessage.OpenedField({ field: comment, text: '' }),
+      ReviewMessage.TypedText({ field: comment, text: 'Hello' }),
+      ReviewMessage.SelectedWritingMode({ field: comment, mode: 'preview', focusTextarea: false }),
+    )
+    const starting = after(previewing.review, ReviewMessage.SubmittedField({ field: comment }))
+    expect(isTaskRunning(taskOf(starting.review, 'comment'))).toBe(true)
+    expect(writingModeOf(starting.review.writing, reviewFieldKey(comment))).toBe('preview')
+    const failed = after(starting.review, ReviewMessage.FailedWriteReview({ write, message: 'answer lost' }))
+    expect(fieldTextOf(failed.review, comment)).toBe('Hello')
+    expect(writingModeOf(failed.review.writing, reviewFieldKey(comment))).toBe('preview')
+
+    const refused = after(starting.review, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Blocked', message: 'not now' } }))
+    expect(fieldTextOf(refused.review, comment)).toBe('Hello')
+    expect(writingModeOf(refused.review.writing, reviewFieldKey(comment))).toBe('preview')
+  })
+
+  it('submits from Preview and returns to Write, empty, on a successful answer', () => {
+    const write = { _tag: 'Comment', body: 'Hello' } as const
+    const previewing = after(
+      initialReviewState,
+      ReviewMessage.OpenedField({ field: comment, text: '' }),
+      ReviewMessage.TypedText({ field: comment, text: 'Hello' }),
+      ReviewMessage.SelectedWritingMode({ field: comment, mode: 'preview', focusTextarea: false }),
+    )
+    const starting = after(previewing.review, ReviewMessage.SubmittedField({ field: comment }))
+    expect(writingModeOf(starting.review.writing, reviewFieldKey(comment))).toBe('preview')
+    const sent = after(starting.review, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } }))
+    expect(fieldTextOf(sent.review, comment)).toBeNull()
+    expect(writingModeOf(sent.review.writing, reviewFieldKey(comment))).toBe('write')
+  })
+
+  it('keeps Preview when a submit from Preview is refused before sending', () => {
+    const emptyPreview = after(
+      initialReviewState,
+      ReviewMessage.OpenedField({ field: comment, text: '' }),
+      ReviewMessage.SelectedWritingMode({ field: comment, mode: 'preview', focusTextarea: false }),
+    )
+    const emptySubmitted = after(emptyPreview.review, ReviewMessage.SubmittedField({ field: comment }))
+    expect(isTaskRunning(taskOf(emptySubmitted.review, 'comment'))).toBe(false)
+    expect(writingModeOf(emptySubmitted.review.writing, reviewFieldKey(comment))).toBe('preview')
+
+    const summaryPreview = after(
+      initialReviewState,
+      ReviewMessage.OpenedDialog({ dialog: 'submit' }),
+      ReviewMessage.OpenedField({ field: summary, text: '' }),
+      ReviewMessage.TypedText({ field: summary, text: 'Notes' }),
+      ReviewMessage.SelectedWritingMode({ field: summary, mode: 'preview', focusTextarea: false }),
+    )
+    const blocked = reviewAfter(summaryPreview.review, ReviewMessage.SubmittedField({ field: summary }), { ...facts, verdicts: [] })
+    expect(isTaskRunning(taskOf(blocked.review, 'summary'))).toBe(false)
+    expect(fieldTextOf(blocked.review, summary)).toBe('Notes')
+    expect(writingModeOf(blocked.review.writing, reviewFieldKey(summary))).toBe('preview')
+  })
+
+  it('forgets the Summary mode when the Submit review window closes and opens again', () => {
+    const previewing = after(
+      initialReviewState,
+      ReviewMessage.OpenedDialog({ dialog: 'submit' }),
+      ReviewMessage.OpenedField({ field: summary, text: '' }),
+      ReviewMessage.TypedText({ field: summary, text: 'Notes' }),
+      ReviewMessage.SelectedWritingMode({ field: summary, mode: 'preview', focusTextarea: false }),
+    )
+    expect(writingModeOf(previewing.review.writing, reviewFieldKey(summary))).toBe('preview')
+    const closed = after(previewing.review, ReviewMessage.ClosedDialog())
+    expect(fieldTextOf(closed.review, summary)).toBe('Notes')
+    expect(writingModeOf(closed.review.writing, reviewFieldKey(summary))).toBe('write')
+    const reopened = after(closed.review, ReviewMessage.OpenedDialog({ dialog: 'submit' }))
+    expect(writingModeOf(reopened.review.writing, reviewFieldKey(summary))).toBe('write')
   })
 })

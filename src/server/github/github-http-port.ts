@@ -5,6 +5,7 @@ import { GitHubAuthUnavailable, GitHubRequestFailed } from './github-port.ts'
 import type {
   GitHubGraphqlResponse,
   GitHubGraphqlVariables,
+  GitHubMarkdownRequest,
   GitHubPort,
   GitHubPortError,
   GitHubRawRequest,
@@ -169,6 +170,23 @@ export const makeGitHubHttpPort = Effect.fnUntraced(function* (options: GitHubHt
     return answer
   })
 
+  const markdown = Effect.fn('GitHubPort.markdown')(function* (request: GitHubMarkdownRequest) {
+    const response = yield* sendAsViewer(`${roots.rest}/markdown`, 'POST', request)
+    const html = yield* Effect.tryPromise({
+      try: () => response.text(),
+      catch: cause => new GitHubRequestFailed({ host, status: response.status, message: `GitHub answer unreadable: POST /markdown: ${String(cause)}` }),
+    })
+    if (!response.ok) {
+      return yield* new GitHubRequestFailed({
+        host,
+        status: response.status,
+        message: `GitHub request failed: POST /markdown answered ${response.status}: ${html.slice(0, 300)}`,
+        ...Option.match(decodeRefusal(html), { onNone: () => ({}), onSome: ({ message }) => ({ refusal: message }) }),
+      })
+    }
+    return html
+  })
+
   const restOrigin = new URL(roots.rest).origin
 
   type RawAttempt =
@@ -324,6 +342,6 @@ export const makeGitHubHttpPort = Effect.fnUntraced(function* (options: GitHubHt
     return decoded.viewer.login
   }).pipe(Effect.withSpan('GitHubPort.viewerLogin'))
 
-  const port: GitHubPort = { host, graphql, rest, raw, viewerLogin }
+  const port: GitHubPort = { host, graphql, rest, raw, markdown, viewerLogin }
   return port
 })

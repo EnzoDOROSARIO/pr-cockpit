@@ -109,6 +109,7 @@ import {
   GITHUB_REMARK_HTML_QUERY,
   gitHubImageAddressOf,
   gitHubRenderedImagesOf,
+  gitHubUnsentImageMarkdown,
   GitHubRenderedTextData,
   remarkHtmlOf,
 } from './github-pull-request-images.ts'
@@ -213,10 +214,9 @@ interface PendingSearch {
   readonly after: string | null
 }
 
-interface RenderedTextKey {
-  readonly pullRequest: PullRequestTarget
-  readonly text: PullRequestImageText
-}
+type RenderedTextKey =
+  | { readonly pullRequest: PullRequestTarget; readonly text: Exclude<PullRequestImageText, { readonly _tag: 'Unsent' }> }
+  | { readonly pullRequest: PullRequestTarget; readonly text: Extract<PullRequestImageText, { readonly _tag: 'Unsent' }>; readonly address: string }
 
 interface RenderedImages {
   readonly images: ReadonlyArray<GitHubRenderedImage>
@@ -813,7 +813,14 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     return answer
   })
 
-  const readRenderedImages = Effect.fn('GitHubStrategy.readRenderedImages')(function* ({ pullRequest, text }: RenderedTextKey) {
+  const readRenderedImages = Effect.fn('GitHubStrategy.readRenderedImages')(function* (key: RenderedTextKey) {
+    if ('address' in key) {
+      const html = yield* port
+        .markdown({ text: gitHubUnsentImageMarkdown(key.address), mode: 'gfm', context: key.pullRequest.repository })
+        .pipe(Effect.mapError(toForgeError))
+      return { images: gitHubRenderedImagesOf(html), readAtMillis: yield* Clock.currentTimeMillis } satisfies RenderedImages
+    }
+    const { pullRequest, text } = key
     const { owner, name } = repositoryOfTarget(pullRequest)
     const variables = { owner, name, number: pullRequest.number }
     const response = yield* text._tag === 'Description'
@@ -843,7 +850,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     )
 
   const pullRequestImage = Effect.fn('GitHubStrategy.pullRequestImage')(function* (pullRequest: PullRequestTarget, image: PullRequestImageRef) {
-    const key: RenderedTextKey = { pullRequest, text: image.text }
+    const key: RenderedTextKey = image.text._tag === 'Unsent' ? { pullRequest, text: image.text, address: image.address } : { pullRequest, text: image.text }
     let rendered = yield* Cache.get(renderedImages, key)
     let address = gitHubImageAddressOf(rendered.images, image.address)
     if (address === null && (yield* Clock.currentTimeMillis) - rendered.readAtMillis > REREAD_FOR_MISSING_IMAGE_AFTER_MILLIS) {

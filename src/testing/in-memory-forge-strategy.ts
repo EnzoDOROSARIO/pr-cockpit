@@ -235,8 +235,16 @@ const asTeamReviewRequest = (entry: PullRequestListEntry, request: PullRequestSe
   involvement: request.filters.involvement === 'reviewing' ? 'review-requested' : 'other',
 })
 
-const sameText = (left: PullRequestImageText, right: PullRequestImageText): boolean =>
-  left._tag === 'Description' ? right._tag === 'Description' : right._tag === 'Remark' && left.id === right.id
+const sameText = (left: PullRequestImageText, right: PullRequestImageText): boolean => {
+  switch (left._tag) {
+    case 'Description':
+      return right._tag === 'Description'
+    case 'Remark':
+      return right._tag === 'Remark' && left.id === right.id
+    case 'Unsent':
+      return right._tag === 'Unsent'
+  }
+}
 
 export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemoryForgeStrategy => {
   const host = ForgeHost.make(options.host ?? 'github.com')

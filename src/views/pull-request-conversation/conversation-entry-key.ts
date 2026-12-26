@@ -106,7 +106,18 @@ export const conversationEntryDependencyKey = (entry: ConversationEntry, review:
           review.threadReadings[entry.thread.id] ?? null,
         ]
       : null
-  return JSON.stringify([texts, unanswered, tasks, thread, reactorsEntryKey(reactors, ids)])
+  return JSON.stringify([texts, unanswered, tasks, thread, reactorsEntryKey(reactors, ids), writingOfEntry(entry, review, ids)])
+}
+
+const writingOfEntry = (entry: ConversationEntry, review: PullRequestReviewState, ids: ReadonlyArray<string>): ReadonlyArray<readonly [string, unknown]> => {
+  const keys = [
+    ...(entry._tag === 'Thread' ? [reviewFieldKey({ _tag: 'Reply', threadId: entry.thread.id })] : []),
+    ...ids.flatMap(id => [
+      reviewFieldKey({ _tag: 'Edit', commentId: id, place: 'conversation' }),
+      reviewFieldKey({ _tag: 'Edit', commentId: id, place: 'thread' }),
+    ]),
+  ]
+  return keys.flatMap(key => (Object.hasOwn(review.writing, key) ? [[key, review.writing[key]] as const] : []))
 }
 
 export const sharedEntryContextKey = (context: ReviewContext): string =>

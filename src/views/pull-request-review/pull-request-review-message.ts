@@ -6,6 +6,7 @@ import { QuotedLines } from '../../domain/diff-placement.ts'
 import { DiffLineRef } from '../../domain/pull-request-review.ts'
 import { ReactionContent, ReviewVerdict } from '../../domain/pull-request-activity.ts'
 import { DraftReviewComment, PullRequestReviewWrite, ReviewAnchor, reviewAnchorKey, ReviewerRef } from '../../domain/pull-request-review.ts'
+import { WritingMode } from './writing-state.ts'
 
 export const ReviewField = Schema.TaggedUnion({
   Comment: {},
@@ -53,6 +54,9 @@ export type ReviewDialog = typeof ReviewDialog.Type
 
 export const ReviewMessage = UiSchema.TaggedEnum({
   TypedText: { field: ReviewField, text: Schema.String },
+  SelectedWritingMode: { field: ReviewField, mode: WritingMode, focusTextarea: Schema.Boolean },
+  MovedWritingTab: { field: ReviewField, mode: WritingMode },
+  WritingFocused: { field: ReviewField },
   OpenedField: { field: ReviewField, text: Schema.String },
   ClosedField: { field: ReviewField },
   SubmittedField: { field: ReviewField },

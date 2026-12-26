@@ -5,6 +5,7 @@ import { GitHubRequestFailed } from '../server/github/github-port.ts'
 import type {
   GitHubGraphqlError,
   GitHubGraphqlVariables,
+  GitHubMarkdownRequest,
   GitHubPort,
   GitHubPortError,
   GitHubRawBody,
@@ -27,11 +28,14 @@ export type RawReplay =
   | { readonly _tag: 'Answer'; readonly body: GitHubRawBody; readonly rateLimit?: ForgeRateLimit }
   | { readonly _tag: 'Failure'; readonly error: GitHubPortError }
 
+export type MarkdownReplay = { readonly _tag: 'Answer'; readonly html: string } | { readonly _tag: 'Failure'; readonly error: GitHubPortError }
+
 export interface ReplayingGitHubPort {
   readonly port: GitHubPort
   readonly graphqlCalls: () => ReadonlyArray<ReplayedGraphqlCall>
   readonly restCalls: () => ReadonlyArray<GitHubRestRequest>
   readonly rawCalls: () => ReadonlyArray<GitHubRawRequest>
+  readonly markdownCalls: () => ReadonlyArray<GitHubMarkdownRequest>
   readonly viewerLookups: () => number
 }
 
@@ -43,11 +47,13 @@ export const makeReplayingGitHubPort = (options: {
   readonly answer?: (call: ReplayedGraphqlCall) => GraphqlReplay
   readonly answerRest?: (request: GitHubRestRequest) => RestReplay
   readonly answerRaw?: (request: GitHubRawRequest) => RawReplay
+  readonly answerMarkdown?: (request: GitHubMarkdownRequest) => MarkdownReplay
 }): ReplayingGitHubPort => {
   const host = ForgeHost.make(options.host ?? 'github.com')
   const calls: Array<ReplayedGraphqlCall> = []
   const restCalls: Array<GitHubRestRequest> = []
   const rawCalls: Array<GitHubRawRequest> = []
+  const markdownCalls: Array<GitHubMarkdownRequest> = []
   let viewerLookups = 0
   const unanswered = (what: string) => ({
     _tag: 'Failure' as const,
@@ -78,10 +84,23 @@ export const makeReplayingGitHubPort = (options: {
           ? Effect.fail(replay.error)
           : Effect.succeed({ body: replay.body, rateLimit: Option.fromUndefinedOr(replay.rateLimit) })
       }),
+    markdown: request =>
+      Effect.suspend(() => {
+        markdownCalls.push(request)
+        const replay = options.answerMarkdown?.(request) ?? unanswered('POST /markdown')
+        return replay._tag === 'Failure' ? Effect.fail(replay.error) : Effect.succeed(replay.html)
+      }),
     viewerLogin: Effect.suspend(() => {
       viewerLookups += 1
       return typeof options.viewer === 'string' ? Effect.succeed(options.viewer) : Effect.fail(options.viewer)
     }),
   }
-  return { port, graphqlCalls: () => [...calls], restCalls: () => [...restCalls], rawCalls: () => [...rawCalls], viewerLookups: () => viewerLookups }
+  return {
+    port,
+    graphqlCalls: () => [...calls],
+    restCalls: () => [...restCalls],
+    rawCalls: () => [...rawCalls],
+    markdownCalls: () => [...markdownCalls],
+    viewerLookups: () => viewerLookups,
+  }
 }

@@ -11,7 +11,7 @@ const light = 'https://example.com/light.png'
 const dark = 'https://example.com/dark.png'
 const props: PullRequestImageProps = {
   pullRequest: makePullRequestTarget(7),
-  subjectId: 'IC_1',
+  imageText: { _tag: 'Remark', id: 'IC_1' },
   sources: [],
   address: light,
   alt: 'The queue',
@@ -19,7 +19,7 @@ const props: PullRequestImageProps = {
   height: null,
   inLink: false,
 }
-const drawing = (address: string) => DrawPullRequestImage({ pullRequest: props.pullRequest, subjectId: 'IC_1', address, width: null, height: null })
+const drawing = (address: string) => DrawPullRequestImage({ pullRequest: props.pullRequest, imageText: props.imageText, address, width: null, height: null })
 const image = Locator.tag('img')
 const link = Locator.tag('a')
 

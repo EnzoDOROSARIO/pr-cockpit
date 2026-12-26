@@ -20,7 +20,7 @@ const setScheme = (scheme: 'light' | 'dark') => {
 
 const Text = Html.component({
   name: 'Text',
-  props: Schema.Struct({ body: Schema.String, subjectId: Schema.NullOr(Schema.String) }),
+  props: Schema.Struct({ body: Schema.String }),
   model: Schema.Struct({ shown: Schema.Boolean }),
   message: Schema.TaggedStruct('Closed', {}),
 }).make({
@@ -34,12 +34,12 @@ const Text = Html.component({
           document: parseMarkdown(h.props.body),
           baseUrl: 'https://github.com/octo-org/octo-repo/pull/7',
           pullRequest: target,
-          subjectId: h.props.subjectId,
+          imageText: { _tag: 'Description' },
         }),
     ),
 })
 
-const play = (body: string) => HtmlPlay.make(Text, { body, subjectId: null }).pipe(Effect.provide(makeFakeKernelClient([]).layer))
+const play = (body: string) => HtmlPlay.make(Text, { body }).pipe(Effect.provide(makeFakeKernelClient([]).layer))
 const link = Locator.tag('a')
 
 describe('images in Markdown', () => {

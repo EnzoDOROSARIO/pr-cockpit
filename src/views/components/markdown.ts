@@ -10,6 +10,7 @@ import { newlineToBreak } from 'mdast-util-newline-to-break'
 import { toHast } from 'mdast-util-to-hast'
 import { gfm } from 'micromark-extension-gfm'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
+import type { PullRequestImageText } from '../../domain/pull-request-image.ts'
 import { css } from '../design/css.ts'
 import { firstAddressOfSrcset, schemeOfMedia } from './image-sources.ts'
 import type { ImageSource } from './image-sources.ts'
@@ -185,12 +186,12 @@ export const Markdown = <M>(
     readonly document: Nodes
     readonly baseUrl: string
     readonly pullRequest: PullRequestTarget
-    readonly subjectId: string | null
+    readonly imageText: PullRequestImageText
     readonly onRemarkLink?: (address: string) => M | undefined
   },
 ) => {
   type Content = View.Children<M, KernelClient>[number]
-  const { document, baseUrl, pullRequest, subjectId, onRemarkLink } = options
+  const { document, baseUrl, pullRequest, imageText, onRemarkLink } = options
   let imageCount = 0
 
   const link = (href: string, children: ReadonlyArray<Content>): Content => {
@@ -209,10 +210,10 @@ export const Markdown = <M>(
     imageCount += 1
     return [
       PullRequestImageView(h, {
-        key: `${subjectId ?? 'description'}:${imageCount}`,
+        key: `${imageText._tag === 'Remark' ? imageText.id : imageText._tag === 'Description' ? 'description' : 'unsent'}:${imageCount}`,
         props: {
           pullRequest,
-          subjectId,
+          imageText,
           sources: place.sources,
           address,
           alt,

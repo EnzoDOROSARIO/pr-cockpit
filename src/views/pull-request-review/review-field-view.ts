@@ -2,7 +2,7 @@ import type { View } from '@effect/ui'
 import { Html } from '@effect/ui/html'
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { phoneTargets } from '@notrecode/web-plugin/design'
-import { COMMENT_MAX_LENGTH, isCommentBody } from '../../domain/pull-request-review.ts'
+import { isCommentBody } from '../../domain/pull-request-review.ts'
 import { css } from '../design/css.ts'
 import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
 import type { ReviewField } from './pull-request-review-message.ts'
@@ -12,10 +12,13 @@ import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
 import type { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { MaybeSentNotice } from './review-notices.ts'
+import { writingModeOf } from './writing-state.ts'
+import { WritingFieldSurface } from './writing-field.ts'
+
+export { ReviewFieldRef } from './writing-field.ts'
 
 export const SUBMIT_REVIEW_DIALOG_ID = 'pull-request-submit-review'
 
-export const ReviewFieldRef = Html.ref('ReviewField', 'textarea')
 export const LineAboveRef = Html.ref('LineAbove', 'button')
 export const LineBelowRef = Html.ref('LineBelow', 'button')
 
@@ -53,29 +56,6 @@ const styles = {
     transitionDuration: 'fast',
     transitionTimingFunction: 'hover',
     _motionReduce: { transitionProperty: 'none' },
-  }),
-  textarea: css.class({
-    width: '100%',
-    minWidth: 0,
-    boxSizing: 'border-box',
-    paddingTop: 0.5,
-    paddingRight: 1.5,
-    paddingBottom: 1,
-    paddingLeft: 1.5,
-    borderWidth: '0',
-    outline: 'none',
-    backgroundColor: 'transparent',
-    color: 'fg',
-    fontFamily: 'sans',
-    fontSize: 'sm',
-    lineHeight: 'tight',
-    minHeight: '64px',
-    maxHeight: '320px',
-    overflowY: 'auto',
-    fieldSizing: 'content',
-    resize: 'none',
-    phone: { fontSize: 'field' },
-    noFieldSizing: { resize: 'vertical' },
   }),
   middle: css.class({ display: 'flex', flexDirection: 'column', gap: 0.75, minWidth: 0, paddingInline: 1.5, paddingBottom: 0.75 }),
   feedback: css.class({ minWidth: 0, paddingInline: 1.5, paddingBottom: 0.75 }),
@@ -116,37 +96,21 @@ export const ReviewTextArea = (
   },
 ) => {
   const { field, text } = options
-  const area = h.textarea
-    .class(styles.textarea)
-    .ref(ReviewFieldRef.at(reviewFieldKey(field)))
-    .attr('aria-label', options.label)
-    // The dialog's own way to name what takes the focus once it is gone: without it, its trigger would.
-    .attr(
-      'data-final-focus',
-      options.finalFocusOnClose ?? (options.context.review.fieldToFocusOnClose === reviewFieldKey(field) ? SUBMIT_REVIEW_DIALOG_ID : undefined),
-    )
-    .attr('placeholder', options.placeholder)
-    .attr('rows', '3')
-    .attr('maxlength', String(COMMENT_MAX_LENGTH))
-    .value(text)
-    .on('input', ({ value }) => reviewing(ReviewMessage.TypedText({ field, text: value })))
-    .on('keydown', ({ key, ctrl, meta, composing, repeat }) => {
-      if (composing || repeat) {
-        return undefined
-      }
-      if (key === 'Enter' && (ctrl || meta)) {
-        return reviewing(ReviewMessage.SubmittedField({ field }))
-      }
-      if (key === 'Escape' && options.closes) {
-        return options.context.review.choosingLines === null
-          ? text.trim() === ''
-            ? reviewing(ReviewMessage.ClosedField({ field }))
-            : undefined
-          : reviewing(ReviewMessage.CancelledChooseLines())
-      }
-      return undefined
-    })
-  return options.framed === false ? area : h.div.class(`${styles.card} ${styles.summaryFrame}`).children(area)
+  const key = reviewFieldKey(field)
+  const { context } = options
+  const field$ = WritingFieldSurface(h, {
+    field,
+    text,
+    label: options.label,
+    placeholder: options.placeholder,
+    closes: options.closes,
+    choosingLines: options.context.review.choosingLines !== null,
+    pullRequest: context.pullRequest,
+    pullRequestUrl: context.pullRequestUrl,
+    mode: writingModeOf(context.review.writing, key),
+    finalFocus: options.finalFocusOnClose ?? (options.context.review.fieldToFocusOnClose === key ? SUBMIT_REVIEW_DIALOG_ID : null),
+  })
+  return options.framed === false ? field$ : h.div.class(`${styles.card} ${styles.summaryFrame}`).children(field$)
 }
 
 export interface ReviewFieldHeader {

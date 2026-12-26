@@ -1,3 +1,6 @@
+import { fromMarkdown } from 'mdast-util-from-markdown'
+import { gfmFromMarkdown } from 'mdast-util-gfm'
+import { gfm } from 'micromark-extension-gfm'
 import { describe, expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { TestClock } from 'effect/testing'
@@ -6,12 +9,13 @@ import { PullRequestImageRefusal } from '../../domain/pull-request-image.ts'
 import { makePng } from '../../testing/image-fixtures.ts'
 import { makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
 import { makeReplayingGitHubPort } from '../../testing/replaying-github-port.ts'
-import type { ReplayedGraphqlCall } from '../../testing/replaying-github-port.ts'
+import type { MarkdownReplay, ReplayedGraphqlCall } from '../../testing/replaying-github-port.ts'
+import { GitHubRequestFailed } from './github-port.ts'
 import { readPullRequestImage } from '../pull-requests/pull-request-image.ts'
 import { makeForgeRegistry } from '../forge/forge-registry.ts'
 import type { DownloadGitHubImage } from './github-image-download.ts'
 import { makeGitHubImageDownload } from './github-image-download.ts'
-import { gitHubImageAddressOf, gitHubRenderedImagesOf } from './github-pull-request-images.ts'
+import { gitHubImageAddressOf, gitHubRenderedImagesOf, gitHubUnsentImageMarkdown } from './github-pull-request-images.ts'
 import { makeGitHubStrategy } from './github-strategy.ts'
 
 const PNG = makePng(24, 16)
@@ -20,6 +24,7 @@ const ATTACHMENT = `https://github.com/user-attachments/assets/${UUID}`
 const signed = (jwt: string) => `https://private-user-images.githubusercontent.com/1/2-${UUID}.png?jwt=${jwt}`
 const target = makePullRequestTarget(7)
 const description: PullRequestImageText = { _tag: 'Description' }
+const unsent: PullRequestImageText = { _tag: 'Unsent' }
 const remark = (id: string): PullRequestImageText => ({ _tag: 'Remark', id })
 
 const camo = (hex: string) => `https://camo.githubusercontent.com/${hex}/${hex}`
@@ -30,8 +35,9 @@ const crossTextHtml = ({ operationName }: ReplayedGraphqlCall) => ({
 })
 
 const makeGitHub = (options: {
-  readonly htmlOf: (call: ReplayedGraphqlCall, nth: number) => { readonly html: string; readonly pullRequestId?: string } | null
+  readonly htmlOf?: (call: ReplayedGraphqlCall, nth: number) => { readonly html: string; readonly pullRequestId?: string } | null
   readonly respond?: (url: string) => Response
+  readonly answerMarkdown?: (request: { readonly text: string; readonly mode: 'gfm'; readonly context: string }) => MarkdownReplay
 }) =>
   Effect.gen(function* () {
     let reads = 0
@@ -40,7 +46,7 @@ const makeGitHub = (options: {
       viewer: 'ada',
       answer: call => {
         reads += 1
-        const text = options.htmlOf(call, reads)
+        const text = options.htmlOf?.(call, reads) ?? null
         return {
           _tag: 'Answer',
           data:
@@ -52,6 +58,7 @@ const makeGitHub = (options: {
                 },
         }
       },
+      ...(options.answerMarkdown === undefined ? null : { answerMarkdown: options.answerMarkdown }),
     })
     const download = yield* makeGitHubImageDownload({
       fetch: async input => {
@@ -63,6 +70,7 @@ const makeGitHub = (options: {
     return {
       image: (text: PullRequestImageText, address: string) => readPullRequestImage(registry, { pullRequest: target, text, address }),
       calls: replay.graphqlCalls,
+      markdownCalls: replay.markdownCalls,
       urls,
     }
   })
@@ -105,6 +113,68 @@ describe('gitHubImageAddressOf', () => {
     expect(gitHubImageAddressOf(images, `https://github.com/octo-org/octo-repo/assets/1/${UUID}`)).toBe(signed('x'))
     expect(gitHubImageAddressOf(images, `https://example.com/user-attachments/assets/${UUID}`)).toBeNull()
     expect(gitHubImageAddressOf(images, 'https://example.com/other.png')).toBeNull()
+  })
+})
+
+type MarkdownNode = ReturnType<typeof fromMarkdown> | ReturnType<typeof fromMarkdown>['children'][number]
+
+const imageUrlInTree = (node: MarkdownNode): string | null => {
+  if (node.type === 'image') {
+    return node.url
+  }
+  if ('children' in node) {
+    for (const child of node.children) {
+      const found = imageUrlInTree(child)
+      if (found !== null) {
+        return found
+      }
+    }
+  }
+  return null
+}
+
+const imageUrlIn = (markdown: string): string => {
+  const tree = fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] })
+  const found = imageUrlInTree(tree)
+  if (found === null) {
+    throw new Error(`no image in ${markdown}`)
+  }
+  return found
+}
+
+const htmlAttribute = (value: string): string => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+
+describe('gitHubUnsentImageMarkdown', () => {
+  it('writes only the image address, escaped so it cannot become other Markdown', () => {
+    expect(gitHubUnsentImageMarkdown('https://example.com/a (1).png')).toBe('![](<https://example.com/a (1).png>)')
+    expect(gitHubUnsentImageMarkdown('https://example.com/a.png)\n\n# hi')).toBe('![](<https://example.com/a.png)%0A%0A# hi>)')
+    expect(gitHubUnsentImageMarkdown('https://example.com/a<>.png')).toBe(String.raw`![](<https://example.com/a\<\>.png>)`)
+    expect(gitHubUnsentImageMarkdown(String.raw`https://example.com/a\b.png`)).toBe(String.raw`![](<https://example.com/a\\b.png>)`)
+    expect(gitHubUnsentImageMarkdown('https://example.com/a&b.png')).toBe(String.raw`![](<https://example.com/a\&b.png>)`)
+    expect(gitHubUnsentImageMarkdown('https://example.com/a&amp;b.png')).toBe(String.raw`![](<https://example.com/a\&amp;b.png>)`)
+    expect(gitHubUnsentImageMarkdown('https://example.com/a&#41;b.png')).toBe(String.raw`![](<https://example.com/a\&#41;b.png>)`)
+    expect(gitHubUnsentImageMarkdown('https://example.com/a\tb.png')).toBe('![](<https://example.com/a%09b.png>)')
+    expect(gitHubUnsentImageMarkdown('https://example.com/a\rb.png')).toBe('![](<https://example.com/a%0Db.png>)')
+    expect(gitHubUnsentImageMarkdown('https://example.com/a\u0001b.png')).toBe('![](<https://example.com/a%01b.png>)')
+  })
+
+  it('round trips &, &amp;, &#41; and a tab through GitHub Markdown decoding and rendered HTML', () => {
+    const camoUrl = 'https://camo.githubusercontent.com/u1'
+    const cases: ReadonlyArray<readonly [string, string]> = [
+      ['https://example.com/a&b.png', 'https://example.com/a&b.png'],
+      ['https://example.com/a&amp;b.png', 'https://example.com/a&amp;b.png'],
+      ['https://example.com/a&#41;b.png', 'https://example.com/a&#41;b.png'],
+      ['https://example.com/a\tb.png', 'https://example.com/a%09b.png'],
+    ]
+    for (const [address, decodedExpected] of cases) {
+      const decoded = imageUrlIn(gitHubUnsentImageMarkdown(address))
+      expect(decoded, address).toBe(decodedExpected)
+      const images = gitHubRenderedImagesOf(`<img src="${camoUrl}" alt="" data-canonical-src="${htmlAttribute(decoded)}">`)
+      expect(gitHubImageAddressOf(images, decoded), address).toBe(camoUrl)
+      if (decoded === address) {
+        expect(gitHubImageAddressOf(images, address), address).toBe(camoUrl)
+      }
+    }
   })
 })
 
@@ -286,6 +356,48 @@ describe('GitHub pull request images', () => {
       })
       expect(answer._tag).toBe('ForgeRequestFailed')
       expect(JSON.stringify(answer)).not.toMatch(/secret|private-user-images/u)
+    }),
+  )
+
+  it.effect('renders only the image address of an unsent text, once per address, with its parentheses and spaces escaped', () =>
+    Effect.gen(function* () {
+      const address = 'https://example.com/a (1).png'
+      const gitHub = yield* makeGitHub({
+        answerMarkdown: ({ text }) =>
+          text === gitHubUnsentImageMarkdown(address)
+            ? { _tag: 'Answer', html: `<p>${camoImage('u1', address)}</p>` }
+            : { _tag: 'Answer', html: '<p>Other</p>' },
+      })
+      expect(yield* gitHub.image(unsent, address)).toEqual(found)
+      expect(yield* gitHub.image(unsent, address)).toEqual(found)
+      expect(gitHub.markdownCalls()).toEqual([{ text: '![](<https://example.com/a (1).png>)', mode: 'gfm', context: 'octo-org/octo-repo' }])
+      expect(gitHub.calls()).toEqual([])
+      expect(gitHub.urls).toEqual([camo('u1'), camo('u1')])
+    }),
+  )
+
+  it.effect('shows an unsent image as missing when the markdown does not show it, when it cannot be downloaded, or when GitHub refuses', () =>
+    Effect.gen(function* () {
+      const address = 'https://example.com/a.png'
+      const missing = yield* makeGitHub({ answerMarkdown: () => ({ _tag: 'Answer', html: '<p>No image</p>' }) })
+      expect(yield* missing.image(unsent, address)).toEqual(unavailable('missing'))
+      expect(missing.urls).toEqual([])
+
+      const refused = yield* makeGitHub({
+        answerMarkdown: () => ({ _tag: 'Answer', html: camoImage('u1', address) }),
+        respond: () => new Response(null, { status: 404 }),
+      })
+      expect(yield* refused.image(unsent, address)).toEqual(unavailable('status'))
+
+      const failing = yield* makeGitHub({
+        answerMarkdown: () => ({
+          _tag: 'Failure',
+          error: new GitHubRequestFailed({ host: target.host, status: 502, message: 'answered 502' }),
+        }),
+      })
+      const answer = yield* failing.image(unsent, address)
+      expect(answer._tag).toBe('ForgeRequestFailed')
+      expect(JSON.stringify(answer)).not.toMatch(/secret|example\.com/u)
     }),
   )
 })

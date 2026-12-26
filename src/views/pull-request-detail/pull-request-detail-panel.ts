@@ -195,6 +195,8 @@ import { missingDraftsFromKept, noReviewDrafts, unansweredMissingFromKept } from
 import { keepReviewDrafts, readReviewDrafts, reviewDraftsChanges } from '../pull-request-review/review-drafts-storage.ts'
 import { FocusQuickApprovalIfFree } from '../pull-request-review/focus-quick-approval.ts'
 import { LineAboveRef, LineBelowRef, ReviewFieldRef } from '../pull-request-review/review-field-view.ts'
+import { writingTabRefAt } from '../pull-request-review/writing-field.ts'
+import { noWritingState } from '../pull-request-review/writing-state.ts'
 import { LineCommentButtonRef } from '../pull-request-review/line-comment-button.ts'
 import { lineDragSubscription } from '../pull-request-review/line-drag.ts'
 import { findingOf } from '../pull-request-review/review-finding.ts'
@@ -857,7 +859,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     detailReadAsked: false,
     timeline: initialTimelineState,
     reactors: initialReactorsState,
-    review: resetQuickApproval(sameTarget ? $.model.review : { ...$.model.review, discardQuestion: null }),
+    review: resetQuickApproval(sameTarget ? $.model.review : { ...$.model.review, discardQuestion: null, writing: noWritingState }),
   })
   const step = target === null ? restored : seedViewedFolds(startViewedReadWhenShown(readPullRequestAgain(restored, target), target))
   return target === null || remark === null ? step : step.emit(IslandEvents.PanelMoved({ params: { remark: '' } }))
@@ -2787,6 +2789,8 @@ const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullReque
       const revealed = ask.field._tag === 'Line' ? revealAnchorLines(step, ask.field.anchor) : step
       return revealed.run(HtmlCommand.focus(ReviewFieldRef.at(reviewFieldKey(ask.field)), () => reviewing(ReviewMessage.CompletedFocusField())))
     }
+    case 'FocusWritingTab':
+      return step.run(HtmlCommand.focus(writingTabRefAt(ask.field, ask.mode), () => reviewing(ReviewMessage.CompletedFocusField())))
     case 'FocusLineButton': {
       const revealed = ask.field._tag === 'Line' ? revealAnchorLines(step, ask.field.anchor) : step
       return revealed.run(

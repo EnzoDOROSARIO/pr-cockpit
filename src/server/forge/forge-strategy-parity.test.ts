@@ -20,6 +20,7 @@ import {
 import { makeReplayingGitHubPort } from '../../testing/replaying-github-port.ts'
 import type { GraphqlReplay, RestReplay } from '../../testing/replaying-github-port.ts'
 import { makeGitHubStrategy } from '../github/github-strategy.ts'
+import type { DownloadGitHubImage } from '../github/github-image-download.ts'
 import { GitHubRequestFailed } from '../github/github-port.ts'
 import type { GitHubRawRequest } from '../github/github-port.ts'
 import type { ForgeStrategy } from './forge-strategy.ts'
@@ -1007,6 +1008,37 @@ describe('the in-memory forge answers files and viewed files pages as the GitHub
       expect(inMemoryLater.states).toEqual(gitHubLater.states)
       expect(Object.keys(gitHubLater.states)).toHaveLength(30)
       expect(port.graphqlCalls()).toHaveLength(4)
+    }),
+  )
+})
+
+describe('the in-memory forge answers an unsent image as the GitHub strategy does', () => {
+  it.effect('finds the image of an unsent text and misses another address alike', () =>
+    Effect.gen(function* () {
+      const image = { mediaType: 'image/png' as const, bytes: makePng(24, 16) }
+      const address = 'https://example.com/a (1).png'
+      const other = 'https://example.com/other.png'
+      const text = { _tag: 'Unsent' as const }
+      const port = makeReplayingGitHubPort({
+        viewer: 'ada',
+        answerMarkdown: request =>
+          request.text === '![](<https://example.com/a (1).png>)'
+            ? { _tag: 'Answer', html: `<img src="https://camo.githubusercontent.com/a/a" data-canonical-src="${address}">` }
+            : { _tag: 'Answer', html: '' },
+      })
+      const download: DownloadGitHubImage = () => Effect.succeed({ _tag: 'Downloaded', image })
+      const gitHub = yield* makeGitHubStrategy(port.port, download)
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        details: [makePullRequestDetail({ number: 7, headSha: seenHead })],
+        images: [{ pullRequest: target, text, address, image }],
+      })
+
+      expect(yield* gitHub.pullRequestImage(target, { text, address })).toEqual({ _tag: 'Found', image })
+      expect(yield* forge.strategy.pullRequestImage(target, { text, address })).toEqual(yield* gitHub.pullRequestImage(target, { text, address }))
+      const missing = { _tag: 'Unavailable' as const, reason: 'missing' as const }
+      expect(yield* forge.strategy.pullRequestImage(target, { text, address: other })).toEqual(missing)
+      expect(yield* forge.strategy.pullRequestImage(target, { text, address: other })).toEqual(yield* gitHub.pullRequestImage(target, { text, address: other }))
     }),
   )
 })

@@ -378,7 +378,7 @@ const DescriptionSection = (h: H, detail: PullRequestDetail, pullRequest: PullRe
             document: parsedDescriptionOf(detail),
             baseUrl: detail.url,
             pullRequest,
-            subjectId: null,
+            imageText: { _tag: 'Description' },
             onRemarkLink: address => remarkLinkMessageFor(address, pullRequest),
           }).attr('data-pr-description', ''),
     ],

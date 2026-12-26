@@ -1,3 +1,4 @@
+import type { View } from '@effect/ui'
 import { Html, HtmlCommand } from '@effect/ui/html'
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Dialog, DialogEvents } from '@effect/ui-kit'
@@ -73,6 +74,7 @@ import { keepReviewDrafts, readReviewDrafts } from './review-drafts-storage.ts'
 import { findingOf } from './review-finding.ts'
 import { initialReviewState } from './pull-request-review-state.ts'
 import { LineCommentButton } from './line-comment-button.ts'
+import { PullRequestImageProps } from '../components/pull-request-image.ts'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -98,6 +100,29 @@ const shiftClick = { button: 0, x: 0, y: 0, shift: true, ctrl: false, alt: false
 const textbox = (name: string) => HtmlLocator.role('textbox', { name })
 const inThread = (id: string, locator: Locator.Locator) => Locator.inside(Locator.attr('data-pr-thread', id), locator)
 const inRemark = (id: string, locator: Locator.Locator) => Locator.inside(Locator.attr('data-pr-remark', id), locator)
+const tabOf = (name: string) => HtmlLocator.role('tab', { name })
+const inForm = (tag: string, locator: Locator.Locator) => Locator.inside(Locator.attr('data-pr-review-form', tag), locator)
+const hiddenSubmitTab = (name: string) => Locator.inside(Locator.attr('data-pr-submit-review'), HtmlLocator.role('tab', { name, hidden: true }))
+
+const imagePropsUnder = <Msg, R>(node: View.Node<Msg, R>, marker: string, inside = false): ReadonlyArray<PullRequestImageProps> => {
+  if (node._tag === 'Child') {
+    return inside && Schema.is(PullRequestImageProps)(node.props) ? [node.props] : []
+  }
+  if (node._tag !== 'Element') {
+    return []
+  }
+  const now = inside || node.attrs[marker] !== undefined
+  return node.children.flatMap(child => imagePropsUnder(child, marker, now))
+}
+
+const anchorsUnder = <Msg, R>(node: View.Node<Msg, R>, marker: string, inside = false): ReadonlyArray<View.Element<Msg, R>> => {
+  if (node._tag !== 'Element') {
+    return []
+  }
+  const now = inside || node.attrs[marker] !== undefined
+  const self = now && node.tag === 'a' ? [node] : []
+  return [...self, ...node.children.flatMap(child => anchorsUnder(child, marker, now))]
+}
 
 const written = (write: PullRequestReviewWrite) => WritePullRequestReview.make({ pullRequest: target, write })
 const searchFor = (query: string) => FindPullRequestReviewers.make({ pullRequest: target, query })
@@ -5237,6 +5262,236 @@ describe('Pull request panel: loaded activity reaches Fix all and Files changed'
       }
       read.expect(Locator.attr('data-pr-thread', 'thread-2')).toExist()
       read.expect(Locator.text(note)).toBeAbsent()
+    }),
+  )
+
+  it.effect('shows Write and Preview tabs in each of the five fields, with real tab semantics and arrow keys', () =>
+    Effect.gen(function* () {
+      const comment = yield* conversationScene(makePullRequestActivity())
+      for (const locator of [inForm('Comment', tabOf('Write')), inForm('Comment', tabOf('Preview'))]) {
+        comment.expect(locator).toExist()
+      }
+      comment.expect(inForm('Comment', HtmlLocator.role('tablist'))).toHaveAttribute('aria-label', 'Comment on the pull request writing mode')
+      comment.expect(inForm('Comment', tabOf('Write'))).toHaveAttribute('aria-selected', 'true')
+      comment.expect(inForm('Comment', tabOf('Write'))).toHaveAttribute('tabIndex', '0')
+      comment.expect(inForm('Comment', tabOf('Preview'))).toHaveAttribute('aria-selected', 'false')
+      comment.expect(inForm('Comment', tabOf('Preview'))).toHaveAttribute('tabIndex', '-1')
+      comment
+        .keydown(inForm('Comment', tabOf('Write')), 'ArrowRight')
+        .resolve(...focused)
+        .expect(inForm('Comment', tabOf('Preview')))
+        .toHaveAttribute('aria-selected', 'true')
+        .expect(inForm('Comment', HtmlLocator.role('tabpanel', { name: 'Preview' })))
+        .toExist()
+        .keydown(inForm('Comment', tabOf('Preview')), 'Home')
+        .resolve(...focused)
+        .expect(inForm('Comment', tabOf('Write')))
+        .toHaveAttribute('aria-selected', 'true')
+
+      const line = yield* filesScene()
+      line
+        .click(button('Comment on line 2'))
+        .resolve(...focused)
+        .expect(inForm('Line', tabOf('Write')))
+        .toExist()
+        .expect(inForm('Line', tabOf('Preview')))
+        .toExist()
+
+      const reply = yield* conversationScene(makePullRequestActivity({ threads: [makeReviewThread()] }))
+      reply
+        .click(button('Reply'))
+        .resolve(...focused)
+        .expect(inForm('Reply', tabOf('Write')))
+        .toExist()
+        .expect(inForm('Reply', tabOf('Preview')))
+        .toExist()
+
+      const edit = yield* conversationScene(makePullRequestActivity({ comments: [makePullRequestComment({ id: 'mine', viewerCanEdit: true })] }))
+      edit
+        .click(inRemark('mine', button('Edit')))
+        .resolve(...focused)
+        .expect(inForm('Edit', tabOf('Write')))
+        .toExist()
+        .expect(inForm('Edit', tabOf('Preview')))
+        .toExist()
+
+      const summary = yield* filesScene()
+      summary.click(button('Submit review')).expect(hiddenSubmitTab('Write')).toExist().expect(hiddenSubmitTab('Preview')).toExist()
+      summary.click(hiddenSubmitTab('Preview'))
+      summary.expect(Locator.inside(Locator.attr('data-pr-submit-review'), Locator.attr('data-pr-writing-preview'))).toHaveText('Nothing to preview')
+    }),
+  )
+
+  it.effect('previews a comment exactly as it is drawn once sent: heading, list, code, link, quote and image', () =>
+    Effect.gen(function* () {
+      const body = [
+        '# Heading',
+        '',
+        '- one',
+        '- two',
+        '',
+        '```ts',
+        'const x = 1',
+        '```',
+        '',
+        'See [the docs](https://example.com/docs) and `inline`.',
+        '',
+        '> quoted line',
+        '',
+        '![Queue diagram](https://example.com/diagram.png)',
+      ].join('\n')
+      const drawn = makePullRequestComment({ id: 'drawn', body })
+      const s = yield* conversationScene(makePullRequestActivity({ comments: [drawn] }))
+      const preview = Locator.attr('data-pr-writing-preview')
+      const remarkBody = inRemark('drawn', Locator.attr('data-pr-remark-body'))
+      s.type(textbox('Comment on the pull request'), body)
+        .click(Locator.inside(Locator.attr('data-pr-review-form', 'Comment'), HtmlLocator.role('tab', { name: 'Preview' })))
+        .expect(preview)
+        .toExist()
+        .expect(remarkBody)
+        .toExist()
+      const shapeOf = (locator: Locator.Locator) => ({
+        text: s.all(locator).map(Locator.textOf).join(''),
+        headings: s.all(Locator.inside(locator, Locator.tag('h3'))).map(Locator.textOf),
+        lists: s.all(Locator.inside(locator, Locator.tag('li'))).map(Locator.textOf),
+        code: s.all(Locator.inside(locator, Locator.tag('code'))).map(Locator.textOf),
+        links: s.all(Locator.inside(locator, Locator.tag('a'))).map(node => node.attrs?.['href']),
+        quotes: s.all(Locator.inside(locator, Locator.tag('blockquote'))).map(Locator.textOf),
+      })
+      const shown = shapeOf(preview)
+      expect(shown).toEqual(shapeOf(remarkBody))
+      expect(shown.headings).toEqual(['Heading'])
+      expect(shown.lists).toEqual(['one', 'two'])
+      expect(shown.code).toEqual(['const x = 1\n', 'inline'])
+      expect(shown.links).toContain('https://example.com/docs')
+      expect(shown.quotes.map(quote => quote.trim())).toEqual(['quoted line'])
+      const view = s.current.view()
+      expect(imagePropsUnder(view, 'data-pr-remark-body').map(({ address, imageText }) => ({ address, imageText }))).toEqual([
+        { address: 'https://example.com/diagram.png', imageText: { _tag: 'Remark', id: 'drawn' } },
+      ])
+      expect(imagePropsUnder(view, 'data-pr-writing-preview').map(({ address, imageText }) => ({ address, imageText }))).toEqual([
+        { address: 'https://example.com/diagram.png', imageText: { _tag: 'Unsent' } },
+      ])
+    }),
+  )
+
+  it.effect('previews nothing for empty text, keeps the text through switching, and returns to Write after a send', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity())
+      const box = textbox('Comment on the pull request')
+      const writeTab = Locator.inside(Locator.attr('data-pr-review-form', 'Comment'), HtmlLocator.role('tab', { name: 'Write' }))
+      const previewTab = Locator.inside(Locator.attr('data-pr-review-form', 'Comment'), HtmlLocator.role('tab', { name: 'Preview' }))
+      const preview = Locator.attr('data-pr-writing-preview')
+      s.click(previewTab)
+        .expect(preview)
+        .toHaveText('Nothing to preview')
+        .click(writeTab)
+        .resolve(...focused)
+      s.type(box, 'Keep *this* text')
+        .click(previewTab)
+        .expect(preview)
+        .toHaveText('Keep this text')
+        .click(writeTab)
+        .resolve(...focused)
+        .expect(box)
+        .toHaveValue('Keep *this* text')
+
+      const write = { _tag: 'Comment', body: 'Keep *this* text' } as const
+      s.click(previewTab).click(button('Comment')).expectExact(written(write)).resolve(WritePullRequestReview, accepted(write))
+      settleConversationAgain(s, makePullRequestActivity({ comments: [makePullRequestComment({ body: 'Keep *this* text' })] }))
+        .expect(writeTab)
+        .toHaveAttribute('aria-selected', 'true')
+        .expect(preview)
+        .toBeAbsent()
+        .expect(box)
+        .toHaveValue('')
+    }),
+  )
+
+  it.effect('redraws a memoized entry when its Edit field switches to Preview and back', () =>
+    Effect.gen(function* () {
+      const mine = makePullRequestComment({ id: 'mine', body: 'First', viewerCanEdit: true })
+      const s = yield* conversationScene(makePullRequestActivity({ comments: [mine] }))
+      const form = Locator.attr('data-pr-review-form', 'Edit')
+      s.click(inRemark('mine', button('Edit')))
+        .resolve(...focused)
+        .click(Locator.inside(form, HtmlLocator.role('tab', { name: 'Preview' })))
+        .expect(inRemark('mine', Locator.attr('data-pr-writing-preview')))
+        .toExist()
+      s.expect(inRemark('mine', Locator.attr('data-pr-writing-preview'))).toHaveText('First')
+      s.click(Locator.inside(form, HtmlLocator.role('tab', { name: 'Write' }))).resolve(...focused)
+      s.expect(inRemark('mine', textbox('Edit your comment'))).toHaveValue('First')
+    }),
+  )
+  it.effect('opens a link in the summary preview in a new tab without moving the page behind the dialog', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene()
+      s.click(button('Submit review'))
+        .type(inSubmitDialog('textbox', 'Review summary'), '[the comment](https://github.com/octo-org/octo-repo/pull/7#issuecomment-1)')
+        .click(hiddenSubmitTab('Preview'))
+      const preview = Locator.inside(Locator.attr('data-pr-submit-review'), Locator.attr('data-pr-writing-preview'))
+      s.expect(Locator.inside(preview, Locator.tag('a'))).toHaveAttribute('target', '_blank')
+      const anchors = anchorsUnder(s.current.view(), 'data-pr-writing-preview')
+      expect(anchors).toHaveLength(1)
+      expect(anchors[0]?.handlers['click']).toBeUndefined()
+    }),
+  )
+
+  it.effect('submits from a Preview tab with Cmd/Ctrl+Enter', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity())
+      const box = textbox('Comment on the pull request')
+      const previewTab = Locator.inside(Locator.attr('data-pr-review-form', 'Comment'), HtmlLocator.role('tab', { name: 'Preview' }))
+      const write = { _tag: 'Comment', body: 'From the tab' } as const
+      s.type(box, 'From the tab')
+        .click(previewTab)
+        .keydown(previewTab, 'Enter', { meta: true })
+        .expectExact(written(write))
+        .resolve(WritePullRequestReview, accepted(write))
+      settleConversationAgain(s, makePullRequestActivity({ comments: [makePullRequestComment({ body: 'From the tab' })] }))
+
+      const thread = makeReviewThread()
+      const reply = yield* conversationScene(makePullRequestActivity({ threads: [thread] }))
+      const replyBox = textbox('Reply to the thread on src/queue.ts, line 2')
+      const replyPreview = Locator.inside(Locator.attr('data-pr-review-form', 'Reply'), HtmlLocator.role('tab', { name: 'Preview' }))
+      const replyWrite = { _tag: 'Reply', threadId: thread.id, body: 'Also from the tab' } as const
+      reply
+        .click(button('Reply'))
+        .resolve(...focused)
+        .type(replyBox, 'Also from the tab')
+        .click(replyPreview)
+        .keydown(replyPreview, 'Enter', { ctrl: true })
+        .expectExact(written(replyWrite))
+        .resolve(WritePullRequestReview, accepted(replyWrite))
+      settleConversationAgain(reply, makePullRequestActivity({ threads: [makeReviewThread()] }))
+    }),
+  )
+
+  it.effect('gives Escape from a Preview tab the text area meanings: no-op with text, close an empty field, cancel Choose lines', () =>
+    Effect.gen(function* () {
+      const comment = yield* conversationScene(makePullRequestActivity())
+      const previewTab = Locator.inside(Locator.attr('data-pr-review-form', 'Comment'), HtmlLocator.role('tab', { name: 'Preview' }))
+      comment.type(textbox('Comment on the pull request'), 'Keep me').click(previewTab).keydown(previewTab, 'Escape').expectIgnored()
+      comment.expect(Locator.attr('data-pr-writing-preview')).toExist()
+
+      const reply = yield* conversationScene(makePullRequestActivity({ threads: [makeReviewThread()] }))
+      const replyPreview = Locator.inside(Locator.attr('data-pr-review-form', 'Reply'), HtmlLocator.role('tab', { name: 'Preview' }))
+      reply
+        .click(button('Reply'))
+        .resolve(...focused)
+        .click(replyPreview)
+        .keydown(replyPreview, 'Escape')
+      reply.expect(Locator.attr('data-pr-review-form', 'Reply')).toBeAbsent()
+
+      const line = yield* filesScene()
+      const linePreview = inForm('Line', HtmlLocator.role('tab', { name: 'Preview' }))
+      line
+        .click(button('Comment on line 2'))
+        .resolve(...focused)
+        .click(button('Choose lines'))
+        .click(linePreview)
+        .keydown(linePreview, 'Escape')
+      line.expect(button('Choose lines')).toHaveAttribute('aria-pressed', 'false')
     }),
   )
 })

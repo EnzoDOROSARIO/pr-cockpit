@@ -160,6 +160,35 @@ describe('makeGitHubHttpPort', () => {
     }),
   )
 
+  it.effect('posts markdown to render the address of an unsent image and reads the HTML answer', () =>
+    Effect.gen(function* () {
+      const html = '<p><img src="https://camo.githubusercontent.com/a1/a1"></p>'
+      const scripted = makeScriptedFetch([() => new Response(html, { status: 200, headers: { 'content-type': 'text/html' } })])
+      const port = yield* makeGitHubHttpPort({ host, fetch: scripted.fetch, readToken: makeCountingTokenSource().readToken })
+
+      expect(yield* port.markdown({ text: '![](<https://example.com/a (1).png>)', mode: 'gfm', context: 'octo-org/octo-repo' })).toBe(html)
+      expect(scripted.seen()).toEqual([
+        {
+          url: 'https://api.github.com/markdown',
+          method: 'POST',
+          authorization: 'bearer token-1',
+          body: { text: '![](<https://example.com/a (1).png>)', mode: 'gfm', context: 'octo-org/octo-repo' },
+        },
+      ])
+    }),
+  )
+
+  it.effect('reports why markdown rendering failed, with its refusal and status and no token', () =>
+    Effect.gen(function* () {
+      const scripted = makeScriptedFetch([() => Response.json({ message: 'markdown is disabled' }, { status: 403 })])
+      const port = yield* makeGitHubHttpPort({ host, fetch: scripted.fetch, readToken: makeCountingTokenSource().readToken })
+
+      const error = yield* Effect.flip(port.markdown({ text: '![](<https://example.com/a.png>)', mode: 'gfm', context: 'octo-org/octo-repo' }))
+      expect(error).toMatchObject({ _tag: 'GitHubRequestFailed', status: 403, refusal: 'markdown is disabled' })
+      expect(JSON.stringify(error)).not.toContain('token-')
+    }),
+  )
+
   it.effect('calls a GitHub Enterprise host under its own /api path', () =>
     Effect.gen(function* () {
       const scripted = makeScriptedFetch([() => Response.json({ data: {} })])

@@ -31,6 +31,7 @@ import {
 } from './review-drafts-change.ts'
 import { reactionTaskKey, threadCommentsTaskKey, writeTaskKey } from './review-task-keys.ts'
 import type { ReviewField, ReviewMessage } from './pull-request-review-message.ts'
+import { noWritingState, withWritingMode, withoutWritingField, writingAfterTexts, WritingState } from './writing-state.ts'
 import { acceptedReviewAfterWrite, cancelQuickApprovalArmed, quickApprovalClickOf, quickApprovalWriteAccepted, settleQuickApproval } from './quick-approval.ts'
 
 const AcceptedReview = Schema.Struct({
@@ -88,6 +89,7 @@ export const PullRequestReviewState = Schema.Struct({
   choosingLines: Schema.NullOr(Schema.Struct({ fieldKey: Schema.String, path: Schema.NonEmptyString })),
   allReviewersShown: Schema.Boolean,
   discardQuestion: Schema.NullOr(Schema.Struct({ asked: Schema.Array(KeptComment), open: Schema.Boolean })),
+  writing: WritingState,
 })
 export type PullRequestReviewState = typeof PullRequestReviewState.Type
 
@@ -122,6 +124,7 @@ export const initialReviewState: PullRequestReviewState = {
   choosingLines: null,
   allReviewersShown: false,
   discardQuestion: null,
+  writing: noWritingState,
 }
 
 export interface ReviewFacts {
@@ -151,6 +154,7 @@ export type ReviewAsk =
   | { readonly _tag: 'ReadThreadComments'; readonly threadId: string; readonly cursor: string }
   | { readonly _tag: 'FindReviewers'; readonly query: string }
   | { readonly _tag: 'FocusField'; readonly field: ReviewField }
+  | { readonly _tag: 'FocusWritingTab'; readonly field: ReviewField; readonly mode: 'write' | 'preview' }
   | { readonly _tag: 'FocusLineButton'; readonly field: ReviewField; readonly direction: 'above' | 'below' }
   | { readonly _tag: 'ShowFile'; readonly path: string }
   | { readonly _tag: 'ReadAgain' }
@@ -482,7 +486,15 @@ const submittedField = (review: PullRequestReviewState, field: ReviewField, fact
 const openedField = (review: PullRequestReviewState, field: ReviewField, text: string): ReviewStep => {
   const kept = field._tag === 'Line' ? review.drafts.comments.find(isAt(field.anchor)) : undefined
   const started = fieldTextOf(review, field) ?? kept?.body ?? text
-  return step({ ...review, choosing: null, drafts: withFieldText(review.drafts, field, started) }, { _tag: 'FocusField', field })
+  return step(
+    {
+      ...review,
+      choosing: null,
+      drafts: withFieldText(review.drafts, field, started),
+      writing: withWritingMode(review.writing, reviewFieldKey(field), 'write'),
+    },
+    { _tag: 'FocusField', field },
+  )
 }
 
 const stretchedLines = (
@@ -720,19 +732,37 @@ const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessa
   switch (message._tag) {
     case 'TypedText':
       return step({ ...review, drafts: withFieldText(review.drafts, message.field, message.text) })
+    case 'SelectedWritingMode': {
+      const key = reviewFieldKey(message.field)
+      const written = { ...review, writing: withWritingMode(review.writing, key, message.mode) }
+      return message.mode === 'write' && message.focusTextarea ? step(written, { _tag: 'FocusField', field: message.field }) : step(written)
+    }
+    case 'MovedWritingTab': {
+      const key = reviewFieldKey(message.field)
+      return step(
+        { ...review, writing: withWritingMode(review.writing, key, message.mode) },
+        { _tag: 'FocusWritingTab', field: message.field, mode: message.mode },
+      )
+    }
+    case 'WritingFocused': {
+      const key = reviewFieldKey(message.field)
+      return step({ ...review, writing: withWritingMode(review.writing, key, 'write') })
+    }
     case 'OpenedField':
       return openedField(closedChoosingLines(review, reviewFieldKey(message.field)), message.field, message.text)
     case 'ClosedField': {
       const key = reviewFieldKey(message.field)
       const drafts = withoutField(review.drafts, key)
       const cleared = closedChoosingLines(review, key)
+      const written = { ...cleared, writing: withoutWritingField(cleared.writing, key) }
       return isTaskRunning(taskOf(review, key))
-        ? step({ ...cleared, drafts })
-        : step({ ...cleared, drafts: withoutUnanswered(drafts, key), tasks: withoutTask(review, key) })
+        ? step({ ...written, drafts })
+        : step({ ...written, drafts: withoutUnanswered(drafts, key), tasks: withoutTask(review, key) })
     }
     case 'SubmittedField': {
+      const key = reviewFieldKey(message.field)
       const submitted = submittedField(review, message.field, facts)
-      return message.field._tag === 'Line' ? { ...submitted, review: closedChoosingLines(submitted.review, reviewFieldKey(message.field)) } : submitted
+      return message.field._tag === 'Line' ? { ...submitted, review: closedChoosingLines(submitted.review, key) } : submitted
     }
     case 'StretchedLines':
       return stretchedLines(review, message.from, message.to, message.quote, message.focusButton)
@@ -944,5 +974,15 @@ const withoutMissingChoosingLines = (review: PullRequestReviewState): PullReques
 export const reviewAfter = (review: PullRequestReviewState, message: ReviewMessage, facts: ReviewFacts): ReviewStep => {
   const current = message._tag === 'ClickedQuickApproval' ? review : settleQuickApproval(review, facts)
   const result = reviewMessageAfter(current, message, facts)
-  return { review: withoutMissingChoosingLines(settleQuickApproval(result.review, facts)), asks: result.asks }
+  const focused = result.asks.find(ask => ask._tag === 'FocusField')
+  const textsKept = writingAfterTexts(
+    result.review.writing,
+    review.drafts.texts.map(({ field, text }) => ({ fieldKey: reviewFieldKey(field), text })),
+    result.review.drafts.texts.map(({ field, text }) => ({ fieldKey: reviewFieldKey(field), text })),
+  )
+  const keptWriting =
+    review.dialog === 'submit' && result.review.dialog !== 'submit' ? withoutWritingField(textsKept, reviewFieldKey({ _tag: 'Summary' })) : textsKept
+  const writing = focused === undefined ? keptWriting : withWritingMode(keptWriting, reviewFieldKey(focused.field), 'write')
+  const settled = withoutMissingChoosingLines(settleQuickApproval(result.review, facts))
+  return { review: writing === settled.writing ? settled : { ...settled, writing }, asks: result.asks }
 }

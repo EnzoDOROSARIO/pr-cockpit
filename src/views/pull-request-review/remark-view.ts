@@ -181,7 +181,7 @@ const RemarkBody = (h: ReviewH, remark: PullRequestComment | SubmittedReview, pu
     document: parseMarkdown(remark.body),
     baseUrl: remark.url,
     pullRequest,
-    subjectId: remark.id,
+    imageText: { _tag: 'Remark', id: remark.id },
     onRemarkLink: address => remarkLinkMessageFor(address, pullRequest),
   }).attr('data-pr-remark-body', '')
 
