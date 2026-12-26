@@ -6,6 +6,7 @@ import { initialChosenLinesState } from '../pull-request-handoff/chosen-lines-st
 import type { ChosenLinesState } from '../pull-request-handoff/chosen-lines-state.ts'
 import type { ReviewDrafts, ReviewField } from '../pull-request-review/pull-request-review-message.ts'
 import { initialReviewState } from '../pull-request-review/pull-request-review-state.ts'
+import { initialReactorsState } from '../pull-request-reactors/reactor-state.ts'
 import { noReviewPermissions } from '../pull-request-review/review-context.ts'
 import type { ReviewContext } from '../pull-request-review/review-context.ts'
 import { noReviewDrafts } from '../pull-request-review/review-drafts-change.ts'
@@ -25,6 +26,7 @@ const contextOf = (
   } = {},
 ): ReviewContext => ({
   handoffView: { targets: { _tag: 'None' }, running: null, problem: null, chooser: null, threadStarting: false },
+  reactors: initialReactorsState,
   review: {
     ...initialReviewState,
     ...(options.drafts === undefined ? null : { drafts: options.drafts }),

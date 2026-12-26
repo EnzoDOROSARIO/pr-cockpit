@@ -69,6 +69,14 @@ import {
 } from './github-pull-request-activity.ts'
 import type { GitHubActivityPart } from './github-pull-request-activity.ts'
 import { GITHUB_PULL_REQUEST_CHECKS_QUERY, GitHubPullRequestChecksData, toPullRequestChecksPage } from './github-pull-request-checks.ts'
+import {
+  GITHUB_PULL_REQUEST_REACTORS_QUERY,
+  GITHUB_PULL_REQUEST_REMARK_REACTORS_QUERY,
+  GitHubPullRequestReactorsData,
+  GitHubPullRequestRemarkReactorsData,
+  toPullRequestReactors,
+  toPullRequestRemarkReactors,
+} from './github-pull-request-reactors.ts'
 import { GITHUB_PULL_REQUEST_DETAIL_QUERY, GitHubPullRequestDetailData, toPullRequestDetail } from './github-pull-request-detail.ts'
 import {
   GITHUB_FILTER_OPTIONS_REPOSITORY_LIMIT,
@@ -190,6 +198,8 @@ const decodeMarkReadyData = Schema.decodeUnknownOption(GitHubMarkReadyData)
 const decodeMergeData = Schema.decodeUnknownOption(GitHubMergeData)
 const decodeActivityData = Schema.decodeUnknownEffect(GitHubPullRequestActivityData)
 const decodeThreadCommentsData = Schema.decodeUnknownEffect(GitHubReviewThreadCommentsData)
+const decodeReactorsData = Schema.decodeUnknownEffect(GitHubPullRequestReactorsData)
+const decodeRemarkReactorsData = Schema.decodeUnknownEffect(GitHubPullRequestRemarkReactorsData)
 const decodeReviewerCandidatesData = Schema.decodeUnknownEffect(GitHubReviewerCandidatesData)
 const decodeReviewTargetData = Schema.decodeUnknownEffect(GitHubReviewTargetData)
 const decodeRenderedTextData = Schema.decodeUnknownEffect(GitHubRenderedTextData)
@@ -734,6 +744,34 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     )
   })
 
+  const pullRequestReactors = Effect.fn('GitHubStrategy.pullRequestReactors')(function* (pullRequest: PullRequestTarget, subjectId: string | null) {
+    const login = (yield* viewerLogin).trim()
+    const { owner, name } = repositoryOfTarget(pullRequest)
+    const variables = { owner, name, number: pullRequest.number }
+    if (subjectId === null) {
+      const response = yield* runReadQuery(GITHUB_PULL_REQUEST_REACTORS_QUERY, variables)
+      const data = yield* decodeReactorsData(response.data).pipe(Effect.mapError(error => unreadableAnswer('reactors', response, error.message)))
+      if ((data.repository?.pullRequest ?? null) === null) {
+        return yield* missingPullRequest(pullRequest, response)
+      }
+      const answer = toPullRequestReactors(data, login)
+      if (answer === null) {
+        return yield* new ForgeRequestFailed({ host, message: `GitHub shows no reactions for ${pullRequest.repository}#${pullRequest.number}` })
+      }
+      return answer
+    }
+    const response = yield* runReadQuery(GITHUB_PULL_REQUEST_REMARK_REACTORS_QUERY, { ...variables, subjectId })
+    const data = yield* decodeRemarkReactorsData(response.data).pipe(Effect.mapError(error => unreadableAnswer('reactors', response, error.message)))
+    if ((data.repository?.pullRequest ?? null) === null) {
+      return yield* missingPullRequest(pullRequest, response)
+    }
+    const answer = toPullRequestRemarkReactors(data, login)
+    if (answer === null) {
+      return yield* new ForgeRequestFailed({ host, message: `GitHub shows no such reaction subject on ${pullRequest.repository}#${pullRequest.number}` })
+    }
+    return answer
+  })
+
   const readRenderedImages = Effect.fn('GitHubStrategy.readRenderedImages')(function* ({ pullRequest, text }: RenderedTextKey) {
     const { owner, name } = repositoryOfTarget(pullRequest)
     const variables = { owner, name, number: pullRequest.number }
@@ -927,6 +965,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     runAction,
     pullRequestActivity,
     reviewThreadComments,
+    pullRequestReactors,
     pullRequestImage,
     pullRequestChangedImage,
     pullRequestFileText,

@@ -893,11 +893,12 @@
     {
       "id": "pull-request-conversation",
       "title": "Read and answer a pull request's conversation",
-      "summary": "The Conversation view of the Pull request panel shows the comments, the submitted reviews with their verdict, marked when it was given before the latest commits, and the review threads, oldest first, each thread with the diff lines it is on and whether it is resolved or outdated; a long thread loads its next comments on demand. A toolbar above the conversation hides comments, bot reviews except approvals and change requests, discussions whose loaded comments are all by bots, resolved discussions and dismissed reviews, and chooses oldest or newest first, remembered in this browser for every pull request, each change written alone so another open panel keeps its setting; hidden remarks are counted with why, shown here with Show them without changing the choice, and never include something being written, waiting, held in a pending review, touched here (resolved, replied, edited, reacted or further comments loaded). You can comment, reply to a thread, resolve or reopen it, edit your own comments and react, each only where the forge lets you. A refused write keeps what you typed and says why; one that got no answer is marked as maybe sent, and goes again only once you say it is not there. The conversation is read again when the pull request changed, without folding what you opened. A reply the forge holds in a review you have not submitted there, and one written to a thread that is gone, are pointed out. Between the remarks in time, the conversation shows who opened the pull request and the commits, force pushes, review requests, label changes, draft and ready marks, title, base and head branch changes, closes, reopens and merges the forge lists, quiet on a thin line: consecutive commits of one author fold into one line with the commits under it (the first five open, the rest on Show more), consecutive labels or review requests of one author in a minute fold together, the opening comes first and a commit sits at its own date, raised to the place of what comes before it in the forge's order (the opening at least) and never later than the next event that is not a commit; while earlier events are not loaded, every leading commit dated before the opening, with only such commits before it in the loaded list, waits at the first later event that is not a commit or is a commit dated at or after the opening (or after the opening when there is none), keeping its place before it at equal dates, and a commit dated after the opening keeps its own date (capped by the next non-commit event), and with everything loaded commits before the opening rise to the opening, while other events and the time shown keep their own dates; a close recorded beside a merge by the same actor within a few seconds is left out, while a close without a merge or one reopened before a later merge stays; pressing a commit opens it alone in Files changed. The timeline is read only while the Conversation view shows, starts over when a refresh or seen change happens while another view shows, and is read again when the conversation is read again after the pull request changed: a first detail answer reads a Failed or Unread timeline but leaves a Reading or Found one alone, a changed detail held before replaces a running or held timeline read, and Refresh still forces one; its newest 100 events come first, Load earlier events sits where the earlier ones are missing and keeps those shown, and a re-read walks the same number of pages with the new cursors while keeping the old list until the end, then swaps it whole, counting an earlier page asked for during a re-read once and keeping Loading earlier events… until it settles; while a re-read runs the held Load earlier events button stays in place marked aria-disabled (not disabled) and a press shows Loading earlier events…; a failed page keeps the previous list and says commits and events could not be read (or Earlier commits and events could not be read) with the cause once and Try again, a sign-in failure keeping its message and hint. The Filter menu's third choice, Hide commits and events, is remembered in this browser like the others; when it is on, the events are not read and only the remarks remain, and events are never counted in the remarks hidden. In a conversation longer than the first five pages of each kind, Load more sits in the Conversation timeline list where remarks are missing: after the last read item of a truncated kind, or on its other side with newest first, among rows of all kinds by time, with the counts read (`250 of 412 discussions read.`, comments with numbers, reviews without), under filters too and never a remark or hidden; it is there with events hidden and when no row is shown at all. It reads the next five pages while the button is busy with aria-disabled keeping focus on it and the rest stays usable, keeps a reply being written, moves keyboard focus only when free (on nothing or still on the button) to the new remark next to the place of the button (the first new one oldest first, the last new one newest first, or the hidden line when all new remarks are hidden), says why beside Try again when it fails, and at depth 20 says the rest is on the forge with its link. Every read of the activity uses the depth held by a pressed Load more while it loads and the loaded depth otherwise, and a re-read lost under a press runs again at the held depth when the deeper read fails, so a waiting quick approval settles; the panel remembers that depth for every later read of the same pull request and ignores a late answer of a smaller depth; another pull request starts again at depth 1. What the person is reading does not move when remarks arrive, in either order; a deeper load corrects the scroll against a measure taken as late as possible and finds the scroller again, while a read at the same depth never changes the scroll. When a fuller load leaves Load more in the list, the button keeps the focus again without scrolling if this panel’s own button had it, while focus moved elsewhere stays; when the last page focuses a loaded remark, that focus moves the page and ends the scroll correction, and it may take focus from this panel’s own Load more button but not another panel’s. A wheel, a finger, a press on the scrollbar or a scrolling key ends the correction at once. Every row of the timeline except Load more and Load earlier can hold the scroll place, events by their id and grouped rows without an index, falling back to the next row that is still there.",
+      "summary": "The Conversation view of the Pull request panel shows the comments, the submitted reviews with their verdict, marked when it was given before the latest commits, and the review threads, oldest first, each thread with the diff lines it is on and whether it is resolved or outdated; a long thread loads its next comments on demand. A toolbar above the conversation hides comments, bot reviews except approvals and change requests, discussions whose loaded comments are all by bots, resolved discussions and dismissed reviews, and chooses oldest or newest first, remembered in this browser for every pull request, each change written alone so another open panel keeps its setting; hidden remarks are counted with why, shown here with Show them without changing the choice, and never include something being written, waiting, held in a pending review, touched here (resolved, replied, edited, reacted or further comments loaded). You can comment, reply to a thread, resolve or reopen it, edit your own comments and react, each only where the forge lets you. A refused write keeps what you typed and says why; one that got no answer is marked as maybe sent, and goes again only once you say it is not there. The conversation is read again when the pull request changed, without folding what you opened. A reply the forge holds in a review you have not submitted there, and one written to a thread that is gone, are pointed out. Between the remarks in time, the conversation shows who opened the pull request and the commits, force pushes, review requests, label changes, draft and ready marks, title, base and head branch changes, closes, reopens and merges the forge lists, quiet on a thin line: consecutive commits of one author fold into one line with the commits under it (the first five open, the rest on Show more), consecutive labels or review requests of one author in a minute fold together, the opening comes first and a commit sits at its own date, raised to the place of what comes before it in the forge's order (the opening at least) and never later than the next event that is not a commit; while earlier events are not loaded, every leading commit dated before the opening, with only such commits before it in the loaded list, waits at the first later event that is not a commit or is a commit dated at or after the opening (or after the opening when there is none), keeping its place before it at equal dates, and a commit dated after the opening keeps its own date (capped by the next non-commit event), and with everything loaded commits before the opening rise to the opening, while other events and the time shown keep their own dates; a close recorded beside a merge by the same actor within a few seconds is left out, while a close without a merge or one reopened before a later merge stays; pressing a commit opens it alone in Files changed. The timeline is read only while the Conversation view shows, starts over when a refresh or seen change happens while another view shows, and is read again when the conversation is read again after the pull request changed: a first detail answer reads a Failed or Unread timeline but leaves a Reading or Found one alone, a changed detail held before replaces a running or held timeline read, and Refresh still forces one; its newest 100 events come first, Load earlier events sits where the earlier ones are missing and keeps those shown, and a re-read walks the same number of pages with the new cursors while keeping the old list until the end, then swaps it whole, counting an earlier page asked for during a re-read once and keeping Loading earlier events… until it settles; while a re-read runs the held Load earlier events button stays in place marked aria-disabled (not disabled) and a press shows Loading earlier events…; a failed page keeps the previous list and says commits and events could not be read (or Earlier commits and events could not be read) with the cause once and Try again, a sign-in failure keeping its message and hint. The Filter menu's third choice, Hide commits and events, is remembered in this browser like the others; when it is on, the events are not read and only the remarks remain, and events are never counted in the remarks hidden. In a conversation longer than the first five pages of each kind, Load more sits in the Conversation timeline list where remarks are missing: after the last read item of a truncated kind, or on its other side with newest first, among rows of all kinds by time, with the counts read (`250 of 412 discussions read.`, comments with numbers, reviews without), under filters too and never a remark or hidden; it is there with events hidden and when no row is shown at all. It reads the next five pages while the button is busy with aria-disabled keeping focus on it and the rest stays usable, keeps a reply being written, moves keyboard focus only when free (on nothing or still on the button) to the new remark next to the place of the button (the first new one oldest first, the last new one newest first, or the hidden line when all new remarks are hidden), says why beside Try again when it fails, and at depth 20 says the rest is on the forge with its link. Every read of the activity uses the depth held by a pressed Load more while it loads and the loaded depth otherwise, and a re-read lost under a press runs again at the held depth when the deeper read fails, so a waiting quick approval settles; the panel remembers that depth for every later read of the same pull request and ignores a late answer of a smaller depth; another pull request starts again at depth 1. What the person is reading does not move when remarks arrive, in either order; a deeper load corrects the scroll against a measure taken as late as possible and finds the scroller again, while a read at the same depth never changes the scroll. When a fuller load leaves Load more in the list, the button keeps the focus again without scrolling if this panel’s own button had it, while focus moved elsewhere stays; when the last page focuses a loaded remark, that focus moves the page and ends the scroll correction, and it may take focus from this panel’s own Load more button but not another panel’s. A wheel, a finger, a press on the scrollbar or a scrolling key ends the correction at once. Every row of the timeline except Load more and Load earlier can hold the scroll place, events by their id and grouped rows without an index, falling back to the next row that is still there. Beside each reaction, who reacted is read on demand for that remark alone, all its reactions in one request, and kept while their content and counts stay the same: resting on a reaction with a mouse for about 300 ms or focusing it with the keyboard shows the first 20 names, the viewer as you first, a gone account as someone, and N more when there are more; pressing a reaction still adds or takes it back and closes the bubble, Escape closes the bubble and keeps the focus, a reaction where the viewer may not comment can still be focused, and on touch or a phone-width panel Who reacted opens one line per reaction, closing on a second press, a press outside or Escape; a failed reading says so without touching the remark, is tried again on the next hover or focus and offers Try again in the opened list; an answer whose counts are not those of the remark is shown for that opening and not kept, the next opening reads again, and the list scrolls inside itself below a height that fits the window while the bubble follows its reaction on the page and hides when it leaves the view; screen readers get the names as the reaction’s description, and kept names are read again only when the reactions changed or Try again is pressed.",
       "surfaces": ["web"],
       "operations": [
         "prCockpit.pullRequests.activity",
         "prCockpit.pullRequests.threadComments",
+        "prCockpit.pullRequests.reactors",
         "prCockpit.pullRequests.writeReview",
         "prCockpit.pullRequests.timeline"
       ],
@@ -1601,6 +1602,126 @@
           "kind": "scene",
           "file": "src/views/pull-request-review/timeline.scene.test.ts",
           "test": "gives every row except Load more and Load earlier a stable anchor key that survives loading more"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-reactors.test.ts",
+          "test": "asks two valid documents, with a non-null subject id and three separate pull request aliases under node"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-reactors.test.ts",
+          "test": "keeps only the first 20 names and the total count for a reaction with more people, and puts you first when you are past them"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-reactors.test.ts",
+          "test": "reads the pull request’s own reactions with the description document, and accepts every remark alias"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-reactors.test.ts",
+          "test": "refuses a subject from another pull request or one the forge no longer shows"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-reactors.test.ts",
+          "test": "answers a refused sign-in and an unreadable answer as forge failures"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-reactors.test.ts",
+          "test": "shares one read of who reacted for 60 seconds, for each remark separately, and reads again after that"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-reactors.test.ts",
+          "test": "forgets one pull request’s names on invalidate, keeps another one’s, and forgets them all when none is named"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-reactors.test.ts",
+          "test": "forgets the names when the pull request is seen to change and the conversation starts over"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-reactors/reactor-state.test.ts",
+          "test": "starts one read on rest with the row’s own signature, keeps the names for the same reactions, and reads again when counts change"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-reactors/reactor-view.scene.test.ts",
+          "test": "shows reading and names on a hover rest, reads one remark once, reads nothing for a quick pass, and reads again when counts change"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-reactors/reactor-view.scene.test.ts",
+          "test": "reads a failed remark again on the next focus or opening, and Try again reads again in the opened list"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-reactors/reactor-view.scene.test.ts",
+          "test": "shows the same bubble on keyboard focus, closes it on Escape, and reaches a reaction without the right to comment"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-reactors/reactor-view.scene.test.ts",
+          "test": "closes the bubble on a reaction press, then takes the reaction back as before"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-reactors/reactor-view.scene.test.ts",
+          "test": "reads the pull request’s own reactions, with subjectId null"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-reactors.test.ts",
+          "test": "reads past the cache when the counts the view shows change, once per disagreement, and keeps each signature until it expires"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-reactors/reactor-state.test.ts",
+          "test": "keeps a later comment’s reading and bubble when the activity has nothing to say about it"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-reactors/reactor-state.test.ts",
+          "test": "shows an answer whose counts disagree with the row, and reads again on the next opening"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-reactors/reactor-state.test.ts",
+          "test": "ignores answers for another pull request"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-reactors/reactor-view.scene.test.ts",
+          "test": "shows an answer with old counts, does not keep it, and reads again on the next opening"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-reactors/reactor-view.scene.test.ts",
+          "test": "ignores answers for another pull request"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-reactors/reactor-view.scene.test.ts",
+          "test": "groups reactor reads by pull request and remark so two remarks are read at once"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-reactors/reactor-view.scene.test.ts",
+          "test": "keeps the focus on 🚀 when 👍 goes, keying the outer reaction span and Who reacted wrapper"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-reactors/reactor-state.test.ts",
+          "test": "reads a failed remark again on the next hover or focus, while an open bubble does not loop"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-reactors/reactor-state.test.ts",
+          "test": "writes the names as a sentence, and says how many more there are past the first 20 without a second and"
         }
       ]
     },

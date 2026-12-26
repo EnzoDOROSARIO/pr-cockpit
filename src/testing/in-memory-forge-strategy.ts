@@ -6,6 +6,7 @@ import { ForgeHost, repositoryKey } from '../domain/forge-repository.ts'
 import type { RepositoryRef } from '../domain/forge-repository.ts'
 import type { PullRequestAction, PullRequestActionResult } from '../domain/pull-request-action.ts'
 import type { PullRequestActivity, PullRequestComment } from '../domain/pull-request-activity.ts'
+import type { PullRequestReactors } from '../domain/pull-request-reactors.ts'
 import { makePullRequestChecks } from '../domain/pull-request-checks.ts'
 import type { PullRequestCheck } from '../domain/pull-request-checks.ts'
 import type { PullRequestDetail } from '../domain/pull-request-detail.ts'
@@ -89,6 +90,8 @@ export interface InMemoryForgeOptions {
   readonly viewedFileWriteRefusal?: string
   readonly activities?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly activity: PullRequestActivity }>
   readonly laterThreadComments?: ReadonlyArray<{ readonly threadId: string; readonly comments: ReadonlyArray<PullRequestComment> }>
+  readonly reactors?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly subjectId: string | null; readonly reactors: PullRequestReactors }>
+  readonly failReactors?: (input: { readonly pullRequest: PullRequestTarget; readonly subjectId: string | null }) => ForgeError | undefined
   readonly images?: ReadonlyArray<PullRequestImageRef & { readonly pullRequest: PullRequestTarget; readonly image: PullRequestImage }>
   readonly contents?: ReadonlyArray<{
     readonly repository: RepositoryRef
@@ -168,6 +171,7 @@ export interface InMemoryForgeStrategy {
   readonly answerNextAction: (answer: PullRequestActionResult | ForgeError) => void
   readonly activityReads: () => ReadonlyArray<PullRequestTarget>
   readonly activityRequests: () => ReadonlyArray<InMemoryActivityRead>
+  readonly reactorReads: () => ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly subjectId: string | null }>
   readonly reviewWrites: () => ReadonlyArray<InMemoryReviewWrite>
   readonly answerNextReviewWrite: (answer: PullRequestReviewResult | ForgeError) => void
 }
@@ -508,6 +512,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
   const activities = new Map((options.activities ?? []).map(entry => [pullRequestTargetKey(entry.pullRequest), entry.activity]))
   const activityReads: Array<PullRequestTarget> = []
   const activityRequests: Array<InMemoryActivityRead> = []
+  const reactorReads: Array<{ readonly pullRequest: PullRequestTarget; readonly subjectId: string | null }> = []
   const reviewWrites: Array<InMemoryReviewWrite> = []
   let nextReviewWriteAnswer: PullRequestReviewResult | ForgeError | undefined
   let candidates = options.reviewerCandidates ?? []
@@ -547,6 +552,20 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       return later === undefined || !activityOf(detail).threads.some(thread => thread.id === threadId)
         ? Effect.fail(new ForgeRequestFailed({ host, message: `In-memory forge shows no review thread ${threadId} with later comments` }))
         : Effect.succeed({ comments: later.comments, nextCommentsCursor: null })
+    })
+
+  const pullRequestReactors = (pullRequest: PullRequestTarget, subjectId: string | null) =>
+    Effect.suspend(() => {
+      reactorReads.push({ pullRequest, subjectId })
+      const failure = options.failReactors?.({ pullRequest, subjectId })
+      if (failure !== undefined) {
+        return Effect.fail(failure)
+      }
+      const wanted = pullRequestTargetKey(pullRequest)
+      const found = options.reactors?.find(entry => pullRequestTargetKey(entry.pullRequest) === wanted && entry.subjectId === subjectId)
+      return found === undefined
+        ? Effect.fail(new ForgeRequestFailed({ host, message: `In-memory forge shows no reactions for ${subjectId ?? 'the pull request'}` }))
+        : Effect.succeed(found.reactors)
     })
 
   const pullRequestImage = (pullRequest: PullRequestTarget, { text, address }: PullRequestImageRef) =>
@@ -717,6 +736,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     runAction,
     pullRequestActivity,
     reviewThreadComments,
+    pullRequestReactors,
     pullRequestImage,
     pullRequestChangedImage,
     pullRequestFileText,
@@ -749,6 +769,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     },
     activityReads: () => [...activityReads],
     activityRequests: () => [...activityRequests],
+    reactorReads: () => [...reactorReads],
     reviewWrites: () => [...reviewWrites],
     answerNextReviewWrite: answer => {
       nextReviewWriteAnswer = answer

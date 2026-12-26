@@ -2,7 +2,6 @@ import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { phoneTargets } from '@notrecode/web-plugin/design'
 import { iconMasks } from '@notrecode/web-plugin/icons'
 import { panelClasses } from '@notrecode/web-plugin/panel'
-import { ReactionContent } from '../../domain/pull-request-activity.ts'
 import type { PullRequestComment, Reaction, SubmittedReview, SubmittedReviewState } from '../../domain/pull-request-activity.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { VerdictFreshness } from '../../domain/verdict-freshness.ts'
@@ -25,11 +24,12 @@ import {
 import type { HandoffSubject } from '../pull-request-handoff/handoff-state.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
 import type { ReviewField } from './pull-request-review-message.ts'
-import { fieldTextOf, isTaskRunning, taskOf } from './pull-request-review-state.ts'
+import { fieldTextOf, taskOf } from './pull-request-review-state.ts'
 import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
-import { ReviewFieldForm, TaskProblem } from './review-field-view.ts'
+import { ReviewFieldForm } from './review-field-view.ts'
 import { reactionTaskKey } from './review-task-keys.ts'
+import { ReactButton, ReactorRow } from '../pull-request-reactors/reactor-view.ts'
 
 const styles = {
   remark: css.class({ display: 'flex', flexDirection: 'column', minWidth: 0, fontFamily: 'sans', fontSize: 'sm' }),
@@ -74,115 +74,9 @@ const styles = {
     phone: { marginInlineStart: 0, paddingInlineStart: 0 },
   }),
   hidden: css.class({ color: 'fg-muted', cursor: 'pointer' }),
-  reactions: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5 }),
-  reaction: css.class({
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 0.5,
-    minHeight: '24px',
-    paddingBlock: 0,
-    paddingInline: 0.75,
-    borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: 'border',
-    borderRadius: 'full',
-    backgroundColor: 'bg',
-    color: 'fg-muted',
-    fontSize: 'xs',
-    fontVariantNumeric: 'tabular-nums',
-    transitionProperty: 'background-color, opacity',
-    transitionDuration: 'fast',
-    transitionTimingFunction: 'out',
-    '&[aria-pressed]': { cursor: 'pointer' },
-    '&[aria-pressed="true"]': { borderColor: 'accent', backgroundColor: 'accent-subtle', color: 'accent-ink' },
-    _focusVisible: { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: 'focus', outlineOffset: '2px' },
-    '@media (prefers-reduced-motion: reduce)': { transitionProperty: 'none' },
-    phone: { minHeight: '44px', minWidth: '44px', paddingInline: 1.25 },
-  }),
   handedOff: css.class({ margin: 0, color: 'fg-muted', fontSize: 'sm' }),
   handoffProblem: css.class({ margin: 0, color: 'danger-ink', fontSize: 'sm', overflowWrap: 'anywhere' }),
   footHandoff: css.class({ '&:is(button)': { color: 'fg-muted' } }),
-}
-
-const reactionFaces: Readonly<Record<ReactionContent, { readonly emoji: string; readonly name: string }>> = {
-  'thumbs-up': { emoji: '👍', name: 'Thumbs up' },
-  'thumbs-down': { emoji: '👎', name: 'Thumbs down' },
-  laugh: { emoji: '😄', name: 'Laugh' },
-  hooray: { emoji: '🎉', name: 'Hooray' },
-  confused: { emoji: '😕', name: 'Confused' },
-  heart: { emoji: '❤️', name: 'Heart' },
-  rocket: { emoji: '🚀', name: 'Rocket' },
-  eyes: { emoji: '👀', name: 'Eyes' },
-}
-
-const ReactButton = (
-  h: ReviewH,
-  options: { readonly subjectId: string | null; readonly reactions: ReadonlyArray<Reaction>; readonly context: ReviewContext },
-) => {
-  const { subjectId, context } = options
-  const { review } = context
-  const key = reactionTaskKey(subjectId)
-  const running = isTaskRunning(taskOf(review, key))
-  const open = review.reactionPicker === key
-  return h.button
-    .key('react')
-    .attr('type', 'button')
-    .class(buttonClasses.ghostXs)
-    .attr('aria-expanded', String(open))
-    .disabled(running)
-    .on('click', reviewing(ReviewMessage.ToggledReactionPicker({ subjectId, open: !open })))
-    .children('React')
-}
-
-const ReactionRow = (
-  h: ReviewH,
-  options: {
-    readonly subjectId: string | null
-    readonly reactions: ReadonlyArray<Reaction>
-    readonly context: ReviewContext
-    readonly includeReact?: boolean
-  },
-) => {
-  const { subjectId, reactions, context, includeReact = false } = options
-  const { review, permissions } = context
-  const key = reactionTaskKey(subjectId)
-  const task = taskOf(review, key)
-  const open = review.reactionPicker === key
-  const missing = ReactionContent.literals.filter(content => !reactions.some(reaction => reaction.content === content && reaction.viewerHasReacted))
-  return h.div
-    .class(styles.reactions)
-    .attr('role', 'group')
-    .attr('aria-label', subjectId === null ? 'Reactions to the description' : 'Reactions')
-    .attr('data-pr-reactions', subjectId ?? 'description')
-    .children(
-      reactions.map(({ content, count, viewerHasReacted }) => {
-        const { emoji, name } = reactionFaces[content]
-        return permissions.comment
-          ? h.button
-              .key(content)
-              .attr('type', 'button')
-              .class(styles.reaction)
-              .attr('aria-label', `${name}, ${count}`)
-              .attr('aria-pressed', String(viewerHasReacted))
-              .disabled(isTaskRunning(task))
-              .on('click', reviewing(ReviewMessage.PickedReaction({ subjectId, content, reacted: !viewerHasReacted })))
-              .children(`${emoji} ${count}`)
-          : h.span.key(content).class(styles.reaction).attr('role', 'img').attr('aria-label', `${name}, ${count}`).children(`${emoji} ${count}`)
-      }),
-      includeReact && permissions.comment && ReactButton(h, { subjectId, reactions, context }),
-      open &&
-        permissions.comment &&
-        missing.map(content =>
-          h.button
-            .key(`add-${content}`)
-            .attr('type', 'button')
-            .class(styles.reaction)
-            .attr('aria-label', `React with ${reactionFaces[content].name.toLowerCase()}`)
-            .on('click', reviewing(ReviewMessage.PickedReaction({ subjectId, content, reacted: true })))
-            .children(reactionFaces[content].emoji),
-        ),
-      TaskProblem(h, task),
-    )
 }
 
 export const ReactionBar = (
@@ -194,7 +88,7 @@ export const ReactionBar = (
   if (!permissions.comment && reactions.length === 0) {
     return null
   }
-  return ReactionRow(h, { ...options, includeReact: true })
+  return ReactorRow(h, { ...options, includeReact: true })
 }
 
 export const FixFindingButton = (h: ReviewH, subjectId: string, context: ReviewContext, size: 'xs' | 'sm' = 'xs') => {
@@ -322,7 +216,7 @@ export const Remark = (h: ReviewH, options: RemarkOptions) => {
   const showReactions = reactions.length > 0 || (canReact && pickerOpen) || failed
   const tone = toneOfVerdict(options.verdict)
   const text = written && h.lazy(RemarkBody, remark, context.pullRequest)
-  const reactionsRow = showReactions && ReactionRow(h, { subjectId: remark.id, reactions, context })
+  const reactionsRow = showReactions && ReactorRow(h, { subjectId: remark.id, reactions, context })
   const shown =
     remark.isHidden && written
       ? [h.details.children(h.summary.class(styles.hidden).children('Show the hidden comment'), text), reactionsRow]

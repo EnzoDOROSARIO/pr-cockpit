@@ -9,6 +9,7 @@ import type { HandoffView } from '../pull-request-handoff/handoff-state.ts'
 import type { PullRequestActivityPage, PullRequestActivityUnreadable } from '../queries/get-pull-request-activity.ts'
 import { readFailureMessage } from '../queries/read-failure-message.ts'
 import type { RemoteAnswer } from '../queries/remote-answer.ts'
+import type { ReactorsState } from '../pull-request-reactors/reactor-state.ts'
 import type { ReviewMessage } from './pull-request-review-message.ts'
 import type { PullRequestReviewState, ReviewFacts } from './pull-request-review-state.ts'
 
@@ -18,6 +19,7 @@ export const reviewing = (message: ReviewMessage) => PullRequestDetailPanelMessa
 
 export interface ReviewContext {
   readonly handoffView: HandoffView | null
+  readonly reactors: ReactorsState
   readonly review: PullRequestReviewState
   readonly facts: ReviewFacts
   readonly shownDiff: ShownDiff

@@ -164,7 +164,7 @@ const renderMemoizedEntry = (h: ReviewH, input: MemoizedEntryInput) => Entry(h, 
 const entryMemo = new WeakMap<ConversationEntry, { readonly key: string; readonly input: MemoizedEntryInput }>()
 
 const MemoizedEntry = (h: ReviewH, entry: ConversationEntry, context: ReviewContext, sharedKey: string) => {
-  const key = `${sharedKey}|${conversationEntryDependencyKey(entry, context.review)}`
+  const key = `${sharedKey}|${conversationEntryDependencyKey(entry, context.review, context.reactors)}`
   const held = entryMemo.get(entry)
   if (held !== undefined && held.key === key) {
     return h.lazy(renderMemoizedEntry, held.input)

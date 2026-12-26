@@ -7,6 +7,8 @@ import type { ReviewField } from '../pull-request-review/pull-request-review-mes
 import type { PullRequestReviewState } from '../pull-request-review/pull-request-review-state.ts'
 import { threadCommentsOf } from '../pull-request-review/pull-request-review-state.ts'
 import { reactionTaskKey, resolveTaskKey, threadCommentsTaskKey } from '../pull-request-review/review-task-keys.ts'
+import type { ReactorsState } from '../pull-request-reactors/reactor-state.ts'
+import { reactorsEntryKey } from '../pull-request-reactors/reactor-state.ts'
 import type { ReviewContext } from '../pull-request-review/review-context.ts'
 
 const entriesByActivity = new WeakMap<PullRequestActivity, ReadonlyArray<ConversationEntry>>()
@@ -90,7 +92,7 @@ const taskTouchesEntry = (key: string, entry: ConversationEntry, ids: ReadonlyAr
   )
 }
 
-export const conversationEntryDependencyKey = (entry: ConversationEntry, review: PullRequestReviewState): string => {
+export const conversationEntryDependencyKey = (entry: ConversationEntry, review: PullRequestReviewState, reactors: ReactorsState): string => {
   const ids = entryIdsOf(entry, review)
   const texts = review.drafts.texts.filter(({ field }) => fieldTouchesEntry(field, entry, ids))
   const unanswered = review.drafts.unanswered.filter(write => writeTouchesEntry(write, entry, ids))
@@ -104,7 +106,7 @@ export const conversationEntryDependencyKey = (entry: ConversationEntry, review:
           review.threadReadings[entry.thread.id] ?? null,
         ]
       : null
-  return JSON.stringify([texts, unanswered, tasks, thread])
+  return JSON.stringify([texts, unanswered, tasks, thread, reactorsEntryKey(reactors, ids)])
 }
 
 export const sharedEntryContextKey = (context: ReviewContext): string =>

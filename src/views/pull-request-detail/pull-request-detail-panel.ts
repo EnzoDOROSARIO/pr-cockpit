@@ -113,6 +113,15 @@ import {
   startCommitsListRead,
 } from '../pull-request-commits/commits-state.ts'
 import { KeepDiffSettings } from './diff-settings-commands.ts'
+import { ReadPullRequestReactors } from '../pull-request-reactors/reactor-commands.ts'
+import {
+  initialReactorsState,
+  reactionSignaturesOf,
+  reactorsAfter,
+  reactorSubscriptions,
+  ReactorsState,
+  ReactorMessage,
+} from '../pull-request-reactors/reactor-state.ts'
 import { defaultDiffSettings, DiffSettings, diffSettingsChanges, readDiffSettings } from './diff-settings-storage.ts'
 import { heldWhitespaceKeysOf, whitespaceShownFileKey, whitespaceShownHunkKey } from './whitespace-hunks.ts'
 import { reviewFieldKey, ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
@@ -180,6 +189,7 @@ import {
   gotChangedImageMessage,
   gotConversationMessage,
   gotPatchExpansionMessage,
+  gotReactorMessage,
   gotViewedFilesMessage,
   PullRequestDetailPanelMessage,
   PullRequestPanelView,
@@ -592,6 +602,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   heldHead: Schema.NullOr(Schema.String),
   activity: RemoteAnswer(PullRequestActivityPage, PullRequestActivityUnreadable),
   timeline: PullRequestTimelineState,
+  reactors: ReactorsState,
   review: PullRequestReviewState,
   linkedThreads: RemoteAnswer(PullRequestLinkedThreadsOutput, PullRequestLinkedThreadsUnreadable),
   handoff: PullRequestHandoffState,
@@ -619,6 +630,7 @@ type PullRequestPanelCommands =
   | ReadPullRequestCommits
   | ReadPullRequestCommitFiles
   | ReadPullRequestActivity
+  | ReadPullRequestReactors
   | ReadPullRequestChangedImage
   | ReadPullRequestTimeline
   | ReadPullRequestFileText
@@ -696,6 +708,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     loadFailure: null,
     detailReadAsked: false,
     timeline: initialTimelineState,
+    reactors: initialReactorsState,
     review: resetQuickApproval($.model.review),
   })
   return target === null ? restored : seedViewedFolds(startViewedReadWhenShown(readPullRequestAgain(restored, target), target))
@@ -2112,7 +2125,8 @@ const gotReviewMessage = PullRequestDetailPanelDef.update('GotReviewMessage', ($
   const newestHead = moved !== null ? movedHeadOf(known, moved) : known
   const heldHead = moved ?? $.model.heldHead
   const touched = touchedRemarkIdsOf(message, $.model.review)
-  const settled = settleQuickApprovalIn(reviewStepped($.evolve({ newestHead, heldHead }), reviewAfter($.model.review, message, facts), target))
+  const reactors = message._tag === 'PickedReaction' ? reactorsAfter($.model.reactors, ReactorMessage.PressedReaction(), {}).state : $.model.reactors
+  const settled = settleQuickApprovalIn(reviewStepped($.evolve({ newestHead, heldHead, reactors }), reviewAfter($.model.review, message, facts), target))
   return touched.reduce(
     (step, remarkId) => step.evolve({ conversation: conversationTransition(step.model.conversation, ConversationMessage.TouchedRemark({ remarkId })) }),
     settled,
@@ -2146,6 +2160,24 @@ const activityDeeperFailed = (
   return lostReread && target !== null ? startActivityRead(failed, target) : failed
 }
 
+const reactorSignaturesOf = (model: PullRequestDetailPanelModel): Readonly<Record<string, string>> => {
+  const page = latestValueOf(model.activity)
+  return page?.answer._tag === 'Found' ? reactionSignaturesOf(page.answer.activity) : {}
+}
+
+const reactorMessageReceived = PullRequestDetailPanelDef.update('GotReactorMessage', ($, { message }) => {
+  const { target } = $.model
+  if (target === null) {
+    return $.model
+  }
+  const stepped = reactorsAfter($.model.reactors, message, reactorSignaturesOf($.model), target)
+  let next: PullRequestDetailPanelStep = $.evolve({ reactors: stepped.state })
+  for (const read of stepped.reads) {
+    next = next.run(ReadPullRequestReactors.make({ pullRequest: target, subjectId: read.subjectId, signature: read.signature }))
+  }
+  return next
+})
+
 const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestActivity', ($, { page, depth }) => {
   const wantedDepth = depth ?? 1
   if (wantedDepth < $.model.activityDepth) {
@@ -2172,10 +2204,12 @@ const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestA
   const heard = newestHeadAfter($.model, answer.activity.headSha, answer.fetchedAt)
   const kept = answer.activity.reviewsTruncated ? review : clearAcceptedReview(review)
   const cleared = { ...kept, approvalSettledElsewhere: false }
+  const reactors = reactorsAfter($.model.reactors, ReactorMessage.ReactionsChanged(), reactionSignaturesOf(answer.activity)).state
   const answered = $.evolve({
     activity: answeredWith(page),
     ...heard,
     review: cleared,
+    reactors,
     ...(deeper ? { activityDepth: wantedDepth, conversationLoad: initialConversationLoadState } : null),
   })
   const settled = settleQuickApprovalIn(target === null ? answered : reviewStepped(answered, afterActivityRead(cleared, answer.activity), target))
@@ -2334,6 +2368,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       heldHead: null,
       activity: notAskedAnswer,
       timeline: initialTimelineState,
+      reactors: initialReactorsState,
       review: initialReviewState,
       linkedThreads: notAskedAnswer,
       handoff: idleHandoffState,
@@ -2389,6 +2424,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
         ),
       ),
       ...escapeSubscriptions,
+      ...reactorSubscriptions($.model.reactors, gotReactorMessage),
       ...quickApprovalSubscriptions,
       ...drawnImageUrlsOf($.model.changedImages).map(url => Subscription.make('changed-image-url', url, () => changedImageUrlLifetime(url))),
       ...(review.choosing === null ? [] : [lineDragSubscription(review.choosing)]),
@@ -2450,6 +2486,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       return settleQuickApprovalIn($.evolve({ activity: answer => failedWith(answer, failure) }))
     },
     GotReviewMessage: ($, message) => withHeldWhitespaceShown(gotReviewMessage($, message)),
+    GotReactorMessage: reactorMessageReceived,
     GotHandoffMessage: ($, { message }) => gotHandoffMessage($, message),
     GotChosenLinesMessage: ($, message) => withHeldWhitespaceShown(chosenLinesStepped($, message.message)),
     GotCommitsMessage: ($, message) => withHeldWhitespaceShown(gotCommitsMessage($, message.message)),
@@ -2554,6 +2591,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           patchExpansion: model.patchExpansion,
           activity: displayPullRequestActivity(model.activity),
           timeline: model.timeline,
+          reactors: model.reactors,
           review: model.review,
           reviewFacts: reviewFactsOf(model),
           newestHeadSha: model.newestHead?.sha ?? null,
@@ -2584,6 +2622,7 @@ export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
       ReadPullRequestCommits.layer,
       ReadPullRequestCommitFiles.layer,
       ReadPullRequestActivity.layer,
+      ReadPullRequestReactors.layer,
       ReadPullRequestChangedImage.layer,
       ReadPullRequestTimeline.layer,
       ReadPullRequestFileText.layer,

@@ -57,6 +57,7 @@ import type { RemoteAnswer } from '../queries/remote-answer.ts'
 import { Conversation } from '../pull-request-review/conversation-view.ts'
 import type { ConversationLoadState } from '../pull-request-conversation/conversation-load-more.ts'
 import type { ConversationState } from '../pull-request-conversation/conversation-state.ts'
+import type { ReactorsState } from '../pull-request-reactors/reactor-state.ts'
 import type { PullRequestReviewState, ReviewFacts } from '../pull-request-review/pull-request-review-state.ts'
 import { loadedHeadShaOf, refusalNamesLoadedCommit, taskOf } from '../pull-request-review/pull-request-review-state.ts'
 import { noReviewPermissions } from '../pull-request-review/review-context.ts'
@@ -473,6 +474,7 @@ export interface FoundPullRequestOptions {
   readonly patchExpansion: PatchExpansionState
   readonly activity: ActivityDisplay
   readonly timeline: PullRequestTimelineState
+  readonly reactors: ReactorsState
   readonly review: PullRequestReviewState
   readonly reviewFacts: ReviewFacts
   readonly newestHeadSha: string | null
@@ -572,6 +574,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
   const handoffView = detail.state === 'open' ? handoffViewOf(options.handoffState, options.handoffTargets, options.threadStart.starting) : null
   const context: ReviewContext = {
     handoffView,
+    reactors: options.reactors,
     review,
     facts: options.reviewFacts,
     shownDiff: shownDiffOf(options.commits.chosen, options.reviewFacts.headSha),

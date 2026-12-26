@@ -7,6 +7,7 @@ import { ForgeHost, RepositoryRef } from '../../domain/forge-repository.ts'
 import { ForgeSignInReason } from '../../domain/forge-sign-in.ts'
 import type { PullRequestAction, PullRequestActionResult } from '../../domain/pull-request-action.ts'
 import type { PullRequestActivity, ReviewThreadCommentsPage } from '../../domain/pull-request-activity.ts'
+import type { PullRequestReactors } from '../../domain/pull-request-reactors.ts'
 import type { PullRequestChecks } from '../../domain/pull-request-checks.ts'
 import type { PullRequestCommitFiles, PullRequestCommits } from '../../domain/pull-request-commits.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
@@ -170,6 +171,10 @@ export interface ForgeStrategy {
     threadId: string,
     cursor: string,
   ) => Effect.Effect<ReviewThreadCommentsPage, ForgeError | ForgePullRequestNotFound>
+  readonly pullRequestReactors: (
+    pullRequest: PullRequestTarget,
+    subjectId: string | null,
+  ) => Effect.Effect<PullRequestReactors, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestImage: (
     pullRequest: PullRequestTarget,
     image: PullRequestImageRef,

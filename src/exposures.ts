@@ -14,6 +14,7 @@ import { prCockpitPullRequestsFileText } from './contracts/pull-request-file-tex
 import { prCockpitPullRequestsLinkedThreads } from './contracts/pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
+import { prCockpitPullRequestsReactors } from './contracts/pull-request-reactors-contract.ts'
 import { prCockpitPullRequestsReviewerCandidates, prCockpitPullRequestsWriteReview } from './contracts/pull-request-review-contracts.ts'
 import { prCockpitPullRequestsStartThread } from './contracts/pull-request-start-thread-contract.ts'
 import { prCockpitPullRequestsSetFileViewed, prCockpitPullRequestsViewedFiles } from './contracts/pull-request-viewed-files-contract.ts'
@@ -47,6 +48,7 @@ export const prCockpitViewExposures: ReadonlyArray<ViewExposure> = [
   },
   { _tag: 'View', operation: prCockpitPullRequestsActivity.id, reason: 'The PR Cockpit Pull request panel shows the review conversation it reads.' },
   { _tag: 'View', operation: prCockpitPullRequestsThreadComments.id, reason: 'The PR Cockpit Pull request panel’s Load more comments button.' },
+  { _tag: 'View', operation: prCockpitPullRequestsReactors.id, reason: 'The PR Cockpit Pull request panel’s who-reacted bubbles.' },
   { _tag: 'View', operation: prCockpitPullRequestsImage.id, reason: 'The PR Cockpit Pull request panel shows the images of the texts it draws.' },
   {
     _tag: 'View',

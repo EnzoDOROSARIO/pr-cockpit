@@ -4,6 +4,7 @@ import type { PullRequestChecksOutput } from '../../contracts/pull-request-check
 import type { PullRequestCommitFilesInput, PullRequestCommitFilesOutput, PullRequestCommitsOutput } from '../../contracts/pull-request-commits-contract.ts'
 import type { PullRequestDetailOutput } from '../../contracts/pull-request-detail-contract.ts'
 import type { PullRequestFilesOutput } from '../../contracts/pull-request-files-contract.ts'
+import type { PullRequestReactorsInput, PullRequestReactorsOutput } from '../../contracts/pull-request-reactors-contract.ts'
 import type { PullRequestTimelineInput, PullRequestTimelineOutput } from '../../contracts/pull-request-timeline-contract.ts'
 import type { RefetchSignal } from '../../contracts/pull-request-refresh-contracts.ts'
 import type { ForgeHost } from '../../domain/forge-repository.ts'
@@ -25,6 +26,7 @@ const TIMELINE_TIME_TO_LIVE = Duration.seconds(60)
 const COMMIT_FILES_TIME_TO_LIVE = Duration.seconds(60)
 const ACTIVITY_TIME_TO_LIVE = Duration.seconds(60)
 const ACTIVITY_TIME_TO_LIVE_MILLIS = Duration.toMillis(ACTIVITY_TIME_TO_LIVE)
+const REACTORS_TIME_TO_LIVE = Duration.seconds(60)
 
 const caseFoldedTarget = (target: PullRequestTarget): PullRequestTarget => ({
   host: target.host,
@@ -76,6 +78,18 @@ const activityCacheKeyOf = (target: PullRequestTarget, depth: number): ActivityC
   pullRequest: caseFoldedTarget(target),
   depth,
 })
+
+interface ReactorsKey {
+  readonly pullRequest: PullRequestTarget
+  readonly subjectId: string | null
+  readonly signature: string
+}
+
+const reactorsKeyOf = (pullRequest: PullRequestTarget, subjectId: string | null, signature: string): ReactorsKey => ({
+  pullRequest: caseFoldedTarget(pullRequest),
+  subjectId,
+  signature,
+})
 export type PullRequestReadFailure = Exclude<PullRequestDetailOutput, { readonly _tag: 'Found' }>
 
 export const pullRequestReadFailureOf = (strategy: ForgeStrategy, error: ForgeError | ForgePullRequestNotFound): PullRequestReadFailure => {
@@ -118,6 +132,7 @@ export interface PullRequestDetailsShape {
   readonly timeline: (input: PullRequestTimelineInput) => Effect.Effect<PullRequestTimelineOutput>
   readonly commitFiles: (input: PullRequestCommitFilesInput) => Effect.Effect<PullRequestCommitFilesOutput>
   readonly activity: (input: PullRequestTarget & { readonly depth?: number }) => Effect.Effect<PullRequestActivityOutput>
+  readonly reactors: (input: PullRequestReactorsInput) => Effect.Effect<PullRequestReactorsOutput>
   readonly invalidate: (target: Option.Option<PullRequestTarget>) => Effect.Effect<{ readonly invalidatedAt: DateTime.Utc }>
 }
 
@@ -286,6 +301,34 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
       )
     })
 
+  const readReactors = Effect.fn('PullRequestDetails.readReactors')(function* ({ pullRequest, subjectId }: ReactorsKey) {
+    const strategy = registry.strategyFor(pullRequest.host)
+    if (Option.isNone(strategy)) {
+      return unsupportedHost(pullRequest.host)
+    }
+    const read = yield* Effect.result(strategy.value.pullRequestReactors(pullRequest, subjectId))
+    if (read._tag === 'Failure') {
+      return pullRequestReadFailureOf(strategy.value, read.failure)
+    }
+    const found: PullRequestReactorsOutput = { _tag: 'Found', reactors: read.success }
+    return found
+  })
+
+  const reactors = yield* Cache.makeWith(readReactors, {
+    capacity: 200,
+    timeToLive: exit => (Exit.isSuccess(exit) && exit.value._tag === 'Found' ? REACTORS_TIME_TO_LIVE : Duration.zero),
+  })
+
+  const forgetReactors = (pullRequest: PullRequestTarget) =>
+    Effect.gen(function* () {
+      const wanted = pullRequestTargetKey(pullRequest)
+      const keys = [...(yield* Cache.keys(reactors))]
+      yield* Effect.forEach(
+        keys.filter(key => pullRequestTargetKey(key.pullRequest) === wanted),
+        key => Cache.invalidate(reactors, key),
+        { discard: true },
+      )
+    })
   const noteListFacts = Effect.fnUntraced(function* (factsKey: string, target: PullRequestTarget, facts: string) {
     const previous = (yield* Ref.get(lastListFacts)).get(factsKey)
     yield* Ref.update(lastListFacts, known => new Map([...known, [factsKey, facts]]))
@@ -294,6 +337,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
       yield* Cache.invalidate(commits, caseFoldedTarget(target))
       yield* forgetTimeline(target)
       yield* forgetActivity(target)
+      yield* forgetReactors(target)
       yield* pullRequestList.forgetAnswers
       const signal: RefetchSignal = { reason: 'pull-request-changed', at: yield* DateTime.now, pullRequest: target }
       yield* refetchSignals.publish(signal)
@@ -381,6 +425,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
           yield* Cache.invalidateAll(timelines)
           yield* Cache.invalidateAll(commitFiles)
           yield* Cache.invalidateAll(activities)
+          yield* Cache.invalidateAll(reactors)
           return yield* pullRequestList.invalidate
         }),
       onSome: pullRequest =>
@@ -392,6 +437,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
           yield* forgetTimeline(pullRequest)
           yield* forgetCommitFiles(pullRequest)
           yield* forgetActivity(pullRequest)
+          yield* forgetReactors(pullRequest)
           const invalidatedAt = yield* DateTime.now
           const signal: RefetchSignal = { reason: 'invalidated', at: invalidatedAt, pullRequest }
           yield* refetchSignals.publish(signal)
@@ -411,6 +457,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
     timeline: input => Cache.get(timelines, timelineKeyOf(input.pullRequest, input.before)),
     commitFiles: input => Cache.get(commitFiles, commitFilesKeyOf(input.pullRequest, input.sha)),
     activity: input => Effect.map(Cache.get(activities, activityCacheKeyOf(input, input.depth ?? 1)), entry => entry.output),
+    reactors: input => Cache.get(reactors, reactorsKeyOf(input.pullRequest, input.subjectId, input.signature)),
     invalidate,
   })
 })

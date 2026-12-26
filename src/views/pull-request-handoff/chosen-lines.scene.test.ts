@@ -38,6 +38,7 @@ import { writePullRequestPanelParams } from '../pull-request-detail/pull-request
 import { FilesChanged } from '../pull-request-detail/pull-request-files-view.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import { initialReviewState } from '../pull-request-review/pull-request-review-state.ts'
+import { initialReactorsState } from '../pull-request-reactors/reactor-state.ts'
 import { noReviewPermissions } from '../pull-request-review/review-context.ts'
 import type { ReviewContext } from '../pull-request-review/review-context.ts'
 import { initialChosenLinesState } from './chosen-lines-state.ts'
@@ -199,6 +200,7 @@ const headUnknownFile = makePullRequestFile()
 const headUnknownActivity = makePullRequestActivity({ permissions: noReviewPermissions })
 const headUnknownContext: ReviewContext = {
   handoffView: { targets: { _tag: 'None' }, running: null, problem: null, chooser: null, threadStarting: false },
+  reactors: initialReactorsState,
   review: initialReviewState,
   facts: {
     headSha: null,
