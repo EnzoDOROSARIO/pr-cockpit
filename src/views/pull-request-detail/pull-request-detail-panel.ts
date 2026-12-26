@@ -19,6 +19,7 @@ import type { StartPullRequestThreadOutput } from '../../contracts/pull-request-
 import type { RefetchReason } from '../../contracts/pull-request-refresh-contracts.ts'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import { PullRequestActivityDepth } from '../../domain/pull-request-activity.ts'
+import type { PullRequestActivity } from '../../domain/pull-request-activity.ts'
 import { headBranchLabelOf } from '../../domain/pull-request-branch-checkout.ts'
 import { diffLineKey, diffLineRefOf } from '../../domain/diff-placement.ts'
 import { mergePullRequestFiles } from '../../domain/pull-request-files.ts'
@@ -138,6 +139,7 @@ import { ReadPullRequestReactors } from '../pull-request-reactors/reactor-comman
 import {
   initialReactorsState,
   reactionSignaturesOf,
+  reactorsForViewSwitch,
   reactorsAfter,
   reactorSubscriptions,
   ReactorsState,
@@ -1267,7 +1269,7 @@ const checksTimerTicked = PullRequestDetailPanelDef.update('TickedChecksTimer', 
 })
 
 const enterView = (step: PullRequestDetailPanelStep | PullRequestDetailPanelUpdate, view: PullRequestPanelView): PullRequestDetailPanelStep => {
-  const entered = step.evolve({ view })
+  const entered = step.evolve({ view, reactors: reactorsForViewSwitch(step.model.reactors) })
   return view === 'conversation' ? entered : entered.evolve({ remarkArrival: initialRemarkArrival })
 }
 
@@ -3340,7 +3342,13 @@ const gotReviewMessage = PullRequestDetailPanelDef.update('GotReviewMessage', ($
   const heldHead = moved ?? $.model.heldHead
   const touched = touchedRemarkIdsOf(message, $.model.review)
   const reactors = message._tag === 'PickedReaction' ? reactorsAfter($.model.reactors, ReactorMessage.PressedReaction(), {}).state : $.model.reactors
-  const settled = settleQuickApprovalIn(reviewStepped($.evolve({ newestHead, heldHead, reactors }), reviewAfter($.model.review, message, facts), target))
+  const stepped = settleQuickApprovalIn(reviewStepped($.evolve({ newestHead, heldHead, reactors }), reviewAfter($.model.review, message, facts), target))
+  const signaturesChanged = stepped.model.activity !== $.model.activity || stepped.model.review.laterComments !== $.model.review.laterComments
+  const settled = signaturesChanged
+    ? stepped.evolve({
+        reactors: reactorsAfter(stepped.model.reactors, ReactorMessage.ReactionsChanged(), reactorSignaturesOf(stepped.model)).state,
+      })
+    : stepped
   const withTouched = touched.reduce(
     (step, remarkId) => step.evolve({ conversation: conversationTransition(step.model.conversation, ConversationMessage.TouchedRemark({ remarkId })) }),
     settled,
@@ -3378,9 +3386,15 @@ const activityDeeperFailed = (
   return lostReread && target !== null ? startActivityRead(failed, target) : failed
 }
 
-const reactorSignaturesOf = (model: PullRequestDetailPanelModel): Readonly<Record<string, string>> => {
+const reactorSignaturesOfActivity = (activity: PullRequestActivity, review: PullRequestReviewState): Readonly<Record<string, string>> =>
+  reactionSignaturesOf(
+    activity,
+    activity.threads.flatMap(thread => threadCommentsOf(thread, review).comments),
+  )
+
+const reactorSignaturesOf = (model: Pick<PullRequestDetailPanelModel, 'activity' | 'review'>): Readonly<Record<string, string>> => {
   const page = latestValueOf(model.activity)
-  return page?.answer._tag === 'Found' ? reactionSignaturesOf(page.answer.activity) : {}
+  return page?.answer._tag === 'Found' ? reactorSignaturesOfActivity(page.answer.activity, model.review) : {}
 }
 
 const reactorMessageReceived = PullRequestDetailPanelDef.update('GotReactorMessage', ($, { message }) => {
@@ -3423,7 +3437,8 @@ const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestA
   const heard = newestHeadAfter($.model, answer.activity.headSha, answer.fetchedAt)
   const kept = answer.activity.reviewsTruncated ? review : clearAcceptedReview(review)
   const cleared = { ...kept, approvalSettledElsewhere: false }
-  const reactors = reactorsAfter($.model.reactors, ReactorMessage.ReactionsChanged(), reactionSignaturesOf(answer.activity)).state
+  const afterRead = afterActivityRead(cleared, answer.activity)
+  const reactors = reactorsAfter($.model.reactors, ReactorMessage.ReactionsChanged(), reactorSignaturesOfActivity(answer.activity, afterRead.review)).state
   const answered = $.evolve({
     activity: answeredWith(page),
     ...heard,
@@ -3431,7 +3446,7 @@ const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestA
     reactors,
     ...(deeper ? { activityDepth: wantedDepth, conversationLoad: initialConversationLoadState } : null),
   })
-  const settled = settleQuickApprovalIn(target === null ? answered : reviewStepped(answered, afterActivityRead(cleared, answer.activity), target))
+  const settled = settleQuickApprovalIn(target === null ? answered : reviewStepped(answered, afterRead, target))
   if (!deeper || target === null || oldActivity === null) {
     return finishActivityArrival(settled)
   }
@@ -3653,7 +3668,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
         ),
       ),
       ...escapeSubscriptions,
-      ...reactorSubscriptions($.model.reactors, gotReactorMessage),
+      ...reactorSubscriptions($.model.reactors, gotReactorMessage, target),
       ...quickApprovalSubscriptions,
       ...drawnImageUrlsOf($.model.changedImages).map(url => Subscription.make('changed-image-url', url, () => changedImageUrlLifetime(url))),
       ...(review.choosing === null ? [] : [lineDragSubscription(review.choosing)]),

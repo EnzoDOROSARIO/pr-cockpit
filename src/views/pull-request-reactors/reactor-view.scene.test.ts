@@ -1,20 +1,33 @@
 import type { View } from '@effect/ui'
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
-import { Locator } from '@effect/ui/testing'
+import { Locator, Story } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { DateTime, Effect } from 'effect'
 import type { PullRequestActivity } from '../../domain/pull-request-activity.ts'
 import type { ReactionReactors } from '../../domain/pull-request-reactors.ts'
-import { makePullRequestActivity, makePullRequestComment, makePullRequestDetail, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
-import { PullRequestDetailPanel, ReadPullRequestPanelParams, WritePullRequestReview } from '../pull-request-detail/pull-request-detail-panel.ts'
+import {
+  makePullRequestActivity,
+  makePullRequestComment,
+  makePullRequestDetail,
+  makePullRequestTarget,
+  makeReviewThread,
+} from '../../testing/pull-request-fixtures.ts'
+import {
+  PullRequestDetailPanel,
+  ReadPullRequestPanelParams,
+  ReadReviewThreadComments,
+  WritePullRequestReview,
+} from '../pull-request-detail/pull-request-detail-panel.ts'
 import { gotReactorMessage, PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
 import { noReviewPermissions, reviewing } from '../pull-request-review/review-context.ts'
 import { makeFoundDetailPage, settleActivityRead, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
 import { ReadPullRequestReactors } from './reactor-commands.ts'
-import { reactionSignatureOf, ReactorMessage } from './reactor-state.ts'
-import { PlaceReactorBubble } from './reactor-view.ts'
+import { ReadPullRequestViewedFiles } from '../pull-request-viewed-files/viewed-files-commands.ts'
+import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
+import { reactionSignatureOf, reactorPanelSubjectKey, ReactorMessage } from './reactor-state.ts'
+import { PlaceReactorBubble, reactorAnchorVisibleIn, reactorVisibleAreaOf } from './reactor-view.ts'
 
 const target = makePullRequestTarget(7)
 const otherTarget = makePullRequestTarget(8)
@@ -23,6 +36,20 @@ const button = (name: string | RegExp) => HtmlLocator.role('button', { name })
 const inReactions = (subjectId: string | null, locator: Locator.Locator) =>
   Locator.inside(Locator.attr('data-pr-reactions', subjectId ?? 'description'), locator)
 const bubble = (kind: 'reaction' | 'list') => Locator.attr('data-pr-reactor-bubble', kind)
+
+const answerSignatureOf = (reactions: ReadonlyArray<ReactionReactors>) =>
+  reactionSignatureOf(reactions.map(reaction => ({ ...reaction, viewerHasReacted: reaction.names.includes('you') })))
+
+const heartReactions = (count: number) => [{ content: 'heart' as const, count, viewerHasReacted: false }]
+
+const threadPageWith = (comments: ReadonlyArray<ReturnType<typeof makePullRequestComment>>) =>
+  reviewing(
+    ReviewMessage.SucceededReadThreadComments({
+      threadId: 'thread-1',
+      cursor: 'c1',
+      output: { _tag: 'Found', page: { comments, nextCommentsCursor: null } },
+    }),
+  )
 
 const outerKeyOf = <Msg, R>(node: View.Node<Msg, R>, attr: string, value: string): string | undefined => {
   if (node._tag !== 'Element') {
@@ -90,7 +117,7 @@ const loaded = (
     ReactorMessage.Loaded({
       pullRequest: options.pullRequest ?? target,
       subjectId,
-      signature: options.signature ?? reactionSignatureOf(reactions),
+      signature: options.signature ?? answerSignatureOf(reactions),
       reactions,
     }),
   )
@@ -127,7 +154,10 @@ describe('ReactorRow', () => {
         ]),
       )
       s.expect(bubble('reaction')).toHaveText('Ana, Bo and Chloé')
-      s.expect(inReactions('comment-1', button('Thumbs up, 3'))).toHaveAttribute('aria-describedby', 'pr-reactor-names-remark-comment-1-thumbs-up')
+      s.expect(inReactions('comment-1', button('Thumbs up, 3'))).toHaveAttribute(
+        'aria-describedby',
+        'pr-reactor-names-github-com-octo-org-octo-repo-7-remark-comment-1-thumbs-up',
+      )
       const describedBy = s.all(Locator.attr('data-pr-reactor-description', 'thumbs-up')).map(node => Locator.textOf(node))
       expect(describedBy).toEqual(['Ana, Bo and Chloé'])
 
@@ -144,14 +174,14 @@ describe('ReactorRow', () => {
       s.subscription('refetch-signals', PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target }))
       settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: changed })
       s.expect(bubble('reaction')).toBeAbsent()
-      const signatureFour = reactionSignatureOf([{ content: 'thumbs-up', count: 4 }])
+      const signatureFour = reactionSignatureOf([{ content: 'thumbs-up', count: 4, viewerHasReacted: false }])
       hoverOver(s, { subjectId: 'comment-1', content: 'thumbs-up', label: 'Thumbs up, 4', signature: signatureFour })
       s.expect(bubble('reaction')).toHaveText('Reading who reacted…')
       s.expectExact(ReadPullRequestReactors.make({ pullRequest: target, subjectId: 'comment-1', signature: signatureFour })).resolve(
         ReadPullRequestReactors,
-        loaded('comment-1', [{ content: 'thumbs-up', count: 4, names: ['you', 'Ana', 'Bo', 'Chloé'] }]),
+        loaded('comment-1', [{ content: 'thumbs-up', count: 4, names: ['Ana', 'Bo', 'Chloé', 'Dmitri'] }]),
       )
-      s.expect(bubble('reaction')).toHaveText('you, Ana, Bo and Chloé')
+      s.expect(bubble('reaction')).toHaveText('Ana, Bo, Chloé and Dmitri')
     }),
   )
 
@@ -200,12 +230,12 @@ describe('ReactorRow', () => {
       s.resolve(
         ReadPullRequestReactors,
         loaded('comment-1', [
-          { content: 'thumbs-up', count: 1, names: ['you'] },
+          { content: 'thumbs-up', count: 1, names: ['Ana'] },
           { content: 'heart', count: 2, names: ['Ana', 'Bo'] },
         ]),
       )
       const lines = s.all(Locator.inside(bubble('list'), Locator.attr('data-pr-reactor-line'))).map(node => Locator.textOf(node))
-      expect(lines).toEqual(['👍Thumbs up: you', '❤️Heart: Ana and Bo'])
+      expect(lines).toEqual(['👍Thumbs up: Ana', '❤️Heart: Ana and Bo'])
 
       s.click(inReactions('comment-1', button('Who reacted')))
       s.expect(bubble('list')).toBeAbsent()
@@ -228,9 +258,9 @@ describe('ReactorRow', () => {
       s.expectMount(PlaceReactorBubble({}))
       s.expectExact(ReadPullRequestReactors.make({ pullRequest: target, subjectId: 'comment-1', signature })).resolve(
         ReadPullRequestReactors,
-        loaded('comment-1', [{ content: 'thumbs-up', count: 3, names: ['you', 'Bo', 'Chloé'] }], { signature }),
+        loaded('comment-1', [{ content: 'thumbs-up', count: 3, names: ['Bo', 'Chloé', 'Dmitri'] }], { signature }),
       )
-      s.expect(bubble('reaction')).toHaveText('you, Bo and Chloé')
+      s.expect(bubble('reaction')).toHaveText('Bo, Chloé and Dmitri')
       s.blur(inReactions('comment-1', button('Thumbs up, 2')))
       s.expect(bubble('reaction')).toBeAbsent()
 
@@ -238,9 +268,9 @@ describe('ReactorRow', () => {
       s.expectMount(PlaceReactorBubble({}))
       s.expectExact(ReadPullRequestReactors.make({ pullRequest: target, subjectId: 'comment-1', signature })).resolve(
         ReadPullRequestReactors,
-        loaded('comment-1', [{ content: 'thumbs-up', count: 2, names: ['you', 'Bo'] }]),
+        loaded('comment-1', [{ content: 'thumbs-up', count: 2, names: ['Bo', 'Chloé'] }]),
       )
-      s.expect(bubble('reaction')).toHaveText('you and Bo')
+      s.expect(bubble('reaction')).toHaveText('Bo and Chloé')
     }),
   )
 
@@ -296,7 +326,7 @@ describe('ReactorRow', () => {
         .resolve(ReadPullRequestReactors, loaded('comment-1', [{ content: 'thumbs-up', count: 3, names: ['Ana', 'Bo', 'Chloé'] }]))
         .expect(bubble('reaction'))
         .toHaveText('Ana, Bo and Chloé')
-      readOnlyScene.expect(reaction).toHaveAttribute('aria-describedby', 'pr-reactor-names-remark-comment-1-thumbs-up')
+      readOnlyScene.expect(reaction).toHaveAttribute('aria-describedby', 'pr-reactor-names-github-com-octo-org-octo-repo-7-remark-comment-1-thumbs-up')
       readOnlyScene.expect(Locator.attr('data-pr-reactor-description', 'thumbs-up')).toHaveText('Ana, Bo and Chloé')
     }),
   )
@@ -340,10 +370,10 @@ describe('ReactorRow', () => {
       s.expectMount(PlaceReactorBubble({}))
       s.expectExact(ReadPullRequestReactors.make({ pullRequest: target, subjectId: null, signature: reactionSignatureOf(reactions) })).resolve(
         ReadPullRequestReactors,
-        loaded(null, [{ content: 'rocket', count: 1, names: ['you'] }]),
+        loaded(null, [{ content: 'rocket', count: 1, names: ['Ana'] }]),
       )
-      s.expect(bubble('reaction')).toHaveText('you')
-      s.expect(reaction).toHaveAttribute('aria-describedby', 'pr-reactor-names-description-rocket')
+      s.expect(bubble('reaction')).toHaveText('Ana')
+      s.expect(reaction).toHaveAttribute('aria-describedby', 'pr-reactor-names-github-com-octo-org-octo-repo-7-description-rocket')
     }),
   )
 
@@ -353,14 +383,15 @@ describe('ReactorRow', () => {
       const rocket = { content: 'rocket' as const, count: 1, viewerHasReacted: false }
       const s = yield* conversationScene(makePullRequestActivity({ comments: [makePullRequestComment({ id: 'comment-1', reactions: [thumbs, rocket] })] }))
       expect(outerKeyOf(s.current.view(), 'aria-label', 'Rocket, 1')).toBe('rocket')
-      expect(outerKeyOf(s.current.view(), 'data-pr-reactors-toggle', 'remark:comment-1')).toBe('who-reacted')
+      const panelSubject = reactorPanelSubjectKey(target, 'comment-1')
+      expect(outerKeyOf(s.current.view(), 'data-pr-reactors-toggle', panelSubject)).toBe('who-reacted')
 
       const onlyRocket = makePullRequestActivity({ comments: [makePullRequestComment({ id: 'comment-1', reactions: [rocket] })] })
       s.subscription('refetch-signals', PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target }))
       settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: onlyRocket })
       s.expect(inReactions('comment-1', button('Thumbs up, 1'))).toBeAbsent()
       expect(outerKeyOf(s.current.view(), 'aria-label', 'Rocket, 1')).toBe('rocket')
-      expect(outerKeyOf(s.current.view(), 'data-pr-reactors-toggle', 'remark:comment-1')).toBe('who-reacted')
+      expect(outerKeyOf(s.current.view(), 'data-pr-reactors-toggle', panelSubject)).toBe('who-reacted')
     }),
   )
 
@@ -378,8 +409,197 @@ describe('ReactorRow', () => {
       const pending = reactorPending(s)
       expect(pending).toHaveLength(2)
       expect(new Set(pending.map(entry => entry.command.groupKey)).size).toBe(2)
-      s.resolve(ReadPullRequestReactors, loaded('comment-1', [{ content: 'thumbs-up', count: 1, names: ['you'] }]))
+      s.resolve(ReadPullRequestReactors, loaded('comment-1', [{ content: 'thumbs-up', count: 1, names: ['Ana'] }]))
       s.resolve(ReadPullRequestReactors, loaded('comment-2', [{ content: 'heart', count: 2, names: ['Ana', 'Bo'] }]))
     }),
   )
+  it.effect('uses later comments in the activity signatures and closes or drops one when it changes or is gone', () =>
+    Effect.gen(function* () {
+      const thread = makeReviewThread({
+        id: 'thread-1',
+        comments: [makePullRequestComment({ id: 'first' })],
+        nextCommentsCursor: 'c1',
+      })
+      const activity = makePullRequestActivity({ threads: [thread] })
+      const s = yield* conversationScene(activity)
+      s.click(Locator.inside(Locator.attr('data-pr-thread', 'thread-1'), button('Load more comments')))
+        .expectExact(ReadReviewThreadComments.make({ pullRequest: target, threadId: 'thread-1', cursor: 'c1' }))
+        .resolve(ReadReviewThreadComments, threadPageWith([makePullRequestComment({ id: 'later', reactions: heartReactions(1) })]))
+      s.focus(inReactions('later', button('Heart, 1')))
+        .expectMount(PlaceReactorBubble({}))
+        .expectExact(ReadPullRequestReactors.make({ pullRequest: target, subjectId: 'later', signature: reactionSignatureOf(heartReactions(1)) }))
+        .resolve(ReadPullRequestReactors, loaded('later', [{ content: 'heart', count: 1, names: ['Bo'] }]))
+      s.expect(bubble('reaction')).toHaveText('Bo')
+
+      s.subscription('refetch-signals', PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target }))
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity })
+      s.expect(bubble('reaction')).toHaveText('Bo')
+      s.expectExact(ReadReviewThreadComments.make({ pullRequest: target, threadId: 'thread-1', cursor: 'c1' }))
+        .resolve(ReadReviewThreadComments, threadPageWith([makePullRequestComment({ id: 'later', reactions: heartReactions(2) })]))
+        .expect(bubble('reaction'))
+        .toBeAbsent()
+      s.focus(inReactions('later', button('Heart, 2')))
+        .expectMount(PlaceReactorBubble({}))
+        .expectExact(ReadPullRequestReactors.make({ pullRequest: target, subjectId: 'later', signature: reactionSignatureOf(heartReactions(2)) }))
+        .resolve(ReadPullRequestReactors, loaded('later', [{ content: 'heart', count: 2, names: ['Bo', 'Chloé'] }]))
+      s.expect(bubble('reaction')).toHaveText('Bo and Chloé')
+
+      s.subscription('refetch-signals', PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target }))
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity })
+      s.expect(bubble('reaction')).toHaveText('Bo and Chloé')
+      s.expectExact(ReadReviewThreadComments.make({ pullRequest: target, threadId: 'thread-1', cursor: 'c1' }))
+        .resolve(ReadReviewThreadComments, threadPageWith([]))
+        .expect(bubble('reaction'))
+        .toBeAbsent()
+    }),
+  )
+
+  it.effect('clears an open bubble and hover waiting when the view changes', () =>
+    Effect.gen(function* () {
+      const reactions = [{ content: 'thumbs-up' as const, count: 1, viewerHasReacted: false }]
+      const signature = reactionSignatureOf(reactions)
+      const activity = makePullRequestActivity({ comments: [makePullRequestComment({ id: 'comment-1', reactions })] })
+      const s = yield* conversationScene(activity)
+      const reaction = inReactions('comment-1', button('Thumbs up, 1'))
+      s.focus(reaction)
+        .expectMount(PlaceReactorBubble({}))
+        .expectExact(ReadPullRequestReactors.make({ pullRequest: target, subjectId: 'comment-1', signature }))
+        .resolve(ReadPullRequestReactors, loaded('comment-1', [{ content: 'thumbs-up', count: 1, names: ['Bo'] }]))
+      s.expect(bubble('reaction')).toHaveText('Bo')
+      s.fire(reaction, 'mouseenter', { x: 0, y: 0 })
+      expect(hoverKeyOf(s)).not.toBe('')
+      s.click(button('Summary')).expect(bubble('reaction')).toBeAbsent()
+      expect(hoverKeyOf(s)).toBe('')
+      const back = settleActivityRead(s.click(button('Conversation')), activity)
+      back.expect(bubble('reaction')).toBeAbsent()
+      expect(hoverKeyOf(back)).toBe('')
+    }),
+  )
+
+  it.effect('reads names again when the viewer’s you disagrees with the row at equal counts', () =>
+    Effect.gen(function* () {
+      const reactions = [{ content: 'heart' as const, count: 2, viewerHasReacted: true }]
+      const signature = reactionSignatureOf(reactions)
+      const activity = makePullRequestActivity({ comments: [makePullRequestComment({ id: 'comment-1', reactions })] })
+      const s = yield* conversationScene(activity)
+      const heart = inReactions('comment-1', button('Heart, 2'))
+      s.focus(heart)
+        .expectMount(PlaceReactorBubble({}))
+        .expectExact(ReadPullRequestReactors.make({ pullRequest: target, subjectId: 'comment-1', signature }))
+        .resolve(ReadPullRequestReactors, loaded('comment-1', [{ content: 'heart', count: 2, names: ['Bo', 'Chloé'] }], { signature }))
+      s.expect(bubble('reaction')).toHaveText('Bo and Chloé')
+      s.blur(heart)
+      s.expect(bubble('reaction')).toBeAbsent()
+      s.focus(heart)
+        .expectMount(PlaceReactorBubble({}))
+        .expectExact(ReadPullRequestReactors.make({ pullRequest: target, subjectId: 'comment-1', signature }))
+        .resolve(ReadPullRequestReactors, loaded('comment-1', [{ content: 'heart', count: 2, names: ['you', 'Bo'] }], { signature }))
+      s.expect(bubble('reaction')).toHaveText('you and Bo')
+      s.blur(heart)
+      s.focus(heart).expectMount(PlaceReactorBubble({}))
+      expect(reactorPending(s)).toEqual([])
+      s.expect(bubble('reaction')).toHaveText('you and Bo')
+    }),
+  )
+})
+
+const storyConversation = (activity: PullRequestActivity) =>
+  Effect.gen(function* () {
+    const s = yield* Story.make(PullRequestDetailPanel, {})
+    s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
+    return settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity })
+  })
+
+describe('reactor panel lifecycle', () => {
+  it.effect('keeps the same reactors reference when typing a reply while a reading is held', () =>
+    Effect.gen(function* () {
+      const reactions = [{ content: 'thumbs-up' as const, count: 1, viewerHasReacted: false }]
+      const signature = reactionSignatureOf(reactions)
+      const activity = makePullRequestActivity({ comments: [makePullRequestComment({ id: 'comment-1', reactions })] })
+      const s = yield* storyConversation(activity)
+      s.send(
+        PullRequestDetailPanelMessage.GotReactorMessage({
+          message: ReactorMessage.Focused({ subjectId: 'comment-1', content: 'thumbs-up', signature }),
+        }),
+      )
+      s.resolve(ReadPullRequestReactors, loaded('comment-1', [{ content: 'thumbs-up', count: 1, names: ['Bo'] }]))
+      const before = s.model.reactors
+      expect(before.readings['remark:comment-1']).toMatchObject({ _tag: 'Found' })
+      s.send(
+        PullRequestDetailPanelMessage.GotReviewMessage({
+          message: ReviewMessage.TypedText({ field: { _tag: 'Reply', threadId: 'thread-1' }, text: 'N' }),
+        }),
+      )
+      expect(s.model.reactors).toBe(before)
+    }),
+  )
+
+  it.effect('clears the open bubble, hover waiting and focus on a view path that does not use switchToView', () =>
+    Effect.gen(function* () {
+      const reactions = [
+        { content: 'thumbs-up' as const, count: 1, viewerHasReacted: false },
+        { content: 'heart' as const, count: 2, viewerHasReacted: false },
+      ]
+      const signature = reactionSignatureOf(reactions)
+      const activity = makePullRequestActivity({ comments: [makePullRequestComment({ id: 'comment-1', reactions })] })
+      const s = yield* storyConversation(activity)
+      s.send(
+        PullRequestDetailPanelMessage.GotReactorMessage({
+          message: ReactorMessage.Focused({ subjectId: 'comment-1', content: 'thumbs-up', signature }),
+        }),
+      )
+      s.resolve(
+        ReadPullRequestReactors,
+        loaded('comment-1', [
+          { content: 'thumbs-up', count: 1, names: ['Bo'] },
+          { content: 'heart', count: 2, names: ['Bo', 'Chloé'] },
+        ]),
+      )
+      s.send(
+        PullRequestDetailPanelMessage.GotReactorMessage({
+          message: ReactorMessage.HoverStarted({ subjectId: 'comment-1', content: 'heart', signature }),
+        }),
+      )
+      expect(s.model.reactors.open).not.toBeNull()
+      expect(s.model.reactors.focused).not.toBeNull()
+      expect(s.model.reactors.hoverWaiting).not.toBeNull()
+      const readings = s.model.reactors.readings
+      s.send(PullRequestDetailPanelMessage.GotReviewMessage({ message: ReviewMessage.ClickedSeeChanges() }))
+      s.resolve(
+        ReadPullRequestViewedFiles,
+        PullRequestDetailPanelMessage.GotViewedFilesMessage({
+          message: ViewedFilesMessage.LoadedViewedFiles({
+            pullRequest: target,
+            readSeq: 1,
+            afterWrite: 0,
+            output: {
+              _tag: 'Found',
+              viewedFiles: { headSha: detail.headSha, states: {}, truncated: false },
+              fetchedAt: DateTime.makeUnsafe(0),
+            },
+          }),
+        }),
+      )
+      expect(s.model.view).toBe('files')
+      expect(s.model.reactors.open).toBeNull()
+      expect(s.model.reactors.focused).toBeNull()
+      expect(s.model.reactors.hoverWaiting).toBeNull()
+      expect(s.model.reactors.readings).toEqual(readings)
+    }),
+  )
+})
+
+describe('reactor bubble visibility', () => {
+  it('compares a reaction with the scroll container less the sticky title rather than the window alone', () => {
+    const viewport = { width: 1200, height: 900 }
+    const container = { left: 100, top: 50, right: 700, bottom: 800 }
+    const header = { left: 100, top: 50, right: 700, bottom: 110 }
+    const area = reactorVisibleAreaOf(viewport, container, header)
+    expect(area).toEqual({ left: 100, top: 110, right: 700, bottom: 800, width: 600, height: 690 })
+    expect(reactorAnchorVisibleIn({ left: 200, top: 80, right: 260, bottom: 104 }, area)).toBe(false)
+    expect(reactorAnchorVisibleIn({ left: 200, top: 112, right: 260, bottom: 136 }, area)).toBe(true)
+    expect(reactorAnchorVisibleIn({ left: 710, top: 200, right: 760, bottom: 224 }, area)).toBe(false)
+    expect(reactorAnchorVisibleIn({ left: 200, top: 105, right: 260, bottom: 115 }, area)).toBe(true)
+    expect(reactorVisibleAreaOf(viewport, null, null)).toEqual({ left: 0, top: 0, right: 1200, bottom: 900, width: 1200, height: 900 })
+  })
 })

@@ -22,10 +22,12 @@ const descriptionReactions: PullRequestReactors = {
 const otherReactions: PullRequestReactors = {
   reactions: [{ content: 'rocket', count: 1, names: ['linus'] }],
 }
-const commentSignature = reactionSignatureOf(commentReactions.reactions)
-const commentSignatureFour = reactionSignatureOf([{ content: 'thumbs-up', count: 4 }])
-const descriptionSignature = reactionSignatureOf(descriptionReactions.reactions)
-const otherSignature = reactionSignatureOf(otherReactions.reactions)
+const signatureOf = (reactions: PullRequestReactors['reactions']) =>
+  reactionSignatureOf(reactions.map(reaction => ({ ...reaction, viewerHasReacted: reaction.names.includes('you') })))
+const commentSignature = signatureOf(commentReactions.reactions)
+const commentSignatureFour = reactionSignatureOf([{ content: 'thumbs-up', count: 4, viewerHasReacted: true }])
+const descriptionSignature = signatureOf(descriptionReactions.reactions)
+const otherSignature = signatureOf(otherReactions.reactions)
 
 const serverWith = (options: Partial<InMemoryForgeOptions> = {}) =>
   Effect.gen(function* () {

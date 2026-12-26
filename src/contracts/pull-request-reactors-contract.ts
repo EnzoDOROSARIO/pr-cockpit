@@ -8,7 +8,8 @@ export const PullRequestReactorsInput = Schema.Struct({
   pullRequest: PullRequestTarget,
   subjectId: Schema.NullOr(Schema.NonEmptyString),
   signature: Schema.String.annotate({
-    description: 'Content and count signature of the reactions the view shows; a held answer for other counts is read past.',
+    description:
+      'Content, count and viewerHasReacted signature of the reactions the view shows; a held answer for other counts or a different you is read past.',
   }),
 })
 export type PullRequestReactorsInput = typeof PullRequestReactorsInput.Type

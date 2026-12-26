@@ -12,7 +12,17 @@ import { reviewing } from '../pull-request-review/review-context.ts'
 import type { ReviewContext, ReviewH } from '../pull-request-review/review-context.ts'
 import { reactionTaskKey } from '../pull-request-review/review-task-keys.ts'
 import { TaskProblem } from '../pull-request-review/review-field-view.ts'
-import { isListOpen, isReactionBubbleOpen, reactionSignatureOf, reactorNamesTextOf, reactorSubjectKey, ReactorMessage, readingOf } from './reactor-state.ts'
+import {
+  isListOpen,
+  isReactionBubbleOpen,
+  reactionSignatureOf,
+  reactorBubbleKey,
+  reactorNamesTextOf,
+  reactorPanelSubjectKey,
+  reactorSubjectKey,
+  ReactorMessage,
+  readingOf,
+} from './reactor-state.ts'
 import type { ReactorReading } from './reactor-state.ts'
 
 const styles = {
@@ -113,8 +123,8 @@ const reactionFaces: Readonly<Record<ReactionContent, { readonly emoji: string; 
   eyes: { emoji: '👀', name: 'Eyes' },
 }
 
-const descriptionIdOf = (subjectId: string | null, content: ReactionContent): string =>
-  `pr-reactor-names-${reactorSubjectKey(subjectId).replaceAll(/[^a-zA-Z0-9_-]/gu, '-')}-${content}`
+const descriptionIdOf = (pullRequest: Parameters<typeof reactorPanelSubjectKey>[0], subjectId: string | null, content: ReactionContent): string =>
+  `pr-reactor-names-${reactorPanelSubjectKey(pullRequest, subjectId).replaceAll(/[^a-zA-Z0-9_-]/gu, '-')}-${content}`
 
 const namesTextOf = (reading: ReactorReading | null, content: ReactionContent): string | null => {
   if (reading === null || reading._tag !== 'Found') {
@@ -134,6 +144,48 @@ const bubbleTextOf = (reading: ReactorReading | null, content: ReactionContent):
   const reaction = reading.reactions.find(each => each.content === content)
   return reaction === undefined ? 'someone' : reactorNamesTextOf(reaction)
 }
+
+export interface ReactorRect {
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+}
+
+export interface ReactorVisibleArea extends ReactorRect {
+  readonly width: number
+  readonly height: number
+}
+
+export const reactorVisibleAreaOf = (
+  viewport: { readonly width: number; readonly height: number },
+  container: ReactorRect | null,
+  header: ReactorRect | null,
+): ReactorVisibleArea => {
+  const left = Math.max(0, container?.left ?? 0)
+  const right = Math.min(viewport.width, container?.right ?? viewport.width)
+  const bottom = Math.min(viewport.height, container?.bottom ?? viewport.height)
+  const top = Math.min(Math.max(0, container?.top ?? 0, header?.bottom ?? 0), bottom)
+  return { left, top, right, bottom, width: Math.max(0, right - left), height: Math.max(0, bottom - top) }
+}
+
+export const reactorAnchorVisibleIn = (anchor: ReactorRect, area: ReactorRect): boolean =>
+  anchor.bottom > area.top && anchor.top < area.bottom && anchor.right > area.left && anchor.left < area.right
+
+const scrollContainerOf = (node: HTMLElement): HTMLElement | null => {
+  let parent = node.parentElement
+  while (parent !== null) {
+    const overflowY = globalThis.getComputedStyle?.(parent).overflowY
+    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
+      return parent
+    }
+    parent = parent.parentElement
+  }
+  return null
+}
+
+const panelHeaderOf = (node: HTMLElement): HTMLElement | null =>
+  node.closest<HTMLElement>('[data-pr-cockpit="pull-request"]')?.querySelector<HTMLElement>('[data-panel-header]') ?? null
 
 const canHover = (): boolean => globalThis.matchMedia?.('(hover: none)').matches !== true
 
@@ -160,15 +212,21 @@ export const PlaceReactorBubble = Mount.make('PlaceReactorBubble', { args: {} },
     Effect.sync(() => {
       const anchor = node.closest<HTMLElement>('[data-pr-reactor-anchor]') ?? node.parentElement
       const doc = globalThis.document
+      const scrollContainer = scrollContainerOf(node)
+      const header = panelHeaderOf(node)
       const place = () => {
         if (anchor === null) {
           return
         }
         const viewportWidth = globalThis.innerWidth ?? doc?.documentElement?.clientWidth ?? 1024
         const viewportHeight = globalThis.innerHeight ?? doc?.documentElement?.clientHeight ?? 768
+        const area = reactorVisibleAreaOf(
+          { width: viewportWidth, height: viewportHeight },
+          scrollContainer?.getBoundingClientRect() ?? null,
+          header?.getBoundingClientRect() ?? null,
+        )
         const anchorBox = anchor.getBoundingClientRect()
-        const visible = anchorBox.bottom > 0 && anchorBox.top < viewportHeight && anchorBox.right > 0 && anchorBox.left < viewportWidth
-        if (!visible) {
+        if (!reactorAnchorVisibleIn(anchorBox, area)) {
           hideReactorPopover(node)
           return
         }
@@ -176,9 +234,9 @@ export const PlaceReactorBubble = Mount.make('PlaceReactorBubble', { args: {} },
         const bubbleBox = node.getBoundingClientRect()
         const margin = 8
         const gap = 6
-        const left = Math.min(Math.max(margin, anchorBox.left), Math.max(margin, viewportWidth - bubbleBox.width - margin))
+        const left = Math.min(Math.max(area.left + margin, anchorBox.left), Math.max(area.left + margin, area.right - bubbleBox.width - margin))
         const below = anchorBox.bottom + gap
-        const top = below + bubbleBox.height <= viewportHeight - margin ? below : Math.max(margin, anchorBox.top - gap - bubbleBox.height)
+        const top = below + bubbleBox.height <= area.bottom - margin ? below : Math.max(area.top + margin, anchorBox.top - gap - bubbleBox.height)
         node.style.left = `${left}px`
         node.style.top = `${top}px`
       }
@@ -190,6 +248,12 @@ export const PlaceReactorBubble = Mount.make('PlaceReactorBubble', { args: {} },
       resizeObserver?.observe(node)
       if (anchor !== null) {
         resizeObserver?.observe(anchor)
+      }
+      if (scrollContainer !== null) {
+        resizeObserver?.observe(scrollContainer)
+      }
+      if (header !== null) {
+        resizeObserver?.observe(header)
       }
       return () => {
         win?.removeEventListener('resize', place)
@@ -204,14 +268,20 @@ export const PlaceReactorBubble = Mount.make('PlaceReactorBubble', { args: {} },
 
 const ReactionBubble = (
   h: ReviewH,
-  options: { readonly subjectId: string | null; readonly content: ReactionContent; readonly reading: ReactorReading | null },
+  options: {
+    readonly pullRequest: ReviewContext['pullRequest']
+    readonly subjectId: string | null
+    readonly content: ReactionContent
+    readonly reading: ReactorReading | null
+  },
 ) => {
-  const { subjectId, content, reading } = options
+  const { pullRequest, subjectId, content, reading } = options
   return h.div
     .key('bubble')
     .class(styles.bubble)
     .attr('role', 'tooltip')
     .attr('data-pr-reactor-bubble', 'reaction')
+    .attr('data-pr-reactor-bubble-key', reactorBubbleKey(pullRequest, { _tag: 'Reaction', subjectId, content }))
     .attr('data-pr-reactor-subject', reactorSubjectKey(subjectId))
     .attr('data-pr-reactor-content', content)
     .style({ pointerEvents: 'none' })
@@ -219,8 +289,16 @@ const ReactionBubble = (
     .children(h.p.class(styles.bubbleText).children(bubbleTextOf(reading, content)))
 }
 
-const ListBubble = (h: ReviewH, options: { readonly subjectId: string | null; readonly signature: string; readonly reading: ReactorReading | null }) => {
-  const { subjectId, signature, reading } = options
+const ListBubble = (
+  h: ReviewH,
+  options: {
+    readonly pullRequest: ReviewContext['pullRequest']
+    readonly subjectId: string | null
+    readonly signature: string
+    readonly reading: ReactorReading | null
+  },
+) => {
+  const { pullRequest, subjectId, signature, reading } = options
   const subjectKey = reactorSubjectKey(subjectId)
   const lines =
     reading?._tag === 'Found'
@@ -239,6 +317,7 @@ const ListBubble = (h: ReviewH, options: { readonly subjectId: string | null; re
     .attr('role', 'dialog')
     .attr('aria-label', 'Who reacted')
     .attr('data-pr-reactor-bubble', 'list')
+    .attr('data-pr-reactor-bubble-key', reactorBubbleKey(pullRequest, { _tag: 'List', subjectId }))
     .attr('data-pr-reactor-subject', subjectKey)
     .onMount(PlaceReactorBubble({}))
     .children(
@@ -293,7 +372,7 @@ const ReactorControl = (
   const label = `${name}, ${count}`
   const reading = readingOf(context.reactors, subjectId, signature)
   const namesText = namesTextOf(reading, content)
-  const descriptionId = descriptionIdOf(subjectId, content)
+  const descriptionId = descriptionIdOf(context.pullRequest, subjectId, content)
   const bubbleOpen = isReactionBubbleOpen(context.reactors, subjectId, content)
   const control = context.permissions.comment
     ? h.button
@@ -327,13 +406,12 @@ const ReactorControl = (
     .children(
       control,
       namesText !== null && h.span.class(styles.srOnly).attr('id', descriptionId).attr('data-pr-reactor-description', content).children(namesText),
-      bubbleOpen && ReactionBubble(h, { subjectId, content, reading }),
+      bubbleOpen && ReactionBubble(h, { pullRequest: context.pullRequest, subjectId, content, reading }),
     )
 }
 
 const WhoReacted = (h: ReviewH, options: { readonly subjectId: string | null; readonly signature: string; readonly context: ReviewContext }) => {
   const { subjectId, signature, context } = options
-  const subjectKey = reactorSubjectKey(subjectId)
   const open = isListOpen(context.reactors, subjectId)
   const reading = readingOf(context.reactors, subjectId, signature)
   return h.span
@@ -345,10 +423,10 @@ const WhoReacted = (h: ReviewH, options: { readonly subjectId: string | null; re
         .attr('type', 'button')
         .class(`${buttonClasses.ghostXs} ${styles.whoButton}`)
         .attr('aria-expanded', String(open))
-        .attr('data-pr-reactors-toggle', subjectKey)
+        .attr('data-pr-reactors-toggle', reactorPanelSubjectKey(context.pullRequest, subjectId))
         .on('click', gotReactorMessage(ReactorMessage.ToggledList({ subjectId, signature })))
         .children('Who reacted'),
-      open && ListBubble(h, { subjectId, signature, reading }),
+      open && ListBubble(h, { pullRequest: context.pullRequest, subjectId, signature, reading }),
     )
 }
 

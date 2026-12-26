@@ -3,7 +3,7 @@ import { Effect, Queue, Schema, Stream } from 'effect'
 import { ReactionContent } from '../../domain/pull-request-activity.ts'
 import type { PullRequestActivity } from '../../domain/pull-request-activity.ts'
 import { reactionSignatureOf, ReactionReactors } from '../../domain/pull-request-reactors.ts'
-import { PullRequestTarget, samePullRequestTarget } from '../../domain/pull-request-target.ts'
+import { PullRequestTarget, pullRequestTargetKey, samePullRequestTarget } from '../../domain/pull-request-target.ts'
 
 export { reactionSignatureOf }
 
@@ -50,6 +50,13 @@ export const initialReactorsState: ReactorsState = {
   readings: {},
 }
 
+export const reactorsForViewSwitch = (state: ReactorsState): ReactorsState => ({
+  ...state,
+  hoverWaiting: null,
+  focused: null,
+  open: null,
+})
+
 export const ReactorMessage = UiSchema.TaggedEnum({
   HoverStarted: ReactorTargetFields,
   HoverLeft: ReactorTargetFields,
@@ -77,9 +84,18 @@ export type ReactorMessage = typeof ReactorMessage.Type
 
 export const reactorSubjectKey = (subjectId: string | null): string => (subjectId === null ? 'description' : `remark:${subjectId}`)
 
-export const reactionSignaturesOf = (activity: PullRequestActivity): Readonly<Record<string, string>> => {
+export const reactorPanelSubjectKey = (pullRequest: PullRequestTarget, subjectId: string | null): string =>
+  `${pullRequestTargetKey(pullRequest)}:${reactorSubjectKey(subjectId)}`
+
+export const reactionSignaturesOf = (
+  activity: PullRequestActivity,
+  moreRemarks: ReadonlyArray<{
+    readonly id: string
+    readonly reactions: ReadonlyArray<{ readonly content: ReactionContent; readonly count: number; readonly viewerHasReacted: boolean }>
+  }> = [],
+): Readonly<Record<string, string>> => {
   const signatures: Record<string, string> = { [reactorSubjectKey(null)]: reactionSignatureOf(activity.reactions) }
-  for (const remark of [...activity.comments, ...activity.reviews, ...activity.threads.flatMap(thread => thread.comments)]) {
+  for (const remark of [...activity.comments, ...activity.reviews, ...activity.threads.flatMap(thread => thread.comments), ...moreRemarks]) {
     signatures[reactorSubjectKey(remark.id)] = reactionSignatureOf(remark.reactions)
   }
   return signatures
@@ -90,7 +106,16 @@ export const readingOf = (state: ReactorsState, subjectId: string | null, signat
   return reading === undefined || reading.signature !== signature ? null : reading
 }
 
-export const readingCountsMatch = (reading: ReactorReading): boolean => reading._tag !== 'Found' || reactionSignatureOf(reading.reactions) === reading.signature
+const answerSignatureOf = (reactions: ReadonlyArray<ReactionReactors>): string =>
+  reactionSignatureOf(
+    reactions.map(reaction => ({
+      content: reaction.content,
+      count: reaction.count,
+      viewerHasReacted: reaction.names.includes('you'),
+    })),
+  )
+
+export const readingCountsMatch = (reading: ReactorReading): boolean => reading._tag !== 'Found' || answerSignatureOf(reading.reactions) === reading.signature
 
 export const isReactionBubbleOpen = (state: ReactorsState, subjectId: string | null, content: ReactionContent): boolean =>
   state.open?._tag === 'Reaction' && state.open.subjectId === subjectId && state.open.content === content
@@ -106,6 +131,9 @@ export interface ReactorStep {
   readonly state: ReactorsState
   readonly reads: ReadonlyArray<ReactorAsk>
 }
+
+const sameReaction = (left: ReactorTarget | null, right: { readonly subjectId: string | null; readonly content: ReactionContent }): boolean =>
+  left !== null && left.subjectId === right.subjectId && left.content === right.content
 
 const sameTarget = (
   left: ReactorTarget | null,
@@ -152,7 +180,7 @@ export const reactorsAfter = (
     case 'HoverStarted':
       return { state: { ...state, hoverWaiting: targetOfMessage(message) }, reads: [] }
     case 'HoverLeft': {
-      const hoverWaiting = sameTarget(state.hoverWaiting, message) ? null : state.hoverWaiting
+      const hoverWaiting = sameReaction(state.hoverWaiting, message) ? null : state.hoverWaiting
       const closes =
         state.open?._tag === 'Reaction' &&
         state.open.subjectId === message.subjectId &&
@@ -177,12 +205,12 @@ export const reactorsAfter = (
       return startReadIfNeeded(opened, message.subjectId, message.signature)
     }
     case 'Blurred': {
-      const focused = sameTarget(state.focused, message) ? null : state.focused
+      const focused = sameReaction(state.focused, message) ? null : state.focused
       const closes =
         state.open?._tag === 'Reaction' &&
         state.open.subjectId === message.subjectId &&
         state.open.content === message.content &&
-        sameTarget(state.focused, message)
+        sameReaction(state.focused, message)
       return { state: { ...state, focused, open: closes ? null : state.open }, reads: [] }
     }
     case 'Dismissed':
@@ -237,17 +265,14 @@ export const reactorsAfter = (
       }
     }
     case 'ReactionsChanged': {
-      const readings = Object.fromEntries(
-        Object.entries(state.readings).filter(([key, reading]) => {
-          const current = signatures[key]
-          return current === undefined || current === reading.signature
-        }),
-      ) as Readonly<Record<string, ReactorReading>>
+      const readings = Object.fromEntries(Object.entries(state.readings).filter(([key, reading]) => signatures[key] === reading.signature)) as Readonly<
+        Record<string, ReactorReading>
+      >
       const alive = (subjectId: string | null, signature?: string): boolean => {
         const key = reactorSubjectKey(subjectId)
         const current = signatures[key]
         if (current === undefined) {
-          return true
+          return false
         }
         if (signature !== undefined) {
           return current === signature
@@ -271,6 +296,8 @@ export const reactorsAfter = (
 const bubbleKeyOf = (bubble: ReactorBubble): string =>
   bubble._tag === 'List' ? `L:${reactorSubjectKey(bubble.subjectId)}` : `R:${reactorSubjectKey(bubble.subjectId)}:${bubble.content}`
 
+export const reactorBubbleKey = (pullRequest: PullRequestTarget, bubble: ReactorBubble): string => `${pullRequestTargetKey(pullRequest)}:${bubbleKeyOf(bubble)}`
+
 const afterDelay = <Msg>(millis: number, message: Msg) =>
   Stream.callback<Msg>(queue =>
     Effect.acquireRelease(
@@ -291,19 +318,25 @@ const isClosestElement = (value: unknown): value is ClosestElement => {
   return 'getAttribute' in value && typeof value.getAttribute === 'function'
 }
 
-const listenForEscape = (doc: Document, dismiss: () => void): (() => void) => {
+const bubbleShown = (doc: Document, bubbleKey: string): boolean =>
+  [...doc.querySelectorAll('[data-pr-reactor-bubble]')].some(
+    node => node.getAttribute('data-pr-reactor-bubble-key') === bubbleKey && node.matches(':popover-open'),
+  )
+
+const listenForEscape = (doc: Document, dismiss: () => void, bubbleKey: string): (() => void) => {
   const onKey = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape') {
+    if (event.key !== 'Escape' || !bubbleShown(doc, bubbleKey)) {
       return
     }
     event.preventDefault()
+    event.stopImmediatePropagation()
     dismiss()
   }
   doc.addEventListener('keydown', onKey, true)
   return () => doc.removeEventListener('keydown', onKey, true)
 }
 
-const listenOutsideList = (doc: Document, dismiss: () => void, subjectKey: string): (() => void) => {
+const listenOutsideList = (doc: Document, dismiss: () => void, panelSubjectKey: string): (() => void) => {
   const onDown = (event: Event) => {
     const target = event.target
     if (!isClosestElement(target)) {
@@ -313,7 +346,7 @@ const listenOutsideList = (doc: Document, dismiss: () => void, subjectKey: strin
       return
     }
     const toggle = target.closest('[data-pr-reactors-toggle]')
-    if (toggle !== null && toggle.getAttribute('data-pr-reactors-toggle') === subjectKey) {
+    if (toggle !== null && toggle.getAttribute('data-pr-reactors-toggle') === panelSubjectKey) {
       return
     }
     dismiss()
@@ -325,24 +358,26 @@ const listenOutsideList = (doc: Document, dismiss: () => void, subjectKey: strin
 export const reactorSubscriptions = <Msg>(
   state: ReactorsState,
   wrap: (message: ReactorMessage) => Msg,
+  pullRequest: PullRequestTarget,
 ): ReadonlyArray<Subscription.Subscription<Msg, never>> => {
   const subscriptions: Array<Subscription.Subscription<Msg, never>> = []
   if (state.hoverWaiting !== null) {
     const target = state.hoverWaiting
     subscriptions.push(
-      Subscription.make(REACTOR_HOVER_SUBSCRIPTION, [reactorSubjectKey(target.subjectId), target.content, target.signature], () =>
+      Subscription.make(REACTOR_HOVER_SUBSCRIPTION, [reactorPanelSubjectKey(pullRequest, target.subjectId), target.content, target.signature], () =>
         afterDelay(HOVER_REST_MILLIS, wrap(ReactorMessage.HoverRested(target))),
       ),
     )
   }
   if (state.open !== null) {
+    const bubbleKey = reactorBubbleKey(pullRequest, state.open)
     subscriptions.push(
-      Subscription.make(REACTOR_ESCAPE_SUBSCRIPTION, bubbleKeyOf(state.open), () =>
+      Subscription.make(REACTOR_ESCAPE_SUBSCRIPTION, bubbleKey, () =>
         Stream.callback<Msg>(queue =>
           Effect.acquireRelease(
             Effect.sync(() => {
               const doc = globalThis.document
-              return doc === undefined ? () => {} : listenForEscape(doc, () => Queue.offerUnsafe(queue, wrap(ReactorMessage.Dismissed())))
+              return doc === undefined ? () => {} : listenForEscape(doc, () => Queue.offerUnsafe(queue, wrap(ReactorMessage.Dismissed())), bubbleKey)
             }),
             cleanup => Effect.sync(cleanup),
           ),
@@ -351,14 +386,14 @@ export const reactorSubscriptions = <Msg>(
     )
   }
   if (state.open?._tag === 'List') {
-    const subjectKey = reactorSubjectKey(state.open.subjectId)
+    const panelSubjectKey = reactorPanelSubjectKey(pullRequest, state.open.subjectId)
     subscriptions.push(
-      Subscription.make(REACTOR_OUTSIDE_SUBSCRIPTION, subjectKey, () =>
+      Subscription.make(REACTOR_OUTSIDE_SUBSCRIPTION, panelSubjectKey, () =>
         Stream.callback<Msg>(queue =>
           Effect.acquireRelease(
             Effect.sync(() => {
               const doc = globalThis.document
-              return doc === undefined ? () => {} : listenOutsideList(doc, () => Queue.offerUnsafe(queue, wrap(ReactorMessage.Dismissed())), subjectKey)
+              return doc === undefined ? () => {} : listenOutsideList(doc, () => Queue.offerUnsafe(queue, wrap(ReactorMessage.Dismissed())), panelSubjectKey)
             }),
             cleanup => Effect.sync(cleanup),
           ),

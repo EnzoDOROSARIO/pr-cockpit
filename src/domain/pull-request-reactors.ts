@@ -13,8 +13,10 @@ export const PullRequestReactors = Schema.Struct({
 })
 export type PullRequestReactors = typeof PullRequestReactors.Type
 
-export const reactionSignatureOf = (reactions: ReadonlyArray<{ readonly content: ReactionContent; readonly count: number }>): string =>
+export const reactionSignatureOf = (
+  reactions: ReadonlyArray<{ readonly content: ReactionContent; readonly count: number; readonly viewerHasReacted: boolean }>,
+): string =>
   reactions
     .toSorted((left, right) => left.content.localeCompare(right.content))
-    .map(reaction => `${reaction.content}:${reaction.count}`)
+    .map(reaction => `${reaction.content}:${reaction.count}:${reaction.viewerHasReacted}`)
     .join('|')
