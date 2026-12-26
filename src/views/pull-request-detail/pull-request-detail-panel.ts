@@ -69,11 +69,13 @@ import { changeConversationChoice, readConversationChoice } from '../pull-reques
 import {
   conversationFocusAfterLoad,
   ConversationHiddenLineRef,
+  ConversationLoadMoreButtonRef,
   ConversationLoadState,
   ConversationRemarkRef,
   conversationCanLoadMore,
   initialConversationLoadState,
   loadedRemarkFocusIsFree,
+  panelLoadMoreHasFocus,
 } from '../pull-request-conversation/conversation-load-more.ts'
 import { ConversationMessage } from '../pull-request-conversation/conversation-message.ts'
 import { ConversationChoiceChange } from '../pull-request-conversation/conversation-choice.ts'
@@ -2059,8 +2061,18 @@ const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestA
   if (!deeper || target === null || oldActivity === null) {
     return settled
   }
-  if (!conversationCanLoadMore(oldActivity, $.model.activityDepth) || conversationCanLoadMore(answer.activity, wantedDepth)) {
+  if (!conversationCanLoadMore(oldActivity, $.model.activityDepth)) {
     return settled
+  }
+  const panelKey = pullRequestTargetKey(target)
+  if (conversationCanLoadMore(answer.activity, wantedDepth)) {
+    return panelLoadMoreHasFocus(panelKey)
+      ? settled.run(
+          HtmlCommand.focus(ConversationLoadMoreButtonRef, () => gotConversationMessage(ConversationMessage.CompletedFocusLoadedRemark()), {
+            preventScroll: true,
+          }),
+        )
+      : settled
   }
   const detail = foundDetailOf(latestValueOf(settled.model.detail))
   const handoffView =
@@ -2078,7 +2090,7 @@ const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestA
     review: settled.model.review,
     handoffView,
   })
-  if (focus === null || !loadedRemarkFocusIsFree()) {
+  if (focus === null || !loadedRemarkFocusIsFree(panelKey)) {
     return settled
   }
   const ref = focus._tag === 'Remark' ? ConversationRemarkRef.at(focus.id) : ConversationHiddenLineRef

@@ -1,5 +1,12 @@
 import { describe, expect, it } from '@effect/vitest'
-import { captureConversationAnchor, conversationScrollAction, conversationScrollParentOf, restoreConversationAnchor } from './conversation-scroll-anchor.ts'
+import {
+  captureConversationAnchor,
+  conversationEntryFocusTarget,
+  conversationScrollAction,
+  conversationScrollKeyInterrupts,
+  conversationScrollParentOf,
+  restoreConversationAnchor,
+} from './conversation-scroll-anchor.ts'
 import type {
   ConversationScrollBox,
   ConversationScrollDocument,
@@ -11,16 +18,24 @@ import type {
 const box = (top: number, bottom = top + 100): ConversationScrollBox => ({ top, bottom })
 
 class FakeEntry implements ConversationScrollEntry {
-  readonly key: string
+  key: string
   top: number
+  readonly kind: string | null
 
-  constructor(key: string, top: number) {
+  constructor(key: string, top: number, kind: string | null = null) {
     this.key = key
     this.top = top
+    this.kind = kind
   }
 
   getAttribute(name: string): string | null {
-    return name === 'data-pr-conversation-entry' ? this.key : null
+    if (name === 'data-pr-conversation-anchor') {
+      return this.key
+    }
+    if (name === 'data-pr-conversation-row') {
+      return this.kind
+    }
+    return null
   }
 
   getBoundingClientRect(): ConversationScrollBox {
@@ -108,5 +123,38 @@ describe('conversation scroll anchor', () => {
     }
     expect(panel.scrollTop).toBe(100)
     expect(documentScroller.scrollTop).toBe(0)
+  })
+
+  it('anchors event and grouped rows, with a stable key and the next row as fallback when a group changes', () => {
+    const group = new FakeEntry('commits:c1', 40, 'Commits')
+    const next = new FakeEntry('event:label-2', 160, 'Event')
+    const panel = new FakeElement()
+    const { node, documentScroller } = fakeWorld([group, next], panel)
+    const snapshot = captureConversationAnchor(node)
+    expect(snapshot).toEqual({
+      key: 'commits:c1',
+      offset: 40,
+      fallbacks: [{ key: 'event:label-2', offset: 160 }],
+    })
+
+    group.key = 'commits:c0'
+    next.top = 300
+    expect(snapshot).not.toBeNull()
+    if (snapshot !== null) {
+      expect(restoreConversationAnchor(node, snapshot)).toBe(true)
+    }
+    expect(documentScroller.scrollTop).toBe(140)
+
+    const event = new FakeEntry('event:force-1', 20, 'ForcePushed')
+    const eventWorld = fakeWorld([event], new FakeElement())
+    expect(captureConversationAnchor(eventWorld.node)).toEqual({ key: 'event:force-1', offset: 20 })
+  })
+
+  it('recognizes a loaded remark as the focus target and the scrolling keys that end a correction', () => {
+    expect(conversationEntryFocusTarget({ getAttribute: (name: string) => (name === 'data-pr-conversation-entry' ? 'thread:t1' : null) })).toBe(true)
+    expect(conversationEntryFocusTarget({ getAttribute: () => null })).toBe(false)
+    expect(conversationEntryFocusTarget(null)).toBe(false)
+    expect(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].every(conversationScrollKeyInterrupts)).toBe(true)
+    expect(['a', 'Enter', 'Tab'].some(conversationScrollKeyInterrupts)).toBe(false)
   })
 })

@@ -11,6 +11,7 @@ import { TimelineFailureLine, TimelineLoadEarlier, TimelineRow } from './timelin
 import { verdictFreshnessOf } from '../../domain/verdict-freshness.ts'
 import { BEFORE_LATEST_COMMITS } from '../components/pull-request-status-icons.ts'
 import { css } from '../design/css.ts'
+import { pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import { ConversationMessage } from '../pull-request-conversation/conversation-message.ts'
 import {
   conversationMissingIndex,
@@ -266,7 +267,7 @@ export interface ConversationTimelineOptions {
   readonly timeline: PullRequestTimelineState
 }
 
-const rowKeyOf = (row: ConversationTimelineRow, index: number): string => {
+const rowKeyOf = (row: ConversationTimelineRow): string => {
   if (row._tag === 'Remark') {
     switch (row.entry._tag) {
       case 'Comment':
@@ -281,13 +282,13 @@ const rowKeyOf = (row: ConversationTimelineRow, index: number): string => {
     return `commit:${row.commit.id}`
   }
   if (row._tag === 'Commits') {
-    return `commits:${row.commits[0]?.id ?? index}`
+    return `commits:${row.commits[0]?.id ?? row.at}`
   }
   if (row._tag === 'Labels') {
-    return `labels:${row.events[0]?.id ?? index}`
+    return `labels:${row.events[0]?.id ?? row.at}`
   }
   if (row._tag === 'ReviewRequests') {
-    return `reviews:${row.events[0]?.id ?? index}`
+    return `reviews:${row.events[0]?.id ?? row.at}`
   }
   return `event:${row.event.id}`
 }
@@ -342,7 +343,16 @@ export const Conversation = (
   const controlItem = h.li.key('load-earlier').class(styles.listItem).attr('data-pr-conversation-row', 'load-earlier').children(control)
   const sharedKey = sharedEntryContextKey(context)
   const moreIndex = conversationMissingIndex(activity, rows, conversation.choice.order)
-  const moreLine = moreIndex === null ? null : ConversationLoadMore(h, { activity, load, depth, pullRequestUrl: context.pullRequestUrl })
+  const moreLine =
+    moreIndex === null
+      ? null
+      : ConversationLoadMore(h, {
+          activity,
+          load,
+          depth,
+          pullRequestUrl: context.pullRequestUrl,
+          panelKey: pullRequestTargetKey(context.pullRequest),
+        })
   const moreItem = moreLine === null ? null : h.li.key('load-more').class(styles.listItem).attr('data-pr-conversation-row', 'load-more').children(moreLine)
   const rowItems = rows.flatMap((row, index) => {
     const content =
@@ -350,8 +360,9 @@ export const Conversation = (
         ? MemoizedEntry(h, row.entry, context, sharedKey)
         : TimelineRow(h, row, context, { startAtIcon: index === 0, endAtIcon: index === rows.length - 1 })
     const item = h.li
-      .key(rowKeyOf(row, index))
+      .key(rowKeyOf(row))
       .class(styles.listItem)
+      .attr('data-pr-conversation-anchor', rowKeyOf(row))
       .attr('data-pr-conversation-row', row._tag === 'Event' ? row.event._tag : row._tag)
       .children(content)
     return [

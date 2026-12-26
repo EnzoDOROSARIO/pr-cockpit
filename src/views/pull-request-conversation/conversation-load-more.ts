@@ -27,6 +27,7 @@ export const initialConversationLoadState: ConversationLoadState = { _tag: 'Idle
 
 export const ConversationRemarkRef = Html.ref('ConversationRemark', 'div')
 export const ConversationHiddenLineRef = Html.ref('ConversationHiddenLine', 'div')
+export const ConversationLoadMoreButtonRef = Html.ref('ConversationLoadMoreButton', 'button')
 
 const styles = {
   more: css.class({
@@ -133,10 +134,11 @@ export interface ConversationLoadMoreOptions {
   readonly load: ConversationLoadState
   readonly depth: number
   readonly pullRequestUrl: string
+  readonly panelKey: string
 }
 
 export const ConversationLoadMore = (h: ReviewH, options: ConversationLoadMoreOptions) => {
-  const { activity, load, depth, pullRequestUrl } = options
+  const { activity, load, depth, pullRequestUrl, panelKey } = options
   const sentence = conversationMoreSentence(activity)
   if (depth >= PULL_REQUEST_ACTIVITY_DEPTH_MAX) {
     return h.div
@@ -165,7 +167,8 @@ export const ConversationLoadMore = (h: ReviewH, options: ConversationLoadMoreOp
   const button = h.button
     .attr('type', 'button')
     .class(`${buttonClasses.secondarySm} ${handoffButtonStyle}`)
-    .attr('data-pr-load-more', '')
+    .ref(ConversationLoadMoreButtonRef)
+    .attr('data-pr-load-more', panelKey)
     .attr('aria-busy', loading ? 'true' : undefined)
     .attr('aria-disabled', loading ? 'true' : undefined)
     .on('click', gotConversationMessage(ConversationMessage.ClickedLoadMoreConversation()))
@@ -186,9 +189,23 @@ export const ConversationLoadMore = (h: ReviewH, options: ConversationLoadMoreOp
     )
 }
 
-export const loadedRemarkFocusIsFree = (activeDocument: FocusDocument | undefined = typeof document === 'undefined' ? undefined : document): boolean =>
+export const panelLoadMoreHasFocus = (
+  panelKey: string,
+  activeDocument: FocusDocument | undefined = typeof document === 'undefined' ? undefined : document,
+): boolean => {
+  const active = activeDocument?.activeElement
+  if (active === undefined || active === null) {
+    return false
+  }
+  return typeof active.getAttribute === 'function' && active.getAttribute('data-pr-load-more') === panelKey
+}
+
+export const loadedRemarkFocusIsFree = (
+  panelKey: string,
+  activeDocument: FocusDocument | undefined = typeof document === 'undefined' ? undefined : document,
+): boolean =>
   activeDocument === undefined ||
-  focusIsFree(activeDocument, node => typeof node.getAttribute === 'function' && node.getAttribute('data-pr-load-more') !== null)
+  focusIsFree(activeDocument, node => typeof node.getAttribute === 'function' && node.getAttribute('data-pr-load-more') === panelKey)
 
 export type ConversationFocusTarget = { readonly _tag: 'Remark'; readonly id: string } | { readonly _tag: 'Hidden' }
 

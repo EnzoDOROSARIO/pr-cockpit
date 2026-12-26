@@ -16,6 +16,7 @@ import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-reque
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
 import { reviewing } from '../pull-request-review/review-context.ts'
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
+import { ConversationLoadMoreButtonRef } from './conversation-load-more.ts'
 import { ConversationMessage } from './conversation-message.ts'
 import { PullRequestActivityUnreadable } from '../queries/get-pull-request-activity.ts'
 import { makeFoundActivityPage, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
@@ -146,6 +147,40 @@ describe('Pull request panel: remember the loaded conversation depth', () => {
       s.resolve(ReadPullRequestActivity, succeeded(deeper, 2))
       expect(s.model.activityDepth).toBe(2)
       expect(s.model.conversationLoad).toEqual({ _tag: 'Idle' })
+    }),
+  )
+
+  it.effect('puts focus back on this panel’s Load more button without scrolling when more remains, and leaves moved focus alone', () =>
+    Effect.gen(function* () {
+      const own = yield* activityStory()
+      const moved = yield* activityStory()
+      const otherPanel = yield* activityStory()
+      const clickLoadMore = (s: Effect.Success<ReturnType<typeof activityStory>>) =>
+        s
+          .send(PullRequestDetailPanelMessage.GotConversationMessage({ message: ConversationMessage.ClickedLoadMoreConversation() }))
+          .expectExact(ReadPullRequestActivity.make({ pullRequest: target, depth: 2 }))
+
+      clickLoadMore(own)
+      const ownButton = { getAttribute: (name: string) => (name === 'data-pr-load-more' ? pullRequestTargetKey(target) : null) }
+      vi.stubGlobal('document', { activeElement: ownButton, body: {} })
+      own.resolve(ReadPullRequestActivity, succeeded(deeper, 2))
+      expect(own.pending.find(entry => entry.command.name === 'HtmlCommand.focus')?.command.args).toMatchObject({
+        ref: expect.objectContaining({ key: ConversationLoadMoreButtonRef.key }),
+        options: { preventScroll: true },
+      })
+      own.resolve(HtmlCommand.Focus, { found: true })
+
+      clickLoadMore(moved)
+      const body = {}
+      vi.stubGlobal('document', { activeElement: { getRootNode: () => ({ body }), getAttribute: () => null }, body })
+      moved.resolve(ReadPullRequestActivity, succeeded(deeper, 2))
+      expect(moved.pending.some(entry => entry.command.name === 'HtmlCommand.focus')).toBe(false)
+
+      clickLoadMore(otherPanel)
+      const otherButton = { getAttribute: (name: string) => (name === 'data-pr-load-more' ? pullRequestTargetKey(otherTarget) : null) }
+      vi.stubGlobal('document', { activeElement: otherButton, body: {} })
+      otherPanel.resolve(ReadPullRequestActivity, succeeded(deeper, 2))
+      expect(otherPanel.pending.some(entry => entry.command.name === 'HtmlCommand.focus')).toBe(false)
     }),
   )
 

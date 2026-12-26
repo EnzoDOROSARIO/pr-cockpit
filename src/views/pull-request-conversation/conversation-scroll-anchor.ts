@@ -2,9 +2,13 @@ import { Component, Mount } from '@effect/ui'
 import { Effect, Schema, Stream } from 'effect'
 import type { ConversationState } from './conversation-state.ts'
 
-export interface ConversationScrollSnapshot {
+export interface ConversationScrollAnchorTarget {
   readonly key: string
   readonly offset: number
+}
+
+export interface ConversationScrollSnapshot extends ConversationScrollAnchorTarget {
+  readonly fallbacks?: ReadonlyArray<ConversationScrollAnchorTarget>
 }
 
 export interface ConversationScrollStep {
@@ -66,10 +70,13 @@ export const conversationScrollParentOf = (node: ConversationScrollNode): Conver
 const viewportTopOf = (scroller: ConversationScrollElement, document: ConversationScrollDocument): number =>
   scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top
 
+const ANCHOR_SELECTOR = '[data-pr-conversation-anchor]'
+const ANCHOR_ATTRIBUTE = 'data-pr-conversation-anchor'
+
 export const captureConversationAnchor = (node: ConversationScrollNode): ConversationScrollSnapshot | null => {
   const document = node.ownerDocument
   const scroller = conversationScrollParentOf(node)
-  const entries = node.querySelectorAll('[data-pr-conversation-entry]')
+  const entries = node.querySelectorAll(ANCHOR_SELECTOR)
   if (entries.length === 0) {
     return null
   }
@@ -91,19 +98,50 @@ export const captureConversationAnchor = (node: ConversationScrollNode): Convers
     }
   }
   const anchor = entries[found]
-  const key = anchor?.getAttribute('data-pr-conversation-entry') ?? null
+  const key = anchor?.getAttribute(ANCHOR_ATTRIBUTE) ?? null
   if (anchor === undefined || key === null) {
     return null
   }
-  return { key, offset: anchor.getBoundingClientRect().top - top }
+  const offset = anchor.getBoundingClientRect().top - top
+  const kind = anchor.getAttribute('data-pr-conversation-row')
+  if (kind === null || kind === 'Remark') {
+    return { key, offset }
+  }
+  const fallbacks: Array<ConversationScrollAnchorTarget> = []
+  for (let index = found + 1; index < entries.length && fallbacks.length < 3; index += 1) {
+    const next = entries[index]
+    const nextKey = next?.getAttribute(ANCHOR_ATTRIBUTE) ?? null
+    if (next === undefined || nextKey === null) {
+      continue
+    }
+    fallbacks.push({ key: nextKey, offset: next.getBoundingClientRect().top - top })
+  }
+  return fallbacks.length === 0 ? { key, offset } : { key, offset, fallbacks }
 }
 
 const anchorOf = (node: ConversationScrollNode, key: string): ConversationScrollEntry | null => {
-  const entries = node.querySelectorAll('[data-pr-conversation-entry]')
+  const entries = node.querySelectorAll(ANCHOR_SELECTOR)
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index]
-    if (entry?.getAttribute('data-pr-conversation-entry') === key) {
+    if (entry?.getAttribute(ANCHOR_ATTRIBUTE) === key) {
       return entry
+    }
+  }
+  return null
+}
+
+const foundAnchorOf = (
+  node: ConversationScrollNode,
+  snapshot: ConversationScrollSnapshot,
+): { readonly anchor: ConversationScrollEntry; readonly offset: number } | null => {
+  const direct = anchorOf(node, snapshot.key)
+  if (direct !== null) {
+    return { anchor: direct, offset: snapshot.offset }
+  }
+  for (const fallback of snapshot.fallbacks ?? []) {
+    const anchor = anchorOf(node, fallback.key)
+    if (anchor !== null) {
+      return { anchor, offset: fallback.offset }
     }
   }
   return null
@@ -111,19 +149,31 @@ const anchorOf = (node: ConversationScrollNode, key: string): ConversationScroll
 
 export const restoreConversationAnchor = (node: ConversationScrollNode, snapshot: ConversationScrollSnapshot): boolean => {
   const document = node.ownerDocument
-  const anchor = anchorOf(node, snapshot.key)
-  if (anchor === null) {
+  const found = foundAnchorOf(node, snapshot)
+  if (found === null) {
     return false
   }
   const scroller = conversationScrollParentOf(node)
   const top = viewportTopOf(scroller, document)
-  const current = anchor.getBoundingClientRect().top - top
-  const delta = current - snapshot.offset
+  const current = found.anchor.getBoundingClientRect().top - top
+  const delta = current - found.offset
   if (Math.abs(delta) > 0.5) {
     scroller.scrollTop += delta
   }
   return true
 }
+
+export const conversationEntryFocusTarget = (target: unknown): boolean => {
+  if (typeof target !== 'object' || target === null || !('getAttribute' in target)) {
+    return false
+  }
+  const getAttribute = target.getAttribute
+  return typeof getAttribute === 'function' && getAttribute.call(target, 'data-pr-conversation-entry') !== null
+}
+
+const scrollKeys: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '])
+
+export const conversationScrollKeyInterrupts = (key: string): boolean => scrollKeys.has(key)
 
 export const conversationScrollLayoutKey = (conversation: ConversationState): string =>
   JSON.stringify([
@@ -191,6 +241,10 @@ export const ConversationScrollAnchor = Mount.make(
       const startCorrection = () => {
         cancelScan()
         cancelCorrection()
+        if (conversationEntryFocusTarget(document.activeElement)) {
+          scanNow()
+          return
+        }
         correcting = true
         const generation = correctionGeneration
         const step = (remaining: number) => {
@@ -220,23 +274,55 @@ export const ConversationScrollAnchor = Mount.make(
       const onScroll = () => scanSoon()
       const onClickCapture = () => scanNow()
       const onLayoutEvent = () => scanSoon()
+      const onFocusIn = (event: FocusEvent) => {
+        if (conversationEntryFocusTarget(event.target)) {
+          cancelCorrection()
+          scanSoon()
+          return
+        }
+        scanSoon()
+      }
+      const onUserScrollIntent = () => {
+        if (!correcting) {
+          return
+        }
+        cancelCorrection()
+        scanSoon()
+      }
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (conversationScrollKeyInterrupts(event.key)) {
+          onUserScrollIntent()
+        }
+      }
       document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+      document.addEventListener('wheel', onUserScrollIntent, { capture: true, passive: true })
+      document.addEventListener('touchstart', onUserScrollIntent, { capture: true, passive: true })
+      document.addEventListener('touchmove', onUserScrollIntent, { capture: true, passive: true })
+      document.addEventListener('pointerdown', onUserScrollIntent, { capture: true, passive: true })
+      document.addEventListener('mousedown', onUserScrollIntent, { capture: true, passive: true })
+      document.addEventListener('keydown', onKeyDown, true)
       node.addEventListener('click', onClickCapture, true)
       node.addEventListener('click', onLayoutEvent)
       node.addEventListener('keyup', onLayoutEvent)
       node.addEventListener('input', onLayoutEvent)
-      node.addEventListener('focusin', onLayoutEvent)
+      node.addEventListener('focusin', onFocusIn)
       node.addEventListener('focusout', onLayoutEvent)
       view?.addEventListener('resize', onLayoutEvent)
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           disposed = true
           document.removeEventListener('scroll', onScroll, true)
+          document.removeEventListener('wheel', onUserScrollIntent, true)
+          document.removeEventListener('touchstart', onUserScrollIntent, true)
+          document.removeEventListener('touchmove', onUserScrollIntent, true)
+          document.removeEventListener('pointerdown', onUserScrollIntent, true)
+          document.removeEventListener('mousedown', onUserScrollIntent, true)
+          document.removeEventListener('keydown', onKeyDown, true)
           node.removeEventListener('click', onClickCapture, true)
           node.removeEventListener('click', onLayoutEvent)
           node.removeEventListener('keyup', onLayoutEvent)
           node.removeEventListener('input', onLayoutEvent)
-          node.removeEventListener('focusin', onLayoutEvent)
+          node.removeEventListener('focusin', onFocusIn)
           node.removeEventListener('focusout', onLayoutEvent)
           view?.removeEventListener('resize', onLayoutEvent)
           cancelScan()

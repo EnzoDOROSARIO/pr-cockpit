@@ -9,6 +9,7 @@ import {
   conversationMissingIndex,
   conversationFocusAfterLoad,
   loadedRemarkFocusIsFree,
+  panelLoadMoreHasFocus,
 } from './conversation-load-more.ts'
 import { initialReviewState } from '../pull-request-review/pull-request-review-state.ts'
 import type { ConversationOrder } from './conversation-choice.ts'
@@ -84,15 +85,22 @@ describe('conversation load more', () => {
     expect(focusOf('newest')).toEqual({ _tag: 'Remark', id: 'older-new' })
   })
 
-  it('moves focus for a loaded remark only when the active element is the body or the Load more button', () => {
+  it('moves focus for a loaded remark only when the active element is the body or this panel’s Load more button', () => {
+    const panelKey = 'github.com/octo-org/octo-repo#7'
+    const otherPanelKey = 'github.com/octo-org/octo-repo#8'
     const body = {}
     const reply = { getRootNode: () => ({ body }), getAttribute: () => null }
-    const button = { getAttribute: (name: string) => (name === 'data-pr-load-more' ? '' : null) }
-    expect(loadedRemarkFocusIsFree(undefined)).toBe(true)
-    expect(loadedRemarkFocusIsFree({ activeElement: null, body })).toBe(true)
-    expect(loadedRemarkFocusIsFree({ activeElement: body, body })).toBe(true)
-    expect(loadedRemarkFocusIsFree({ activeElement: reply, body })).toBe(false)
-    expect(loadedRemarkFocusIsFree({ activeElement: button, body })).toBe(true)
+    const button = { getAttribute: (name: string) => (name === 'data-pr-load-more' ? panelKey : null) }
+    const otherButton = { getAttribute: (name: string) => (name === 'data-pr-load-more' ? otherPanelKey : null) }
+    expect(loadedRemarkFocusIsFree(panelKey, undefined)).toBe(true)
+    expect(loadedRemarkFocusIsFree(panelKey, { activeElement: null, body })).toBe(true)
+    expect(loadedRemarkFocusIsFree(panelKey, { activeElement: body, body })).toBe(true)
+    expect(loadedRemarkFocusIsFree(panelKey, { activeElement: reply, body })).toBe(false)
+    expect(loadedRemarkFocusIsFree(panelKey, { activeElement: button, body })).toBe(true)
+    expect(loadedRemarkFocusIsFree(panelKey, { activeElement: otherButton, body })).toBe(false)
+    expect(panelLoadMoreHasFocus(panelKey, undefined)).toBe(false)
+    expect(panelLoadMoreHasFocus(panelKey, { activeElement: button, body })).toBe(true)
+    expect(panelLoadMoreHasFocus(panelKey, { activeElement: otherButton, body })).toBe(false)
   })
 
   it('words the numbers for discussions and comments, and no numbers for reviews', () => {

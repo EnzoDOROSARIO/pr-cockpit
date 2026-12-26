@@ -128,6 +128,12 @@ type Scene = Effect.Success<ReturnType<typeof panelScene>>
 
 const pendingNames = (s: Scene) => s.current.pending.map(entry => entry.command.name)
 
+const anchorsOf = (s: Scene) =>
+  s.all(Locator.attr('data-pr-conversation-row')).map(node => ({
+    kind: node.attrs?.['data-pr-conversation-row'] ?? null,
+    anchor: node.attrs?.['data-pr-conversation-anchor'] ?? null,
+  }))
+
 const detailTimer = `pull-request-detail-timer:${JSON.stringify(pullRequestTargetKey(target))}`
 
 describe('Pull request conversation timeline', () => {
@@ -201,6 +207,61 @@ describe('Pull request conversation timeline', () => {
         .click(button('Conversation'))
         .resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(empty) }))
       expect(rowKinds(none)).toEqual(['load-more'])
+    }),
+  )
+
+  it.effect('gives every row except Load more and Load earlier a stable anchor key that survives loading more', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({
+        comments: [makePullRequestComment({ id: 'comment-1', createdAt: '2026-12-10T10:00:00Z' })],
+        truncated: true,
+        commentsTruncated: true,
+        commentsTotalCount: 2,
+      })
+      const timeline = makePullRequestTimeline({
+        events: [
+          makeTimelineCommit({
+            id: 'commit-1',
+            sha: '1111111111111111111111111111111111111111',
+            message: 'One',
+            author: { login: 'bob', avatarUrl: '' },
+            committedAt: '2026-12-10T08:00:00Z',
+          }),
+          makeTimelineCommit({
+            id: 'commit-2',
+            sha: '2222222222222222222222222222222222222222',
+            message: 'Two',
+            author: { login: 'bob', avatarUrl: '' },
+            committedAt: '2026-12-10T08:05:00Z',
+          }),
+          labeled('label-1', '2026-12-10T09:30:00Z', 'ada', 'bug'),
+        ],
+        hasEarlier: true,
+        earlierCursor: 'cursor-0',
+      })
+      const s = yield* conversationScene(activity, timeline)
+      const rows = anchorsOf(s)
+      expect(rows.find(row => row.kind === 'load-more')).toEqual({ kind: 'load-more', anchor: null })
+      expect(rows.find(row => row.kind === 'load-earlier')).toEqual({ kind: 'load-earlier', anchor: null })
+      expect(rows.find(row => row.kind === 'Opened')?.anchor).toBe(`event:opened:${detail.url}`)
+      expect(rows.find(row => row.kind === 'Commits')?.anchor).toBe('commits:commit-1')
+      expect(rows.find(row => row.kind === 'Labels')?.anchor).toBe('labels:label-1')
+      expect(rows.find(row => row.kind === 'Remark')?.anchor).toBe('comment:comment-1')
+      const eventAnchors = rows.flatMap(row => (row.kind === 'Remark' || row.kind === 'load-more' || row.kind === 'load-earlier' ? [] : [row.anchor]))
+
+      s.click(button('Load more')).expectExact(ReadPullRequestActivity.make({ pullRequest: target, depth: 2 }))
+      const deeper = makePullRequestActivity({
+        comments: [
+          makePullRequestComment({ id: 'comment-1', createdAt: '2026-12-10T10:00:00Z' }),
+          makePullRequestComment({ id: 'comment-2', createdAt: '2026-12-10T10:10:00Z' }),
+        ],
+        truncated: true,
+        commentsTruncated: true,
+        commentsTotalCount: 3,
+      })
+      s.resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(deeper), depth: 2 }))
+      const after = anchorsOf(s).flatMap(row => (row.kind === 'Remark' || row.kind === 'load-more' || row.kind === 'load-earlier' ? [] : [row.anchor]))
+      expect(after).toEqual(eventAnchors)
     }),
   )
 
