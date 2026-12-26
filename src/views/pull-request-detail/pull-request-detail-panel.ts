@@ -62,11 +62,22 @@ import {
   ChosenLinesBelowRef,
 } from '../pull-request-handoff/chosen-lines-view.ts'
 import { HighlightPullRequestCommitFiles, ReadPullRequestCommitFiles, ReadPullRequestCommits } from '../pull-request-commits/commits-commands.ts'
-import type { CommitsMessage } from '../pull-request-commits/commits-message.ts'
+import { CommitsMessage } from '../pull-request-commits/commits-message.ts'
 import { changeConversationChoice, readConversationChoice } from '../pull-request-conversation/conversation-choice-storage.ts'
 import { ConversationMessage } from '../pull-request-conversation/conversation-message.ts'
 import { ConversationChoiceChange } from '../pull-request-conversation/conversation-choice.ts'
 import { ConversationState, conversationTransition, initialConversationState } from '../pull-request-conversation/conversation-state.ts'
+import {
+  initialTimelineState,
+  nextTimelinePageRequest,
+  PullRequestTimelineState,
+  receiveTimelineFailure,
+  receiveTimelinePage,
+  startLoadEarlier,
+  startRetryEarlier,
+  startTimelineRead,
+} from '../pull-request-timeline/timeline-state.ts'
+import { ReadPullRequestTimeline } from '../pull-request-timeline/timeline-commands.ts'
 import {
   beginCommitFilesRead,
   closeCommitsChooser,
@@ -120,6 +131,7 @@ import { PullRequestDetailPage, PullRequestDetailUnreadable, readPullRequestDeta
 import { PullRequestFilesUnreadable, readPullRequestFiles } from '../queries/get-pull-request-files.ts'
 import { PullRequestLinkedThreadsUnreadable, readPullRequestLinkedThreads } from '../queries/list-pull-request-linked-threads.ts'
 import { readFailureMessage } from '../queries/read-failure-message.ts'
+import type { PullRequestTimelinePage } from '../queries/get-pull-request-timeline.ts'
 import { readAgainEvery } from '../queries/read-again-every.ts'
 import { answeredWith, failedWith, latestValueOf, notAskedAnswer, readingAnswer, RemoteAnswer } from '../queries/remote-answer.ts'
 import { ReadPullRequestViewedFiles, WritePullRequestFileViewed } from '../pull-request-viewed-files/viewed-files-commands.ts'
@@ -527,6 +539,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   newestHead: Schema.NullOr(HeardHead),
   heldHead: Schema.NullOr(Schema.String),
   activity: RemoteAnswer(PullRequestActivityPage, PullRequestActivityUnreadable),
+  timeline: PullRequestTimelineState,
   review: PullRequestReviewState,
   linkedThreads: RemoteAnswer(PullRequestLinkedThreadsOutput, PullRequestLinkedThreadsUnreadable),
   handoff: PullRequestHandoffState,
@@ -555,6 +568,7 @@ type PullRequestPanelCommands =
   | ReadPullRequestCommitFiles
   | ReadPullRequestActivity
   | ReadPullRequestChangedImage
+  | ReadPullRequestTimeline
   | RestoreReviewDrafts
   | ChangeConversationChoice
   | WritePullRequestReview
@@ -590,7 +604,11 @@ const readPullRequestAgain = (step: PullRequestDetailPanelStep | PullRequestDeta
   const reading = step
     .evolve({ detail: readingAnswer, checks: readingAnswer, linkedThreads: readingAnswer })
     .run(ReadPullRequestDetail.make({ pullRequest }), ReadPullRequestChecks.make({ pullRequest }), ReadPullRequestLinkedThreads.make({ pullRequest }))
-  return settleQuickApprovalIn(readShownAgain(reading, pullRequest))
+  const shown = readShownAgain(reading, pullRequest)
+  const reread = timelineReadAllowed(shown.model)
+    ? rereadTimelineWhenShown(shown, pullRequest, { force: true })
+    : shown.evolve({ timeline: initialTimelineState })
+  return settleQuickApprovalIn(reread)
 }
 
 const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullRequestPanelParams', ($, { params, diffSettings }) => {
@@ -609,6 +627,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     changedImages: forgetChangedImages($.model.changedImages),
     loadFailure: null,
     detailReadAsked: false,
+    timeline: initialTimelineState,
     review: resetQuickApproval($.model.review),
   })
   return target === null ? restored : seedViewedFolds(startViewedReadWhenShown(readPullRequestAgain(restored, target), target))
@@ -662,6 +681,21 @@ const startViewedReadWhenShown = (step: PullRequestDetailPanelStep, target: Pull
   }
   const started = beginViewedRead(step.model.viewedFiles, target)
   return step.evolve({ viewedFiles: started.state }).run(ReadPullRequestViewedFiles.make(started.request))
+}
+
+const timelineReadAllowed = (model: Pick<PullRequestDetailPanelModel, 'view' | 'conversation'>): boolean =>
+  model.view === 'conversation' && model.conversation.restored && model.conversation.choice.filters.events !== true
+
+const rereadTimelineWhenShown = (
+  step: PullRequestDetailPanelStep,
+  target: PullRequestTarget,
+  options: { readonly force?: boolean } = {},
+): PullRequestDetailPanelStep => {
+  if (!timelineReadAllowed(step.model)) {
+    return step
+  }
+  const next = startTimelineRead(step.model.timeline, options.force === true)
+  return next.started ? step.evolve({ timeline: next.state }).run(ReadPullRequestTimeline.make({ pullRequest: target, before: null })) : step
 }
 
 const startPendingViewedRead = (step: PullRequestDetailPanelStep, target: PullRequestTarget | null): PullRequestDetailPanelStep => {
@@ -867,9 +901,15 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
   const changed = target !== null && changedBetween(latestValueOf($.model.detail), page)
   const rereadsActivity = changed && latestValueOf(activity) !== null && !activity.waiting
   const withActivity = rereadsActivity ? answered.evolve({ activity: readingAnswer }).run(ReadPullRequestActivity.make({ pullRequest: target })) : answered
+  const withTimeline =
+    changed && target !== null
+      ? timelineReadAllowed({ view, conversation: $.model.conversation })
+        ? rereadTimelineWhenShown(withActivity, target, { force: true })
+        : withActivity.evolve({ timeline: initialTimelineState })
+      : withActivity
   const rereadsFiles =
     changed && files._tag !== 'Initial' && !files.waiting && ((view === 'files' && shownFilesOf($.model) === null) || filesOutsideView($.model))
-  const read = rereadsFiles ? withActivity.evolve({ files: readingAnswer }).run(ReadPullRequestFiles.make({ pullRequest: target })) : withActivity
+  const read = rereadsFiles ? withTimeline.evolve({ files: readingAnswer }).run(ReadPullRequestFiles.make({ pullRequest: target })) : withTimeline
   const tabTitle = tabTitleOf(page)
   const titled = tabTitle === null || tabTitle === $.model.tabTitle ? read : read.evolve({ tabTitle }).emit(IslandEvents.TitleChanged({ title: tabTitle }))
   const settled = settleQuickApprovalIn(titled)
@@ -919,16 +959,16 @@ const checksTimerTicked = PullRequestDetailPanelDef.update('TickedChecksTimer', 
   return target === null || $.model.checks.waiting ? $.model : $.evolve({ checks: readingAnswer }).run(ReadPullRequestChecks.make({ pullRequest: target }))
 })
 
-const selectedView = PullRequestDetailPanelDef.update('SelectedView', ($, { view }) => {
-  const { target } = $.model
-  if (view === $.model.view) {
-    return $.model
-  }
-  const chosen = $.evolve({ view, diffOptionsOpen: false, review: cancelQuickApprovalArmed($.model.review) })
+const switchToView = (step: PullRequestDetailPanelStep | PullRequestDetailPanelUpdate, view: PullRequestPanelView): PullRequestDetailPanelStep => {
+  const { target } = step.model
+  const chosen = step.evolve({ view, diffOptionsOpen: false, review: cancelQuickApprovalArmed(step.model.review) })
   const settled = allChangesOnScreen(chosen.model) ? chosen.evolve({ review: review => settleReviewShownShas(review, true) }) : chosen
   const reading = target === null ? settled : readShownAgain(settled, target, true)
-  return settleQuickApprovalIn(seedViewedFolds(startViewedReadWhenShown(reading, target)))
-})
+  const withTimeline = target === null ? reading : rereadTimelineWhenShown(reading, target, { force: false })
+  return settleQuickApprovalIn(seedViewedFolds(startViewedReadWhenShown(withTimeline, target)))
+}
+
+const selectedView = PullRequestDetailPanelDef.update('SelectedView', ($, { view }) => (view === $.model.view ? $.model : switchToView($, view)))
 
 const settleFilesRead = (next: PullRequestDetailPanelStep): PullRequestDetailPanelStep =>
   settleQuickApprovalIn(allChangesOnScreen(next.model) ? next.evolve({ review: review => settleReviewShownShas(review, true) }) : next)
@@ -1500,24 +1540,27 @@ const chosenLinesStepped = ($: PullRequestDetailPanelUpdate, message: ChosenLine
   }
 }
 
-const gotCommitsMessage = ($: PullRequestDetailPanelUpdate, message: CommitsMessage): PullRequestDetailPanelStep => {
-  const { target } = $.model
-  const before = $.model.commits
+const applyCommitsMessage = (
+  source: PullRequestDetailPanelUpdate | PullRequestDetailPanelStep,
+  message: CommitsMessage,
+  target: PullRequestTarget | null,
+): PullRequestDetailPanelStep => {
+  const before = source.model.commits
   const transition = commitsTransition(before, message, target)
   if (transition.state === before) {
-    return $.evolve({})
+    return source.evolve({})
   }
   const opened = !before.dialogOpen && transition.state.dialogOpen
   const returnedToAll = before.chosen._tag !== 'AllChanges' && transition.state.chosen._tag === 'AllChanges'
   const chosenChanged = transition.state.chosen !== before.chosen
-  const baseBranch = baseBranchOf($.model)
+  const baseBranch = baseBranchOf(source.model)
   const diffKeyChanged =
-    changedImagesKeyOf(target, shownDiffInModel($.model), baseBranch) !==
-    changedImagesKeyOf(target, shownDiffOf(transition.state.chosen, shownFilesOf($.model)?.files.headSha ?? null), baseBranch)
-  const updated = $.evolve({
+    changedImagesKeyOf(target, shownDiffInModel(source.model), baseBranch) !==
+    changedImagesKeyOf(target, shownDiffOf(transition.state.chosen, shownFilesOf(source.model)?.files.headSha ?? null), baseBranch)
+  const updated = source.evolve({
     commits: transition.state,
-    ...(diffKeyChanged ? { changedImages: forgetChangedImages($.model.changedImages) } : null),
-    ...(opened || returnedToAll ? { review: cancelQuickApprovalArmed($.model.review) } : null),
+    ...(diffKeyChanged ? { changedImages: forgetChangedImages(source.model.changedImages) } : null),
+    ...(opened || returnedToAll ? { review: cancelQuickApprovalArmed(source.model.review) } : null),
   })
   const settledReview = chosenChanged ? updated.evolve({ review: review => settleReviewShownShas(review, allChangesOnScreen(updated.model)) }) : updated
   const settled = settleQuickApprovalIn(settledReview)
@@ -1544,6 +1587,97 @@ const gotCommitsMessage = ($: PullRequestDetailPanelUpdate, message: CommitsMess
   }
   const withViewed = returnedToAll ? startViewedReadWhenShown(next, target) : next
   return seedViewedFolds(withViewed)
+}
+
+const gotCommitsMessage = ($: PullRequestDetailPanelUpdate, message: CommitsMessage): PullRequestDetailPanelStep =>
+  applyCommitsMessage($, message, $.model.target)
+
+const succeededTimeline = (
+  $: PullRequestDetailPanelUpdate,
+  message: {
+    readonly pullRequest: PullRequestTarget
+    readonly before: string | null
+    readonly page: PullRequestTimelinePage
+  },
+) => {
+  const { target } = $.model
+  if (target === null || !samePullRequestTarget(target, message.pullRequest)) {
+    return $.model
+  }
+  const timeline = receiveTimelinePage($.model.timeline, message.before, message.page.answer)
+  if (timeline === $.model.timeline) {
+    return $.model
+  }
+  const next = nextTimelinePageRequest(timeline)
+  return next === null ? $.evolve({ timeline }) : $.evolve({ timeline }).run(ReadPullRequestTimeline.make({ pullRequest: target, before: next.before }))
+}
+
+const failedTimeline = (
+  $: PullRequestDetailPanelUpdate,
+  message: { readonly pullRequest: PullRequestTarget; readonly before: string | null; readonly failure: { readonly message: string } },
+) => {
+  const { target } = $.model
+  if (target === null || !samePullRequestTarget(target, message.pullRequest)) {
+    return $.model
+  }
+  const timeline = receiveTimelineFailure($.model.timeline, message.before, message.failure.message)
+  return timeline === $.model.timeline ? $.model : $.evolve({ timeline })
+}
+
+const clickedLoadEarlierEvents = ($: PullRequestDetailPanelUpdate) => {
+  const { target } = $.model
+  if (target === null) {
+    return $.model
+  }
+  const started = startLoadEarlier($.model.timeline)
+  if (started === null) {
+    return $.model
+  }
+  return $.evolve({ timeline: started.state }).run(ReadPullRequestTimeline.make({ pullRequest: target, before: started.before }))
+}
+
+const clickedRetryTimeline = ($: PullRequestDetailPanelUpdate) => {
+  const { target } = $.model
+  if (target === null) {
+    return $.model
+  }
+  if ($.model.timeline.read._tag === 'Failed') {
+    const started = startTimelineRead($.model.timeline, true)
+    return started.started ? $.evolve({ timeline: started.state }).run(ReadPullRequestTimeline.make({ pullRequest: target, before: null })) : $.model
+  }
+  const started = startRetryEarlier($.model.timeline)
+  return started === null ? $.model : $.evolve({ timeline: started.state }).run(ReadPullRequestTimeline.make({ pullRequest: target, before: started.before }))
+}
+
+const clickedTimelineCommit = ($: PullRequestDetailPanelUpdate, sha: string) => {
+  const { target } = $.model
+  if (target === null) {
+    return $.model
+  }
+  const picked = applyCommitsMessage($, CommitsMessage.PickedCommit({ sha }), target)
+  return picked.model.view === 'files' ? picked : switchToView(picked, 'files')
+}
+
+const receivedConversationMessage = ($: PullRequestDetailPanelUpdate, message: ConversationMessage) => {
+  const before = $.model.conversation
+  const next = conversationTransition(before, message)
+  if (next === before) {
+    return $.model
+  }
+  const updated = $.evolve({ conversation: next })
+  const saved =
+    message._tag === 'ToggledConversationFilter'
+      ? updated.run(ChangeConversationChoice.make({ change: { _tag: 'Filter', filter: message.filter, checked: message.checked } }))
+      : message._tag === 'SwitchedConversationOrder'
+        ? updated.run(ChangeConversationChoice.make({ change: { _tag: 'Order', order: next.choice.order } }))
+        : updated
+  const { target } = $.model
+  if (target === null) {
+    return saved
+  }
+  return next.restored && next.choice.filters.events !== true && $.model.view === 'conversation' && $.model.timeline.read._tag === 'Unread'
+    ? rereadTimelineWhenShown(saved, target, { force: false })
+    : saved
 }
 
 const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullRequest: PullRequestTarget): PullRequestDetailPanelStep => {
@@ -1820,6 +1954,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       newestHead: null,
       heldHead: null,
       activity: notAskedAnswer,
+      timeline: initialTimelineState,
       review: initialReviewState,
       linkedThreads: notAskedAnswer,
       handoff: idleHandoffState,
@@ -1930,17 +2065,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     GotHandoffMessage: ($, { message }) => gotHandoffMessage($, message),
     GotChosenLinesMessage: ($, { message }) => chosenLinesStepped($, message),
     GotCommitsMessage: ($, { message }) => gotCommitsMessage($, message),
-    GotConversationMessage: ($, { message }) => {
-      const next = conversationTransition($.model.conversation, message)
-      const updated = $.evolve({ conversation: next })
-      if (message._tag === 'ToggledConversationFilter') {
-        return updated.run(ChangeConversationChoice.make({ change: { _tag: 'Filter', filter: message.filter, checked: message.checked } }))
-      }
-      if (message._tag === 'SwitchedConversationOrder') {
-        return updated.run(ChangeConversationChoice.make({ change: { _tag: 'Order', order: next.choice.order } }))
-      }
-      return updated
-    },
+    GotConversationMessage: ($, { message }) => receivedConversationMessage($, message),
     GotViewedFilesMessage: ($, { message }) => viewedFilesMessageReceived($, message),
     GotChangedImageMessage: ($, { message }) => changedImageMessageReceived($, message),
     CompletedHighlightPullRequestFiles: ($, { tones }) => $.evolve({ fileTones: tones }),
@@ -2005,6 +2130,11 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     ClickedStartThread: clickedStartThread,
     SucceededStartPullRequestThread: succeededStartThread,
     FailedStartPullRequestThread: failedStartThread,
+    SucceededReadPullRequestTimeline: succeededTimeline,
+    FailedReadPullRequestTimeline: failedTimeline,
+    ClickedLoadEarlierEvents: clickedLoadEarlierEvents,
+    ClickedRetryTimeline: clickedRetryTimeline,
+    ClickedTimelineCommit: ($, { sha }) => clickedTimelineCommit($, sha),
   },
   view: (h, model) =>
     h.main
@@ -2027,6 +2157,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           viewedFiles: model.viewedFiles,
           changedImages: model.changedImages,
           activity: displayPullRequestActivity(model.activity),
+          timeline: model.timeline,
           review: model.review,
           reviewFacts: reviewFactsOf(model),
           newestHeadSha: model.newestHead?.sha ?? null,
@@ -2058,6 +2189,7 @@ export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
       ReadPullRequestCommitFiles.layer,
       ReadPullRequestActivity.layer,
       ReadPullRequestChangedImage.layer,
+      ReadPullRequestTimeline.layer,
       RestoreReviewDrafts.layer,
       ChangeConversationChoice.layer,
       WritePullRequestReview.layer,

@@ -17,6 +17,7 @@ import { prCockpitPullRequestsDetail } from './contracts/pull-request-detail-con
 import { prCockpitPullRequestsFiles } from './contracts/pull-request-files-contract.ts'
 import { prCockpitPullRequestsFilterOptions } from './contracts/pull-request-filter-options-contract.ts'
 import { prCockpitPullRequestsChangedImage, prCockpitPullRequestsImage } from './contracts/pull-request-image-contract.ts'
+import { prCockpitPullRequestsTimeline } from './contracts/pull-request-timeline-contract.ts'
 import { prCockpitPullRequestsLinkedThreads } from './contracts/pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
@@ -122,6 +123,7 @@ export default definePlugin({
       contribute(prCockpitPullRequestsChecks).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.checks(input) }),
       contribute(prCockpitPullRequestsFiles).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.files(input) }),
       contribute(prCockpitPullRequestsCommits).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.commits(input) }),
+      contribute(prCockpitPullRequestsTimeline).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.timeline(input) }),
       contribute(prCockpitPullRequestsCommitFiles).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.commitFiles(input) }),
       contribute(prCockpitPullRequestsViewedFiles).impl({ name: 'pr-cockpit', run: input => pullRequestViewedFiles.viewedFiles(input) }),
       contribute(prCockpitPullRequestsSetFileViewed).impl({ name: 'pr-cockpit', run: input => pullRequestViewedFiles.setFileViewed(input) }),

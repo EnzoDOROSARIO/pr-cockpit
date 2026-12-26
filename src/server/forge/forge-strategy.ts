@@ -14,6 +14,7 @@ import type { PullRequestFiles } from '../../domain/pull-request-files.ts'
 import type { PullRequestFilterOptionKind, PullRequestFilterOptions } from '../../domain/pull-request-filter-options.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidates } from '../../domain/pull-request-review.ts'
+import type { PullRequestTimeline } from '../../domain/pull-request-timeline.ts'
 import type { PullRequestFileViewedResult, PullRequestFileViewedWrite, PullRequestViewedFiles } from '../../domain/pull-request-viewed-files.ts'
 import type { PullRequestChangedImage, PullRequestChangedImageRequest, PullRequestImageRef, PullRequestImageResult } from '../../domain/pull-request-image.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
@@ -117,6 +118,10 @@ export interface ForgeStrategy {
   readonly pullRequestChecks: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestChecks, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestFiles: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestFiles, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestCommits: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestCommits, ForgeError | ForgePullRequestNotFound>
+  readonly pullRequestTimeline: (
+    pullRequest: PullRequestTarget,
+    before: string | null,
+  ) => Effect.Effect<PullRequestTimeline, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestCommitFiles: (
     pullRequest: PullRequestTarget,
     sha: string,

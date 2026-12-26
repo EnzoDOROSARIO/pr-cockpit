@@ -7,11 +7,11 @@ describe('conversation state', () => {
     const loaded = conversationTransition(
       initialConversationState,
       ConversationMessage.LoadedConversationChoice({
-        choice: { filters: { bots: true, resolved: false }, order: 'newest' },
+        choice: { filters: { bots: true, resolved: false, events: false }, order: 'newest' },
       }),
     )
     expect(loaded.restored).toBe(true)
-    expect(loaded.choice).toEqual({ filters: { bots: true, resolved: false }, order: 'newest' })
+    expect(loaded.choice).toEqual({ filters: { bots: true, resolved: false, events: false }, order: 'newest' })
     const opened = conversationTransition(loaded, ConversationMessage.OpenedConversationFilterMenu())
     expect(opened.menuOpen).toBe(true)
     expect(conversationTransition(opened, ConversationMessage.ToggledConversationFilter({ filter: 'resolved', checked: true })).menuOpen).toBe(true)
@@ -22,7 +22,7 @@ describe('conversation state', () => {
     const touched = conversationTransition(initialConversationState, ConversationMessage.TouchedRemark({ remarkId: 'thread-1' }))
     expect(touched.touchedHere).toEqual(['thread-1'])
     const filtered = conversationTransition(touched, ConversationMessage.ToggledConversationFilter({ filter: 'resolved', checked: true }))
-    expect(filtered.choice.filters).toEqual({ bots: false, resolved: true })
+    expect(filtered.choice.filters).toEqual({ bots: false, resolved: true, events: false })
     expect(filtered.touchedHere).toEqual([])
     const ordered = conversationTransition(
       conversationTransition(touched, ConversationMessage.SwitchedConversationOrder()),

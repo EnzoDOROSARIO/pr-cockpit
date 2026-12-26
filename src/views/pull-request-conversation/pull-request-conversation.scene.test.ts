@@ -13,6 +13,7 @@ import { ThreadId } from '../../domain/thread-pull-request-link.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
 import {
   makePullRequestActivity,
+  makePullRequestTimeline,
   makePullRequestComment,
   makePullRequestDetail,
   makePullRequestTarget,
@@ -35,7 +36,8 @@ import { initialReviewState } from '../pull-request-review/pull-request-review-s
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
 import { reviewing } from '../pull-request-review/review-context.ts'
 import { useBrowserPage } from '../testing/browser-page.ts'
-import { makeFoundDetailPage, settleActivityRead, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
+import { makeFoundDetailPage, makeFoundTimelinePage, settleActivityRead, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
+import { ReadPullRequestTimeline } from '../pull-request-timeline/timeline-commands.ts'
 import { CONVERSATION_FILTER_BUTTON_ID, CONVERSATION_FILTER_MENU_ID } from './conversation-toolbar.ts'
 import type { ConversationChoice, ConversationChoiceChange } from './conversation-choice.ts'
 import { ConversationMessage } from './conversation-message.ts'
@@ -52,7 +54,7 @@ const person: PullRequestAuthor = { login: 'grace', avatarUrl: 'https://avatars.
 const button = (name: string | RegExp) => HtmlLocator.role('button', { name })
 const filterButton = Locator.attr('data-pr-conversation-filter')
 const filterMenu = Locator.attr('data-pr-conversation-filter-menu')
-const filterItem = (key: 'bots' | 'resolved') => Locator.inside(filterMenu, Locator.attr('data-pr-conversation-filter-item', key))
+const filterItem = (key: 'bots' | 'resolved' | 'events') => Locator.inside(filterMenu, Locator.attr('data-pr-conversation-filter-item', key))
 const orderButton = Locator.attr('data-pr-conversation-order')
 const hiddenLine = Locator.attr('data-pr-conversation-hidden')
 const hiddenSentence = Locator.attr('data-pr-hidden-sentence')
@@ -82,8 +84,17 @@ const openFilterMenu = (s: Effect.Success<ReturnType<typeof conversationScene>>)
 const choiceKeyOf = (s: Effect.Success<ReturnType<typeof conversationScene>>) =>
   s.current.subscriptions().find(key => key.startsWith('conversation-choice:')) ?? ''
 
-const loadedChoice = (s: Effect.Success<ReturnType<typeof conversationScene>>, choice: ConversationChoice) =>
+const loadedChoice = (s: Effect.Success<ReturnType<typeof conversationScene>>, choice: ConversationChoice) => {
   s.subscription(choiceKeyOf(s), gotConversationMessage(ConversationMessage.LoadedConversationChoice({ choice })))
+  return s.resolve(
+    ReadPullRequestTimeline,
+    PullRequestDetailPanelMessage.SucceededReadPullRequestTimeline({
+      pullRequest: target,
+      before: null,
+      page: makeFoundTimelinePage(makePullRequestTimeline()),
+    }),
+  )
+}
 
 const resolveChoiceChange = (s: Effect.Success<ReturnType<typeof conversationScene>>, change: ConversationChoiceChange) => {
   s.expectExact(ChangeConversationChoice.make({ change })).resolve(
@@ -313,7 +324,7 @@ describe('Pull request panel: filter and order the conversation', () => {
 
       const next = yield* conversationScene(activity)
       const remembered = yield* readConversationChoice
-      expect(remembered).toEqual({ filters: { bots: true, resolved: false }, order: 'newest' })
+      expect(remembered).toEqual({ filters: { bots: true, resolved: false, events: false }, order: 'newest' })
       loadedChoice(next, remembered)
       next.expect(filterButton).toHaveText('Filter · 1')
       next.expect(orderButton).toHaveText('Newest first')

@@ -6,7 +6,7 @@ import { makePullRequestActivity, makePullRequestComment, makeReviewThread, make
 import type { HandoffView } from '../pull-request-handoff/handoff-state.ts'
 import { initialReviewState } from '../pull-request-review/pull-request-review-state.ts'
 import type { PullRequestReviewState } from '../pull-request-review/pull-request-review-state.ts'
-import { conversationEntryIdOf, hiddenRemarksSentence, filterConversationEntries, orderConversationEntries } from './conversation-filter.ts'
+import { conversationEntryIdOf, hiddenRemarksSentence, filterConversationEntries } from './conversation-filter.ts'
 import type { ConversationFilterOptions } from './conversation-filter.ts'
 
 const bot: PullRequestAuthor = { login: 'dependabot', avatarUrl: 'https://avatars.example/dependabot', isApp: true }
@@ -62,7 +62,6 @@ describe('conversation filter', () => {
     const filtered = filterConversationEntries(entries, optionsOf())
     expect(filtered.hidden).toEqual({ total: 0, bots: 0, resolved: 0 })
     expect(filtered.entries.map(entry => entry.at)).toEqual(entries.map(entry => entry.at))
-    expect(orderConversationEntries(filtered.entries, 'oldest')).toEqual(entries)
   })
 
   it('hides comments by bots and bot reviews except approvals and change requests', () => {
@@ -211,14 +210,5 @@ describe('conversation filter', () => {
     )
     expect(allRevealed.entries.map(conversationEntryIdOf)).toEqual(['human-comment', 'bot-comment', 'bot-reviewed'])
     expect(allRevealed.hidden).toEqual({ total: 0, bots: 0, resolved: 0 })
-  })
-
-  it('reverses entries newest first and leaves the comments inside a discussion oldest first', () => {
-    const activity = makePullRequestActivity({ comments: [humanNote, botNote], threads: [mixedThread] })
-    const entries = conversationEntriesOf(activity)
-    const reversed = orderConversationEntries(entries, 'newest')
-    expect(reversed.map(conversationEntryIdOf)).toEqual(['mixed-thread', 'bot-comment', 'human-comment'])
-    const thread = reversed.find(entry => entry._tag === 'Thread')
-    expect(thread?._tag === 'Thread' ? thread.thread.comments.map(comment => comment.id) : []).toEqual(['mixed-one', 'mixed-two'])
   })
 })

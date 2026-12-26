@@ -14,6 +14,7 @@ import { countChecksByStanding, sortChecksFailingFirst } from '../../domain/pull
 import type { PullRequestCheck, PullRequestChecks } from '../../domain/pull-request-checks.ts'
 import { headBranchLabelOf } from '../../domain/pull-request-branch-checkout.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
+import type { PullRequestTimelineState } from '../pull-request-timeline/timeline-state.ts'
 import type { ChecksState } from '../../domain/pull-request.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
@@ -465,6 +466,7 @@ export interface FoundPullRequestOptions {
   readonly viewedFiles: ViewedFilesState
   readonly changedImages: ChangedImagesState
   readonly activity: ActivityDisplay
+  readonly timeline: PullRequestTimelineState
   readonly review: PullRequestReviewState
   readonly reviewFacts: ReviewFacts
   readonly newestHeadSha: string | null
@@ -524,7 +526,7 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
         CommentsSection(h, detail),
       ]
     case 'conversation':
-      return [Conversation(h, options.activity, context, options.conversation)]
+      return [Conversation(h, options.activity, context, options.conversation, { detail, timeline: options.timeline })]
     case 'files':
       return [
         FilesChangedWithCommits(h, {

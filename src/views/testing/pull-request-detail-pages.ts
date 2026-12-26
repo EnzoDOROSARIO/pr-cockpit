@@ -1,13 +1,15 @@
 import type { Steps } from '@effect/ui/testing'
 import { IslandEvents } from '@notrecode/web-plugin'
-import { DateTime } from 'effect'
+import { DateTime, Schema } from 'effect'
 import type { PullRequestChecksOutput } from '../../contracts/pull-request-checks-contract.ts'
 import type { PullRequestDetailOutput } from '../../contracts/pull-request-detail-contract.ts'
 import type { ForgeCapabilities } from '../../domain/forge-capabilities.ts'
 import { makePullRequestChecks } from '../../domain/pull-request-checks.ts'
 import type { PullRequestActivity } from '../../domain/pull-request-activity.ts'
+import type { PullRequestTimeline } from '../../domain/pull-request-timeline.ts'
 import type { PullRequestCheck } from '../../domain/pull-request-checks.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
+import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
 import {
   ReadPullRequestActivity,
@@ -24,10 +26,13 @@ import { noReviewDrafts } from '../pull-request-review/review-drafts-change.ts'
 import type { ReviewDrafts } from '../pull-request-review/pull-request-review-message.ts'
 import { reviewing } from '../pull-request-review/review-context.ts'
 import type { PullRequestActivityPage } from '../queries/get-pull-request-activity.ts'
+import { PullRequestTimelineUnreadable } from '../queries/get-pull-request-timeline.ts'
+import type { PullRequestTimelinePage } from '../queries/get-pull-request-timeline.ts'
+import { ReadPullRequestTimeline } from '../pull-request-timeline/timeline-commands.ts'
 import type { PullRequestChecksPage, PullRequestChecksUnreadable } from '../queries/get-pull-request-checks.ts'
 import type { PullRequestDetailPage, PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import type { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request-linked-threads.ts'
-import { FIXTURE_HEAD_SHA, makePullRequestActivity } from '../../testing/pull-request-fixtures.ts'
+import { FIXTURE_HEAD_SHA, makePullRequestActivity, makePullRequestTimeline } from '../../testing/pull-request-fixtures.ts'
 import { PAGE_RECEIVED_AT } from './pull-request-list-pages.ts'
 
 export const GITHUB_CAPABILITIES: ForgeCapabilities = { actions: ['merge', 'ready', 'close', 'reopen'], mergeMethods: ['merge', 'squash', 'rebase'] }
@@ -69,10 +74,42 @@ export interface DetailPanelReads {
   readonly setAsideAs?: string | null | undefined
 }
 
+export const makeFoundTimelinePage = (timeline: PullRequestTimeline, fetchedAtMillis: number = PAGE_RECEIVED_AT): PullRequestTimelinePage => ({
+  answer: { _tag: 'Found', timeline, fetchedAt: DateTime.makeUnsafe(fetchedAtMillis) },
+  receivedAtMillis: PAGE_RECEIVED_AT,
+})
+
+const TimelineReadArgs = Schema.Struct({ pullRequest: PullRequestTarget, before: Schema.NullOr(Schema.String) })
+
+const settlePendingTimeline = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(
+  s: S,
+  outcome: PullRequestTimeline | { readonly failure: string } = makePullRequestTimeline(),
+): S => {
+  const entry = s.pending.find(candidate => candidate.command.name === 'pr-cockpit/ReadPullRequestTimeline')
+  if (entry === undefined) {
+    return s
+  }
+  const { pullRequest, before } = Schema.decodeUnknownSync(TimelineReadArgs)(entry.command.args)
+  return 'failure' in outcome
+    ? s.resolve(
+        ReadPullRequestTimeline,
+        PullRequestDetailPanelMessage.FailedReadPullRequestTimeline({
+          pullRequest,
+          before,
+          failure: new PullRequestTimelineUnreadable({ message: outcome.failure }),
+        }),
+      )
+    : s.resolve(
+        ReadPullRequestTimeline,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestTimeline({ pullRequest, before, page: makeFoundTimelinePage(outcome) }),
+      )
+}
+
 const settleOpenedReview = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(s: S, reads: DetailPanelReads): S => {
   const pending = (name: string) => s.pending.some(entry => entry.command.name === name)
   const withActivity = pending('pr-cockpit/ReadPullRequestActivity') ? settleActivityRead(s, reads.activity) : s
-  return pending('pr-cockpit/RestoreReviewDrafts') ? settleDraftsRestored(withActivity, reads.drafts, reads.setAsideAs ?? null) : withActivity
+  const withTimeline = pending('pr-cockpit/ReadPullRequestTimeline') ? settlePendingTimeline(withActivity) : withActivity
+  return pending('pr-cockpit/RestoreReviewDrafts') ? settleDraftsRestored(withTimeline, reads.drafts, reads.setAsideAs ?? null) : withTimeline
 }
 
 export const settleDetailReads = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(s: S, reads: DetailPanelReads): S => {
@@ -107,8 +144,17 @@ export const makeFoundActivityPage = (activity: PullRequestActivity, fetchedAtMi
   receivedAtMillis: PAGE_RECEIVED_AT,
 })
 
-export const settleActivityRead = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(s: S, activity: PullRequestActivity = makePullRequestActivity()): S =>
-  s.resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(activity) }))
+export const settleActivityRead = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(
+  s: S,
+  activity: PullRequestActivity = makePullRequestActivity(),
+  timeline?: PullRequestTimeline | { readonly failure: string },
+): S => {
+  const withActivity = s.resolve(
+    ReadPullRequestActivity,
+    PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(activity) }),
+  )
+  return settlePendingTimeline(withActivity, timeline)
+}
 
 export const settleDraftsRestored = <S extends Steps.Steps<typeof PullRequestDetailPanel>>(
   s: S,

@@ -893,9 +893,14 @@
     {
       "id": "pull-request-conversation",
       "title": "Read and answer a pull request's conversation",
-      "summary": "The Conversation view of the Pull request panel shows the comments, the submitted reviews with their verdict, marked when it was given before the latest commits, and the review threads, oldest first, each thread with the diff lines it is on and whether it is resolved or outdated; a long thread loads its next comments on demand. A toolbar above the conversation hides comments, bot reviews except approvals and change requests, discussions whose loaded comments are all by bots, resolved discussions and dismissed reviews, and chooses oldest or newest first, remembered in this browser for every pull request, each change written alone so another open panel keeps its setting; hidden remarks are counted with why, shown here with Show them without changing the choice, and never include something being written, waiting, held in a pending review, touched here (resolved, replied, edited, reacted or further comments loaded). You can comment, reply to a thread, resolve or reopen it, edit your own comments and react, each only where the forge lets you. A refused write keeps what you typed and says why; one that got no answer is marked as maybe sent, and goes again only once you say it is not there. The conversation is read again when the pull request changed, without folding what you opened. A reply the forge holds in a review you have not submitted there, and one written to a thread that is gone, are pointed out.",
+      "summary": "The Conversation view of the Pull request panel shows the comments, the submitted reviews with their verdict, marked when it was given before the latest commits, and the review threads, oldest first, each thread with the diff lines it is on and whether it is resolved or outdated; a long thread loads its next comments on demand. A toolbar above the conversation hides comments, bot reviews except approvals and change requests, discussions whose loaded comments are all by bots, resolved discussions and dismissed reviews, and chooses oldest or newest first, remembered in this browser for every pull request, each change written alone so another open panel keeps its setting; hidden remarks are counted with why, shown here with Show them without changing the choice, and never include something being written, waiting, held in a pending review, touched here (resolved, replied, edited, reacted or further comments loaded). You can comment, reply to a thread, resolve or reopen it, edit your own comments and react, each only where the forge lets you. A refused write keeps what you typed and says why; one that got no answer is marked as maybe sent, and goes again only once you say it is not there. The conversation is read again when the pull request changed, without folding what you opened. A reply the forge holds in a review you have not submitted there, and one written to a thread that is gone, are pointed out. Between the remarks in time, the conversation shows who opened the pull request and the commits, force pushes, review requests, label changes, draft and ready marks, title, base and head branch changes, closes, reopens and merges the forge lists, quiet on a thin line: consecutive commits of one author fold into one line with the commits under it (the first five open, the rest on Show more), consecutive labels or review requests of one author in a minute fold together, the opening comes first and a commit sits at its own date, raised to the place of what comes before it in the forge's order (the opening at least) and never later than the next event that is not a commit, while other events and the time shown keep their own dates, and pressing a commit opens it alone in Files changed. The timeline is read only while the Conversation view shows, starts over when a refresh or seen change happens while another view shows, and is read again when the conversation is read again after the pull request changed; its newest 100 events come first, Load earlier events sits where the earlier ones are missing and keeps those shown, and a re-read walks the same number of pages with the new cursors while keeping the old list until the end, then swaps it whole; a failed page keeps the previous list and says commits and events could not be read (or Earlier commits and events could not be read) with the cause once and Try again, a sign-in failure keeping its message and hint. The Filter menu's third choice, Hide commits and events, is remembered in this browser like the others; when it is on, the events are not read and only the remarks remain, and events are never counted in the remarks hidden.",
       "surfaces": ["web"],
-      "operations": ["prCockpit.pullRequests.activity", "prCockpit.pullRequests.threadComments", "prCockpit.pullRequests.writeReview"],
+      "operations": [
+        "prCockpit.pullRequests.activity",
+        "prCockpit.pullRequests.threadComments",
+        "prCockpit.pullRequests.writeReview",
+        "prCockpit.pullRequests.timeline"
+      ],
       "proof": [
         {
           "kind": "unit",
@@ -1054,11 +1059,6 @@
         },
         {
           "kind": "unit",
-          "file": "src/views/pull-request-conversation/conversation-filter.test.ts",
-          "test": "reverses entries newest first and leaves the comments inside a discussion oldest first"
-        },
-        {
-          "kind": "unit",
           "file": "src/views/pull-request-conversation/conversation-state.test.ts",
           "test": "restores the stored choice and opens and closes the filter menu"
         },
@@ -1161,6 +1161,181 @@
           "kind": "scene",
           "file": "src/views/pull-request-conversation/pull-request-conversation.scene.test.ts",
           "test": "leaves Fix all open remarks and its prompt unchanged under a filter"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/conversation-timeline.test.ts",
+          "test": "puts opened, the raised commits, the events and the remarks in time, keeping GitHub order for equal dates"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/conversation-timeline.test.ts",
+          "test": "groups consecutive commits of the same author, and breaks the group on another author or a remark"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/conversation-timeline.test.ts",
+          "test": "groups label events and review requests by the same author within the same minute, and not apart"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-timeline.test.ts",
+          "test": "asks GitHub for the newest 100 timeline items of the requested types"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-timeline.test.ts",
+          "test": "decodes every known event type, and skips a type we do not know and null nodes"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-timeline.test.ts",
+          "test": "decodes a null actor, a null commit author and a team without its name"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-timeline.test.ts",
+          "test": "reads the page before the cursor and reports whether earlier items remain"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-timeline.test.ts",
+          "test": "falls back to a query that names no team field when GitHub refuses the first query, and keeps the other events"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-details.test.ts",
+          "test": "answers the newest events and an earlier page, shared for 60 seconds, and drops them when the pull request changed or is refreshed"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/timeline.scene.test.ts",
+          "test": "shows commits and events at their place in time between remarks, and reads them only when Conversation is shown"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/timeline.scene.test.ts",
+          "test": "keeps the conversation when the timeline read fails, says so with Try again, and reads it again"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/timeline.scene.test.ts",
+          "test": "loads earlier events where they are missing and keeps those already shown"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/timeline.scene.test.ts",
+          "test": "opens a commit alone in Files changed when its button is pressed"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/timeline.scene.test.ts",
+          "test": "reads the timeline again when the conversation is read again because the pull request changed, and resets it while another view shows"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-choice-storage.test.ts",
+          "test": "reads a choice stored before Hide commits and events existed, with commits and events shown"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/conversation-timeline.test.ts",
+          "test": "reverses rows newest first, keeps commits inside a group oldest first, and leaves out events when asked"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/timeline.scene.test.ts",
+          "test": "newest first reverses the remarks and events together, keeping the commits inside a group oldest first"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/timeline.scene.test.ts",
+          "test": "does not read the events before the choice is restored, and reads them once it is restored"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/timeline.scene.test.ts",
+          "test": "hides commits and events from the Filter menu, reads nothing while on, and reads them when turned off"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/pull-request-timeline.test.ts",
+          "test": "raises commits made before the opening to the opening, keeping their forge order"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/pull-request-timeline.test.ts",
+          "test": "raises a rebased commit to the label before it"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/pull-request-timeline.test.ts",
+          "test": "never lets a commit dated tomorrow move the label and merge after it, and keeps other events at their own dates"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/pull-request-timeline.test.ts",
+          "test": "keeps several commits in a row in the forge order even when a later one carries an older date"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/pull-request-timeline.test.ts",
+          "test": "keeps equal dates in the order GitHub lists them"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-timeline/timeline-state.test.ts",
+          "test": "reads the newest page first, then loads an earlier page when asked"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-timeline/timeline-state.test.ts",
+          "test": "re-reads as many pages as were loaded, keeps the old list meanwhile, and never merges the old list into the new one"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-timeline/timeline-state.test.ts",
+          "test": "keeps the previous list and says why when a page fails, keeping the loaded page count for the retry"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-timeline/timeline-state.test.ts",
+          "test": "starts a new read when forced while a read is already running, keeping the previous list"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-timeline/timeline-state.test.ts",
+          "test": "keeps a sign-in failure’s message and hint, names the cause once, and keeps the list when a transport read fails"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/timeline.story.test.ts",
+          "test": "keeps shownShas when a commit is picked from the conversation with files loaded"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/timeline.story.test.ts",
+          "test": "puts the timeline back to unread when another pull request opens in the panel"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/timeline.scene.test.ts",
+          "test": "drops the events of another view on refresh and reads them again when Conversation returns"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/timeline.scene.test.ts",
+          "test": "re-reads as many pages as were loaded, keeps the old list meanwhile, and swaps once at the end"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/timeline.scene.test.ts",
+          "test": "keeps the previous list and says why when a page of the re-read fails, then starts the whole re-read again"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/timeline.scene.test.ts",
+          "test": "starts a new timeline read when the pull request changes while the timeline is being read"
         }
       ]
     },

@@ -5,6 +5,7 @@ import { PullRequestCheck } from '../domain/pull-request-checks.ts'
 import { PullRequestCommit } from '../domain/pull-request-commits.ts'
 import { PullRequestDetail } from '../domain/pull-request-detail.ts'
 import { PullRequestFile } from '../domain/pull-request-files.ts'
+import { PullRequestTimeline, TimelineCommit } from '../domain/pull-request-timeline.ts'
 import { PullRequestTarget, pullRequestTargetOf } from '../domain/pull-request-target.ts'
 import { PullRequestListEntry, PullRequestNumber } from '../domain/pull-request.ts'
 
@@ -197,3 +198,23 @@ export const makePullRequestActivity = (overrides: Partial<PullRequestActivity> 
     reviewsTruncated: false,
     ...overrides,
   })
+
+export type TimelineCommitOverrides = Partial<Omit<TimelineCommit, 'committedAt'>> & {
+  readonly committedAt?: string
+}
+
+export const makeTimelineCommit = (overrides: TimelineCommitOverrides = {}): TimelineCommit => {
+  const { committedAt = '2026-12-10T09:00:00Z', ...fields } = overrides
+  const {
+    id = 'commit-1',
+    sha = FIXTURE_HEAD_SHA,
+    message = 'Add the commit picker',
+    author = { login: 'ada', avatarUrl: '' },
+    isMerge = false,
+    ...rest
+  } = fields
+  return TimelineCommit.make({ ...rest, _tag: 'Commit', id, sha, message, author, isMerge, committedAt: DateTime.makeUnsafe(committedAt) })
+}
+
+export const makePullRequestTimeline = (overrides: Partial<PullRequestTimeline> = {}): PullRequestTimeline =>
+  PullRequestTimeline.make({ events: [], hasEarlier: false, earlierCursor: null, ...overrides })

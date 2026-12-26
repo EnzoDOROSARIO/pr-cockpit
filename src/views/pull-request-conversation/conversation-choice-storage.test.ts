@@ -24,16 +24,23 @@ describe('conversation choice storage', () => {
 
   it('reads a missing filter key or missing filters, keeps unknown filter keys, and reads a missing order as oldest first', () => {
     expect(readStoredConversationChoice('{"filters":{"bots":true}}')).toEqual({
-      filters: { bots: true, resolved: false },
+      filters: { bots: true, resolved: false, events: false },
       order: 'oldest',
     })
     expect(readStoredConversationChoice('{"order":"newest"}')).toEqual({
-      filters: { bots: false, resolved: false },
+      filters: { bots: false, resolved: false, events: false },
       order: 'newest',
     })
     expect(readStoredConversationChoice('{"filters":{"bots":true,"later":true},"order":"newest","extra":"kept out"}')).toEqual({
-      filters: { bots: true, resolved: false, later: true },
+      filters: { bots: true, resolved: false, events: false, later: true },
       order: 'newest',
+    })
+  })
+
+  it('reads a choice stored before Hide commits and events existed, with commits and events shown', () => {
+    expect(readStoredConversationChoice('{"filters":{"bots":true,"resolved":false},"order":"oldest"}')).toEqual({
+      filters: { bots: true, resolved: false, events: false },
+      order: 'oldest',
     })
   })
 
@@ -46,7 +53,7 @@ describe('conversation choice storage', () => {
 
   it('keeps the choice for every pull request and reads it back', () => {
     const held = useBrowserPage()
-    const choice = { filters: { bots: true, resolved: true }, order: 'newest' as const }
+    const choice = { filters: { bots: true, resolved: true, events: false }, order: 'newest' as const }
     Effect.runSync(changeConversationChoice({ _tag: 'Filter', filter: 'bots', checked: true }))
     Effect.runSync(changeConversationChoice({ _tag: 'Filter', filter: 'resolved', checked: true }))
     Effect.runSync(changeConversationChoice({ _tag: 'Order', order: 'newest' }))
@@ -70,7 +77,7 @@ describe('conversation choice storage', () => {
       extra: 'kept',
     })
     expect(updatedStoredConversationChoice('not json', { _tag: 'Order', order: 'newest' })).toBe(
-      JSON.stringify({ filters: { bots: false, resolved: false }, order: 'newest' }),
+      JSON.stringify({ filters: { bots: false, resolved: false, events: false }, order: 'newest' }),
     )
   })
 
@@ -79,11 +86,11 @@ describe('conversation choice storage', () => {
     Effect.runSync(changeConversationChoice({ _tag: 'Filter', filter: 'bots', checked: true }))
     Effect.runSync(changeConversationChoice({ _tag: 'Order', order: 'newest' }))
     expect(JSON.parse(held.get(CONVERSATION_CHOICE_STORAGE_KEY) ?? '')).toMatchObject({
-      filters: { bots: true, resolved: false },
+      filters: { bots: true, resolved: false, events: false },
       order: 'newest',
     })
     expect(Effect.runSync(readConversationChoice)).toEqual({
-      filters: { bots: true, resolved: false },
+      filters: { bots: true, resolved: false, events: false },
       order: 'newest',
     })
   })

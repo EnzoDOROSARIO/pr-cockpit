@@ -7,6 +7,7 @@ import { prCockpitPullRequestsChecks } from './contracts/pull-request-checks-con
 import { prCockpitPullRequestsCommitFiles, prCockpitPullRequestsCommits } from './contracts/pull-request-commits-contract.ts'
 import { prCockpitPullRequestsDetail } from './contracts/pull-request-detail-contract.ts'
 import { prCockpitPullRequestsFiles } from './contracts/pull-request-files-contract.ts'
+import { prCockpitPullRequestsTimeline } from './contracts/pull-request-timeline-contract.ts'
 import { prCockpitPullRequestsFilterOptions } from './contracts/pull-request-filter-options-contract.ts'
 import { prCockpitPullRequestsChangedImage, prCockpitPullRequestsImage } from './contracts/pull-request-image-contract.ts'
 import { prCockpitPullRequestsLinkedThreads } from './contracts/pull-request-linked-threads-contract.ts'
@@ -35,6 +36,7 @@ export const prCockpitViewExposures: ReadonlyArray<ViewExposure> = [
   { _tag: 'View', operation: prCockpitPullRequestsChecks.id, reason: 'The PR Cockpit Pull request panel lists the checks it reads.' },
   { _tag: 'View', operation: prCockpitPullRequestsFiles.id, reason: 'The PR Cockpit Pull request panel draws the diffs it reads.' },
   { _tag: 'View', operation: prCockpitPullRequestsCommits.id, reason: 'The PR Cockpit Pull request panel lists the commits it reads.' },
+  { _tag: 'View', operation: prCockpitPullRequestsTimeline.id, reason: 'The PR Cockpit Conversation view lists the commits and events it reads.' },
   { _tag: 'View', operation: prCockpitPullRequestsCommitFiles.id, reason: 'The PR Cockpit Pull request panel draws the files of one commit it reads.' },
   { _tag: 'View', operation: prCockpitPullRequestsViewedFiles.id, reason: 'The PR Cockpit Files changed list reads which files are marked as viewed.' },
   {

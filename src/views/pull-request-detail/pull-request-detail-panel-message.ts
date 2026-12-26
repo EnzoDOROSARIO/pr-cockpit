@@ -19,6 +19,7 @@ import { PullRequestChecksPage, PullRequestChecksUnreadable } from '../queries/g
 import { PullRequestDetailPage, PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts'
 import { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request-linked-threads.ts'
+import { PullRequestTimelinePage, PullRequestTimelineUnreadable } from '../queries/get-pull-request-timeline.ts'
 import { DiffSettings } from './diff-settings-storage.ts'
 import { PullRequestFileTones } from './pull-request-file-tones.ts'
 
@@ -38,6 +39,11 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   FailedReadPullRequestFiles: { failure: PullRequestFilesUnreadable },
   SucceededReadPullRequestActivity: { page: PullRequestActivityPage },
   FailedReadPullRequestActivity: { failure: PullRequestActivityUnreadable },
+  SucceededReadPullRequestTimeline: { pullRequest: PullRequestTarget, before: Schema.NullOr(Schema.String), page: PullRequestTimelinePage },
+  FailedReadPullRequestTimeline: { pullRequest: PullRequestTarget, before: Schema.NullOr(Schema.String), failure: PullRequestTimelineUnreadable },
+  ClickedLoadEarlierEvents: {},
+  ClickedRetryTimeline: {},
+  ClickedTimelineCommit: { sha: Schema.String },
   GotReviewMessage: { message: ReviewMessage },
   GotHandoffMessage: { message: HandoffMessage },
   GotChosenLinesMessage: { message: ChosenLinesMessage },

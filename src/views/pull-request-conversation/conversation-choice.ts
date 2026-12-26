@@ -3,7 +3,7 @@ import { Schema } from 'effect'
 export const ConversationOrder = Schema.Literals(['oldest', 'newest'])
 export type ConversationOrder = typeof ConversationOrder.Type
 
-export const ConversationFilterKey = Schema.Literals(['bots', 'resolved'])
+export const ConversationFilterKey = Schema.Literals(['bots', 'resolved', 'events'])
 export type ConversationFilterKey = typeof ConversationFilterKey.Type
 
 export interface ConversationFilterItem {
@@ -14,6 +14,7 @@ export interface ConversationFilterItem {
 export const conversationFilterItems: ReadonlyArray<ConversationFilterItem> = [
   { key: 'bots', label: 'Hide bots' },
   { key: 'resolved', label: 'Hide resolved' },
+  { key: 'events', label: 'Hide commits and events' },
 ]
 
 export const ConversationFilters = Schema.Record(Schema.String, Schema.Boolean)
@@ -26,7 +27,7 @@ export const ConversationChoice = Schema.Struct({
 export type ConversationChoice = typeof ConversationChoice.Type
 
 export const defaultConversationChoice: ConversationChoice = {
-  filters: { bots: false, resolved: false },
+  filters: { bots: false, resolved: false, events: false },
   order: 'oldest',
 }
 

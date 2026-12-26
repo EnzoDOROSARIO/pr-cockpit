@@ -75,6 +75,7 @@ import {
   toLabelOptions,
 } from './github-filter-options.ts'
 import { readPullRequestCommitFiles, readPullRequestCommits } from './github-pull-request-commits.ts'
+import { readPullRequestTimeline } from './github-pull-request-timeline.ts'
 import type { GitHubPullRequestCommitsDependencies } from './github-pull-request-commits.ts'
 import {
   GITHUB_FILES_PAGE_LIMIT,
@@ -481,6 +482,10 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     return yield* readPullRequestCommits(pullRequest, commitsDependencies)
   })
 
+  const pullRequestTimeline = Effect.fn('GitHubStrategy.pullRequestTimeline')(function* (pullRequest: PullRequestTarget, before: string | null) {
+    return yield* readPullRequestTimeline(pullRequest, before, { runReadQuery, missingPullRequest, unreadableAnswer })
+  })
+
   const pullRequestCommitFiles = Effect.fn('GitHubStrategy.pullRequestCommitFiles')(function* (pullRequest: PullRequestTarget, sha: string) {
     return yield* readPullRequestCommitFiles(pullRequest, sha, commitsDependencies)
   })
@@ -825,6 +830,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     pullRequestChecks,
     pullRequestFiles,
     pullRequestCommits,
+    pullRequestTimeline,
     pullRequestCommitFiles,
     pullRequestViewedFiles,
     setPullRequestFileViewed,

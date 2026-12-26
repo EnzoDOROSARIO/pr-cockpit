@@ -4,6 +4,7 @@ import type { PullRequestChecksOutput } from '../../contracts/pull-request-check
 import type { PullRequestCommitFilesInput, PullRequestCommitFilesOutput, PullRequestCommitsOutput } from '../../contracts/pull-request-commits-contract.ts'
 import type { PullRequestDetailOutput } from '../../contracts/pull-request-detail-contract.ts'
 import type { PullRequestFilesOutput } from '../../contracts/pull-request-files-contract.ts'
+import type { PullRequestTimelineInput, PullRequestTimelineOutput } from '../../contracts/pull-request-timeline-contract.ts'
 import type { RefetchSignal } from '../../contracts/pull-request-refresh-contracts.ts'
 import type { ForgeHost } from '../../domain/forge-repository.ts'
 import type { PullRequestChecks } from '../../domain/pull-request-checks.ts'
@@ -20,6 +21,7 @@ const MERGED_DETAIL_TIME_TO_LIVE = Duration.minutes(10)
 const CHECKS_TIME_TO_LIVE = Duration.seconds(15)
 const FILES_TIME_TO_LIVE = Duration.seconds(60)
 const COMMITS_TIME_TO_LIVE = Duration.seconds(60)
+const TIMELINE_TIME_TO_LIVE = Duration.seconds(60)
 const COMMIT_FILES_TIME_TO_LIVE = Duration.seconds(60)
 const ACTIVITY_TIME_TO_LIVE = Duration.seconds(60)
 
@@ -37,6 +39,16 @@ interface CommitFilesKey {
 const commitFilesKeyOf = (pullRequest: PullRequestTarget, sha: string): CommitFilesKey => ({
   pullRequest: caseFoldedTarget(pullRequest),
   sha,
+})
+
+interface TimelineKey {
+  readonly pullRequest: PullRequestTarget
+  readonly before: string | null
+}
+
+const timelineKeyOf = (pullRequest: PullRequestTarget, before: string | null): TimelineKey => ({
+  pullRequest: caseFoldedTarget(pullRequest),
+  before,
 })
 
 export type PullRequestReadFailure = Exclude<PullRequestDetailOutput, { readonly _tag: 'Found' }>
@@ -78,6 +90,7 @@ export interface PullRequestDetailsShape {
   readonly checks: (target: PullRequestTarget) => Effect.Effect<PullRequestChecksOutput>
   readonly files: (target: PullRequestTarget) => Effect.Effect<PullRequestFilesOutput>
   readonly commits: (target: PullRequestTarget) => Effect.Effect<PullRequestCommitsOutput>
+  readonly timeline: (input: PullRequestTimelineInput) => Effect.Effect<PullRequestTimelineOutput>
   readonly commitFiles: (input: PullRequestCommitFilesInput) => Effect.Effect<PullRequestCommitFilesOutput>
   readonly activity: (target: PullRequestTarget) => Effect.Effect<PullRequestActivityOutput>
   readonly invalidate: (target: Option.Option<PullRequestTarget>) => Effect.Effect<{ readonly invalidatedAt: DateTime.Utc }>
@@ -128,6 +141,24 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
     timeToLive: exit => (Exit.isSuccess(exit) && exit.value._tag === 'Found' ? COMMITS_TIME_TO_LIVE : Duration.zero),
   })
 
+  const readTimeline = Effect.fn('PullRequestDetails.readTimeline')(function* ({ pullRequest, before }: TimelineKey) {
+    const strategy = registry.strategyFor(pullRequest.host)
+    if (Option.isNone(strategy)) {
+      return unsupportedHost(pullRequest.host)
+    }
+    const read = yield* Effect.result(strategy.value.pullRequestTimeline(pullRequest, before))
+    if (read._tag === 'Failure') {
+      return pullRequestReadFailureOf(strategy.value, read.failure)
+    }
+    const found: PullRequestTimelineOutput = { _tag: 'Found', timeline: read.success, fetchedAt: yield* DateTime.now }
+    return found
+  })
+
+  const timelines = yield* Cache.makeWith(readTimeline, {
+    capacity: 50,
+    timeToLive: exit => (Exit.isSuccess(exit) && exit.value._tag === 'Found' ? TIMELINE_TIME_TO_LIVE : Duration.zero),
+  })
+
   const readCommitFiles = Effect.fn('PullRequestDetails.readCommitFiles')(function* ({ pullRequest, sha }: CommitFilesKey) {
     const strategy = registry.strategyFor(pullRequest.host)
     if (Option.isNone(strategy)) {
@@ -172,6 +203,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
     if (previous !== undefined && previous !== facts) {
       yield* Cache.invalidate(files, caseFoldedTarget(target))
       yield* Cache.invalidate(commits, caseFoldedTarget(target))
+      yield* forgetTimeline(target)
       yield* Cache.invalidate(activity, caseFoldedTarget(target))
       yield* pullRequestList.forgetAnswers
       const signal: RefetchSignal = { reason: 'pull-request-changed', at: yield* DateTime.now, pullRequest: target }
@@ -238,6 +270,17 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
       )
     })
 
+  const forgetTimeline = (pullRequest: PullRequestTarget) =>
+    Effect.gen(function* () {
+      const wanted = pullRequestTargetKey(pullRequest)
+      const keys = [...(yield* Cache.keys(timelines))]
+      yield* Effect.forEach(
+        keys.filter(key => pullRequestTargetKey(key.pullRequest) === wanted),
+        key => Cache.invalidate(timelines, key),
+        { discard: true },
+      )
+    })
+
   const invalidate = (target: Option.Option<PullRequestTarget>) =>
     Option.match(target, {
       onNone: () =>
@@ -246,6 +289,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
           yield* Cache.invalidateAll(checks)
           yield* Cache.invalidateAll(files)
           yield* Cache.invalidateAll(commits)
+          yield* Cache.invalidateAll(timelines)
           yield* Cache.invalidateAll(commitFiles)
           yield* Cache.invalidateAll(activity)
           return yield* pullRequestList.invalidate
@@ -256,6 +300,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
           yield* Cache.invalidate(checks, caseFoldedTarget(pullRequest))
           yield* Cache.invalidate(files, caseFoldedTarget(pullRequest))
           yield* Cache.invalidate(commits, caseFoldedTarget(pullRequest))
+          yield* forgetTimeline(pullRequest)
           yield* forgetCommitFiles(pullRequest)
           yield* Cache.invalidate(activity, caseFoldedTarget(pullRequest))
           const invalidatedAt = yield* DateTime.now
@@ -274,6 +319,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
     checks: target => Cache.get(checks, caseFoldedTarget(target)),
     files: target => Cache.get(files, caseFoldedTarget(target)),
     commits: target => Cache.get(commits, caseFoldedTarget(target)),
+    timeline: input => Cache.get(timelines, timelineKeyOf(input.pullRequest, input.before)),
     commitFiles: input => Cache.get(commitFiles, commitFilesKeyOf(input.pullRequest, input.sha)),
     activity: target => Cache.get(activity, caseFoldedTarget(target)),
     invalidate,

@@ -12,7 +12,9 @@ import {
   makePullRequestFile,
   makePullRequestListEntry,
   makePullRequestTarget,
+  makePullRequestTimeline,
   makeRepositoryRef,
+  makeTimelineCommit,
 } from '../../testing/pull-request-fixtures.ts'
 import { makeReplayingGitHubPort } from '../../testing/replaying-github-port.ts'
 import { GitHubRequestFailed } from '../github/github-port.ts'
@@ -485,6 +487,78 @@ describe('PullRequestDetails consistency signals', () => {
       yield* harness.service.checks(target)
 
       expect(yield* Fiber.join(follower)).toEqual([{ reason: 'pull-request-changed', at: expect.anything(), pullRequest: target }])
+    }),
+  )
+})
+
+describe('PullRequestDetails.timeline', () => {
+  it.effect('answers the newest events and an earlier page, shared for 60 seconds, and drops them when the pull request changed or is refreshed', () =>
+    Effect.gen(function* () {
+      const newest = makePullRequestTimeline({
+        events: [makeTimelineCommit({ id: 'c2', committedAt: '2026-12-12T09:00:00Z' })],
+        hasEarlier: true,
+        earlierCursor: 'cursor-1',
+      })
+      const older = makePullRequestTimeline({
+        events: [makeTimelineCommit({ id: 'c1', committedAt: '2026-12-11T09:00:00Z' })],
+      })
+      const forge = forgeWith({
+        timelines: [{ pullRequest: target, timeline: before => (before === null ? newest : older) }],
+      })
+      const { service } = yield* makeHarness([forge])
+
+      const first = yield* service.timeline({ pullRequest: target, before: null })
+      yield* service.detail(target)
+      yield* service.timeline({ pullRequest: target, before: null })
+
+      expect(first).toMatchObject({ _tag: 'Found', timeline: newest })
+      expect(first).toHaveProperty('fetchedAt')
+      expect(yield* service.timeline({ pullRequest: target, before: 'cursor-1' })).toMatchObject({ _tag: 'Found', timeline: older })
+      expect(forge.timelineReads().map(read => read.before)).toEqual([null, 'cursor-1'])
+      expect(forge.commitsReads()).toEqual([])
+
+      yield* TestClock.adjust('59 seconds')
+      yield* service.timeline({ pullRequest: target, before: null })
+      expect(forge.timelineReads()).toHaveLength(2)
+
+      yield* TestClock.adjust('2 seconds')
+      yield* service.timeline({ pullRequest: target, before: null })
+      expect(forge.timelineReads()).toHaveLength(3)
+
+      const pushed = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567'
+      forge.updateDetail({ ...openDetail, headSha: pushed })
+      yield* service.detail(target)
+      yield* service.timeline({ pullRequest: target, before: null })
+      expect(forge.timelineReads()).toHaveLength(4)
+
+      yield* service.invalidate(Option.some(target))
+      yield* service.timeline({ pullRequest: target, before: 'cursor-1' })
+      expect(forge.timelineReads()).toHaveLength(5)
+    }),
+  )
+
+  it.effect('does not keep a failed timeline read, answers an unsupported host, and names a missing pull request', () =>
+    Effect.gen(function* () {
+      const failing = forgeWith({
+        failTimeline: () => new ForgeRequestFailed({ host: ForgeHost.make('github.com'), message: 'answered 502' }),
+      })
+      const { service } = yield* makeHarness([failing])
+
+      expect(yield* service.timeline({ pullRequest: target, before: null })).toMatchObject({
+        _tag: 'ForgeRequestFailed',
+        host: 'github.com',
+        forgeName: 'Example forge',
+        message: 'answered 502',
+      })
+      yield* service.timeline({ pullRequest: target, before: null })
+      expect(failing.timelineReads()).toHaveLength(2)
+      expect(yield* service.timeline({ pullRequest: PullRequestTarget.make({ ...target, host: ForgeHost.make('forge.example') }), before: null })).toEqual({
+        _tag: 'UnsupportedHost',
+        host: 'forge.example',
+        message: 'No forge PR Cockpit knows serves forge.example',
+      })
+      const missing = yield* makeHarness([forgeWith({ details: [] })])
+      expect(yield* missing.service.timeline({ pullRequest: target, before: null })).toMatchObject({ _tag: 'NotFound' })
     }),
   )
 })

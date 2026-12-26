@@ -24,6 +24,7 @@ import type {
 } from '../domain/pull-request-image.ts'
 import { pullRequestReviewWriteRefusal } from '../domain/pull-request-review.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidate } from '../domain/pull-request-review.ts'
+import type { PullRequestTimeline } from '../domain/pull-request-timeline.ts'
 import type { PullRequestFileViewedWrite, ViewedFileState } from '../domain/pull-request-viewed-files.ts'
 import { PullRequestTarget as PullRequestTargetSchema, pullRequestTargetKey, pullRequestTargetOf, repositoryOfTarget } from '../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../domain/pull-request-target.ts'
@@ -70,6 +71,11 @@ export interface InMemoryForgeOptions {
     readonly commits: ReadonlyArray<InMemoryCommit>
     readonly truncated?: boolean
   }>
+  readonly timelines?: ReadonlyArray<{
+    readonly pullRequest: PullRequestTarget
+    readonly timeline: PullRequestTimeline | ((before: string | null) => PullRequestTimeline)
+  }>
+  readonly failTimeline?: (request: { readonly pullRequest: PullRequestTarget; readonly before: string | null }) => ForgeError | undefined
   readonly viewedFiles?: ReadonlyArray<{
     readonly pullRequest: PullRequestTarget
     readonly states: Readonly<Record<string, ViewedFileState>>
@@ -121,6 +127,11 @@ export interface InMemoryChangedImageRead {
   readonly request: PullRequestChangedImageRequest
 }
 
+export interface InMemoryTimelineRead {
+  readonly pullRequest: PullRequestTarget
+  readonly before: string | null
+}
+
 export interface InMemoryForgeStrategy {
   readonly strategy: ForgeStrategy
   readonly searches: () => ReadonlyArray<PullRequestSearchRequest>
@@ -129,6 +140,7 @@ export interface InMemoryForgeStrategy {
   readonly checksReads: () => ReadonlyArray<PullRequestTarget>
   readonly filesReads: () => ReadonlyArray<PullRequestTarget>
   readonly commitsReads: () => ReadonlyArray<PullRequestTarget>
+  readonly timelineReads: () => ReadonlyArray<InMemoryTimelineRead>
   readonly commitFilesReads: () => ReadonlyArray<InMemoryCommitFilesRead>
   readonly changedImageReads: () => ReadonlyArray<InMemoryChangedImageRead>
   readonly viewedFilesReads: () => ReadonlyArray<PullRequestTarget>
@@ -280,11 +292,13 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
   const commits = new Map<string, InMemoryPullRequestCommits>(
     (options.commits ?? []).map(entry => [pullRequestTargetKey(entry.pullRequest), { commits: entry.commits, truncated: entry.truncated ?? false }]),
   )
+  const timelines = new Map((options.timelines ?? []).map(entry => [pullRequestTargetKey(entry.pullRequest), entry.timeline]))
   const viewedFiles = new Map(
     (options.viewedFiles ?? []).map(entry => [pullRequestTargetKey(entry.pullRequest), { states: { ...entry.states }, truncated: entry.truncated ?? false }]),
   )
   const filesReads: Array<PullRequestTarget> = []
   const commitsReads: Array<PullRequestTarget> = []
+  const timelineReads: Array<InMemoryTimelineRead> = []
   const commitFilesReads: Array<InMemoryCommitFilesRead> = []
   const viewedFilesReads: Array<PullRequestTarget> = []
   const detailReads: Array<PullRequestTarget> = []
@@ -326,6 +340,22 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       return Effect.map(findDetail(pullRequest), detail =>
         readInMemoryPullRequestCommits(commits.get(pullRequestTargetKey(pullRequest)) ?? noInMemoryPullRequestCommits, detail.headSha),
       )
+    })
+
+  const pullRequestTimeline = (pullRequest: PullRequestTarget, before: string | null) =>
+    Effect.suspend(() => {
+      timelineReads.push({ pullRequest, before })
+      return Effect.flatMap(findDetail(pullRequest), () => {
+        const failure = options.failTimeline?.({ pullRequest, before })
+        if (failure !== undefined) {
+          return Effect.fail(failure)
+        }
+        const timeline = timelines.get(pullRequestTargetKey(pullRequest))
+        if (timeline === undefined) {
+          return Effect.succeed({ events: [], hasEarlier: false, earlierCursor: null })
+        }
+        return Effect.succeed(typeof timeline === 'function' ? timeline(before) : timeline)
+      })
     })
 
   const pullRequestCommitFiles = (pullRequest: PullRequestTarget, sha: string) =>
@@ -615,6 +645,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     pullRequestChecks,
     pullRequestFiles,
     pullRequestCommits,
+    pullRequestTimeline,
     pullRequestCommitFiles,
     pullRequestViewedFiles,
     setPullRequestFileViewed,
@@ -636,6 +667,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     checksReads: () => [...checksReads],
     filesReads: () => [...filesReads],
     commitsReads: () => [...commitsReads],
+    timelineReads: () => [...timelineReads],
     commitFilesReads: () => [...commitFilesReads],
     changedImageReads: () => [...changedImageReads],
     viewedFilesReads: () => [...viewedFilesReads],

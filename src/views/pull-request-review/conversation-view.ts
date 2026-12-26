@@ -3,11 +3,17 @@ import { phoneTargets } from '@notrecode/web-plugin/design'
 import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
 import { conversationEntriesOf } from '../../domain/pull-request-activity.ts'
 import type { ConversationEntry, PullRequestActivity, SubmittedReviewState } from '../../domain/pull-request-activity.ts'
+import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
+import type { PullRequestTimelineState } from '../pull-request-timeline/timeline-state.ts'
+import { latestTimelineOf, timelineReadFailureOf } from '../pull-request-timeline/timeline-state.ts'
+import { conversationTimelineOf } from './conversation-timeline.ts'
+import type { ConversationTimelineRow } from './conversation-timeline.ts'
+import { TimelineFailureLine, TimelineLoadEarlier, TimelineRow } from './timeline-view.ts'
 import { verdictFreshnessOf } from '../../domain/verdict-freshness.ts'
 import { BEFORE_LATEST_COMMITS } from '../components/pull-request-status-icons.ts'
 import { css } from '../design/css.ts'
 import { ConversationMessage } from '../pull-request-conversation/conversation-message.ts'
-import { filterConversationEntries, hiddenRemarksSentence, orderConversationEntries } from '../pull-request-conversation/conversation-filter.ts'
+import { filterConversationEntries, hiddenRemarksSentence } from '../pull-request-conversation/conversation-filter.ts'
 import type { ConversationHiddenCounts } from '../pull-request-conversation/conversation-filter.ts'
 import type { ConversationState } from '../pull-request-conversation/conversation-state.ts'
 import { ConversationToolbar } from '../pull-request-conversation/conversation-toolbar.ts'
@@ -31,6 +37,8 @@ const styles = {
     minWidth: 0,
     '& > [data-pr-conversation-toolbar]': { marginBottom: 1 },
   }),
+  list: css.class({ display: 'flex', flexDirection: 'column', gap: 1.5, margin: 0, padding: 0, listStyle: 'none', minWidth: 0 }),
+  listItem: css.class({ minWidth: 0 }),
   entry: css.class({ paddingTop: 1, paddingInline: 1.5, paddingBottom: 1.5, minWidth: 0 }),
   bareEntry: css.class({ paddingBlock: 0.5, paddingInline: 1.5, minWidth: 0 }),
   lost: css.class({
@@ -185,7 +193,46 @@ const HiddenRemarks = (h: ReviewH, hidden: ConversationHiddenCounts, showAll: bo
             .children(showAll ? 'Hide them again' : 'Show them'),
         )
 
-export const Conversation = (h: ReviewH, display: ActivityDisplay, context: ReviewContext, conversation: ConversationState) => {
+export interface ConversationTimelineOptions {
+  readonly detail: PullRequestDetail
+  readonly timeline: PullRequestTimelineState
+}
+
+const rowKeyOf = (row: ConversationTimelineRow, index: number): string => {
+  if (row._tag === 'Remark') {
+    switch (row.entry._tag) {
+      case 'Comment':
+        return `comment:${row.entry.comment.id}`
+      case 'Review':
+        return `review:${row.entry.review.id}`
+      case 'Thread':
+        return `thread:${row.entry.thread.id}`
+    }
+  }
+  if (row._tag === 'Commit') {
+    return `commit:${row.commit.id}`
+  }
+  if (row._tag === 'Commits') {
+    return `commits:${row.commits[0]?.id ?? index}`
+  }
+  if (row._tag === 'Labels') {
+    return `labels:${row.events[0]?.id ?? index}`
+  }
+  if (row._tag === 'ReviewRequests') {
+    return `reviews:${row.events[0]?.id ?? index}`
+  }
+  return `event:${row.event.id}`
+}
+
+const isOpenedRow = (row: ConversationTimelineRow): boolean => row._tag === 'Event' && row.event._tag === 'Opened'
+
+export const Conversation = (
+  h: ReviewH,
+  display: ActivityDisplay,
+  context: ReviewContext,
+  conversation: ConversationState,
+  timelineOptions: ConversationTimelineOptions,
+) => {
   const section = h.section.class(styles.conversation).attr('aria-label', 'Conversation')
   if (display._tag === 'Loading') {
     return section.children(PanelParts.loading(h, { label: 'Loading the conversation', rows: 6, marker: 'data-pr-conversation-loading' }))
@@ -203,17 +250,44 @@ export const Conversation = (h: ReviewH, display: ActivityDisplay, context: Revi
     review: context.review,
     handoffView: context.handoffView,
   })
-  const shown = orderConversationEntries(filtered.entries, conversation.choice.order)
+  const eventsHidden = conversation.choice.filters.events === true
   const newestFirst = conversation.choice.order === 'newest'
+  const timeline = timelineOptions.timeline
+  const timelineHeld = latestTimelineOf(timeline)
+  const rows = conversationTimelineOf(filtered.entries, timelineOptions.detail, timelineHeld, { events: !eventsHidden, newestFirst })
+  const readFailure = timelineReadFailureOf(timeline)
+  const hasTimelineEvents = timelineHeld !== null && timelineHeld.events.length > 0
+  const showToolbar = entries.length > 0 || hasTimelineEvents || eventsHidden || conversation.menuOpen
+  const control = eventsHidden ? null : TimelineLoadEarlier(h, { state: timeline })
+  const insertionIndex =
+    control === null
+      ? -1
+      : newestFirst
+        ? rows.findLastIndex(row => row._tag !== 'Remark' && !isOpenedRow(row))
+        : rows.findIndex(row => row._tag !== 'Remark' && !isOpenedRow(row))
+  const controlItem = h.li.key('load-earlier').class(styles.listItem).attr('data-pr-conversation-row', 'load-earlier').children(control)
+  const rowItems = rows.flatMap((row, index) => {
+    const content =
+      row._tag === 'Remark' ? Entry(h, row.entry, context) : TimelineRow(h, row, context, { startAtIcon: index === 0, endAtIcon: index === rows.length - 1 })
+    const item = h.li
+      .key(rowKeyOf(row, index))
+      .class(styles.listItem)
+      .attr('data-pr-conversation-row', row._tag === 'Event' ? row.event._tag : row._tag)
+      .children(content)
+    return [...(!newestFirst && insertionIndex === index ? [controlItem] : []), item, ...(newestFirst && insertionIndex === index ? [controlItem] : [])]
+  })
+  const allRowItems = control !== null && insertionIndex < 0 ? [...rowItems, controlItem] : rowItems
   return section.children(
     display.refetchFailure !== null && PanelParts.error(h, { message: `The conversation could not be read again: ${display.refetchFailure}` }),
-    entries.length > 0 && ConversationToolbar(h, { state: conversation }),
+    showToolbar && ConversationToolbar(h, { state: conversation }),
+    readFailure !== null && !eventsHidden && TimelineFailureLine(h, { message: readFailure }),
     ReactionBar(h, { subjectId: null, reactions: activity.reactions, context }),
     activity.truncated &&
       h.p.class(panelClasses.note).children('This conversation is longer than PR Cockpit reads. Open the pull request on its forge to see the rest.'),
     newestFirst && Composer(h, context),
     HiddenRemarks(h, filtered.hidden, conversation.showAll),
-    entries.length === 0 ? h.p.class(panelClasses.note).children('Nobody has commented yet.') : shown.map(entry => Entry(h, entry, context)),
+    entries.length === 0 && h.p.class(panelClasses.note).children('Nobody has commented yet.'),
+    allRowItems.length > 0 && h.ol.class(styles.list).attr('aria-label', 'Conversation timeline').children(allRowItems),
     LostReplies(h, activity, context),
     !newestFirst && Composer(h, context),
     activity.permissions.verdicts.length > 0 && ToTheDiff(h, context.review.drafts.comments.length),
