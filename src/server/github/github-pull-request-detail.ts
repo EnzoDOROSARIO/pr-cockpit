@@ -126,11 +126,12 @@ const reviewersOf = (pullRequest: GitHubDetailPullRequest): ReadonlyArray<PullRe
       : []
   })
   const listed = new Set(requested.map(reviewer => reviewer.login.toLowerCase()))
+  const author = pullRequest.author?.login.toLowerCase()
   const reviews = [...(pullRequest.latestOpinionatedReviews?.nodes ?? []), ...(pullRequest.latestReviews?.nodes ?? [])]
   const reviewed = reviews.flatMap((review): ReadonlyArray<PullRequestReviewer> => {
     const state = review === null ? undefined : reviewStates[review.state]
     const login = review?.author?.login
-    if (state === undefined || login === undefined || listed.has(login.toLowerCase())) {
+    if (state === undefined || login === undefined || login.toLowerCase() === author || listed.has(login.toLowerCase())) {
       return []
     }
     listed.add(login.toLowerCase())

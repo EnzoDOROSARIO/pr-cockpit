@@ -162,6 +162,23 @@ describe('GitHubStrategy.pullRequestDetail', () => {
     }),
   )
 
+  it.effect('leaves the author out of the reviewers when GitHub records their own review, whatever the case', () =>
+    Effect.gen(function* () {
+      const { detail } = yield* detailWith(
+        repositoryAnswer(
+          detailNode({
+            author: { login: 'Grace', avatarUrl: 'https://avatars.example/grace' },
+            reviewRequests: { nodes: [] },
+            latestOpinionatedReviews: { nodes: [review('CHANGES_REQUESTED', 'GRACE', 'head')] },
+            latestReviews: { nodes: [review('COMMENTED', 'grace', 'head'), review('COMMENTED', 'ada', 'head')] },
+          }),
+        ),
+      )
+
+      expect(detail.reviewers).toEqual([{ login: 'ada', kind: 'person', state: 'commented', commitSha: 'head' }])
+    }),
+  )
+
   it.effect('reads a merged pull request: its dates, an unknown merge status, and no head repository once the fork is deleted', () =>
     Effect.gen(function* () {
       const { detail } = yield* detailWith(

@@ -13,7 +13,7 @@ import type { ForgeSignIn } from '../../domain/forge-sign-in.ts'
 import { countChecksByStanding, sortChecksFailingFirst } from '../../domain/pull-request-checks.ts'
 import type { PullRequestCheck, PullRequestChecks } from '../../domain/pull-request-checks.ts'
 import { headBranchLabelOf } from '../../domain/pull-request-branch-checkout.ts'
-import type { PullRequestDetail, PullRequestReviewer } from '../../domain/pull-request-detail.ts'
+import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import type { ChecksState } from '../../domain/pull-request.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
@@ -29,14 +29,11 @@ import {
   PullRequestStateIcon,
   pullRequestStateLabel,
   pullRequestStateTones,
-  ReviewerStateIcon,
-  reviewerStateLabel,
 } from '../components/pull-request-status-icons.ts'
 import { pullRequestStatusLine } from '../components/pull-request-status-line.ts'
 import type { PullRequestStatusLine } from '../components/pull-request-status-line.ts'
 import { RefreshButton } from '../components/refresh-button.ts'
 import { RelativeTime } from '../components/relative-time.ts'
-import { verdictFreshnessOf } from '../../domain/verdict-freshness.ts'
 import { css } from '../design/css.ts'
 import { handoffButtonText, pullRequestActionControlOf } from '../pull-request-actions/pull-request-action-state.ts'
 import type { HandoffThread, MergeDialogState, PullRequestActionControl, PullRequestActionState } from '../pull-request-actions/pull-request-action-state.ts'
@@ -58,10 +55,9 @@ import { readFailureMessage } from '../queries/read-failure-message.ts'
 import type { RemoteAnswer } from '../queries/remote-answer.ts'
 import { Conversation } from '../pull-request-review/conversation-view.ts'
 import type { ConversationState } from '../pull-request-conversation/conversation-state.ts'
-import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
 import type { PullRequestReviewState, ReviewFacts } from '../pull-request-review/pull-request-review-state.ts'
 import { loadedHeadShaOf, refusalNamesLoadedCommit, taskOf } from '../pull-request-review/pull-request-review-state.ts'
-import { noReviewPermissions, reviewing } from '../pull-request-review/review-context.ts'
+import { noReviewPermissions } from '../pull-request-review/review-context.ts'
 import type { ActivityDisplay, ReviewContext } from '../pull-request-review/review-context.ts'
 import { ReviewerPickerDialog } from '../pull-request-review/reviewer-picker-dialog.ts'
 import { ReviewActions } from '../pull-request-review/review-actions.ts'
@@ -71,6 +67,7 @@ import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-messa
 import type { PullRequestPanelView } from './pull-request-detail-panel-message.ts'
 import type { DiffSettings } from './diff-settings-storage.ts'
 import type { PullRequestFileTones } from './pull-request-file-tones.ts'
+import { ReviewersLine } from './reviewers-line.ts'
 import type { FileFolds, FilesDisplay } from './pull-request-files-view.ts'
 
 type H = Html.H<PullRequestDetailPanelMessage>
@@ -254,9 +251,6 @@ const styles = {
   linkIcon: css.class({ marginInlineEnd: 0.5 }),
   copyNote: css.class({ color: 'fg-muted', fontSize: 'sm' }),
   quiet: css.class({ margin: 0, color: 'fg-muted', fontSize: 'sm' }),
-  reviewers: css.class({ display: 'flex', flexDirection: 'column', gap: 0.75, margin: 0, padding: 0, listStyle: 'none' }),
-  reviewer: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, fontSize: 'sm', minWidth: 0 }),
-  reviewerState: css.class({ display: 'inline-flex', alignItems: 'center', gap: 0.5, marginInlineStart: 'auto', color: 'fg-muted', minWidth: 0 }),
   rollup: css.class({ display: 'flex', alignItems: 'center', gap: 0.75, margin: 0, fontSize: 'sm' }),
   checks: css.class({ display: 'flex', flexDirection: 'column', margin: 0, padding: 0, listStyle: 'none' }),
   check: css.class({
@@ -362,41 +356,6 @@ const DescriptionSection = (h: H, detail: PullRequestDetail, pullRequest: PullRe
       detail.body.trim() === ''
         ? h.p.class(styles.quiet).children('No description provided.')
         : Markdown(h, { document: parsedDescriptionOf(detail), baseUrl: detail.url, pullRequest, subjectId: null }).attr('data-pr-description', ''),
-    ],
-  })
-
-const ReviewerRow = (h: H, reviewer: PullRequestReviewer, newestHeadSha: string | null) => {
-  const freshness = verdictFreshnessOf(reviewer, newestHeadSha)
-  return h.li
-    .key(`${reviewer.kind}:${reviewer.login}`)
-    .class(styles.reviewer)
-    .attr('data-pr-reviewer', reviewer.login)
-    .children(
-      reviewer.kind === 'team' ? h.span.attr('data-pr-team', '').children(reviewer.login) : AuthorMark(h, { login: reviewer.login, avatarUrl: '' }),
-      h.span.class(styles.reviewerState).children(ReviewerStateIcon(h, reviewer.state, freshness), reviewerStateLabel(reviewer.state, freshness)),
-    )
-}
-
-const ReviewersSection = (h: H, reviewers: ReadonlyArray<PullRequestReviewer>, newestHeadSha: string | null, canChoose: boolean) =>
-  Section(h, {
-    key: 'reviewers',
-    title: 'Reviewers',
-    children: [
-      reviewers.length === 0
-        ? h.p.class(styles.quiet).children('No reviewers yet.')
-        : h.ul
-            .class(styles.reviewers)
-            .attr('aria-label', 'Reviewers')
-            .children(reviewers.map(reviewer => ReviewerRow(h, reviewer, newestHeadSha))),
-      canChoose &&
-        h.div.children(
-          h.button
-            .attr('type', 'button')
-            .class(buttonClasses.secondarySm)
-            .attr('aria-haspopup', 'dialog')
-            .on('click', reviewing(ReviewMessage.OpenedDialog({ dialog: 'reviewers' })))
-            .children('Choose reviewers'),
-        ),
     ],
   })
 
@@ -549,17 +508,20 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
   switch (options.view) {
     case 'summary':
       return [
+        ReviewersLine(h, {
+          reviewers: detail.reviewers,
+          newestHeadSha: context.newestHeadSha,
+          choice:
+            options.activity._tag === 'Loading' ? 'unknown' : options.activity._tag === 'Found' && context.permissions.requestReviewers ? 'allowed' : 'none',
+          allShown: context.review.allReviewersShown,
+        }),
         DescriptionSection(h, detail, context.pullRequest),
-        ReviewersSection(h, detail.reviewers, context.newestHeadSha, false),
         LabelsSection(h, detail),
         ChecksSection(h, options.checks),
         CommentsSection(h, detail),
       ]
     case 'conversation':
-      return [
-        ReviewersSection(h, detail.reviewers, context.newestHeadSha, context.permissions.requestReviewers),
-        Conversation(h, options.activity, context, options.conversation),
-      ]
+      return [Conversation(h, options.activity, context, options.conversation)]
     case 'files':
       return [
         FilesChangedWithCommits(h, {

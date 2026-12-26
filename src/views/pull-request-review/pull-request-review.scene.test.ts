@@ -890,7 +890,7 @@ describe('Pull request panel: conversation', () => {
         }),
       )
       expect(s.all(Locator.tag('textarea'))).toEqual([])
-      for (const name of ['React', 'Reply', 'Resolve', 'Choose reviewers', 'Review the changes', 'Fix in thread']) {
+      for (const name of ['React', 'Reply', 'Resolve', 'Review the changes', 'Fix in thread']) {
         s.expect(button(name)).toBeAbsent()
       }
     }),
@@ -1998,9 +1998,9 @@ describe('Pull request panel: conversation', () => {
     }),
   )
 
-  it.effect('finds a reviewer and requests their review', () =>
+  it.effect('finds a reviewer and requests their review from the Summary line', () =>
     Effect.gen(function* () {
-      const s = yield* conversationScene(makePullRequestActivity())
+      const s = yield* panelScene()
       const grace = { login: 'grace', kind: 'person', name: 'Grace', avatarUrl: null, isRequested: false } as const
       const found = (isRequested: boolean) =>
         reviewing(ReviewMessage.SucceededFindReviewers({ output: { _tag: 'Found', reviewers: { candidates: [{ ...grace, isRequested }], truncated: false } } }))

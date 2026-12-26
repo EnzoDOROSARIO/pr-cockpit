@@ -1,10 +1,18 @@
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Locator } from '@effect/ui/testing'
+import { IslandEvents } from '@notrecode/web-plugin'
 import { describe, expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { ForgeHost } from '../../domain/forge-repository.ts'
-import { FIXTURE_HEAD_SHA, makePullRequestCheck, makePullRequestDetail, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
+import {
+  FIXTURE_HEAD_SHA,
+  makePullRequestActivity,
+  makePullRequestCheck,
+  makePullRequestDetail,
+  makePullRequestTarget,
+} from '../../testing/pull-request-fixtures.ts'
 import type { PullRequestDetailOverrides } from '../../testing/pull-request-fixtures.ts'
+import { PullRequestActivityUnreadable } from '../queries/get-pull-request-activity.ts'
 import { PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import {
   makeChecksOutcomePage,
@@ -13,11 +21,13 @@ import {
   makeFoundDetailPage,
   settleActivityRead,
   settleDetailReads,
+  settleDraftsRestored,
 } from '../testing/pull-request-detail-pages.ts'
 import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
 import {
   CopyPullRequestLink,
   PullRequestDetailPanel,
+  ReadPullRequestActivity,
   ReadPullRequestChecks,
   ReadPullRequestDetail,
   ReadPullRequestLinkedThreads,
@@ -59,6 +69,7 @@ const namesOf = (s: { readonly root: Locator.Node; all(locator: Locator.Locator)
   s.all(locator).map(node => HtmlLocator.nameOf(s.root, node))
 
 const section = (name: string) => HtmlLocator.role('region', { name })
+const button = (name: string | RegExp) => HtmlLocator.role('button', { name })
 
 const description = Locator.attr('data-pr-description')
 
@@ -115,7 +126,14 @@ describe('PullRequestDetailPanel scene', () => {
     Effect.gen(function* () {
       const s = yield* foundScene()
 
-      expect(namesOf(s, HtmlLocator.role('heading', { level: 2 }))).toEqual(['Description', 'Reviewers', 'Labels', 'Checks', 'Comments'])
+      expect(namesOf(s, HtmlLocator.role('heading', { level: 2 }))).toEqual(['Description', 'Labels', 'Checks', 'Comments'])
+      expect(s.all(Locator.attr('data-pr-section')).map(node => node.attrs?.['data-pr-section'])).toEqual([
+        'reviewers',
+        'description',
+        'labels',
+        'checks',
+        'comments',
+      ])
       s.expect(HtmlLocator.role('link', { name: 'Open on GitHub' }))
         .toHaveAttribute('href', 'https://github.com/octo-org/octo-repo/pull/7')
         .expect(HtmlLocator.role('link', { name: 'Open on GitHub' }))
@@ -231,7 +249,7 @@ describe('PullRequestDetailPanel scene', () => {
     }),
   )
 
-  it.effect('lists each reviewer with where their review stands, teams by name', () =>
+  it.effect('shows the reviewers on one line first in the summary, teams by name, each state, and None when nobody is asked', () =>
     Effect.gen(function* () {
       const s = yield* foundScene(
         detailOf({
@@ -246,22 +264,154 @@ describe('PullRequestDetailPanel scene', () => {
       )
 
       expect(s.all(Locator.inside(section('Reviewers'), Locator.tag('li'))).map(node => Locator.textOf(node))).toEqual([
+        'bbarbaraChanges requested',
+        'aadaApproved',
+        'ccopilotCommented',
         'llinusReview requested',
         'octo-org/reviewersReview requested',
-        'aadaApproved',
-        'bbarbaraChanges requested',
-        'ccopilotCommented',
       ])
-      expect(namesOf(s, Locator.inside(section('Reviewers'), HtmlLocator.role('img')))).toEqual([
-        'Review requested',
-        'Review requested',
-        'Approved',
+      expect(s.all(Locator.inside(section('Reviewers'), Locator.tag('li'))).map(node => node.attrs?.['data-pr-reviewer'])).toEqual([
+        'barbara',
+        'ada',
+        'copilot',
+        'linus',
+        'octo-org/reviewers',
+      ])
+      expect(s.all(Locator.inside(section('Reviewers'), Locator.attr('data-reviewer-state'))).map(node => node.attrs?.['data-reviewer-state'])).toEqual([
+        'changes-requested',
+        'approved',
+        'commented',
+        'pending-request',
+        'pending-request',
+      ])
+      expect(s.all(Locator.inside(section('Reviewers'), HtmlLocator.role('img'))).map(node => HtmlLocator.nameOf(s.root, node))).toEqual([
         'Changes requested',
+        'Approved',
         'Commented',
+        'Review requested',
+        'Review requested',
       ])
+      expect(s.all(Locator.inside(section('Reviewers'), HtmlLocator.role('img'))).map(node => node.attrs?.['data-tip'])).toEqual([
+        'Changes requested',
+        'Approved',
+        'Commented',
+        'Review requested',
+        'Review requested',
+      ])
+      const touchWords = s.all(Locator.inside(section('Reviewers'), Locator.attr('data-pr-reviewer-state-words')))
+      expect(touchWords.map(node => Locator.textOf(node))).toEqual(['Changes requested', 'Approved', 'Commented', 'Review requested', 'Review requested'])
+      expect(touchWords.every(node => node.attrs?.['aria-hidden'] === 'true')).toBe(true)
+      s.expect(Locator.inside(section('Reviewers'), Locator.attr('data-pr-team'))).toHaveText('octo-org/reviewers')
 
       const none = yield* foundScene(detailOf())
-      none.expect(Locator.inside(section('Reviewers'), Locator.tag('p'))).toHaveText('No reviewers yet.')
+      none.expect(Locator.inside(section('Reviewers'), Locator.text('None', { exact: true }))).toExist()
+      none.expect(Locator.inside(section('Reviewers'), Locator.tag('ul'))).toBeAbsent()
+    }),
+  )
+
+  it.effect('puts a changes-requested verdict before eight pending requests, folds the rest behind +1 more, and opens them with the keyboard', () =>
+    Effect.gen(function* () {
+      const requested = Array.from({ length: 8 }, (_, index) => ({
+        login: `asked-${index + 1}`,
+        kind: 'person' as const,
+        state: 'pending-request' as const,
+        commitSha: null,
+      }))
+      const reviewers = [...requested, { login: 'blocking', kind: 'person' as const, state: 'changes-requested' as const, commitSha: FIXTURE_HEAD_SHA }]
+      const s = yield* foundScene(detailOf({ reviewers }))
+      const shown = () => s.all(Locator.inside(section('Reviewers'), Locator.tag('li'))).map(node => node.attrs?.['data-pr-reviewer'])
+      const more = Locator.inside(section('Reviewers'), HtmlLocator.role('button', { name: '+1 more' }))
+      const firstEight = ['blocking', ...requested.slice(0, 7).map(reviewer => reviewer.login)]
+
+      expect(shown()).toEqual(firstEight)
+      s.expect(more).toHaveAttribute('aria-expanded', 'false')
+      s.click(more)
+        .expect(Locator.inside(section('Reviewers'), HtmlLocator.role('button', { name: 'Show fewer' })))
+        .toHaveAttribute('aria-expanded', 'true')
+      expect(shown()).toEqual(['blocking', ...requested.map(reviewer => reviewer.login)])
+      s.click(Locator.inside(section('Reviewers'), HtmlLocator.role('button', { name: 'Show fewer' })))
+        .expect(more)
+        .toHaveAttribute('aria-expanded', 'false')
+      expect(shown()).toEqual(firstEight)
+    }),
+  )
+
+  it.effect('shows Choose reviewers in Summary when the conversation answer allows it, and no button or reserved room without the right', () =>
+    Effect.gen(function* () {
+      const allowed = yield* foundScene()
+      allowed.expect(button('Choose reviewers')).toExist()
+      allowed.expect(button('Choose reviewers')).toHaveAttribute('aria-haspopup', 'dialog')
+      allowed.expect(Locator.inside(section('Reviewers'), Locator.attr('data-pr-reviewers-reserved'))).toBeAbsent()
+
+      const s = yield* restoredScene()
+      settleDetailReads(s, {
+        detail: makeFoundDetailPage(detailOf()),
+        activity: makePullRequestActivity({ permissions: { comment: false, verdicts: [], requestReviewers: false, approvalCounts: false } }),
+      })
+      s.expect(button('Choose reviewers')).toBeAbsent()
+      s.expect(Locator.inside(section('Reviewers'), Locator.attr('data-pr-reviewers-reserved'))).toBeAbsent()
+    }),
+  )
+
+  it.effect('reserves no room for the reviewer button when the conversation could not be read', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      s.resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }))
+        .resolve(ReadPullRequestChecks, PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page: makeFoundChecksPage([], FIXTURE_HEAD_SHA) }))
+        .resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detailOf()) }))
+        .emitted(IslandEvents.TitleChanged({ title: '#7 Add the merge queue' }))
+      const ready = settleDraftsRestored(s)
+      ready.resolve(
+        ReadPullRequestActivity,
+        PullRequestDetailPanelMessage.FailedReadPullRequestActivity({ failure: new PullRequestActivityUnreadable({ message: 'NOTREcode is not reachable' }) }),
+      )
+      ready.expect(button('Choose reviewers')).toBeAbsent()
+      ready.expect(Locator.inside(section('Reviewers'), Locator.attr('data-pr-reviewers-reserved'))).toBeAbsent()
+    }),
+  )
+
+  it.effect('draws Summary before the conversation answer arrives and adds the reviewer button without changing its order', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene()
+      s.resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }))
+        .resolve(ReadPullRequestChecks, PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page: makeFoundChecksPage([], FIXTURE_HEAD_SHA) }))
+        .resolve(
+          ReadPullRequestDetail,
+          PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+            page: makeFoundDetailPage(detailOf({ reviewers: [{ login: 'ada', kind: 'person', state: 'approved', commitSha: FIXTURE_HEAD_SHA }] })),
+          }),
+        )
+        .emitted(IslandEvents.TitleChanged({ title: '#7 Add the merge queue' }))
+      s.expect(section('Description')).toExist()
+      s.expect(button('Choose reviewers')).toBeAbsent()
+      s.expect(Locator.inside(section('Reviewers'), Locator.attr('data-pr-reviewers-reserved'))).toExist()
+      expect(s.all(Locator.attr('data-pr-section')).map(node => node.attrs?.['data-pr-section'])).toEqual([
+        'reviewers',
+        'description',
+        'labels',
+        'checks',
+        'comments',
+      ])
+      settleActivityRead(settleDraftsRestored(s), makePullRequestActivity())
+      s.expect(button('Choose reviewers')).toExist()
+      s.expect(Locator.inside(section('Reviewers'), Locator.attr('data-pr-reviewers-reserved'))).toBeAbsent()
+      expect(s.all(Locator.attr('data-pr-section')).map(node => node.attrs?.['data-pr-section'])).toEqual([
+        'reviewers',
+        'description',
+        'labels',
+        'checks',
+        'comments',
+      ])
+    }),
+  )
+
+  it.effect('has no reviewers line in the Conversation', () =>
+    Effect.gen(function* () {
+      const s = yield* foundScene(detailOf({ reviewers: [{ login: 'ada', kind: 'person', state: 'approved', commitSha: FIXTURE_HEAD_SHA }] }))
+      const conversation = settleActivityRead(s.click(button('Conversation')), makePullRequestActivity())
+      conversation.expect(Locator.attr('data-pr-section', 'reviewers')).toBeAbsent()
+      conversation.expect(Locator.attr('data-pr-reviewer')).toBeAbsent()
+      conversation.expect(button('Choose reviewers')).toBeAbsent()
     }),
   )
 
@@ -278,20 +428,34 @@ describe('PullRequestDetailPanel scene', () => {
       const icons = Locator.inside(section('Reviewers'), HtmlLocator.role('img'))
 
       expect(namesOf(s, icons)).toEqual([
+        'Changes requested, before the latest commits',
         'Approved',
         'Approved, before the latest commits',
-        'Changes requested, before the latest commits',
         'Approved, before the latest commits',
         'Commented',
       ])
       expect(s.all(Locator.inside(section('Reviewers'), Locator.tag('li'))).map(node => Locator.textOf(node))).toContain(
         'ggraceChanges requested, before the latest commits',
       )
-      const [current, older] = s.all(icons)
+      expect(s.all(icons).map(node => node.attrs?.['data-tip'])).toEqual([
+        'Changes requested, before the latest commits',
+        'Approved',
+        'Approved, before the latest commits',
+        'Approved, before the latest commits',
+        'Commented',
+      ])
+      expect(s.all(icons).map(node => node.attrs?.['data-pr-verdict-freshness'])).toEqual([
+        'before-latest-commits',
+        'current',
+        'before-latest-commits',
+        'before-latest-commits',
+        undefined,
+      ])
+      const [older, current] = s.all(icons)
       expect(older?.attrs?.['class']).not.toBe(current?.attrs?.['class'])
 
       const unknown = yield* foundScene(detailOf({ headSha: '', reviewers }), [], '')
-      expect(namesOf(unknown, icons)).toEqual(['Approved', 'Approved', 'Changes requested', 'Approved', 'Commented'])
+      expect(namesOf(unknown, icons)).toEqual(['Changes requested', 'Approved', 'Approved', 'Approved', 'Commented'])
       expect(unknown.all(icons)[0]?.attrs?.['class']).toBe(older?.attrs?.['class'])
     }),
   )

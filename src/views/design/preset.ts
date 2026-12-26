@@ -105,6 +105,7 @@ export const prCockpitPreset = /* @__PURE__ */ define.preset(/* @__PURE__ */ def
     ...presetConditions,
     _hover: ['@media (hover: hover)', '&:is(:hover, [data-hover])'],
     phone: '@media (max-width: 767px)',
+    touch: '@media (hover: none)',
     wide: '@media (min-width: 768px)',
     /** The page makes each dock panel's body an inline-size container. */
     paneNarrow: '@container (inline-size < 28rem)',

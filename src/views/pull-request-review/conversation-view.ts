@@ -24,7 +24,13 @@ import { MaybeSentNotice } from './review-notices.ts'
 import { ThreadCard } from './review-thread-view.ts'
 
 const styles = {
-  conversation: css.class({ display: 'flex', flexDirection: 'column', gap: 1.5, minWidth: 0 }),
+  conversation: css.class({
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 1.5,
+    minWidth: 0,
+    '& > [data-pr-conversation-toolbar]': { marginBottom: 1 },
+  }),
   entry: css.class({ paddingTop: 1, paddingInline: 1.5, paddingBottom: 1.5, minWidth: 0 }),
   bareEntry: css.class({ paddingBlock: 0.5, paddingInline: 1.5, minWidth: 0 }),
   lost: css.class({

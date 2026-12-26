@@ -446,7 +446,7 @@
     {
       "id": "pull-request-panel",
       "title": "One pull request in full, beside the list",
-      "summary": "Pressing a row opens the Pull request panel beside the list, one tab per pull request, named `#number title`: the first opens a column to the right, the next ones join it as tabs, and one already open comes to the front (a NOTREcode without `besideSameKind` opens a column for each). It shows the header (state, repository, author, branches, size), where the pull request stands with its next action, a conflict notice, the description's Markdown (with the HTML it holds, sanitized), the reviewers and where each review stands (a verdict stays through a later comment, and says when it was given before the latest commits), the labels, the checks rolled up in one line then listed failing first with their details links, and the comment and commit counts, with Open on GitHub, Copy link and Refresh. The detail and checks are read again on a timer while the page shows, on window focus, on Refresh and after an action; a fresh detail that finds the pull request changed reads the conversation again whatever the tab and has open lists read it again. Opening the panel also reads the conversation and restores the kept review drafts. Window focus checks the held page’s age even after a failed re-read kept the page.",
+      "summary": "Pressing a row opens the Pull request panel beside the list, one tab per pull request, named `#number title`: the first opens a column to the right, the next ones join it as tabs, and one already open comes to the front (a NOTREcode without `besideSameKind` opens a column for each). It shows the header (state, repository, author, branches, size), where the pull request stands with its next action, a conflict notice, the reviewers on one line first above the description (ordered changes requested, approved, commented, then review requested, keeping today's order inside each group, and without the author's own review; each person by mark and name or team by name with an icon for where their review stands, its words for screen readers and on hover, and beside the icon on touch screens; a verdict stays through a later comment and says when it was given before the latest commits; None when nobody is asked, +N more past eight to show them all, and Choose reviewers where the person may choose reviewers), then the description's Markdown (with the HTML it holds, sanitized), the labels, the checks rolled up in one line then listed failing first with their details links, and the comment and commit counts, with Open on GitHub, Copy link and Refresh. The detail and checks are read again on a timer while the page shows, on window focus, on Refresh and after an action; a fresh detail that finds the pull request changed reads the conversation again whatever the tab and has open lists read it again. Opening the panel also reads the conversation and restores the kept review drafts. Window focus checks the held page’s age even after a failed re-read kept the page.",
       "surfaces": ["web"],
       "operations": [
         "prCockpit.pullRequests.detail",
@@ -511,9 +511,44 @@
           "test": "says in words that a verdict was given before the latest commits, and takes its colour away"
         },
         {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
+          "test": "shows the reviewers on one line first in the summary, teams by name, each state, and None when nobody is asked"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
+          "test": "puts a changes-requested verdict before eight pending requests, folds the rest behind +1 more, and opens them with the keyboard"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
+          "test": "shows Choose reviewers in Summary when the conversation answer allows it, and no button or reserved room without the right"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
+          "test": "reserves no room for the reviewer button when the conversation could not be read"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
+          "test": "draws Summary before the conversation answer arrives and adds the reviewer button without changing its order"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
+          "test": "has no reviewers line in the Conversation"
+        },
+        {
           "kind": "unit",
           "file": "src/server/github/github-pull-request-detail.test.ts",
           "test": "lists each reviewer once: a request over an older review, a verdict over a later comment, no dismissed verdict, each with its commit"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-detail.test.ts",
+          "test": "leaves the author out of the reviewers when GitHub records their own review, whatever the case"
         },
         {
           "kind": "unit",
@@ -2066,7 +2101,7 @@
     {
       "id": "pull-request-reviewers",
       "title": "Request reviews",
-      "summary": "Choose reviewers in the Conversation view searches the people and teams who can review the pull request, requests their review or takes the request back.",
+      "summary": "The Summary view puts the reviewers first, on one line above the description: ordered changes requested, approved, commented, then review requested, keeping today's order inside each group, and without the author's own review; each person by mark and name or team by name with an icon for where their review stands (its words read to screen readers and on hover, and beside the icon on touch screens; a verdict given before the latest commits stays recognisable), None when nobody is asked, +N more past eight to show them all, and Choose reviewers where the person may choose reviewers. The dialog searches the people and teams who can review the pull request, requests their review or takes the request back. The Conversation view has no reviewers block.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.reviewerCandidates", "prCockpit.pullRequests.writeReview"],
       "proof": [
@@ -2083,7 +2118,37 @@
         {
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
-          "test": "finds a reviewer and requests their review"
+          "test": "finds a reviewer and requests their review from the Summary line"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
+          "test": "shows the reviewers on one line first in the summary, teams by name, each state, and None when nobody is asked"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
+          "test": "puts a changes-requested verdict before eight pending requests, folds the rest behind +1 more, and opens them with the keyboard"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
+          "test": "shows Choose reviewers in Summary when the conversation answer allows it, and no button or reserved room without the right"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
+          "test": "reserves no room for the reviewer button when the conversation could not be read"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
+          "test": "draws Summary before the conversation answer arrives and adds the reviewer button without changing its order"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.scene.test.ts",
+          "test": "has no reviewers line in the Conversation"
         }
       ]
     },

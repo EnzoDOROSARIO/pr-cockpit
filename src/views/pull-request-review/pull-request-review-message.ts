@@ -71,6 +71,7 @@ export const ReviewMessage = UiSchema.TaggedEnum({
   ClickedMoreThreadComments: { threadId: Schema.String, cursor: Schema.String },
   OpenedDialog: { dialog: ReviewDialog },
   ClosedDialog: {},
+  ToggledAllReviewersShown: {},
   ClickedSeeChanges: {},
   ClickedReviewOtherCommit: {},
   PickedVerdict: { verdict: ReviewVerdict },

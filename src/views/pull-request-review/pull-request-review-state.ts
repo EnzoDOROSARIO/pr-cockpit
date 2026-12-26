@@ -78,6 +78,7 @@ export const PullRequestReviewState = Schema.Struct({
   approvalSettledElsewhere: Schema.Boolean,
   choosing: Schema.NullOr(Schema.Struct({ path: Schema.NonEmptyString, from: DiffLineRef, to: DiffLineRef })),
   choosingLines: Schema.NullOr(Schema.Struct({ fieldKey: Schema.String, path: Schema.NonEmptyString })),
+  allReviewersShown: Schema.Boolean,
 })
 export type PullRequestReviewState = typeof PullRequestReviewState.Type
 
@@ -110,6 +111,7 @@ export const initialReviewState: PullRequestReviewState = {
   approvalSettledElsewhere: false,
   choosing: null,
   choosingLines: null,
+  allReviewersShown: false,
 }
 
 export interface ReviewFacts {
@@ -741,6 +743,8 @@ const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessa
       }
       return step({ ...review, dialog: null, shownShas: shownShasWhenClosed(review, facts) })
     }
+    case 'ToggledAllReviewersShown':
+      return step({ ...review, allReviewersShown: !review.allReviewersShown })
     case 'ClickedSeeChanges':
       return step(cancelQuickApprovalArmed({ ...review, dialog: null, shownShas: [] }), { _tag: 'ShowFiles' })
     case 'ClickedReviewOtherCommit': {
