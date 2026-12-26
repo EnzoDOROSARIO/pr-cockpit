@@ -68,6 +68,7 @@ import type { PullRequestPanelView } from './pull-request-detail-panel-message.t
 import type { DiffSettings } from './diff-settings-storage.ts'
 import type { PullRequestFileTones } from './pull-request-file-tones.ts'
 import { ReviewersLine } from './reviewers-line.ts'
+import type { ChangedImagesState } from './changed-images-state.ts'
 import type { FileFolds, FilesDisplay } from './pull-request-files-view.ts'
 
 type H = Html.H<PullRequestDetailPanelMessage>
@@ -461,6 +462,7 @@ export interface FoundPullRequestOptions {
   readonly diffSettings: DiffSettings
   readonly diffOptionsOpen: boolean
   readonly viewedFiles: ViewedFilesState
+  readonly changedImages: ChangedImagesState
   readonly activity: ActivityDisplay
   readonly review: PullRequestReviewState
   readonly reviewFacts: ReviewFacts
@@ -534,6 +536,7 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
           context,
           commits: options.commits,
           viewedFiles: options.viewedFiles,
+          changedImages: options.changedImages,
         }),
       ]
   }
@@ -553,6 +556,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
     chosenLines: options.chosenLines,
     pullRequest: options.openedPullRequest,
     pullRequestUrl: detail.url,
+    baseBranch: detail.baseBranch,
     newCommits: options.reviewFacts.newCommits,
     newestHeadSha: options.newestHeadSha,
     permissions: activity._tag === 'Found' ? activity.activity.permissions : noReviewPermissions,

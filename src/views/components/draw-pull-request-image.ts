@@ -79,13 +79,48 @@ const pngOfSvg = async (bytes: Uint8Array, written: { readonly width: string | n
   if (blob === null) {
     throw new Error('The SVG could not be drawn')
   }
-  return { blob, width }
+  return { blob, width, natural }
 }
 
 const showable = async (image: PullRequestImage, written: { readonly width: string | null; readonly height: string | null }) =>
   image.mediaType === 'image/svg+xml'
     ? await pngOfSvg(image.bytes, written)
-    : { blob: new Blob([new Uint8Array(image.bytes)], { type: image.mediaType }), width: null }
+    : { blob: new Blob([new Uint8Array(image.bytes)], { type: image.mediaType }), width: null, natural: null }
+
+export interface DrawnImageSize {
+  readonly url: string
+  readonly width: number
+  readonly height: number
+}
+
+export const drawImageBytes = (image: PullRequestImage): Effect.Effect<DrawnImageSize | null> =>
+  Effect.suspend(() => {
+    let handed = false
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const shown = yield* Effect.tryPromise(() => showable(image, { width: null, height: null }))
+        const url = yield* Effect.acquireRelease(
+          Effect.sync(() => URL.createObjectURL(shown.blob)),
+          held =>
+            Effect.sync(() => {
+              if (!handed) {
+                URL.revokeObjectURL(held)
+              }
+            }),
+        )
+        const decodedImage = yield* Effect.result(Effect.tryPromise(() => decoded(url)))
+        if (decodedImage._tag === 'Failure') {
+          return null
+        }
+        handed = true
+        return {
+          url,
+          width: shown.natural?.width ?? decodedImage.success.naturalWidth,
+          height: shown.natural?.height ?? decodedImage.success.naturalHeight,
+        }
+      }),
+    )
+  }).pipe(Effect.orElseSucceed(() => null))
 
 const DrawPullRequestImageArgs = {
   pullRequest: PullRequestTarget,

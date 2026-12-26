@@ -10,6 +10,7 @@ import { commitsOfShownDiff } from '../../domain/shown-diff.ts'
 import { RelativeTime } from '../components/relative-time.ts'
 import { css } from '../design/css.ts'
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
+import type { ChangedImagesState } from '../pull-request-detail/changed-images-state.ts'
 import { FilesChanged } from '../pull-request-detail/pull-request-files-view.ts'
 import type { FileFolds, FilesDisplay } from '../pull-request-detail/pull-request-files-view.ts'
 import type { DiffSettings } from '../pull-request-detail/diff-settings-storage.ts'
@@ -174,6 +175,7 @@ export interface FilesChangedWithCommitsOptions {
   readonly activity: ActivityDisplay
   readonly context: ReviewContext
   readonly viewedFiles: ViewedFilesState
+  readonly changedImages: ChangedImagesState
 }
 
 export const FilesChangedWithCommits = (h: ReviewH, options: FilesChangedWithCommitsOptions) => {
@@ -231,6 +233,7 @@ export const FilesChangedWithCommits = (h: ReviewH, options: FilesChangedWithCom
     diffOptionsOpen: options.diffOptionsOpen,
     activity: options.activity,
     context,
+    changedImages: options.changedImages,
     ...(viewed === null ? null : { viewed }),
     toggleFile: allChanges
       ? (path, open) => PullRequestDetailPanelMessage.ToggledFile({ path, open })

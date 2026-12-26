@@ -5,6 +5,7 @@ import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import type { PullRequestFileViewedWrite } from '../../domain/pull-request-viewed-files.ts'
 import type { PullRequestState } from '../../domain/pull-request.ts'
+import { makePng } from '../../testing/image-fixtures.ts'
 import { makeInMemoryForgeStrategy } from '../../testing/in-memory-forge-strategy.ts'
 import {
   makePullRequestActivity,
@@ -20,6 +21,7 @@ import { makeReplayingGitHubPort } from '../../testing/replaying-github-port.ts'
 import type { GraphqlReplay, RestReplay } from '../../testing/replaying-github-port.ts'
 import { makeGitHubStrategy } from '../github/github-strategy.ts'
 import { GitHubRequestFailed } from '../github/github-port.ts'
+import type { GitHubRawRequest } from '../github/github-port.ts'
 import type { ForgeStrategy } from './forge-strategy.ts'
 
 const target = makePullRequestTarget(7)
@@ -539,6 +541,124 @@ describe('the in-memory forge answers filter options as the GitHub strategy does
 
       expect(gitHub.options).toEqual({ authors: [], labels: [bug], truncated: false })
       expect(inMemory.options).toEqual({ authors: [], labels: [bug], truncated: false })
+    }),
+  )
+})
+
+const rawKeyOf = (request: GitHubRawRequest) => {
+  const url = new URL(request.path, 'https://api.github.com')
+  const encoded = url.pathname.slice(`/repos/octo-org/octo-repo/contents/`.length)
+  return `${url.searchParams.get('ref')}:${encoded.split('/').map(decodeURIComponent).join('/')}`
+}
+
+describe('the in-memory forge answers changed images as the GitHub strategy does', () => {
+  const repository = makeRepositoryRef()
+  const baseSha = '1'.repeat(40)
+  const mergeBaseSha = '2'.repeat(40)
+  const headSha = '3'.repeat(40)
+  const parentSha = '4'.repeat(40)
+  const beforePng = makePng(24, 16)
+  const afterPng = makePng(32, 20)
+  const text = new TextEncoder().encode('text, not an image')
+  const lfs = new TextEncoder().encode(
+    'version https://git-lfs.github.com/spec/v1\noid sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nsize 4\n',
+  )
+
+  const harnesses = (options: { readonly mergeBaseMissing?: boolean } = {}) =>
+    Effect.gen(function* () {
+      const rawContents = new Map<string, Uint8Array>([
+        [`${mergeBaseSha}:assets/a.png`, beforePng],
+        [`${headSha}:assets/a.png`, afterPng],
+        [`${mergeBaseSha}:assets/old.png`, beforePng],
+        [`${headSha}:assets/new.png`, afterPng],
+        [`${parentSha}:assets/a.png`, beforePng],
+        [`${headSha}:assets/text.png`, text],
+        [`${headSha}:assets/lfs.png`, lfs],
+      ])
+      const rest = (path: string): RestReplay => {
+        if (path === '/repos/octo-org/octo-repo/pulls/7') {
+          return { _tag: 'Answer', body: { base: { sha: baseSha } } }
+        }
+        if (path === `/repos/octo-org/octo-repo/compare/${baseSha}...${headSha}?per_page=1&page=2`) {
+          return options.mergeBaseMissing === true
+            ? { _tag: 'Failure', error: new GitHubRequestFailed({ host: target.host, status: 404, message: 'answered 404' }) }
+            : { _tag: 'Answer', body: { merge_base_commit: { sha: mergeBaseSha } } }
+        }
+        return { _tag: 'Failure', error: new GitHubRequestFailed({ host: target.host, status: 404, message: 'answered 404' }) }
+      }
+      const replaying = makeReplayingGitHubPort({
+        viewer: 'ada',
+        answerRest: request => rest(request.path),
+        answerRaw: request => {
+          const found = rawContents.get(rawKeyOf(request))
+          return found === undefined
+            ? { _tag: 'Failure', error: new GitHubRequestFailed({ host: target.host, status: 404, message: 'answered 404' }) }
+            : { _tag: 'Answer', body: { _tag: 'Read', bytes: found } }
+        },
+      })
+      const gitHub = yield* makeGitHubStrategy(replaying.port)
+      const contents = [...rawContents.entries()].map(([key, bytes]) => {
+        const separator = key.indexOf(':')
+        return { repository, commit: key.slice(0, separator), path: key.slice(separator + 1), bytes }
+      })
+      const inMemory = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        details: [makePullRequestDetail({ number: 7, headSha })],
+        contents,
+        baseShas: [{ pullRequest: target, baseSha }],
+        mergeBases: [
+          {
+            repository,
+            baseSha,
+            headSha,
+            mergeBaseSha: options.mergeBaseMissing === true ? null : mergeBaseSha,
+          },
+        ],
+      })
+      return { gitHub, inMemory }
+    })
+
+  it.effect('answers each status, one commit with and without a parent, a missing merge base and unreadable content alike', () =>
+    Effect.gen(function* () {
+      const { gitHub, inMemory } = yield* harnesses()
+      const requests = [
+        { shownDiff: { _tag: 'AllChanges' as const, headSha }, path: 'assets/a.png', previousPath: null, status: 'added' as const },
+        { shownDiff: { _tag: 'AllChanges' as const, headSha }, path: 'assets/a.png', previousPath: null, status: 'removed' as const },
+        { shownDiff: { _tag: 'AllChanges' as const, headSha }, path: 'assets/a.png', previousPath: null, status: 'modified' as const },
+        { shownDiff: { _tag: 'AllChanges' as const, headSha }, path: 'assets/new.png', previousPath: 'assets/old.png', status: 'renamed' as const },
+        { shownDiff: { _tag: 'OneCommit' as const, sha: headSha, parentSha }, path: 'assets/a.png', previousPath: null, status: 'modified' as const },
+        { shownDiff: { _tag: 'OneCommit' as const, sha: headSha, parentSha: null }, path: 'assets/a.png', previousPath: null, status: 'modified' as const },
+        { shownDiff: { _tag: 'AllChanges' as const, headSha }, path: 'assets/missing.png', previousPath: null, status: 'modified' as const },
+        { shownDiff: { _tag: 'AllChanges' as const, headSha }, path: 'assets/text.png', previousPath: null, status: 'added' as const },
+        { shownDiff: { _tag: 'AllChanges' as const, headSha }, path: 'assets/lfs.png', previousPath: null, status: 'added' as const },
+      ]
+      for (const request of requests) {
+        const gitHubAnswer = yield* gitHub.pullRequestChangedImage(target, request)
+        const inMemoryAnswer = yield* inMemory.strategy.pullRequestChangedImage(target, request)
+        expect(inMemoryAnswer, JSON.stringify(request)).toEqual(gitHubAnswer)
+      }
+
+      const broken = yield* harnesses({ mergeBaseMissing: true })
+      const gitHubBroken = yield* broken.gitHub.pullRequestChangedImage(target, requests[2]!)
+      const inMemoryBroken = yield* broken.inMemory.strategy.pullRequestChangedImage(target, requests[2]!)
+      expect(inMemoryBroken).toEqual(gitHubBroken)
+      expect(gitHubBroken.before).toEqual({ _tag: 'Unavailable', reason: 'merge-base' })
+      expect(gitHubBroken.after._tag).toBe('Image')
+    }),
+  )
+
+  it.effect('refuses an invalid path or revision alike, with no read', () =>
+    Effect.gen(function* () {
+      const { gitHub, inMemory } = yield* harnesses()
+      const invalid = {
+        shownDiff: { _tag: 'OneCommit' as const, sha: 'abc', parentSha: null },
+        path: 'assets/a.png',
+        previousPath: null,
+        status: 'modified' as const,
+      }
+      const gitHubError = yield* Effect.flip(gitHub.pullRequestChangedImage(target, invalid))
+      const inMemoryError = yield* Effect.flip(inMemory.strategy.pullRequestChangedImage(target, invalid))
+      expect([gitHubError._tag, inMemoryError._tag]).toEqual(['ForgeRequestFailed', 'ForgeRequestFailed'])
     }),
   )
 })

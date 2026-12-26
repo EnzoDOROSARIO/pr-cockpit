@@ -4,17 +4,20 @@ import { prCockpitPullRequestsImage } from '../../contracts/pull-request-image-c
 import type { PullRequestImage } from '../../domain/pull-request-image.ts'
 import { makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
 import { answerOperation, makeFakeKernelClient } from '../testing/fake-kernel-client.ts'
-import { drawPullRequestImage } from './draw-pull-request-image.ts'
+import { drawImageBytes, drawPullRequestImage } from './draw-pull-request-image.ts'
 
 const written = { pullRequest: makePullRequestTarget(7), subjectId: 'IC_1', address: 'https://example.com/a.png', width: null, height: null }
 
 const makePage = () => {
   const live = new Set<string>()
   const loaded: Array<string> = []
+  const revoked: Array<string> = []
   const watching = new Set<(entries: ReadonlyArray<{ readonly isIntersecting: boolean }>) => void>()
   const page = {
     live: () => [...live],
     loaded,
+    revoked,
+    decodeGate: null as Promise<void> | null,
     canDecode: true,
     watching: () => watching.size,
     scroll: (isIntersecting: boolean) => {
@@ -46,6 +49,9 @@ const makePage = () => {
       naturalHeight = 100
       async decode() {
         loaded.push(this.src)
+        if (page.decodeGate !== null) {
+          await page.decodeGate
+        }
         await (page.canDecode ? Promise.resolve() : Promise.reject(new Error('broken')))
       }
     },
@@ -61,7 +67,10 @@ const makePage = () => {
     live.add(url)
     return url
   })
-  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(url => void live.delete(url))
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(url => {
+    revoked.push(url)
+    live.delete(url)
+  })
   return page
 }
 
@@ -71,6 +80,8 @@ const clientWith = (image: PullRequestImage | null) =>
       Effect.succeed(image === null ? { _tag: 'Unavailable', reason: 'missing' } : { _tag: 'Found', ...image }),
     ),
   ])
+
+const noop = () => undefined
 
 const bytes = new Uint8Array([1, 2, 3])
 
@@ -166,6 +177,46 @@ describe('drawPullRequestImage', () => {
       yield* broken.leave
       expect(page.live()).toEqual([])
       expect((yield* drawn({ mediaType: 'image/svg+xml', bytes })).answer).toBeNull()
+    }),
+  )
+
+  it.effect('draws bytes read for a changed image as a blob address, turning an SVG into a PNG first', () =>
+    Effect.gen(function* () {
+      const raster = yield* drawImageBytes({ mediaType: 'image/png', bytes })
+      expect(raster).toEqual({ url: 'blob:image/png', width: 200, height: 100 })
+      const svg = yield* drawImageBytes({ mediaType: 'image/svg+xml', bytes })
+      expect(svg).toEqual({ url: 'blob:image/png', width: 200, height: 100 })
+      expect(page.loaded).toContain('data:image/svg+xml;base64,AQID')
+    }),
+  )
+
+  it.effect('releases the object URL when decoding the bytes fails', () =>
+    Effect.gen(function* () {
+      page.canDecode = false
+      expect(yield* drawImageBytes({ mediaType: 'image/png', bytes })).toBeNull()
+      expect(page.live()).toEqual([])
+      expect(page.revoked).toEqual(['blob:image/png'])
+    }),
+  )
+
+  it.effect('releases the object URL once when interrupted while decoding', () =>
+    Effect.gen(function* () {
+      let release: () => void = noop
+      page.decodeGate = new Promise<void>(resolve => {
+        release = resolve
+      })
+      const running = yield* Effect.forkChild(drawImageBytes({ mediaType: 'image/png', bytes }), { startImmediately: true })
+      yield* Effect.promise(
+        () =>
+          new Promise<void>(resolve => {
+            setTimeout(resolve, 0)
+          }),
+      )
+      expect(page.loaded).toEqual(['blob:image/png'])
+      yield* Fiber.interrupt(running)
+      expect(page.live()).toEqual([])
+      expect(page.revoked).toEqual(['blob:image/png'])
+      release()
     }),
   )
 })

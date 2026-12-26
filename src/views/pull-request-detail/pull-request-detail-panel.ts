@@ -138,7 +138,28 @@ import {
   ViewedFilesState,
 } from '../pull-request-viewed-files/viewed-files-state.ts'
 import { ViewedFileToggleRef } from '../pull-request-viewed-files/viewed-files-view.ts'
-import { gotConversationMessage, gotViewedFilesMessage, PullRequestDetailPanelMessage, PullRequestPanelView } from './pull-request-detail-panel-message.ts'
+import {
+  gotChangedImageMessage,
+  gotConversationMessage,
+  gotViewedFilesMessage,
+  PullRequestDetailPanelMessage,
+  PullRequestPanelView,
+} from './pull-request-detail-panel-message.ts'
+import { ChangedImageMessage } from './changed-image-message.ts'
+import { ReadPullRequestChangedImage } from './changed-image-commands.ts'
+import { ChangedImageAreaRef } from './changed-image-view.ts'
+import {
+  ChangedImagesState,
+  changedImageUrlLifetime,
+  changedImagesKeyOf,
+  drawnImageUrlsOf,
+  forgetChangedImages,
+  initialChangedImagesState,
+  receiveChangedImageDrawn,
+  receiveChangedImageFailure,
+  receiveChangedImageOutput,
+  startChangedImageRead,
+} from './changed-images-state.ts'
 import { highlightToneSources, PullRequestFileTones, ToneSource, toneSourcesOf } from './pull-request-file-tones.ts'
 import {
   detailActionFactsOf,
@@ -489,6 +510,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   diffSettings: DiffSettings,
   diffOptionsOpen: Schema.Boolean,
   viewedFiles: ViewedFilesState,
+  changedImages: ChangedImagesState,
   refreshing: Schema.Boolean,
   detailReadAsked: Schema.Boolean,
   refreshFailure: Schema.NullOr(Schema.String),
@@ -531,6 +553,7 @@ type PullRequestPanelCommands =
   | ReadPullRequestCommits
   | ReadPullRequestCommitFiles
   | ReadPullRequestActivity
+  | ReadPullRequestChangedImage
   | RestoreReviewDrafts
   | ChangeConversationChoice
   | WritePullRequestReview
@@ -581,6 +604,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     diffSettings: $.model.restored ? $.model.diffSettings : (diffSettings ?? defaultDiffSettings),
     diffOptionsOpen: false,
     viewedFiles: forgottenViewedFilesState($.model.viewedFiles),
+    changedImages: forgetChangedImages($.model.changedImages),
     loadFailure: null,
     detailReadAsked: false,
     review: resetQuickApproval($.model.review),
@@ -787,6 +811,8 @@ const filesOutsideView = (model: PullRequestDetailPanelModel): boolean =>
 
 const foundDetailOf = (page: PullRequestDetailPage | null) => (page?.answer._tag === 'Found' ? page.answer.detail : null)
 
+const baseBranchOf = (model: Pick<PullRequestDetailPanelModel, 'detail'>): string | null => foundDetailOf(latestValueOf(model.detail))?.baseBranch ?? null
+
 const changedBetween = (known: PullRequestDetailPage | null, page: PullRequestDetailPage): boolean => {
   const before = foundDetailOf(known)
   const now = foundDetailOf(page)
@@ -941,12 +967,17 @@ const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFile
   const settledHead = loadedNewFiles ? { newestHead: { sha: headSha, readAtMillis: output.fetchedAt.epochMilliseconds }, heldHead: null } : heard
   const withoutRefusal = { ...model.review, tasks: model.review.tasks.filter(task => task.failure?._tag !== 'HeadMoved') }
   const review = !loadAnswer ? model.review : { ...withoutRefusal, shownShas: shownShasAfterLoad(model.review, headSha) }
+  const baseBranch = baseBranchOf(model)
+  const previousDiffKey = shown === null ? null : changedImagesKeyOf(target, shownDiffOf(model.commits.chosen, shown.files.headSha), baseBranch)
+  const nextDiffKey = changedImagesKeyOf(target, shownDiffOf(model.commits.chosen, headSha), baseBranch)
+  const replacedDiff = previousDiffKey !== null && previousDiffKey !== nextDiffKey
   const answered = $.evolve({
     files: answeredWith({ ...output, files: { ...output.files, headSha } }),
     ...settledHead,
     loadingNewCommits,
     loadFailure,
     review,
+    ...(replacedDiff ? { changedImages: forgetChangedImages(model.changedImages) } : null),
   })
   const sources = toneSourcesOf(output.files.files)
   const finished = settled(readingDetail(sources.length === 0 ? answered : answered.run(HighlightPullRequestFiles.make({ sources }))))
@@ -1458,8 +1489,13 @@ const gotCommitsMessage = ($: PullRequestDetailPanelUpdate, message: CommitsMess
   const opened = !before.dialogOpen && transition.state.dialogOpen
   const returnedToAll = before.chosen._tag !== 'AllChanges' && transition.state.chosen._tag === 'AllChanges'
   const chosenChanged = transition.state.chosen !== before.chosen
+  const baseBranch = baseBranchOf($.model)
+  const diffKeyChanged =
+    changedImagesKeyOf(target, shownDiffInModel($.model), baseBranch) !==
+    changedImagesKeyOf(target, shownDiffOf(transition.state.chosen, shownFilesOf($.model)?.files.headSha ?? null), baseBranch)
   const updated = $.evolve({
     commits: transition.state,
+    ...(diffKeyChanged ? { changedImages: forgetChangedImages($.model.changedImages) } : null),
     ...(opened || returnedToAll ? { review: cancelQuickApprovalArmed($.model.review) } : null),
   })
   const settledReview = chosenChanged ? updated.evolve({ review: review => settleReviewShownShas(review, allChangesOnScreen(updated.model)) }) : updated
@@ -1582,6 +1618,33 @@ const touchedRemarkIdsOf = (message: ReviewMessage, review: PullRequestReviewSta
     return []
   }
   return touchedRemarkIdsOfWrite(message.write)
+}
+
+const changedImageMessageReceived = ($: PullRequestDetailPanelUpdate, message: ChangedImageMessage): PullRequestDetailPanelStep => {
+  const { model } = $
+  switch (message._tag) {
+    case 'PressedShowImage':
+    case 'PressedTryAgain': {
+      const { pullRequest, shownDiff, path, previousPath, status, diffKey } = message
+      return $.evolve({ changedImages: startChangedImageRead(model.changedImages, diffKey, path) })
+        .run(ReadPullRequestChangedImage.make({ pullRequest, shownDiff, path, previousPath, status, diffKey }))
+        .run(HtmlCommand.focus(ChangedImageAreaRef.at(path), () => gotChangedImageMessage(ChangedImageMessage.CompletedFocus({ path }))))
+    }
+    case 'Loaded': {
+      const next = receiveChangedImageOutput(model.changedImages, message.diffKey, message.path, message.output)
+      return next === model.changedImages ? $.evolve({}) : $.evolve({ changedImages: next })
+    }
+    case 'Failed': {
+      const next = receiveChangedImageFailure(model.changedImages, message.diffKey, message.path, message.message)
+      return next === model.changedImages ? $.evolve({}) : $.evolve({ changedImages: next })
+    }
+    case 'ImageDrawn': {
+      const next = receiveChangedImageDrawn(model.changedImages, message.diffKey, message.path, message.side, message.drawn)
+      return next === model.changedImages ? $.evolve({}) : $.evolve({ changedImages: next })
+    }
+    case 'CompletedFocus':
+      return $.evolve({})
+  }
 }
 
 const gotReviewMessage = PullRequestDetailPanelDef.update('GotReviewMessage', ($, { message }) => {
@@ -1717,6 +1780,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       diffSettings: defaultDiffSettings,
       diffOptionsOpen: false,
       viewedFiles: initialViewedFilesState,
+      changedImages: initialChangedImagesState,
       refreshing: false,
       detailReadAsked: false,
       refreshFailure: null,
@@ -1788,6 +1852,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       ),
       ...escapeSubscriptions,
       ...quickApprovalSubscriptions,
+      ...drawnImageUrlsOf($.model.changedImages).map(url => Subscription.make('changed-image-url', url, () => changedImageUrlLifetime(url))),
       ...(review.choosing === null ? [] : [lineDragSubscription(review.choosing)]),
       ...(review.restored
         ? [
@@ -1853,6 +1918,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       return updated
     },
     GotViewedFilesMessage: ($, { message }) => viewedFilesMessageReceived($, message),
+    GotChangedImageMessage: ($, { message }) => changedImageMessageReceived($, message),
     CompletedHighlightPullRequestFiles: ($, { tones }) => $.evolve({ fileTones: tones }),
     FailedReadPullRequestFiles: ($, { failure }) =>
       settleQuickApprovalIn(
@@ -1934,6 +2000,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           diffSettings: model.diffSettings,
           diffOptionsOpen: model.diffOptionsOpen,
           viewedFiles: model.viewedFiles,
+          changedImages: model.changedImages,
           activity: displayPullRequestActivity(model.activity),
           review: model.review,
           reviewFacts: reviewFactsOf(model),
@@ -1965,6 +2032,7 @@ export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
       ReadPullRequestCommits.layer,
       ReadPullRequestCommitFiles.layer,
       ReadPullRequestActivity.layer,
+      ReadPullRequestChangedImage.layer,
       RestoreReviewDrafts.layer,
       ChangeConversationChoice.layer,
       WritePullRequestReview.layer,

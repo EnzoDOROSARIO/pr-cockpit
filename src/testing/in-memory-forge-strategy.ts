@@ -12,11 +12,20 @@ import type { PullRequestDetail } from '../domain/pull-request-detail.ts'
 import type { PullRequestFile } from '../domain/pull-request-files.ts'
 import { mergePullRequestFilterOptions } from '../domain/pull-request-filter-options.ts'
 import { matchesPullRequestFilters } from '../domain/pull-request-filters.ts'
-import type { PullRequestImage, PullRequestImageRef, PullRequestImageText } from '../domain/pull-request-image.ts'
+import { changedImagePlanOf, IMAGE_BYTE_LIMIT, imageSideOf, isGitLfsPointer } from '../domain/pull-request-image.ts'
+import type {
+  ChangedImageSide,
+  ChangedImageSidePlan,
+  PullRequestChangedImage,
+  PullRequestChangedImageRequest,
+  PullRequestImage,
+  PullRequestImageRef,
+  PullRequestImageText,
+} from '../domain/pull-request-image.ts'
 import { pullRequestReviewWriteRefusal } from '../domain/pull-request-review.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidate } from '../domain/pull-request-review.ts'
 import type { PullRequestFileViewedWrite, ViewedFileState } from '../domain/pull-request-viewed-files.ts'
-import { PullRequestTarget as PullRequestTargetSchema, pullRequestTargetKey, pullRequestTargetOf } from '../domain/pull-request-target.ts'
+import { PullRequestTarget as PullRequestTargetSchema, pullRequestTargetKey, pullRequestTargetOf, repositoryOfTarget } from '../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../domain/pull-request-target.ts'
 import type { PullRequestAuthor, PullRequestLabel, PullRequestListEntry } from '../domain/pull-request.ts'
 import { ForgeCommitNotFound, ForgePullRequestNotFound, ForgeRepositoryNotFound, ForgeRequestFailed } from '../server/forge/forge-strategy.ts'
@@ -32,6 +41,7 @@ import type {
   PullRequestSearchRequest,
   RepositoryLookup,
 } from '../server/forge/forge-strategy.ts'
+import { imageMediaTypeOf } from '../server/github/github-image-bytes.ts'
 import { noInMemoryPullRequestCommits, readInMemoryPullRequestCommitFiles, readInMemoryPullRequestCommits } from './in-memory-pull-request-commits.ts'
 import type { InMemoryCommit, InMemoryPullRequestCommits } from './in-memory-pull-request-commits.ts'
 import { applyInMemoryReviewWrite } from './in-memory-review-writes.ts'
@@ -69,6 +79,19 @@ export interface InMemoryForgeOptions {
   readonly activities?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly activity: PullRequestActivity }>
   readonly laterThreadComments?: ReadonlyArray<{ readonly threadId: string; readonly comments: ReadonlyArray<PullRequestComment> }>
   readonly images?: ReadonlyArray<PullRequestImageRef & { readonly pullRequest: PullRequestTarget; readonly image: PullRequestImage }>
+  readonly contents?: ReadonlyArray<{
+    readonly repository: RepositoryRef
+    readonly commit: string
+    readonly path: string
+    readonly bytes: Uint8Array
+  }>
+  readonly baseShas?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly baseSha: string }>
+  readonly mergeBases?: ReadonlyArray<{
+    readonly repository: RepositoryRef
+    readonly baseSha: string
+    readonly headSha: string
+    readonly mergeBaseSha: string | null
+  }>
   readonly reviewerCandidates?: ReadonlyArray<ReviewerCandidate>
   readonly filterOptions?: ReadonlyArray<{
     readonly repository: RepositoryRef
@@ -93,6 +116,11 @@ export interface InMemoryCommitFilesRead {
   readonly sha: string
 }
 
+export interface InMemoryChangedImageRead {
+  readonly pullRequest: PullRequestTarget
+  readonly request: PullRequestChangedImageRequest
+}
+
 export interface InMemoryForgeStrategy {
   readonly strategy: ForgeStrategy
   readonly searches: () => ReadonlyArray<PullRequestSearchRequest>
@@ -102,6 +130,7 @@ export interface InMemoryForgeStrategy {
   readonly filesReads: () => ReadonlyArray<PullRequestTarget>
   readonly commitsReads: () => ReadonlyArray<PullRequestTarget>
   readonly commitFilesReads: () => ReadonlyArray<InMemoryCommitFilesRead>
+  readonly changedImageReads: () => ReadonlyArray<InMemoryChangedImageRead>
   readonly viewedFilesReads: () => ReadonlyArray<PullRequestTarget>
   readonly branchLookups: () => ReadonlyArray<BranchPullRequestRequest>
   readonly updateDetail: (detail: PullRequestDetail) => void
@@ -458,6 +487,70 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       return image === undefined ? ({ _tag: 'Unavailable', reason: 'missing' } as const) : ({ _tag: 'Found', image } as const)
     })
 
+  const changedImageReads: Array<InMemoryChangedImageRead> = []
+  const baseShaOf = new Map((options.baseShas ?? []).map(entry => [pullRequestTargetKey(entry.pullRequest), entry.baseSha]))
+  const mergeBaseOf = new Map(
+    (options.mergeBases ?? []).map(entry => [JSON.stringify([repositoryKey(entry.repository), entry.baseSha, entry.headSha]), entry.mergeBaseSha]),
+  )
+
+  const contentSideOf = (pullRequest: PullRequestTarget, revision: string, path: string): ChangedImageSide => {
+    const repository = repositoryOfTarget(pullRequest)
+    const found = options.contents?.find(
+      content => repositoryKey(content.repository) === repositoryKey(repository) && content.commit === revision && content.path === path,
+    )
+    if (found === undefined) {
+      return { _tag: 'Unavailable', reason: 'missing' }
+    }
+    if (found.bytes.byteLength > IMAGE_BYTE_LIMIT) {
+      return { _tag: 'Unavailable', reason: 'size' }
+    }
+    if (isGitLfsPointer(found.bytes)) {
+      return { _tag: 'Unavailable', reason: 'lfs' }
+    }
+    const mediaType = imageMediaTypeOf(found.bytes)
+    return mediaType === null ? { _tag: 'Unavailable', reason: 'type' } : imageSideOf(mediaType, found.bytes)
+  }
+
+  const changedImageSideOf = (pullRequest: PullRequestTarget, plan: ChangedImageSidePlan, path: string): ChangedImageSide => {
+    switch (plan._tag) {
+      case 'Absent':
+        return { _tag: 'Absent' }
+      case 'NoRevision':
+        return { _tag: 'Unavailable', reason: 'revision' }
+      case 'Commit':
+        return contentSideOf(pullRequest, plan.sha, path)
+      case 'MergeBase': {
+        const baseSha = baseShaOf.get(pullRequestTargetKey(pullRequest))
+        if (baseSha === undefined) {
+          return { _tag: 'Unavailable', reason: 'merge-base' }
+        }
+        const mergeBase = mergeBaseOf.get(JSON.stringify([repositoryKey(repositoryOfTarget(pullRequest)), baseSha, plan.headSha]))
+        if (mergeBase === undefined || mergeBase === null) {
+          return { _tag: 'Unavailable', reason: 'merge-base' }
+        }
+        return contentSideOf(pullRequest, mergeBase, path)
+      }
+    }
+  }
+
+  const pullRequestChangedImage = (pullRequest: PullRequestTarget, request: PullRequestChangedImageRequest) =>
+    Effect.gen(function* () {
+      changedImageReads.push({ pullRequest, request })
+      yield* viewer
+      const plan = changedImagePlanOf(request)
+      if (plan._tag === 'MalformedPathOrRevision') {
+        return yield* new ForgeRequestFailed({
+          host,
+          message: 'In-memory forge changed image request refused: the path or revision is not valid',
+        })
+      }
+      const answer: PullRequestChangedImage = {
+        before: changedImageSideOf(pullRequest, plan.before, plan.beforePath),
+        after: changedImageSideOf(pullRequest, plan.after, plan.afterPath),
+      }
+      return answer
+    })
+
   const reviewerCandidates = (pullRequest: PullRequestTarget, search: string) =>
     Effect.map(findDetail(pullRequest), detail => ({
       candidates: candidates.filter(
@@ -531,6 +624,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     pullRequestActivity,
     reviewThreadComments,
     pullRequestImage,
+    pullRequestChangedImage,
     reviewerCandidates,
     runReviewWrite,
   }
@@ -543,6 +637,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     filesReads: () => [...filesReads],
     commitsReads: () => [...commitsReads],
     commitFilesReads: () => [...commitFilesReads],
+    changedImageReads: () => [...changedImageReads],
     viewedFilesReads: () => [...viewedFilesReads],
     branchLookups: () => [...branchLookups],
     updateDetail: detail => {

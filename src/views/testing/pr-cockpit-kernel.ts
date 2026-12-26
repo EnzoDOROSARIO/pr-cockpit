@@ -3,6 +3,7 @@ import { prCockpitProjectsList } from '../../contracts/projects-list-contract.ts
 import { prCockpitPullRequestsChecks } from '../../contracts/pull-request-checks-contract.ts'
 import { prCockpitPullRequestsDetail } from '../../contracts/pull-request-detail-contract.ts'
 import { prCockpitPullRequestsFiles } from '../../contracts/pull-request-files-contract.ts'
+import { prCockpitPullRequestsChangedImage } from '../../contracts/pull-request-image-contract.ts'
 import { prCockpitPullRequestsFilterOptions } from '../../contracts/pull-request-filter-options-contract.ts'
 import { prCockpitPullRequestsList } from '../../contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from '../../contracts/pull-request-refresh-contracts.ts'
@@ -12,6 +13,7 @@ import { ForgeRateLimits, makeForgeRateLimits } from '../../server/forge/forge-r
 import { ForgeRegistry, makeForgeRegistry } from '../../server/forge/forge-registry.ts'
 import { ProjectDirectory } from '../../server/projects/project-directory.ts'
 import { makePullRequestDetails } from '../../server/pull-requests/pull-request-details.ts'
+import { readPullRequestChangedImage } from '../../server/pull-requests/pull-request-changed-image.ts'
 import { makePullRequestFilterChoices } from '../../server/pull-requests/pull-request-filter-choices.ts'
 import { makePullRequestList, PullRequestList } from '../../server/pull-requests/pull-request-list.ts'
 import { makeRefetchSignals, RefetchSignals } from '../../server/pull-requests/refetch-signals.ts'
@@ -67,6 +69,7 @@ export const makePrCockpitKernel = (options: PrCockpitKernelOptions): Effect.Eff
       answerOperation(prCockpitPullRequestsDetail, input => pullRequestDetails.detail(input)),
       answerOperation(prCockpitPullRequestsChecks, input => pullRequestDetails.checks(input)),
       answerOperation(prCockpitPullRequestsFiles, input => pullRequestDetails.files(input)),
+      answerOperation(prCockpitPullRequestsChangedImage, input => readPullRequestChangedImage(registry, input)),
       answerOperation(prCockpitPullRequestsInvalidate, input => pullRequestDetails.invalidate(Option.fromUndefinedOr(input.pullRequest))),
       answerOperation(prCockpitProjectsList, () => projectDirectory.listProjects),
       streamOperation(prCockpitPullRequestsRefetchSignals, () => refetchSignals.signals),

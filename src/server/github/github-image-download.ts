@@ -1,4 +1,5 @@
 import { Duration, Effect, PartitionedSemaphore } from 'effect'
+import { IMAGE_BYTE_LIMIT } from '../../domain/pull-request-image.ts'
 import type { PullRequestImage, PullRequestImageRefusal } from '../../domain/pull-request-image.ts'
 import { pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
@@ -12,7 +13,6 @@ const GITHUB_IMAGE_HOSTS: ReadonlySet<string> = new Set([
   'user-images.githubusercontent.com',
 ])
 
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 const MAX_REDIRECTS = 3
 const MAX_DOWNLOADS_AT_ONCE = 6
 
@@ -56,7 +56,7 @@ const readWithinLimit = async (body: ReadableStream<Uint8Array>): Promise<Uint8A
       break
     }
     size += value.byteLength
-    if (size > MAX_IMAGE_BYTES) {
+    if (size > IMAGE_BYTE_LIMIT) {
       void reader.cancel().catch(() => undefined)
       return null
     }

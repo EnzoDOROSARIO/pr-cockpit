@@ -2966,6 +2966,170 @@
           "test": "keeps the diff settings it was opened with, writes each change and keeps them when another pull request opens"
         }
       ]
+    },
+    {
+      "id": "pull-request-changed-images",
+      "title": "See the images a pull request changes, before and after",
+      "summary": "In Files changed, a person sees an image that a pull request adds, changes, renames or deletes: before and after. A file with an image extension shows a Show image button in place of the no-text notice (or above the text diff of an SVG), while too-large and moved-unchanged notes stay beside it, and reads nothing until pressed. Pressing it loads both sides from the forge: the old side at the merge base of all changes (or the parent of one commit) and the new side at the commit of the shown diff, reading a renamed file at its old path on the old side. Each frame is labelled Before or After and shows the image at its real size, kept within the frame width and a 480px height with its proportions, on a quiet checkerboard with its pixel size and byte size; one frame alone appears for an added or deleted image. Loading takes the button's place with aria-busy and keeps focus; a failed side says why in one sentence and an undecodable image says so in one sentence, both with Try again. Images stay read while that diff is shown and are forgotten when the shown diff changes, object URLs are released when an image leaves, reloads or the panel closes, reads of different files or different diffs run together while one file of one diff reads in order, and folding keeps the images. The operation types images from their bytes, rejects unsafe SVG and Git LFS pointers, caches content at a commit and merge bases, puts a time limit on each side, and one failing side does not lose the other.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.changedImage"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-changed-image.test.ts",
+          "test": "reads both sides of each status, the old side at the old path of a rename"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-changed-image.test.ts",
+          "test": "fails the old side when the merge base cannot be read, without falling back to the base branch tip"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-changed-image.test.ts",
+          "test": "fails one side on 404 or sizes, and keeps the other side; reads the type from the bytes and names LFS and unsafe SVG"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-changed-image.test.ts",
+          "test": "refuses a bad path or revision without a request"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-changed-image.test.ts",
+          "test": "encodes every path segment of a name with spaces, #, ? and accents"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-changed-image.test.ts",
+          "test": "reads the content again from the cache, and does not cache a failed read"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-http-port.test.ts",
+          "test": "stops reading past the byte limit without loading the rest, even when the length lies"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-http-port.test.ts",
+          "test": "does not carry the token to another host on a redirect, and keeps it on the same host"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/forge/forge-strategy-parity.test.ts",
+          "test": "answers each status, one commit with and without a parent, a missing merge base and unreadable content alike"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-changed-images.scene.test.ts",
+          "test": "asks for no image before the press, shows Show image where a binary has no diff, and keeps the diff of an SVG below it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-changed-images.scene.test.ts",
+          "test": "shows loading in place of the button, focuses the area, then draws both sides without larger-than-real images"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-changed-images.scene.test.ts",
+          "test": "shows one frame for an added image, and shows one failed side with Try again, which reads both sides again"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-changed-images.scene.test.ts",
+          "test": "keeps images read while the same diff is shown, and forgets them when new commits load"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-changed-images.scene.test.ts",
+          "test": "says a failed read in one sentence and reads again when Try again is pressed"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-changed-images.scene.test.ts",
+          "test": "reads images in the one-commit diff against that commit and its parent"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-http-port.test.ts",
+          "test": "answers a 401 from a redirected host as a plain failure without reading the token again"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-changed-image.test.ts",
+          "test": "maps typed failure kinds of the port without matching the message"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-changed-image.test.ts",
+          "test": "puts a time limit on each whole side, so a stalled base or compare answers time and keeps the other side"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-commit-content.test.ts",
+          "test": "reads raw bytes by path and revision with the encoded path and byte limit, and caches a success by repository, commit and path"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-commit-content.test.ts",
+          "test": "answers a typed failure for each port failure without reading its message, does not cache it, and passes auth failures through"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-merge-base.test.ts",
+          "test": "reads the base commit of the pull request, the merge base of the two commits, and caches it by the two commits"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-merge-base.test.ts",
+          "test": "answers null when the base or compare cannot be read or is malformed, and passes auth failures through"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/changed-images-state.test.ts",
+          "test": "names the diff key by pull request, base branch and commits, so another pull request or base never shares it"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/changed-images-state.test.ts",
+          "test": "releases drawn object URLs when an entry is dropped or read again, and lists the active ones"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/changed-images-state.test.ts",
+          "test": "releases a drawn URL when its subscription lifetime closes"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/components/draw-pull-request-image.test.ts",
+          "test": "releases the object URL when decoding the bytes fails"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-changed-images.scene.test.ts",
+          "test": "keeps the missing-patch note beside the image area for too-large and moved-unchanged image files"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-changed-images.scene.test.ts",
+          "test": "shows one sentence and Try again when an image cannot be decoded"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-changed-images.scene.test.ts",
+          "test": "keeps two different files’ image reads pending at once"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-changed-images.scene.test.ts",
+          "test": "asks the same path again at once in another diff and ignores the old diff’s late answer"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-changed-images.scene.test.ts",
+          "test": "keeps one-commit images when new all-changes commits load, since the shown commit diff stays"
+        }
+      ]
     }
   ]
 }

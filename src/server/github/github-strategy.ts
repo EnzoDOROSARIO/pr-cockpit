@@ -85,6 +85,9 @@ import {
   toPullRequestFile,
 } from './github-pull-request-files.ts'
 import type { DownloadGitHubImage } from './github-image-download.ts'
+import { makeGitHubChangedImageReader } from './github-changed-image.ts'
+import { makeGitHubCommitContentReader } from './github-commit-content.ts'
+import { makeGitHubMergeBaseReader } from './github-merge-base.ts'
 import {
   GITHUB_DESCRIPTION_HTML_QUERY,
   GITHUB_REMARK_HTML_QUERY,
@@ -692,6 +695,26 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     return download._tag === 'Downloaded' ? ({ _tag: 'Found', image: download.image } as const) : ({ _tag: 'Unavailable', reason: download.reason } as const)
   })
 
+  const readCommitContent = makeGitHubCommitContentReader({
+    raw: request => port.raw(request),
+    toForgeError,
+  })
+  const mergeBaseOf = makeGitHubMergeBaseReader({
+    rest: request => port.rest(request),
+    toForgeError,
+  })
+  const changedImageReader = makeGitHubChangedImageReader({
+    readBytes: readCommitContent,
+    mergeBaseOf,
+  })
+
+  const pullRequestChangedImage = Effect.fn('GitHubStrategy.pullRequestChangedImage')(function* (
+    pullRequest: PullRequestTarget,
+    request: Parameters<typeof changedImageReader>[1],
+  ) {
+    return yield* changedImageReader(pullRequest, request)
+  })
+
   const reviewerCandidates = Effect.fn('GitHubStrategy.reviewerCandidates')(function* (pullRequest: PullRequestTarget, search: string) {
     const { owner, name } = repositoryOfTarget(pullRequest)
     const response = yield* runReadQuery(GITHUB_REVIEWER_CANDIDATES_QUERY, { owner, name, number: pullRequest.number, search })
@@ -811,6 +834,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     pullRequestActivity,
     reviewThreadComments,
     pullRequestImage,
+    pullRequestChangedImage,
     reviewerCandidates,
     runReviewWrite,
   }

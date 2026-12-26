@@ -7,7 +7,7 @@ import { prCockpitPullRequestsCommitFiles, prCockpitPullRequestsCommits } from '
 import { prCockpitPullRequestsDetail } from './pull-request-detail-contract.ts'
 import { prCockpitPullRequestsFiles } from './pull-request-files-contract.ts'
 import { prCockpitPullRequestsFilterOptions } from './pull-request-filter-options-contract.ts'
-import { prCockpitPullRequestsImage } from './pull-request-image-contract.ts'
+import { prCockpitPullRequestsChangedImage, prCockpitPullRequestsImage } from './pull-request-image-contract.ts'
 import { prCockpitPullRequestsLinkedThreads } from './pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './pull-request-refresh-contracts.ts'
@@ -36,6 +36,7 @@ export const prCockpitOperations = [
   prCockpitPullRequestsActivity,
   prCockpitPullRequestsThreadComments,
   prCockpitPullRequestsImage,
+  prCockpitPullRequestsChangedImage,
   prCockpitPullRequestsReviewerCandidates,
   prCockpitPullRequestsWriteReview,
   prCockpitForgesList,

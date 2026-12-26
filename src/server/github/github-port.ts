@@ -9,11 +9,15 @@ export class GitHubAuthUnavailable extends Schema.TaggedError<GitHubAuthUnavaila
   message: Schema.String,
 }) {}
 
+export const GitHubRequestFailureKind = Schema.Literals(['time', 'redirects', 'network'])
+export type GitHubRequestFailureKind = typeof GitHubRequestFailureKind.Type
+
 export class GitHubRequestFailed extends Schema.TaggedError<GitHubRequestFailed, { readonly brand: unique symbol }>()('GitHubRequestFailed', {
   host: ForgeHost,
   status: Schema.NullOr(Schema.Int),
   message: Schema.String,
   refusal: Schema.optionalKey(Schema.String),
+  kind: Schema.optionalKey(GitHubRequestFailureKind),
 }) {}
 
 export type GitHubPortError = GitHubAuthUnavailable | GitHubRequestFailed
@@ -42,6 +46,23 @@ export interface GitHubRestResponse {
   readonly rateLimit: Option.Option<ForgeRateLimit>
 }
 
+export interface GitHubRawRequest {
+  readonly path: string
+  readonly accept: string
+  readonly maxBytes: number
+}
+
+export const GitHubRawBody = Schema.TaggedUnion({
+  Read: { bytes: Schema.Uint8Array },
+  OverLimit: {},
+})
+export type GitHubRawBody = typeof GitHubRawBody.Type
+
+export interface GitHubRawResponse {
+  readonly body: GitHubRawBody
+  readonly rateLimit: Option.Option<ForgeRateLimit>
+}
+
 export type GitHubGraphqlVariable = string | number | boolean | null | ReadonlyArray<GitHubGraphqlVariable> | { readonly [name: string]: GitHubGraphqlVariable }
 
 export type GitHubGraphqlVariables = Readonly<Record<string, GitHubGraphqlVariable>>
@@ -50,5 +71,6 @@ export interface GitHubPort {
   readonly host: ForgeHost
   readonly graphql: (query: string, variables: GitHubGraphqlVariables) => Effect.Effect<GitHubGraphqlResponse, GitHubPortError>
   readonly rest: (request: GitHubRestRequest) => Effect.Effect<GitHubRestResponse, GitHubPortError>
+  readonly raw: (request: GitHubRawRequest) => Effect.Effect<GitHubRawResponse, GitHubPortError>
   readonly viewerLogin: Effect.Effect<string, GitHubPortError>
 }

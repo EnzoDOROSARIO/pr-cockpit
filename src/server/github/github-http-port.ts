@@ -2,7 +2,16 @@ import { DateTime, Duration, Effect, Exit, Option, Redacted, Schema } from 'effe
 import { ForgeRateLimit } from '../../domain/forge-rate-limit.ts'
 import type { ForgeHost } from '../../domain/forge-repository.ts'
 import { GitHubAuthUnavailable, GitHubRequestFailed } from './github-port.ts'
-import type { GitHubGraphqlResponse, GitHubGraphqlVariables, GitHubPort, GitHubPortError, GitHubRestRequest, GitHubRestResponse } from './github-port.ts'
+import type {
+  GitHubGraphqlResponse,
+  GitHubGraphqlVariables,
+  GitHubPort,
+  GitHubPortError,
+  GitHubRawRequest,
+  GitHubRawResponse,
+  GitHubRestRequest,
+  GitHubRestResponse,
+} from './github-port.ts'
 
 export interface GitHubHttpPortOptions {
   readonly host: ForgeHost
@@ -25,6 +34,42 @@ const decodeJsonBody = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.U
 const decodeGraphqlEnvelope = Schema.decodeUnknownEffect(GitHubGraphqlEnvelope)
 const decodeRefusal = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ message: Schema.String })))
 const decodeViewer = Schema.decodeUnknownEffect(Schema.Struct({ viewer: Schema.Struct({ login: Schema.String }) }))
+
+export const GITHUB_RAW_TIME_LIMIT = Duration.seconds(15)
+const MAX_RAW_REDIRECTS = 3
+const MAX_RAW_ERROR_BYTES = 4096
+
+const isRedirectStatus = (status: number): boolean => [301, 302, 303, 307, 308].includes(status)
+
+const discardBody = (response: Response): void => void response.body?.cancel().catch(() => undefined)
+
+const readBytesWithinLimit = async (body: ReadableStream<Uint8Array> | null, limit: number): Promise<Uint8Array | null> => {
+  if (body === null) {
+    return new Uint8Array(0)
+  }
+  const reader = body.getReader()
+  const chunks: Array<Uint8Array> = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) {
+      break
+    }
+    size += value.byteLength
+    if (size > limit) {
+      void reader.cancel().catch(() => undefined)
+      return null
+    }
+    chunks.push(value)
+  }
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return bytes
+}
 
 const rateLimitFromHeaders = (host: ForgeHost, headers: Headers): Option.Option<ForgeRateLimit> => {
   const limit = Number(headers.get('x-ratelimit-limit') ?? Number.NaN)
@@ -124,6 +169,151 @@ export const makeGitHubHttpPort = Effect.fnUntraced(function* (options: GitHubHt
     return answer
   })
 
+  const restOrigin = new URL(roots.rest).origin
+
+  type RawAttempt =
+    | { readonly _tag: 'Answer'; readonly answer: GitHubRawResponse }
+    | { readonly _tag: 'Unauthorized' }
+    | { readonly _tag: 'Failed'; readonly error: GitHubRequestFailed }
+
+  const sendRaw = (request: GitHubRawRequest, token: Redacted.Redacted<string>): Effect.Effect<RawAttempt, never> =>
+    Effect.tryPromise({
+      try: async (signal): Promise<RawAttempt> => {
+        let url = new URL(`${roots.rest}${request.path}`)
+        let response: Response
+        for (let redirects = 0; ; redirects += 1) {
+          const headers: Record<string, string> = { accept: request.accept, 'user-agent': 'pr-cockpit' }
+          if (url.origin === restOrigin) {
+            headers.authorization = `bearer ${Redacted.value(token)}`
+          }
+          response = await options.fetch(url.href, { method: 'GET', signal, headers, redirect: 'manual', credentials: 'omit' })
+          if (!isRedirectStatus(response.status)) {
+            break
+          }
+          discardBody(response)
+          if (redirects >= MAX_RAW_REDIRECTS) {
+            return {
+              _tag: 'Failed',
+              error: new GitHubRequestFailed({
+                host,
+                status: response.status,
+                kind: 'redirects',
+                message: `GitHub raw request failed: GET ${request.path} redirected too many times`,
+              }),
+            }
+          }
+          const location = response.headers.get('location')
+          if (location === null) {
+            return {
+              _tag: 'Failed',
+              error: new GitHubRequestFailed({
+                host,
+                status: response.status,
+                kind: 'redirects',
+                message: `GitHub raw request failed: GET ${request.path} redirected without a location`,
+              }),
+            }
+          }
+          let next: URL
+          try {
+            next = new URL(location, url)
+          } catch {
+            return {
+              _tag: 'Failed',
+              error: new GitHubRequestFailed({
+                host,
+                status: response.status,
+                kind: 'redirects',
+                message: `GitHub raw request failed: GET ${request.path} redirected to an invalid address`,
+              }),
+            }
+          }
+          if (next.protocol !== 'https:' || next.username !== '' || next.password !== '') {
+            return {
+              _tag: 'Failed',
+              error: new GitHubRequestFailed({
+                host,
+                status: response.status,
+                kind: 'redirects',
+                message: `GitHub raw request failed: GET ${request.path} redirected to a refused address`,
+              }),
+            }
+          }
+          url = next
+        }
+        const rateLimit = rateLimitFromHeaders(host, response.headers)
+        if (response.status === 401) {
+          discardBody(response)
+          if (url.origin === restOrigin) {
+            return { _tag: 'Unauthorized' }
+          }
+          return {
+            _tag: 'Failed',
+            error: new GitHubRequestFailed({
+              host,
+              status: 401,
+              message: `GitHub raw request failed: GET ${request.path} answered 401`,
+            }),
+          }
+        }
+        if (response.status !== 200) {
+          const errorBytes = await readBytesWithinLimit(response.body, MAX_RAW_ERROR_BYTES)
+          const text = errorBytes === null ? '' : new TextDecoder().decode(errorBytes)
+          return {
+            _tag: 'Failed',
+            error: new GitHubRequestFailed({
+              host,
+              status: response.status,
+              message: `GitHub raw request failed: GET ${request.path} answered ${response.status}${text.trim() === '' ? '' : `: ${text.slice(0, 300)}`}`,
+              ...Option.match(decodeRefusal(text), { onNone: () => ({}), onSome: ({ message }) => ({ refusal: message }) }),
+            }),
+          }
+        }
+        const announced = Number(response.headers.get('content-length') ?? Number.NaN)
+        if (Number.isFinite(announced) && announced > request.maxBytes) {
+          discardBody(response)
+          return { _tag: 'Answer', answer: { body: { _tag: 'OverLimit' }, rateLimit } }
+        }
+        const bytes = await readBytesWithinLimit(response.body, request.maxBytes)
+        return { _tag: 'Answer', answer: { body: bytes === null ? { _tag: 'OverLimit' } : { _tag: 'Read', bytes }, rateLimit } }
+      },
+      catch: cause =>
+        new GitHubRequestFailed({ host, status: null, kind: 'network', message: `GitHub raw request failed: GET ${request.path}: ${String(cause)}` }),
+    }).pipe(Effect.catch(error => Effect.succeed<RawAttempt>({ _tag: 'Failed', error })))
+
+  const raw = Effect.fn('GitHubPort.raw')(function* (request: GitHubRawRequest) {
+    const readToken = function* () {
+      const first = yield* sendRaw(request, yield* heldToken)
+      let outcome = first
+      if (first._tag === 'Unauthorized') {
+        yield* forgetToken
+        outcome = yield* sendRaw(request, yield* heldToken)
+      }
+      if (outcome._tag === 'Unauthorized') {
+        yield* forgetToken
+        return yield* new GitHubAuthUnavailable({ host, reason: 'signed-out', message: `GitHub rejected the gh token for ${host}` })
+      }
+      if (outcome._tag === 'Failed') {
+        return yield* outcome.error
+      }
+      return outcome.answer
+    }
+    return yield* Effect.gen(readToken).pipe(
+      Effect.timeoutOrElse({
+        duration: GITHUB_RAW_TIME_LIMIT,
+        orElse: () =>
+          Effect.fail(
+            new GitHubRequestFailed({
+              host,
+              status: null,
+              kind: 'time',
+              message: `GitHub raw request timed out: GET ${request.path}`,
+            }),
+          ),
+      }),
+    )
+  })
+
   const viewerLogin = Effect.gen(function* () {
     const response = yield* graphql('query PrCockpitViewer { viewer { login } }', {})
     const decoded = yield* decodeViewer(response.data).pipe(
@@ -134,6 +324,6 @@ export const makeGitHubHttpPort = Effect.fnUntraced(function* (options: GitHubHt
     return decoded.viewer.login
   }).pipe(Effect.withSpan('GitHubPort.viewerLogin'))
 
-  const port: GitHubPort = { host, graphql, rest, viewerLogin }
+  const port: GitHubPort = { host, graphql, rest, raw, viewerLogin }
   return port
 })

@@ -3,6 +3,18 @@ import { Schema } from 'effect'
 export const PullRequestFileStatus = Schema.Literals(['added', 'modified', 'removed', 'renamed', 'copied', 'unchanged'])
 export type PullRequestFileStatus = typeof PullRequestFileStatus.Type
 
+export const isRepositoryFilePath = (path: string): boolean =>
+  path.length > 0 && path.split('/').every(segment => segment !== '' && segment !== '.' && segment !== '..')
+
+const isRepositoryFilePathCheck = Schema.makeFilter(
+  (path: string) => isRepositoryFilePath(path) || 'expected a repository path without empty, . or .. segments',
+)
+
+export const RepositoryFilePath = Schema.String.check(isRepositoryFilePathCheck).annotate({
+  description: 'A path inside a repository, with no empty, . or .. segment',
+})
+export type RepositoryFilePath = typeof RepositoryFilePath.Type
+
 export const PullRequestFile = Schema.Struct({
   path: Schema.String,
   previousPath: Schema.NullOr(Schema.String),

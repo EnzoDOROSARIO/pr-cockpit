@@ -15,7 +15,7 @@ import type { PullRequestFilterOptionKind, PullRequestFilterOptions } from '../.
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidates } from '../../domain/pull-request-review.ts'
 import type { PullRequestFileViewedResult, PullRequestFileViewedWrite, PullRequestViewedFiles } from '../../domain/pull-request-viewed-files.ts'
-import type { PullRequestImageRef, PullRequestImageResult } from '../../domain/pull-request-image.ts'
+import type { PullRequestChangedImage, PullRequestChangedImageRequest, PullRequestImageRef, PullRequestImageResult } from '../../domain/pull-request-image.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
 
@@ -142,6 +142,10 @@ export interface ForgeStrategy {
     pullRequest: PullRequestTarget,
     image: PullRequestImageRef,
   ) => Effect.Effect<PullRequestImageResult, ForgeError | ForgePullRequestNotFound>
+  readonly pullRequestChangedImage: (
+    pullRequest: PullRequestTarget,
+    request: PullRequestChangedImageRequest,
+  ) => Effect.Effect<PullRequestChangedImage, ForgeError | ForgePullRequestNotFound>
   readonly reviewerCandidates: (pullRequest: PullRequestTarget, search: string) => Effect.Effect<ReviewerCandidates, ForgeError | ForgePullRequestNotFound>
   readonly runReviewWrite: (
     pullRequest: PullRequestTarget,

@@ -8,6 +8,7 @@ import { RefetchReason } from '../../contracts/pull-request-refresh-contracts.ts
 import { MergeMethod } from '../../domain/forge-capabilities.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { ChosenLinesMessage } from '../pull-request-handoff/chosen-lines-message.ts'
+import { ChangedImageMessage } from './changed-image-message.ts'
 import { HandoffMessage } from '../pull-request-handoff/handoff-message.ts'
 import { CommitsMessage } from '../pull-request-commits/commits-message.ts'
 import { ConversationMessage } from '../pull-request-conversation/conversation-message.ts'
@@ -43,6 +44,7 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   GotCommitsMessage: { message: CommitsMessage },
   GotConversationMessage: { message: ConversationMessage },
   GotViewedFilesMessage: { message: ViewedFilesMessage },
+  GotChangedImageMessage: { message: ChangedImageMessage },
   CompletedHighlightPullRequestFiles: { tones: PullRequestFileTones },
   ToggledFile: { path: Schema.String, open: Schema.Boolean },
   ToggledAllFiles: { open: Schema.Boolean },
@@ -82,3 +84,5 @@ export type PullRequestDetailPanelMessage = typeof PullRequestDetailPanelMessage
 export const gotViewedFilesMessage = (message: ViewedFilesMessage) => PullRequestDetailPanelMessage.GotViewedFilesMessage({ message })
 
 export const gotConversationMessage = (message: ConversationMessage) => PullRequestDetailPanelMessage.GotConversationMessage({ message })
+
+export const gotChangedImageMessage = (message: ChangedImageMessage) => PullRequestDetailPanelMessage.GotChangedImageMessage({ message })

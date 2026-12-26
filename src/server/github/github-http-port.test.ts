@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
-import { Effect, Redacted } from 'effect'
+import { Effect, Fiber, Redacted } from 'effect'
+import { TestClock } from 'effect/testing'
 import { ForgeHost } from '../../domain/forge-repository.ts'
 import { makeGitHubHttpPort } from './github-http-port.ts'
 import { GitHubAuthUnavailable } from './github-port.ts'
@@ -171,6 +172,192 @@ describe('makeGitHubHttpPort', () => {
       yield* port.graphql('query { ok }', {})
 
       expect(scripted.seen()[0]?.url).toBe('https://github.example.com/api/graphql')
+    }),
+  )
+})
+
+interface RawSeenRequest {
+  readonly url: string
+  readonly method: string
+  readonly accept: string | null
+  readonly authorization: string | null
+  readonly redirect: string
+  readonly credentials: string
+}
+
+const makeRawFetch = (respond: (url: string) => Response | Promise<Response>) => {
+  const seen: Array<RawSeenRequest> = []
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const headers = new Headers(init?.headers)
+    seen.push({
+      url: String(input),
+      method: init?.method ?? 'GET',
+      accept: headers.get('accept'),
+      authorization: headers.get('authorization'),
+      redirect: String(init?.redirect),
+      credentials: String(init?.credentials),
+    })
+    return await respond(String(input))
+  }
+  return { fetch, seen }
+}
+
+const rawRequest = { path: '/repos/octo-org/octo-repo/contents/a.png?ref=abc', accept: 'application/vnd.github.raw+json', maxBytes: 1024 }
+
+describe('GitHubPort.raw', () => {
+  it.effect('reads raw bytes with the viewer token and the raw media type', () =>
+    Effect.gen(function* () {
+      const bytes = new Uint8Array([1, 2, 3, 4])
+      const scripted = makeRawFetch(
+        () => new Response(bytes, { headers: { 'x-ratelimit-limit': '5000', 'x-ratelimit-remaining': '4990', 'x-ratelimit-reset': '1797163200' } }),
+      )
+      const port = yield* makeGitHubHttpPort({ host, fetch: scripted.fetch, readToken: makeCountingTokenSource().readToken })
+
+      const answer = yield* port.raw(rawRequest)
+
+      expect(answer.body).toEqual({ _tag: 'Read', bytes })
+      expect(answer.rateLimit._tag).toBe('Some')
+      expect(scripted.seen).toEqual([
+        {
+          url: 'https://api.github.com/repos/octo-org/octo-repo/contents/a.png?ref=abc',
+          method: 'GET',
+          accept: 'application/vnd.github.raw+json',
+          authorization: 'bearer token-1',
+          redirect: 'manual',
+          credentials: 'omit',
+        },
+      ])
+    }),
+  )
+
+  it.effect('does not carry the token to another host on a redirect, and keeps it on the same host', () =>
+    Effect.gen(function* () {
+      const bytes = new Uint8Array([5])
+      const scripted = makeRawFetch(url =>
+        url === 'https://api.github.com/repos/octo-org/octo-repo/contents/a.png?ref=abc'
+          ? new Response(null, { status: 302, headers: { location: 'https://other.example/raw' } })
+          : url === 'https://other.example/raw'
+            ? new Response(null, { status: 302, headers: { location: 'https://api.github.com/final' } })
+            : new Response(bytes),
+      )
+      const port = yield* makeGitHubHttpPort({ host, fetch: scripted.fetch, readToken: makeCountingTokenSource().readToken })
+
+      expect((yield* port.raw(rawRequest)).body).toEqual({ _tag: 'Read', bytes })
+      expect(scripted.seen.map(request => [request.url, request.authorization])).toEqual([
+        ['https://api.github.com/repos/octo-org/octo-repo/contents/a.png?ref=abc', 'bearer token-1'],
+        ['https://other.example/raw', null],
+        ['https://api.github.com/final', 'bearer token-1'],
+      ])
+    }),
+  )
+
+  it.effect('gives up after too many redirects and refuses a redirect off https', () =>
+    Effect.gen(function* () {
+      const endless = makeRawFetch(() => new Response(null, { status: 302, headers: { location: '/again' } }))
+      const looping = yield* makeGitHubHttpPort({ host, fetch: endless.fetch, readToken: makeCountingTokenSource().readToken })
+      const loopError = yield* Effect.flip(looping.raw(rawRequest))
+      expect(loopError).toMatchObject({ _tag: 'GitHubRequestFailed', status: 302, kind: 'redirects' })
+      expect(endless.seen).toHaveLength(4)
+
+      const insecure = makeRawFetch(() => new Response(null, { status: 302, headers: { location: 'http://other.example/raw' } }))
+      const refused = yield* makeGitHubHttpPort({ host, fetch: insecure.fetch, readToken: makeCountingTokenSource().readToken })
+      const insecureError = yield* Effect.flip(refused.raw(rawRequest))
+      expect(insecureError).toMatchObject({ _tag: 'GitHubRequestFailed', status: 302, kind: 'redirects' })
+      expect(insecure.seen).toHaveLength(1)
+    }),
+  )
+
+  it.effect('answers a 401 from a redirected host as a plain failure without reading the token again', () =>
+    Effect.gen(function* () {
+      const tokens = makeCountingTokenSource()
+      const scripted = makeRawFetch(url =>
+        url === 'https://api.github.com/repos/octo-org/octo-repo/contents/a.png?ref=abc'
+          ? new Response(null, { status: 302, headers: { location: 'https://other.example/protected' } })
+          : Response.json({ message: 'Unauthorized' }, { status: 401 }),
+      )
+      const port = yield* makeGitHubHttpPort({ host, fetch: scripted.fetch, readToken: tokens.readToken })
+
+      const error = yield* Effect.flip(port.raw(rawRequest))
+
+      expect(error).toMatchObject({ _tag: 'GitHubRequestFailed', status: 401 })
+      expect(tokens.reads()).toBe(1)
+      expect(scripted.seen.map(request => [request.url, request.authorization])).toEqual([
+        ['https://api.github.com/repos/octo-org/octo-repo/contents/a.png?ref=abc', 'bearer token-1'],
+        ['https://other.example/protected', null],
+      ])
+    }),
+  )
+
+  it.effect('stops reading past the byte limit without loading the rest, even when the length lies', () =>
+    Effect.gen(function* () {
+      for (const headers of [{}, { 'content-length': '33' }]) {
+        let sent = 0
+        let cancelled = false
+        const endless = new ReadableStream<Uint8Array>({
+          pull: controller => {
+            sent += 1
+            controller.enqueue(new Uint8Array(1024 * 1024))
+          },
+          cancel: () => {
+            cancelled = true
+          },
+        })
+        const scripted = makeRawFetch(() => new Response(endless, { headers }))
+        const port = yield* makeGitHubHttpPort({ host, fetch: scripted.fetch, readToken: makeCountingTokenSource().readToken })
+
+        const answer = yield* port.raw({ ...rawRequest, maxBytes: 2 * 1024 * 1024 })
+
+        expect(answer.body).toEqual({ _tag: 'OverLimit' })
+        expect(cancelled).toBe(true)
+        expect(sent).toBeLessThan(5)
+      }
+    }),
+  )
+
+  it.effect('reports a HTTP failure with its status and refusal, and retries once with a fresh token on 401', () =>
+    Effect.gen(function* () {
+      const notFound = makeRawFetch(() => Response.json({ message: 'Not Found' }, { status: 404 }))
+      const missing = yield* makeGitHubHttpPort({ host, fetch: notFound.fetch, readToken: makeCountingTokenSource().readToken })
+      const error = yield* Effect.flip(missing.raw(rawRequest))
+      expect(error).toMatchObject({ _tag: 'GitHubRequestFailed', status: 404, refusal: 'Not Found' })
+      expect(JSON.stringify(error)).not.toContain('token-')
+
+      const tokens = makeCountingTokenSource()
+      let calls = 0
+      const unauthorizedThenBytes = makeRawFetch(() => {
+        calls += 1
+        return calls === 1 ? Response.json({ message: 'Bad credentials' }, { status: 401 }) : new Response(new Uint8Array([7]))
+      })
+      const refreshed = yield* makeGitHubHttpPort({ host, fetch: unauthorizedThenBytes.fetch, readToken: tokens.readToken })
+      expect((yield* refreshed.raw(rawRequest)).body).toEqual({ _tag: 'Read', bytes: new Uint8Array([7]) })
+      expect(tokens.reads()).toBe(2)
+    }),
+  )
+
+  it.effect('gives up after 15 seconds and stops the request', () =>
+    Effect.gen(function* () {
+      const aborted: Array<boolean> = []
+      const scripted = makeRawFetch(
+        () =>
+          new Promise<Response>((_resolve, reject) => {
+            aborted.push(false)
+          }),
+      )
+      const fetchWithAbort: typeof globalThis.fetch = (input, init) => {
+        init?.signal?.addEventListener('abort', () => {
+          aborted[aborted.length - 1] = true
+        })
+        return scripted.fetch(input, init)
+      }
+      const port = yield* makeGitHubHttpPort({ host, fetch: fetchWithAbort, readToken: makeCountingTokenSource().readToken })
+      const running = yield* Effect.forkChild(port.raw(rawRequest))
+      yield* TestClock.adjust('14 seconds')
+      expect(aborted).toEqual([false])
+      yield* TestClock.adjust('1 second')
+      const error = yield* Effect.flip(Fiber.join(running))
+      expect(error).toMatchObject({ _tag: 'GitHubRequestFailed', status: null, kind: 'time' })
+      expect(error.message).toContain('timed out')
+      expect(aborted).toEqual([true])
     }),
   )
 })

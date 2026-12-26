@@ -2,7 +2,15 @@ import { Effect, Option } from 'effect'
 import type { ForgeRateLimit } from '../domain/forge-rate-limit.ts'
 import { ForgeHost } from '../domain/forge-repository.ts'
 import { GitHubRequestFailed } from '../server/github/github-port.ts'
-import type { GitHubGraphqlError, GitHubGraphqlVariables, GitHubPort, GitHubPortError, GitHubRestRequest } from '../server/github/github-port.ts'
+import type {
+  GitHubGraphqlError,
+  GitHubGraphqlVariables,
+  GitHubPort,
+  GitHubPortError,
+  GitHubRawBody,
+  GitHubRawRequest,
+  GitHubRestRequest,
+} from '../server/github/github-port.ts'
 
 export interface ReplayedGraphqlCall {
   readonly operationName: string
@@ -15,10 +23,15 @@ export type GraphqlReplay =
 
 export type RestReplay = { readonly _tag: 'Answer'; readonly body: unknown } | { readonly _tag: 'Failure'; readonly error: GitHubPortError }
 
+export type RawReplay =
+  | { readonly _tag: 'Answer'; readonly body: GitHubRawBody; readonly rateLimit?: ForgeRateLimit }
+  | { readonly _tag: 'Failure'; readonly error: GitHubPortError }
+
 export interface ReplayingGitHubPort {
   readonly port: GitHubPort
   readonly graphqlCalls: () => ReadonlyArray<ReplayedGraphqlCall>
   readonly restCalls: () => ReadonlyArray<GitHubRestRequest>
+  readonly rawCalls: () => ReadonlyArray<GitHubRawRequest>
   readonly viewerLookups: () => number
 }
 
@@ -29,10 +42,12 @@ export const makeReplayingGitHubPort = (options: {
   readonly viewer: string | GitHubPortError
   readonly answer?: (call: ReplayedGraphqlCall) => GraphqlReplay
   readonly answerRest?: (request: GitHubRestRequest) => RestReplay
+  readonly answerRaw?: (request: GitHubRawRequest) => RawReplay
 }): ReplayingGitHubPort => {
   const host = ForgeHost.make(options.host ?? 'github.com')
   const calls: Array<ReplayedGraphqlCall> = []
   const restCalls: Array<GitHubRestRequest> = []
+  const rawCalls: Array<GitHubRawRequest> = []
   let viewerLookups = 0
   const unanswered = (what: string) => ({
     _tag: 'Failure' as const,
@@ -55,10 +70,18 @@ export const makeReplayingGitHubPort = (options: {
         const replay = options.answerRest?.(request) ?? unanswered(`${request.method} ${request.path}`)
         return replay._tag === 'Failure' ? Effect.fail(replay.error) : Effect.succeed({ status: 200, body: replay.body, rateLimit: Option.none() })
       }),
+    raw: request =>
+      Effect.suspend(() => {
+        rawCalls.push(request)
+        const replay = options.answerRaw?.(request) ?? unanswered(`GET ${request.path}`)
+        return replay._tag === 'Failure'
+          ? Effect.fail(replay.error)
+          : Effect.succeed({ body: replay.body, rateLimit: Option.fromUndefinedOr(replay.rateLimit) })
+      }),
     viewerLogin: Effect.suspend(() => {
       viewerLookups += 1
       return typeof options.viewer === 'string' ? Effect.succeed(options.viewer) : Effect.fail(options.viewer)
     }),
   }
-  return { port, graphqlCalls: () => [...calls], restCalls: () => [...restCalls], viewerLookups: () => viewerLookups }
+  return { port, graphqlCalls: () => [...calls], restCalls: () => [...restCalls], rawCalls: () => [...rawCalls], viewerLookups: () => viewerLookups }
 }

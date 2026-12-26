@@ -204,7 +204,7 @@ describe('Pull request panel: files changed', () => {
       const s = yield* filesScene(
         [
           makePullRequestFile({ ...none, path: 'new.ts', previousPath: 'old.ts', status: 'renamed' }),
-          makePullRequestFile({ ...none, path: 'logo.png', status: 'added' }),
+          makePullRequestFile({ ...none, path: 'archive.zip', status: 'added' }),
           makePullRequestFile({ ...none, path: 'schema.json', additions: 300 }),
         ],
         true,
@@ -216,7 +216,7 @@ describe('Pull request panel: files changed', () => {
         .toHaveText('renamed')
         .expect(inFile('new.ts', Locator.attr('data-diff-missing')))
         .toHaveText('Moved without changes.')
-        .expect(inFile('logo.png', Locator.attr('data-diff-missing')))
+        .expect(inFile('archive.zip', Locator.attr('data-diff-missing')))
         .toHaveAttribute('data-diff-missing', 'no-text')
         .expect(inFile('schema.json', Locator.attr('data-diff-missing')))
         .toHaveAttribute('data-diff-missing', 'too-large')

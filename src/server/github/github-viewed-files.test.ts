@@ -91,6 +91,7 @@ const controlledStrategy = (answer: (operationName: string, variables: GitHubGra
           return answer(operationName, variables)
         }),
       rest: () => Effect.fail(new GitHubRequestFailed({ host, status: 500, message: 'REST not used' })),
+      raw: () => Effect.fail(new GitHubRequestFailed({ host, status: 500, message: 'Raw read not used' })),
       viewerLogin: Effect.succeed('ada'),
     }
     return { strategy: yield* makeGitHubStrategy(port), calls: () => [...calls] }

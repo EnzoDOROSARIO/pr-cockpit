@@ -23,6 +23,7 @@ export interface ReviewContext {
   readonly chosenLines: ChosenLinesState
   readonly pullRequest: PullRequestTarget
   readonly pullRequestUrl: string
+  readonly baseBranch?: string | null
   readonly newCommits: ReviewFacts['newCommits']
   readonly newestHeadSha: string | null
   readonly permissions: ReviewPermissions

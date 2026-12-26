@@ -5,6 +5,7 @@ import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
 import { anchorInHunks, diffLineRefOf } from '../../domain/diff-placement.ts'
 import { initiallyOpenPaths, missingPatchReasonOf } from '../../domain/pull-request-files.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
+import { isImagePath } from '../../domain/pull-request-image.ts'
 import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
 import { LineCounts } from '../components/pull-request-meta.ts'
 import { css } from '../design/css.ts'
@@ -31,6 +32,9 @@ import {
 import type { ViewedFilesHere } from '../pull-request-viewed-files/viewed-files-state.ts'
 import type { ReviewThread } from '../../domain/pull-request-activity.ts'
 import { DiffRow } from './diff-row.ts'
+import { ChangedImageArea } from './changed-image-view.ts'
+import { changedImageEntryOf, changedImagesKeyOf } from './changed-images-state.ts'
+import type { ChangedImagesState } from './changed-images-state.ts'
 import type { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { parsedHunksOf } from './parsed-patch-hunks.ts'
 import { tokensOfLine } from './pull-request-file-tones.ts'
@@ -349,6 +353,8 @@ const ChangedFile = (
     readonly chooseLines: boolean
     readonly wrapLines: boolean
     readonly viewed: ViewedFilesHere | undefined
+    readonly changedImages: ChangedImagesState
+    readonly changedImageDiffKey: string
     readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
   },
 ) => {
@@ -360,6 +366,22 @@ const ChangedFile = (
   const dragActive = context.review.choosing !== null
   const choosingLinesActive = context.review.choosingLines !== null
   const liveHere = (choosingLinesActive && context.review.choosingLines?.path === file.path) || (dragActive && context.review.choosing?.path === file.path)
+  const replacesMissingNote = isImagePath(file.path) && file.patch === null && missingPatchReasonOf(file) === 'no-text'
+  const imageArea = isImagePath(file.path)
+    ? ChangedImageArea(h, {
+        file,
+        pullRequest: context.pullRequest,
+        shownDiff: context.shownDiff,
+        diffKey: options.changedImageDiffKey,
+        entry: changedImageEntryOf(options.changedImages, options.changedImageDiffKey, file.path),
+      })
+    : null
+  const patchContent = () =>
+    holdsChoice
+      ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor, wrapLines })
+      : fileReview !== null && (hasFileReview(fileReview) || liveHere)
+        ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor: null, wrapLines })
+        : h.lazy(FilePatch, file, tones, commentable, chooseLines, dragActive, choosingLinesActive, wrapLines)
   return h.section
     .key(file.path)
     .class(styles.file)
@@ -384,12 +406,7 @@ const ChangedFile = (
         ViewedFileToggle(h, { file, viewed }),
       ),
       ViewedFileAside(h, { file, viewed }),
-      open &&
-        (holdsChoice
-          ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor, wrapLines })
-          : fileReview !== null && (hasFileReview(fileReview) || liveHere)
-            ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor: null, wrapLines })
-            : h.lazy(FilePatch, file, tones, commentable, chooseLines, dragActive, choosingLinesActive, wrapLines)),
+      open && (replacesMissingNote ? imageArea : imageArea === null ? patchContent() : [imageArea, patchContent()]),
       open && fileReview !== null && FileReviewLeftovers(h, fileReview),
     )
 }
@@ -424,12 +441,14 @@ const FilesList = (
     readonly diffSettings: DiffSettings
     readonly diffOptionsOpen: boolean
     readonly viewed?: ViewedFilesHere
+    readonly changedImages: ChangedImagesState
     readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
     readonly toggleAllFiles: (open: boolean) => PullRequestDetailPanelMessage
     readonly truncatedText?: string
   },
 ) => {
-  const { files, folds, tones, review, context, commentable, chooseLines, diffSettings, viewed } = options
+  const { files, folds, tones, review, context, commentable, chooseLines, diffSettings, viewed, changedImages } = options
+  const changedImageDiffKey = changedImagesKeyOf(context.pullRequest, context.shownDiff, context.baseBranch ?? null)
   const initiallyOpen = initiallyOpenPaths(files.files)
   const isOpen = (path: string) => folds[path] ?? initiallyOpen.has(path)
   const anyOpen = files.files.some(file => isOpen(file.path))
@@ -468,6 +487,8 @@ const FilesList = (
         chooseLines,
         wrapLines: diffSettings.wrapLines,
         viewed,
+        changedImages,
+        changedImageDiffKey,
         toggleFile: options.toggleFile,
       }),
     ),
@@ -484,6 +505,7 @@ export interface FilesChangedOptions {
   readonly activity: ActivityDisplay
   readonly context: ReviewContext
   readonly viewed?: ViewedFilesHere
+  readonly changedImages?: ChangedImagesState
   readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
   readonly toggleAllFiles: (open: boolean) => PullRequestDetailPanelMessage
   readonly header?: View.Input<PullRequestDetailPanelMessage>
@@ -569,6 +591,7 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
               commentable,
               chooseLines,
               ...(options.viewed === undefined ? null : { viewed: options.viewed }),
+              changedImages: options.changedImages ?? { diffKey: '', entries: {} },
               toggleFile: options.toggleFile,
               toggleAllFiles: options.toggleAllFiles,
               ...(options.truncatedText === undefined ? null : { truncatedText: options.truncatedText }),
