@@ -29,6 +29,7 @@ import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
 import { LineAboveRef, LineBelowRef, ReviewFieldForm } from './review-field-view.ts'
 import { ThreadCard } from './review-thread-view.ts'
+import { DiffSpotUnderRef } from '../pull-request-detail/diff-focus-refs.ts'
 import { rowsOfFileHunk } from '../pull-request-detail/whitespace-hunks.ts'
 
 const styles = {
@@ -428,12 +429,14 @@ const Spot = (h: ReviewH, context: ReviewContext, options: { readonly spot: Revi
   ]
 }
 
-export const HunkSpotUnder = (h: ReviewH, options: { readonly review: FileReview; readonly spot: ReviewSpot; readonly key: string }) =>
-  h.div
-    .key(options.key)
-    .class(styles.under)
-    .attr('data-diff-under-line', '')
-    .children(Spot(h, options.review.context, { spot: options.spot, onItsLine: true }))
+export const HunkSpotUnder = (
+  h: ReviewH,
+  options: { readonly review: FileReview; readonly spot: ReviewSpot; readonly key: string; readonly refKey?: string },
+) => {
+  const block = h.div.key(options.key).class(styles.under).attr('data-diff-under-line', '').attr('tabIndex', '-1')
+  const placed = options.refKey === undefined ? block : block.ref(DiffSpotUnderRef.at(options.refKey))
+  return placed.children(Spot(h, options.review.context, { spot: options.spot, onItsLine: true }))
+}
 
 export const FileReviewLeftovers = (h: ReviewH, review: FileReview) =>
   !isEmptySpot(review.leftovers) &&

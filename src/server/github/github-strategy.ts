@@ -13,6 +13,7 @@ import { mergePullRequestFilterOptions } from '../../domain/pull-request-filter-
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import type { PullRequestImageRef, PullRequestImageText } from '../../domain/pull-request-image.ts'
 import type { PullRequestFileTextRequest } from '../../domain/pull-request-file-text.ts'
+import type { PullRequestFileDiffRequest } from '../../domain/pull-request-file-diff.ts'
 import { pullRequestReviewWriteRefusal } from '../../domain/pull-request-review.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import type { PullRequestFileViewedWrite } from '../../domain/pull-request-viewed-files.ts'
@@ -101,6 +102,7 @@ import type { DownloadGitHubImage } from './github-image-download.ts'
 import { makeGitHubChangedImageReader } from './github-changed-image.ts'
 import { makeGitHubCommitContentReader } from './github-commit-content.ts'
 import { makeGitHubFileTextReader } from './github-file-text.ts'
+import { makeGitHubFileDiffReader } from './github-file-diff.ts'
 import { makeGitHubMergeBaseReader } from './github-merge-base.ts'
 import {
   GITHUB_DESCRIPTION_HTML_QUERY,
@@ -834,6 +836,12 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     mergeBaseOf,
   })
   const fileTextReader = makeGitHubFileTextReader({ readBytes: readCommitContent })
+  const fileDiffReader = yield* makeGitHubFileDiffReader({
+    rest: request => port.rest(request),
+    raw: request => port.raw(request),
+    mergeBaseOf,
+    toForgeError,
+  })
 
   const pullRequestChangedImage = Effect.fn('GitHubStrategy.pullRequestChangedImage')(function* (
     pullRequest: PullRequestTarget,
@@ -844,6 +852,10 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
 
   const pullRequestFileText = Effect.fn('GitHubStrategy.pullRequestFileText')(function* (pullRequest: PullRequestTarget, request: PullRequestFileTextRequest) {
     return yield* fileTextReader(pullRequest, request)
+  })
+
+  const pullRequestFileDiff = Effect.fn('GitHubStrategy.pullRequestFileDiff')(function* (pullRequest: PullRequestTarget, request: PullRequestFileDiffRequest) {
+    return yield* fileDiffReader(pullRequest, request)
   })
 
   const reviewerCandidates = Effect.fn('GitHubStrategy.reviewerCandidates')(function* (pullRequest: PullRequestTarget, search: string) {
@@ -969,6 +981,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     pullRequestImage,
     pullRequestChangedImage,
     pullRequestFileText,
+    pullRequestFileDiff,
     reviewerCandidates,
     runReviewWrite,
   }

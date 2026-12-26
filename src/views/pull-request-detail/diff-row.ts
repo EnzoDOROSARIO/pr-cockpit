@@ -1,6 +1,7 @@
 import type { Html } from '@effect/ui/html'
 import { toneClasses } from '@notrecode/web-plugin/highlight-tones'
 import { diffLineRefOf } from '../../domain/diff-placement.ts'
+import { cutDiffLineNote, cutDiffLineText, DIFF_LINE_DISPLAY_CHARACTER_LIMIT } from '../../domain/pull-request-file-diff.ts'
 import type { PatchLine } from '../../domain/unified-patch.ts'
 import { css } from '../design/css.ts'
 import type { LineTokens } from './pull-request-file-tones.ts'
@@ -51,21 +52,47 @@ const signs = { added: '+', removed: '−', context: '', note: '' } as const sat
 const stripBom = (text: string): string => (text.startsWith('\uFEFF') ? text.slice(1) : text)
 
 const LineText = <M>(h: Html.H<M>, line: PatchLine, tokens: LineTokens | null) => {
-  const text = stripBom(line.text)
-  if (tokens === null) {
-    return text
-  }
-  let stripped = false
-  const displayTokens = tokens.map(token => {
-    if (stripped || token.text === '') {
-      return token
+  const rawText = stripBom(line.text)
+  const cut = cutDiffLineText(rawText)
+  const displayTokens =
+    tokens === null
+      ? null
+      : (() => {
+          let stripped = false
+          return tokens.map(token => {
+            if (stripped || token.text === '') {
+              return token
+            }
+            stripped = true
+            return { ...token, text: stripBom(token.text) }
+          })
+        })()
+  const renderTokens = (limit: number | null) => {
+    if (displayTokens === null) {
+      return limit === null ? rawText : cut.displayed
     }
-    stripped = true
-    return { ...token, text: stripBom(token.text) }
-  })
-  return displayTokens.map(token =>
-    token.tone === null ? token.text : h.span.class(toneClasses[token.tone]).attr('data-tone', token.tone).children(token.text),
-  )
+    const spans: Array<ReturnType<typeof h.span> | string> = []
+    let left = limit
+    for (const token of displayTokens) {
+      if (left !== null && left <= 0) {
+        break
+      }
+      if (left === null) {
+        spans.push(token.tone === null ? token.text : h.span.class(toneClasses[token.tone]).attr('data-tone', token.tone).children(token.text))
+        continue
+      }
+      const chars = Array.from(token.text)
+      const keptCount = Math.min(chars.length, left)
+      const kept = keptCount === chars.length ? token.text : chars.slice(0, keptCount).join('')
+      left -= keptCount
+      spans.push(token.tone === null ? kept : h.span.class(toneClasses[token.tone]).attr('data-tone', token.tone).children(kept))
+    }
+    if (limit !== null) {
+      spans.push(cutDiffLineNote(cut.omitted))
+    }
+    return spans
+  }
+  return renderTokens(cut.omitted === 0 ? null : DIFF_LINE_DISPLAY_CHARACTER_LIMIT)
 }
 
 export const DiffRow = <M>(

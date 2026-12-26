@@ -19,6 +19,7 @@ import type { PullRequestTimeline } from '../../domain/pull-request-timeline.ts'
 import type { PullRequestFileViewedResult, PullRequestFileViewedWrite, PullRequestViewedFiles } from '../../domain/pull-request-viewed-files.ts'
 import type { PullRequestChangedImage, PullRequestChangedImageRequest, PullRequestImageRef, PullRequestImageResult } from '../../domain/pull-request-image.ts'
 import type { PullRequestFileText, PullRequestFileTextRequest } from '../../domain/pull-request-file-text.ts'
+import type { PullRequestFileDiff, PullRequestFileDiffRequest } from '../../domain/pull-request-file-diff.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
 
@@ -184,6 +185,7 @@ export interface ForgeStrategy {
     request: PullRequestChangedImageRequest,
   ) => Effect.Effect<PullRequestChangedImage, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestFileText: (pullRequest: PullRequestTarget, request: PullRequestFileTextRequest) => Effect.Effect<PullRequestFileText, ForgeError>
+  readonly pullRequestFileDiff: (pullRequest: PullRequestTarget, request: PullRequestFileDiffRequest) => Effect.Effect<PullRequestFileDiff, ForgeError>
   readonly reviewerCandidates: (pullRequest: PullRequestTarget, search: string) => Effect.Effect<ReviewerCandidates, ForgeError | ForgePullRequestNotFound>
   readonly runReviewWrite: (
     pullRequest: PullRequestTarget,

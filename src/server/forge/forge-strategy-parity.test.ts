@@ -725,3 +725,125 @@ describe('the in-memory forge answers file text as the GitHub strategy does', ()
     }),
   )
 })
+
+describe('the in-memory forge answers file diffs as the GitHub strategy does', () => {
+  const repository = makeRepositoryRef()
+  const baseSha = '1'.repeat(40)
+  const mergeBaseSha = '2'.repeat(40)
+  const headSha = '3'.repeat(40)
+  const parentSha = '4'.repeat(40)
+  const compareDiff = [
+    'diff --git a/src/a.ts b/src/a.ts',
+    '--- a/src/a.ts',
+    '+++ b/src/a.ts',
+    '@@ -1 +1 @@',
+    '-old',
+    '+new',
+    'diff --git a/src/old.ts b/src/new.ts',
+    'similarity index 80%',
+    'rename from src/old.ts',
+    'rename to src/new.ts',
+    '--- a/src/old.ts',
+    '+++ b/src/new.ts',
+    '@@ -1 +1 @@',
+    '-left',
+    '+right',
+    '',
+  ].join('\n')
+  const commitDiff = ['diff --git a/src/a.ts b/src/a.ts', '--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1 +1 @@', '-before', '+after', ''].join('\n')
+  const requestOf = (overrides: Partial<Parameters<ForgeStrategy['pullRequestFileDiff']>[1]> = {}) => ({
+    shownDiff: { _tag: 'AllChanges' as const, headSha },
+    path: 'src/a.ts',
+    previousPath: null,
+    status: 'modified' as const,
+    additions: 1,
+    deletions: 1,
+    ...overrides,
+  })
+
+  const harnesses = () =>
+    Effect.gen(function* () {
+      const replaying = makeReplayingGitHubPort({
+        viewer: 'ada',
+        answerRest: request => {
+          if (request.path === '/repos/octo-org/octo-repo/pulls/7') {
+            return { _tag: 'Answer', body: { base: { sha: baseSha } } }
+          }
+          if (request.path === `/repos/octo-org/octo-repo/compare/${baseSha}...${headSha}?per_page=1&page=2`) {
+            return { _tag: 'Answer', body: { merge_base_commit: { sha: mergeBaseSha } } }
+          }
+          if (request.path.includes('/pulls/7/files')) {
+            return { _tag: 'Answer', body: [] }
+          }
+          if (request.path.startsWith(`/repos/octo-org/octo-repo/commits/${headSha}?`)) {
+            return {
+              _tag: 'Answer',
+              body: {
+                sha: headSha,
+                parents: [{ sha: parentSha }],
+                files: [{ filename: 'src/a.ts', status: 'modified', additions: 1, deletions: 1 }],
+              },
+            }
+          }
+          return { _tag: 'Failure', error: new GitHubRequestFailed({ host: target.host, status: 404, message: 'answered 404' }) }
+        },
+        answerRaw: request => ({
+          _tag: 'Answer',
+          body: {
+            _tag: 'Read',
+            bytes: new TextEncoder().encode(request.path.includes('/compare/') ? compareDiff : commitDiff),
+          },
+        }),
+      })
+      const gitHub = yield* makeGitHubStrategy(replaying.port)
+      const file = makePullRequestFile({ path: 'src/a.ts', patch: null })
+      const inMemory = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        details: [makePullRequestDetail({ number: 7, headSha })],
+        commits: [{ pullRequest: target, commits: [{ ...makePullRequestCommit({ sha: headSha }), parentSha, files: [file] }] }],
+        baseShas: [{ pullRequest: target, baseSha }],
+        mergeBases: [{ repository, baseSha, headSha, mergeBaseSha }],
+        fileDiffs: [
+          { repository, from: mergeBaseSha, to: headSha, text: compareDiff },
+          { repository, from: null, to: headSha, text: commitDiff },
+        ],
+      })
+      return { gitHub, inMemory, replaying }
+    })
+
+  it.effect('answers head, one commit, renamed, absent and refused alike, sharing one full diff read', () =>
+    Effect.gen(function* () {
+      const { gitHub, inMemory, replaying } = yield* harnesses()
+      const requests = [
+        requestOf(),
+        requestOf(),
+        requestOf({ shownDiff: { _tag: 'OneCommit', sha: headSha, parentSha }, additions: 1, deletions: 1 }),
+        requestOf({ path: 'src/new.ts', previousPath: 'src/old.ts', status: 'renamed' }),
+        requestOf({ path: 'src/missing.ts' }),
+        requestOf({ additions: 5 }),
+      ]
+      const answers: Array<string> = []
+      for (const request of requests) {
+        const gitHubAnswer = yield* gitHub.pullRequestFileDiff(target, request)
+        const inMemoryAnswer = yield* inMemory.strategy.pullRequestFileDiff(target, request)
+        expect(inMemoryAnswer, JSON.stringify(request)).toEqual(gitHubAnswer)
+        answers.push(gitHubAnswer._tag === 'Found' ? 'Found' : gitHubAnswer.reason)
+      }
+      expect(answers).toEqual(['Found', 'Found', 'Found', 'Found', 'absent', 'refused'])
+      expect(replaying.rawCalls().map(call => call.path)).toEqual([
+        `/repos/octo-org/octo-repo/compare/${mergeBaseSha}...${headSha}`,
+        `/repos/octo-org/octo-repo/commits/${headSha}`,
+      ])
+    }),
+  )
+
+  it.effect('refuses an invalid path alike', () =>
+    Effect.gen(function* () {
+      const { gitHub, inMemory } = yield* harnesses()
+      const invalid = requestOf({ path: 'src/../a.ts' })
+      const gitHubError = yield* Effect.flip(gitHub.pullRequestFileDiff(target, invalid))
+      const inMemoryError = yield* Effect.flip(inMemory.strategy.pullRequestFileDiff(target, invalid))
+      expect([gitHubError._tag, inMemoryError._tag]).toEqual(['ForgeRequestFailed', 'ForgeRequestFailed'])
+    }),
+  )
+})

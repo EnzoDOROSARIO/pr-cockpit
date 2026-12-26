@@ -10,6 +10,7 @@ import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { ChosenLinesMessage } from '../pull-request-handoff/chosen-lines-message.ts'
 import { ChangedImageMessage } from './changed-image-message.ts'
 import { PatchExpansionMessage } from './patch-expansion-message.ts'
+import { LoadedDiffMessage } from './loaded-diff-message.ts'
 import { HandoffMessage } from '../pull-request-handoff/handoff-message.ts'
 import { CommitsMessage } from '../pull-request-commits/commits-message.ts'
 import { ConversationMessage } from '../pull-request-conversation/conversation-message.ts'
@@ -55,6 +56,7 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   GotViewedFilesMessage: { message: ViewedFilesMessage },
   GotChangedImageMessage: { message: ChangedImageMessage },
   GotPatchExpansionMessage: { message: PatchExpansionMessage },
+  GotLoadedDiffMessage: { message: LoadedDiffMessage },
   CompletedHighlightPullRequestFiles: { tones: PullRequestFileTones },
   ToggledFile: { path: Schema.String, open: Schema.Boolean },
   ToggledAllFiles: { open: Schema.Boolean, paths: Schema.optionalKey(Schema.Array(Schema.String)) },
@@ -103,3 +105,5 @@ export const gotReactorMessage = (message: ReactorMessage) => PullRequestDetailP
 export const gotChangedImageMessage = (message: ChangedImageMessage) => PullRequestDetailPanelMessage.GotChangedImageMessage({ message })
 
 export const gotPatchExpansionMessage = (message: PatchExpansionMessage) => PullRequestDetailPanelMessage.GotPatchExpansionMessage({ message })
+
+export const gotLoadedDiffMessage = (message: LoadedDiffMessage) => PullRequestDetailPanelMessage.GotLoadedDiffMessage({ message })

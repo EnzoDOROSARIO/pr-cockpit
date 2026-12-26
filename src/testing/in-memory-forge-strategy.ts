@@ -13,6 +13,8 @@ import type { PullRequestDetail } from '../domain/pull-request-detail.ts'
 import { isRepositoryFilePath } from '../domain/pull-request-files.ts'
 import type { PullRequestFile } from '../domain/pull-request-files.ts'
 import { decodeFileText, fileTextRevisionOf } from '../domain/pull-request-file-text.ts'
+import { diffFileSectionBytes, validateFileDiffPatch } from '../domain/pull-request-file-diff.ts'
+import type { PullRequestFileDiff, PullRequestFileDiffRequest } from '../domain/pull-request-file-diff.ts'
 import type { PullRequestFileText, PullRequestFileTextRequest } from '../domain/pull-request-file-text.ts'
 import { mergePullRequestFilterOptions } from '../domain/pull-request-filter-options.ts'
 import { matchesPullRequestFilters } from '../domain/pull-request-filters.ts'
@@ -99,6 +101,12 @@ export interface InMemoryForgeOptions {
     readonly path: string
     readonly bytes: Uint8Array
   }>
+  readonly fileDiffs?: ReadonlyArray<{
+    readonly repository: RepositoryRef
+    readonly from: string | null
+    readonly to: string
+    readonly text: string
+  }>
   readonly baseShas?: ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly baseSha: string }>
   readonly mergeBases?: ReadonlyArray<{
     readonly repository: RepositoryRef
@@ -151,6 +159,11 @@ export interface InMemoryFileTextRead {
   readonly request: PullRequestFileTextRequest
 }
 
+export interface InMemoryFileDiffRead {
+  readonly pullRequest: PullRequestTarget
+  readonly request: PullRequestFileDiffRequest
+}
+
 export interface InMemoryForgeStrategy {
   readonly strategy: ForgeStrategy
   readonly searches: () => ReadonlyArray<PullRequestSearchRequest>
@@ -163,6 +176,7 @@ export interface InMemoryForgeStrategy {
   readonly commitFilesReads: () => ReadonlyArray<InMemoryCommitFilesRead>
   readonly changedImageReads: () => ReadonlyArray<InMemoryChangedImageRead>
   readonly fileTextReads: () => ReadonlyArray<InMemoryFileTextRead>
+  readonly fileDiffReads: () => ReadonlyArray<InMemoryFileDiffRead>
   readonly viewedFilesReads: () => ReadonlyArray<PullRequestTarget>
   readonly branchLookups: () => ReadonlyArray<BranchPullRequestRequest>
   readonly updateDetail: (detail: PullRequestDetail) => void
@@ -663,6 +677,80 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       return decodeFileText(found.bytes)
     })
 
+  const fileDiffReads: Array<InMemoryFileDiffRead> = []
+
+  const pagePatchOf = (pullRequest: PullRequestTarget, request: PullRequestFileDiffRequest): PullRequestFileDiff | null => {
+    const shown = request.shownDiff
+    const key = pullRequestTargetKey(pullRequest)
+    if (shown._tag === 'AllChanges') {
+      const detail = details.get(key)
+      if (detail === undefined || detail.headSha !== shown.headSha) {
+        return null
+      }
+      const listed = (files.get(key) ?? []).find(file => file.path === request.path)
+      if (listed === undefined) {
+        return null
+      }
+      return listed.patch === null ? null : validateFileDiffPatch(listed.patch, request)
+    }
+    const commit = (commits.get(key)?.commits ?? []).find(candidate => candidate.sha === shown.sha)
+    if (commit === undefined) {
+      return null
+    }
+    const listed = (commit.files ?? []).find(file => file.path === request.path)
+    if (listed === undefined) {
+      return null
+    }
+    return listed.patch === null ? null : validateFileDiffPatch(listed.patch, request)
+  }
+
+  const pullRequestFileDiff = (pullRequest: PullRequestTarget, request: PullRequestFileDiffRequest) =>
+    Effect.gen(function* () {
+      fileDiffReads.push({ pullRequest, request })
+      yield* viewer
+      if (!isRepositoryFilePath(request.path) || (request.previousPath !== null && !isRepositoryFilePath(request.previousPath))) {
+        return yield* new ForgeRequestFailed({
+          host,
+          message: 'In-memory forge file diff request refused: the path is not valid',
+        })
+      }
+      const fromPage = pagePatchOf(pullRequest, request)
+      if (fromPage !== null) {
+        return fromPage
+      }
+      const shown = request.shownDiff
+      const repository = repositoryOfTarget(pullRequest)
+      let from: string | null | undefined
+      let to: string
+      if (shown._tag === 'OneCommit') {
+        if (!/^[0-9a-f]{40,64}$/u.test(shown.sha)) {
+          return { _tag: 'Unavailable', reason: 'revision' } as const
+        }
+        from = null
+        to = shown.sha
+      } else {
+        if (shown.headSha === null || !/^[0-9a-f]{40,64}$/u.test(shown.headSha)) {
+          return { _tag: 'Unavailable', reason: 'revision' } as const
+        }
+        const baseSha = baseShaOf.get(pullRequestTargetKey(pullRequest))
+        if (baseSha === undefined) {
+          return { _tag: 'Unavailable', reason: 'merge-base' } as const
+        }
+        const mergeBase = mergeBaseOf.get(JSON.stringify([repositoryKey(repository), baseSha, shown.headSha]))
+        if (mergeBase === undefined || mergeBase === null) {
+          return { _tag: 'Unavailable', reason: 'merge-base' } as const
+        }
+        from = mergeBase
+        to = shown.headSha
+      }
+      const held = options.fileDiffs?.find(entry => repositoryKey(entry.repository) === repositoryKey(repository) && entry.from === from && entry.to === to)
+      if (held === undefined) {
+        return { _tag: 'Unavailable', reason: 'failed' } as const
+      }
+      const section = diffFileSectionBytes(new TextEncoder().encode(held.text), request)
+      return section._tag === 'Found' ? validateFileDiffPatch(section.section, request) : ({ _tag: 'Unavailable', reason: section.reason } as const)
+    })
+
   const reviewerCandidates = (pullRequest: PullRequestTarget, search: string) =>
     Effect.map(findDetail(pullRequest), detail => ({
       candidates: candidates.filter(
@@ -740,6 +828,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     pullRequestImage,
     pullRequestChangedImage,
     pullRequestFileText,
+    pullRequestFileDiff,
     reviewerCandidates,
     runReviewWrite,
   }
@@ -755,6 +844,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     commitFilesReads: () => [...commitFilesReads],
     changedImageReads: () => [...changedImageReads],
     fileTextReads: () => [...fileTextReads],
+    fileDiffReads: () => [...fileDiffReads],
     viewedFilesReads: () => [...viewedFilesReads],
     branchLookups: () => [...branchLookups],
     updateDetail: detail => {

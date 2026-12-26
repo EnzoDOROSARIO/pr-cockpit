@@ -3,14 +3,18 @@ import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { iconMasks } from '@notrecode/web-plugin/icons'
 import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
 import { initiallyOpenPaths, missingPatchReasonOf } from '../../domain/pull-request-files.ts'
+import { DIFF_LINES_PER_REVEAL } from '../../domain/pull-request-file-diff.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import { isImagePath } from '../../domain/pull-request-image.ts'
 import { patchBlocksOf } from '../../domain/patch-expansion.ts'
 import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
+import type { PatchLine } from '../../domain/unified-patch.ts'
 import { LineCounts } from '../components/pull-request-meta.ts'
 import { css } from '../design/css.ts'
 import { DraftsOffTheDiff, FileReviewLeftovers, fileReviewOf, hasFileReview } from '../pull-request-review/file-review-view.ts'
 import type { FileReview } from '../pull-request-review/file-review-view.ts'
+import { drawDiffBlocks, diffBelowText, hunkLineCountOf, hunkLinePlacesOf, showMoreLinesLabel } from './diff-draw-blocks.ts'
+import type { DiffDrawAnnotation } from './diff-draw-blocks.ts'
 import { phoneTargets } from '@notrecode/web-plugin/design'
 import { isTestFilePath } from '../../domain/test-file.ts'
 import { DiffOptionsMenu } from './diff-options-menu.ts'
@@ -35,6 +39,18 @@ import { ChangedImageArea } from './changed-image-view.ts'
 import { changedImageEntryOf, changedImagesKeyOf } from './changed-images-state.ts'
 import { PatchGapRow, PatchOpenedLines } from './patch-expansion-view.ts'
 import type { PatchExpansionRequestFields } from './patch-expansion-message.ts'
+import { LoadedDiffMessage } from './loaded-diff-message.ts'
+import type { LoadedDiffRequestFields } from './loaded-diff-message.ts'
+import { gotLoadedDiffMessage } from './pull-request-detail-panel-message.ts'
+import {
+  filesWithoutLoadedPatches,
+  initialLoadedDiffsState,
+  loadedDiffCanRetry,
+  loadedDiffFileOf,
+  loadedDiffUnavailableSentence,
+  revealLimitOf,
+} from './loaded-diffs-state.ts'
+import type { LoadedDiffFile, LoadedDiffsState } from './loaded-diffs-state.ts'
 import { initialPatchExpansionState, patchExpansionFileOf } from './patch-expansion-state.ts'
 import type { PatchExpansionFile, PatchExpansionState } from './patch-expansion-state.ts'
 import type { ChangedImagesState } from './changed-images-state.ts'
@@ -44,7 +60,7 @@ import { realRowsOf } from '../../domain/whitespace-changes.ts'
 import { HunkBlock } from './whitespace-diff-view.ts'
 import { hunkHoldsOutline, isWhitespaceShown, whitespaceHunksOf, whitespaceRowsOf, whitespaceShownFor } from './whitespace-hunks.ts'
 import { WhitespaceOnlyRow } from './whitespace-quiet-row.ts'
-import { FileHeadRef } from './diff-focus-refs.ts'
+import { diffSpotUnderKeyOf, FileHeadRef } from './diff-focus-refs.ts'
 import type { FileTones, PullRequestFileTones } from './pull-request-file-tones.ts'
 
 export interface FilesListing {
@@ -239,6 +255,25 @@ const styles = {
     fontSize: 'sm',
   }),
   allHiddenNote: css.class({ margin: 0, minWidth: 0, overflowWrap: 'anywhere' }),
+  missingDiff: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, minWidth: 0, paddingBlock: 0.5, paddingInline: 1 }),
+  missingDiffNote: css.class({ margin: 0, flex: '1 1 auto', minWidth: 0, color: 'fg-muted', fontSize: 'sm', overflowWrap: 'anywhere' }),
+  missingDiffProblem: css.class({ margin: 0, flex: '1 1 auto', minWidth: 0, color: 'danger-ink', fontSize: 'sm', overflowWrap: 'anywhere' }),
+  missingDiffLoading: css.class({ flex: '1 1 auto', minWidth: 0, color: 'fg-muted', fontSize: 'sm' }),
+  missingDiffLink: css.class({ flex: 'none' }),
+  moreLines: css.class({
+    display: 'flex',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 1,
+    paddingBlock: 0.75,
+    paddingInline: 1,
+    borderBlockWidth: '1px',
+    borderBlockStyle: 'solid',
+    borderBlockColor: 'border',
+    backgroundColor: 'bg-muted',
+    color: 'fg-muted',
+    fontSize: 'xs',
+  }),
 }
 
 const missingPatchTexts = {
@@ -259,13 +294,18 @@ const FilePatch = (
   hideWhitespaceChanges: boolean,
   revealedWhitespace: string,
   patchEntry: PatchExpansionFile,
+  loadedDiffEntry: LoadedDiffFile,
+  revealLimit: number,
   diffKey: string,
   pullRequest: ReviewContext['pullRequest'],
+  pullRequestUrl: string,
   shownTag: 'AllChanges' | 'OneCommit',
   shownSha: string | null,
   shownParent: string | null,
-) =>
-  DrawnPatch(h, {
+) => {
+  const shownDiff =
+    shownTag === 'AllChanges' ? { _tag: 'AllChanges' as const, headSha: shownSha } : { _tag: 'OneCommit' as const, sha: shownSha ?? '', parentSha: shownParent }
+  return DrawnPatch(h, {
     file,
     tones,
     commentable,
@@ -278,16 +318,32 @@ const FilePatch = (
     wrapLines,
     hideWhitespaceChanges,
     revealedWhitespace,
+    pullRequestUrl,
     patchExpansion: {
       entry: patchEntry,
       request: {
         pullRequest,
-        shownDiff: shownTag === 'AllChanges' ? { _tag: 'AllChanges', headSha: shownSha } : { _tag: 'OneCommit', sha: shownSha ?? '', parentSha: shownParent },
+        shownDiff,
         path: file.path,
         diffKey,
       },
     },
+    loadedDiff: {
+      entry: loadedDiffEntry,
+      revealLimit,
+      request: {
+        pullRequest,
+        shownDiff,
+        path: file.path,
+        previousPath: file.previousPath,
+        status: file.status,
+        additions: file.additions,
+        deletions: file.deletions,
+        diffKey,
+      },
+    },
   })
+}
 
 const DrawnPatch = (
   h: ReviewH,
@@ -304,17 +360,82 @@ const DrawnPatch = (
     readonly wrapLines: boolean
     readonly hideWhitespaceChanges: boolean
     readonly revealedWhitespace: string
+    readonly pullRequestUrl: string
     readonly patchExpansion: {
       readonly entry: PatchExpansionFile
       readonly request: PatchExpansionRequestFields
     }
+    readonly loadedDiff: {
+      readonly entry: LoadedDiffFile
+      readonly revealLimit: number
+      readonly request: LoadedDiffRequestFields
+    }
   },
 ) => {
   const { file, tones, commentable, chooseLines, review, context, choiceAnchor } = options
-  if (file.patch === null) {
-    return h.p.class(styles.note).attr('data-diff-missing', missingPatchReasonOf(file)).children(missingPatchTexts[missingPatchReasonOf(file)])
+  const { entry: loadedDiffEntry, request: loadedDiffRequest, revealLimit } = options.loadedDiff
+  const patch = file.patch ?? (loadedDiffEntry._tag === 'Loaded' ? loadedDiffEntry.patch : null)
+  if (patch === null) {
+    const reason = missingPatchReasonOf(file)
+    if (reason !== 'too-large') {
+      return h.p.class(styles.note).attr('data-diff-missing', reason).children(missingPatchTexts[reason])
+    }
+    const request = loadedDiffRequest
+    if (loadedDiffEntry._tag === 'Idle') {
+      return h.div.class(styles.missingDiff).children(
+        h.p.class(styles.missingDiffNote).attr('data-diff-missing', 'too-large').children(missingPatchTexts['too-large']),
+        h.button
+          .attr('type', 'button')
+          .class(`${buttonClasses.secondarySm} ${phoneTargets}`)
+          .style({ flex: 'none', width: 'fit-content' })
+          .attr('data-load-diff', file.path)
+          .on('click', gotLoadedDiffMessage(LoadedDiffMessage.PressedLoadDiff(request)))
+          .children('Load diff'),
+      )
+    }
+    if (loadedDiffEntry._tag === 'Loading') {
+      return h.div
+        .class(styles.missingDiff)
+        .children(
+          h.div
+            .class(styles.missingDiffLoading)
+            .attr('role', 'status')
+            .attr('aria-busy', 'true')
+            .attr('data-diff-loading', file.path)
+            .children('Loading the diff…'),
+        )
+    }
+    if (loadedDiffEntry._tag === 'Failed') {
+      const sentence =
+        loadedDiffEntry.reason === null ? (loadedDiffEntry.message ?? 'This diff could not be read.') : loadedDiffUnavailableSentence(loadedDiffEntry.reason)
+      const canRetry = loadedDiffEntry.reason === null || loadedDiffCanRetry(loadedDiffEntry.reason)
+      const forgeLink =
+        loadedDiffEntry.reason === 'no-diff' && options.pullRequestUrl !== ''
+          ? h.a
+              .class(`${buttonClasses.ghostSm} ${styles.missingDiffLink}`)
+              .attr('href', `${options.pullRequestUrl}/files`)
+              .attr('target', '_blank')
+              .attr('rel', 'noreferrer')
+              .attr('data-diff-forge-link', file.path)
+              .children('Open the file on the forge')
+          : null
+      return h.div.class(styles.missingDiff).children(
+        h.p.class(styles.missingDiffProblem).attr('role', 'alert').attr('data-diff-load-error', file.path).children(sentence),
+        forgeLink,
+        canRetry &&
+          h.button
+            .attr('type', 'button')
+            .class(`${buttonClasses.secondarySm} ${phoneTargets}`)
+            .style({ flex: 'none', width: 'fit-content' })
+            .attr('data-retry-diff', file.path)
+            .on('click', gotLoadedDiffMessage(LoadedDiffMessage.PressedTryAgain(request)))
+            .children('Try again'),
+      )
+    }
+    return h.p.class(styles.note).attr('data-diff-missing', reason).children(missingPatchTexts[reason])
   }
-  const hunks = parsedHunksOf(file, file.patch)
+  const patchFile = patch === file.patch ? file : { ...file, patch }
+  const hunks = parsedHunksOf(patchFile, patch)
   const entry = options.patchExpansion.entry
   const ready = entry._tag === 'Ready' ? entry : null
   const display = patchBlocksOf({
@@ -330,7 +451,7 @@ const DrawnPatch = (
   const picking = state?.choosingLines ?? null
   const dragActive = options.dragActive === true || choosing !== null
   const choosingLinesActive = options.choosingLinesActive === true || picking !== null
-  const whitespaceHunks = options.hideWhitespaceChanges ? whitespaceHunksOf(file, file.patch) : []
+  const whitespaceHunks = options.hideWhitespaceChanges ? whitespaceHunksOf(patchFile, patch) : []
   const fileShown = options.hideWhitespaceChanges && isWhitespaceShown(options.revealedWhitespace, null)
   const hunkStates = hunks.map((hunk, hunkIndex) => {
     const whitespace = whitespaceHunks[hunkIndex]
@@ -341,6 +462,46 @@ const DrawnPatch = (
     return { hunk, hunkIndex, whitespace, whitespaceOnly, shown, holds, quiet }
   })
   const whollyQuiet = options.hideWhitespaceChanges && hunkStates.length > 0 && hunkStates.every(each => each.quiet)
+  const rowsOfHunk = (hunkIndex: number, hunk: (typeof hunks)[number]) => {
+    const hunkState = hunkStates[hunkIndex]
+    return hunkState === undefined
+      ? realRowsOf(hunk)
+      : whitespaceRowsOf(hunk, hunkState.whitespace, options.hideWhitespaceChanges, hunkState.shown || (hunkState.whitespaceOnly && hunkState.holds))
+  }
+  const totalLines = hunkLineCountOf(hunks)
+  const annotations: Array<DiffDrawAnnotation> = []
+  if (totalLines > revealLimit && review !== null) {
+    const places = new Map<PatchLine, { readonly hunkIndex: number; readonly lineIndex: number; readonly ordinal: number }>()
+    for (const place of hunkLinePlacesOf(hunks)) {
+      places.set(place.line, place)
+    }
+    const rowsByHunk = new Map<number, ReturnType<typeof rowsOfHunk>>()
+    for (const [hunkIndex, hunk] of hunks.entries()) {
+      rowsByHunk.set(hunkIndex, rowsOfHunk(hunkIndex, hunk))
+    }
+    for (const [line, spot] of review.byLine) {
+      if (spot.threads.length === 0 && spot.kept.length === 0 && spot.writing.length === 0) {
+        continue
+      }
+      const place = places.get(line)
+      if (place === undefined) {
+        continue
+      }
+      const rows = rowsByHunk.get(place.hunkIndex) ?? []
+      const rowIndex = rows.findIndex(row => row.hunkLines.some(({ index }) => index === place.lineIndex))
+      if (rowIndex === -1) {
+        continue
+      }
+      annotations.push({
+        line: place.ordinal,
+        spotKey: diffSpotUnderKeyOf(file.path, place.hunkIndex, rowIndex),
+        discussions: spot.threads.length,
+        keptComments: spot.kept.length,
+        openBoxes: spot.writing.length,
+      })
+    }
+  }
+  const draw = drawDiffBlocks({ blocks, rowsOf: rowsOfHunk, limit: revealLimit, annotations })
   return h.div
     .class(options.wrapLines ? styles.patch : `${styles.patch} ${styles.patchUnwrapped}`)
     .attr('data-diff-patch', '')
@@ -353,7 +514,7 @@ const DrawnPatch = (
         .children(
           whollyQuiet
             ? WhitespaceOnlyRow(h, { key: `whitespace:${file.path}:file`, path: file.path, hunkIndex: null })
-            : blocks.map(block => {
+            : draw.blocks.map(block => {
                 if (block._tag === 'Gap') {
                   return PatchGapRow(h, { request: options.patchExpansion.request, gap: block.gap, entry })
                 }
@@ -377,20 +538,14 @@ const DrawnPatch = (
                       WhitespaceOnlyRow(h, { key: `whitespace:${file.path}:${hunkIndex}`, path: file.path, hunkIndex }),
                     )
                 }
-                const rows =
-                  hunkState === undefined
-                    ? realRowsOf(hunk)
-                    : whitespaceRowsOf(
-                        hunk,
-                        hunkState.whitespace,
-                        options.hideWhitespaceChanges,
-                        hunkState.shown || (hunkState.whitespaceOnly && hunkState.holds),
-                      )
+                const fullRows = rowsOfHunk(hunkIndex, hunk)
+                const rows = draw.rows.get(hunkIndex) ?? fullRows
                 return HunkBlock(h, {
                   hunk,
                   hunkIndex,
                   hunks,
                   rows,
+                  fullRows,
                   hideHeader,
                   filePath: file.path,
                   tones,
@@ -403,6 +558,37 @@ const DrawnPatch = (
                   choosingLinesActive,
                 })
               }),
+          !whollyQuiet &&
+            draw.hiddenLines > 0 &&
+            h.div
+              .class(styles.moreLines)
+              .attr('data-diff-more-lines', '')
+              .children(
+                h.span.attr('data-diff-lines-below', '').children(diffBelowText(draw.below)),
+                h.button
+                  .attr('type', 'button')
+                  .class(`${buttonClasses.ghostXs} ${phoneTargets}`)
+                  .attr('data-show-more-lines', file.path)
+                  .on('click', gotLoadedDiffMessage(LoadedDiffMessage.ShowMoreLines({ diffKey: loadedDiffRequest.diffKey, path: file.path })))
+                  .children(showMoreLinesLabel(draw.hiddenLines, DIFF_LINES_PER_REVEAL)),
+                draw.below.nextAnnotationLine !== null &&
+                  h.button
+                    .attr('type', 'button')
+                    .class(`${buttonClasses.ghostXs} ${phoneTargets}`)
+                    .attr('data-show-next-line', file.path)
+                    .on(
+                      'click',
+                      gotLoadedDiffMessage(
+                        LoadedDiffMessage.ShowNextLines({
+                          diffKey: loadedDiffRequest.diffKey,
+                          path: file.path,
+                          through: draw.below.nextAnnotationLine,
+                          spotKey: draw.below.nextSpotKey,
+                        }),
+                      ),
+                    )
+                    .children('Show the next one'),
+              ),
         ),
     )
 }
@@ -434,11 +620,14 @@ const ChangedFile = (
     readonly changedImages: ChangedImagesState
     readonly changedImageDiffKey: string
     readonly patchExpansion: PatchExpansionState
+    readonly loadedDiffs: LoadedDiffsState
     readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
   },
 ) => {
   const { file, open, tones, review, context, commentable, chooseLines, wrapLines, viewed } = options
   const patchEntry = patchExpansionFileOf(options.patchExpansion, options.changedImageDiffKey, file.path)
+  const loadedDiffEntry = loadedDiffFileOf(options.loadedDiffs, options.changedImageDiffKey, file.path)
+  const loadedDiffRevealLimit = revealLimitOf(options.loadedDiffs, options.changedImageDiffKey, file.path)
   const shown = context.shownDiff
   const shownTag = shown._tag
   const shownSha = shown._tag === 'AllChanges' ? shown.headSha : shown.sha
@@ -460,15 +649,30 @@ const ChangedFile = (
         entry: changedImageEntryOf(options.changedImages, options.changedImageDiffKey, file.path),
       })
     : null
+  const shownDiffForFile =
+    shown._tag === 'AllChanges'
+      ? { _tag: 'AllChanges' as const, headSha: shown.headSha }
+      : { _tag: 'OneCommit' as const, sha: shown.sha, parentSha: shown.parentSha }
   const patchExpansion = {
     entry: patchEntry,
     request: {
       pullRequest: context.pullRequest,
-      shownDiff:
-        shown._tag === 'AllChanges'
-          ? { _tag: 'AllChanges' as const, headSha: shown.headSha }
-          : { _tag: 'OneCommit' as const, sha: shown.sha, parentSha: shown.parentSha },
+      shownDiff: shownDiffForFile,
       path: file.path,
+      diffKey: options.changedImageDiffKey,
+    },
+  }
+  const loadedDiff = {
+    entry: loadedDiffEntry,
+    revealLimit: loadedDiffRevealLimit,
+    request: {
+      pullRequest: context.pullRequest,
+      shownDiff: shownDiffForFile,
+      path: file.path,
+      previousPath: file.previousPath,
+      status: file.status,
+      additions: file.additions,
+      deletions: file.deletions,
       diffKey: options.changedImageDiffKey,
     },
   }
@@ -485,7 +689,9 @@ const ChangedFile = (
           wrapLines,
           hideWhitespaceChanges: options.hideWhitespaceChanges,
           revealedWhitespace: options.revealedWhitespace,
+          pullRequestUrl: context.pullRequestUrl,
           patchExpansion,
+          loadedDiff,
         })
       : fileReview !== null && (hasFileReview(fileReview) || liveHere)
         ? DrawnPatch(h, {
@@ -499,7 +705,9 @@ const ChangedFile = (
             wrapLines,
             hideWhitespaceChanges: options.hideWhitespaceChanges,
             revealedWhitespace: options.revealedWhitespace,
+            pullRequestUrl: context.pullRequestUrl,
             patchExpansion,
+            loadedDiff,
           })
         : h.lazy(
             FilePatch,
@@ -513,8 +721,11 @@ const ChangedFile = (
             options.hideWhitespaceChanges,
             options.revealedWhitespace,
             patchEntry,
+            loadedDiffEntry,
+            loadedDiffRevealLimit,
             options.changedImageDiffKey,
             context.pullRequest,
+            context.pullRequestUrl,
             shownTag,
             shownSha,
             shownParent,
@@ -596,12 +807,13 @@ const FilesList = (
     readonly viewed?: ViewedFilesHere
     readonly changedImages: ChangedImagesState
     readonly patchExpansion: PatchExpansionState
+    readonly loadedDiffs: LoadedDiffsState
     readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
     readonly toggleAllFiles: (open: boolean, paths: ReadonlyArray<string>) => PullRequestDetailPanelMessage
     readonly truncatedText?: string
   },
 ) => {
-  const { files, folds, tones, review, context, commentable, chooseLines, diffSettings, viewed, changedImages, patchExpansion } = options
+  const { files, folds, tones, review, context, commentable, chooseLines, diffSettings, viewed, changedImages, patchExpansion, loadedDiffs } = options
   const changedImageDiffKey = changedImagesKeyOf(context.pullRequest, context.shownDiff, context.baseBranch ?? null)
   const threads = review?.threads ?? []
   const keptTestFilePaths = keptTestFilePathsOf({
@@ -615,7 +827,7 @@ const FilesList = (
   const hidden = hiddenTestFilesOf({ files: files.files, drawnPaths: new Set(drawnFiles.map(file => file.path)), threads, context })
   const allHidden = files.files.length > 0 && drawnFiles.length === 0 && hidden.count > 0
   const hasTestFile = files.files.some(file => isTestFilePath(file.path))
-  const initiallyOpen = initiallyOpenPaths(files.files)
+  const initiallyOpen = initiallyOpenPaths(filesWithoutLoadedPatches(files.files, loadedDiffs, changedImageDiffKey))
   const isOpen = (path: string) => folds[path] ?? initiallyOpen.has(path)
   const anyOpen = drawnFiles.some(file => isOpen(file.path))
   const hiddenSentence = hiddenFilesSentence(hidden)
@@ -684,6 +896,7 @@ const FilesList = (
         changedImages,
         changedImageDiffKey,
         patchExpansion,
+        loadedDiffs,
         toggleFile: options.toggleFile,
       }),
     ),
@@ -704,6 +917,7 @@ export interface FilesChangedOptions {
   readonly viewed?: ViewedFilesHere
   readonly changedImages?: ChangedImagesState
   readonly patchExpansion?: PatchExpansionState
+  readonly loadedDiffs?: LoadedDiffsState
   readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
   readonly toggleAllFiles: (open: boolean, paths: ReadonlyArray<string>) => PullRequestDetailPanelMessage
   readonly header?: View.Input<PullRequestDetailPanelMessage>
@@ -793,6 +1007,7 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
               ...(options.viewed === undefined ? null : { viewed: options.viewed }),
               changedImages: options.changedImages ?? { diffKey: '', entries: {} },
               patchExpansion: options.patchExpansion ?? initialPatchExpansionState,
+              loadedDiffs: options.loadedDiffs ?? initialLoadedDiffsState,
               toggleFile: options.toggleFile,
               toggleAllFiles: options.toggleAllFiles,
               ...(options.truncatedText === undefined ? null : { truncatedText: options.truncatedText }),

@@ -10,6 +10,7 @@ import type { FileReview } from '../pull-request-review/file-review-view.ts'
 import { LineCommentButton } from '../pull-request-review/line-comment-button.ts'
 import type { ReviewContext, ReviewH } from '../pull-request-review/review-context.ts'
 import { DiffRow } from './diff-row.ts'
+import { diffSpotUnderKeyOf } from './diff-focus-refs.ts'
 import { tokensOfLine } from './pull-request-file-tones.ts'
 import type { FileTones } from './pull-request-file-tones.ts'
 
@@ -30,6 +31,7 @@ export const HunkBlock = (
     readonly hunkIndex: number
     readonly hunks: ReadonlyArray<PatchHunk>
     readonly rows: ReadonlyArray<WhitespaceLine>
+    readonly fullRows?: ReadonlyArray<WhitespaceLine>
     readonly hideHeader?: boolean
     readonly filePath: string
     readonly tones: FileTones | undefined
@@ -43,6 +45,7 @@ export const HunkBlock = (
   },
 ) => {
   const { hunk, hunks, rows, filePath, tones, commentable, chooseLines, review, context, choiceAnchor } = options
+  const fullRows = options.fullRows ?? rows
   const state = review?.context.review ?? context?.review ?? null
   const choosing = state?.choosing ?? null
   const picking = state?.choosingLines ?? null
@@ -52,7 +55,7 @@ export const HunkBlock = (
   const dragging = choosing !== null && choosing.path === filePath
   const span = choiceAnchor === null ? null : anchorInHunks([hunk], choiceAnchor)
   const endsOnOld = choiceAnchor?.end.side === 'old'
-  const lastChosenRow = span === null || choiceAnchor === null ? null : lastMarkedRowOf(rows, span, endsOnOld)
+  const lastChosenRow = span === null || choiceAnchor === null ? null : lastMarkedRowOf(fullRows, span, endsOnOld)
   const rowReview = review === null ? null : hunkRowsReviewOf({ review, path: filePath, hunk, hunks, rows })
   return h.div
     .key(`hunk:${options.hunkIndex}`)
@@ -69,7 +72,7 @@ export const HunkBlock = (
                 hunk,
                 anchor: choiceAnchor,
                 lines: span.lines.slice(span.first, span.last + 1),
-                rows,
+                rows: fullRows,
               })
             : null
         const gutter = commentable
@@ -101,7 +104,16 @@ export const HunkBlock = (
             picking: pickingHere,
           }).key(`row:${rowIndex}`),
           ...(bar === null ? [] : [bar]),
-          ...(spot === undefined || review === null ? [] : [HunkSpotUnder(h, { review, spot, key: `under:${options.hunkIndex}:${rowIndex}` })]),
+          ...(spot === undefined || review === null
+            ? []
+            : [
+                HunkSpotUnder(h, {
+                  review,
+                  spot,
+                  key: `under:${options.hunkIndex}:${rowIndex}`,
+                  refKey: diffSpotUnderKeyOf(options.filePath, options.hunkIndex, rowIndex),
+                }),
+              ]),
         ]
       }),
     )

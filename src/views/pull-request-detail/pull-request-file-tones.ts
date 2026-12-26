@@ -50,9 +50,12 @@ const sidesOf = (path: string, patch: string): ReadonlyArray<ToneSource> => {
   ].filter(side => side.keys.length > 0)
 }
 
+export const toneSourcesOfPatch = (path: string, patch: string): ReadonlyArray<ToneSource> =>
+  Highlight.languageOf(path) === undefined ? [] : sidesOf(path, patch)
+
 /** What of `files` the highlighter can colour: each side of every diff in a language it has a grammar for. */
 export const toneSourcesOf = (files: ReadonlyArray<PullRequestFile>): ReadonlyArray<ToneSource> =>
-  files.flatMap(file => (file.patch === null || Highlight.languageOf(file.path) === undefined ? [] : sidesOf(file.path, file.patch)))
+  files.flatMap(file => (file.patch === null ? [] : toneSourcesOfPatch(file.path, file.patch)))
 
 /** `sources` coloured, by path and line key; a side the highlighter leaves plain adds nothing. */
 export const highlightToneSources = (sources: ReadonlyArray<ToneSource>): Effect.Effect<PullRequestFileTones> =>

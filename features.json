@@ -4005,6 +4005,290 @@
           "test": "shows both line numbers on opened lines after a hunk that adds a line"
         }
       ]
+    },
+    {
+      "id": "pull-request-large-diff",
+      "title": "Load a diff that was too large to show",
+      "summary": "In Files changed, a changed file whose patch is missing with changed lines keeps its sentence and gets a Load diff button. Nothing is read before the press; loading shows Loading the diff… in place of the row; the answer is the diff in place, or one sentence saying why not with Try again only when retrying can help. The read is for one file at the exact shown diff: all changes from the merge base to the shown head, or the one commit shown, never the pull request as it is now. The file list page is used first when it carries the patch; otherwise the compare or commit diff is read as a unified diff up to 32 MB with a time limit, its asked file cut out by bytes by exact path with quoted paths, spaces, renames and type changes, and checked for parseable hunks and matching added and removed counts before it is shown. A 406 says GitHub does not give the diff of this file with the forge link when the panel has one; one file patch is at most 4,000,000 characters. Whole-diff bytes are cached for a short time and bounded in number and bytes, including when a file is not text; failures are never cached; file reads use the command queue. Loaded patches are kept per diff key: all changes forget theirs when the pull request, head or base changes; one commit forgets its own when another commit is chosen; the counts are checked again when the patch arrives and at every re-read and it is forgotten if they differ; a person's own closed or open choice wins over opening a loaded file. A loaded patch enters only its own diff's files, keeps its file open by default and ignores the loaded patches for the default folds of the other files. It enters the normal files list, so comments, threads, drafts, submit, expansion, colours, whitespace and viewed work as usual and a draft written earlier is placed again; a patch that arrives while another diff is shown is still coloured for its own diff. The 2,000-line limit counts hunk lines of the real patch everywhere: opened context lines never count and hiding whitespace reaches the same hunk lines, with a matched pair never split. A wholly quiet whitespace-only file shows only its quiet row without the footer until Show reveals its lines and the footer returns. Files say how many hunk lines and what discussions, kept comments or open boxes lie below, Show as many more lines as remain (at most 2,000), and Show the next one draws through the next thread, draft or open box and focuses the block under its line; going to a comment or stretching chosen lines draws through its line first, and Show more lines keeps focus in the file head only when the button disappears. A line over 1,000 characters is drawn cut with how many characters remain while its real text stays in quotes and hand-offs.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.fileDiff"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/domain/pull-request-file-diff.test.ts",
+          "test": "cuts the exact section by path, with spaces, quoted paths and renames"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/pull-request-file-diff.test.ts",
+          "test": "does not split on a content line that looks like a file header"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/pull-request-file-diff.test.ts",
+          "test": "requires parseable hunks, matching added and removed counts and the character limit"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/pull-request-file-diff.test.ts",
+          "test": "cuts long lines at 1,000 characters and says how many remain"
+        },
+        {
+          "kind": "unit",
+          "file": "src/contracts/pull-request-file-diff-contract.test.ts",
+          "test": "takes file metadata and either shown diff, and refuses bad paths or counts"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-file-diff.test.ts",
+          "test": "takes a patch from the file list page without reading the full diff"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-file-diff.test.ts",
+          "test": "reads the compare diff at the merge base and head when GitHub gives no patch, cuts the file and caches the diff"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-file-diff.test.ts",
+          "test": "reads one commit diff and uses commit files page only for that commit"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-file-diff.test.ts",
+          "test": "answers 406, over 32 MB, time, missing, not text and other failures with their reasons, reusing cached bytes for not text"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-file-diff.test.ts",
+          "test": "refuses mismatched counts, unparseable patches and missing sections"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-file-diff.test.ts",
+          "test": "rejects a page from another head and reads the pinned compare instead"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-file-diff.test.ts",
+          "test": "shares one raw read between two files of the same diff pressed together"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-file-diff.test.ts",
+          "test": "cuts out spaces, quoted paths and renamed files from a scripted diff"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-file-diff.test.ts",
+          "test": "answers a file patch through the registered forge, at the head or one commit"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/forge/forge-strategy-parity.test.ts",
+          "test": "answers head, one commit, renamed, absent and refused alike, sharing one full diff read"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "reads nothing before Load diff, shows loading, then the diff in place and sends a comment as usual"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "shows a failure sentence, offers Try again when it can help, and for 406 shows the sentence and forge link without retry"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "places a kept draft again once its patch is loaded"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "keeps the loaded patch through a refresh at the same head, and forgets it with a new head and a late old answer"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "ignores the late answer of a read started in an old diff"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "loads a one-commit diff against that commit"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "draws 2,000 lines at first with how many are below, and shows the rest on Show 2,000 more lines"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "keeps the 2,000-row limit with a thread, a kept draft or an open box further down, and Show the next one draws through it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "draws a line over 1,000 characters cut with how many characters remain, while the quote keeps it whole"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/pull-request-file-diff.test.ts",
+          "test": "names a type change, another double section refused, and absent only when there is none"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/pull-request-file-diff.test.ts",
+          "test": "finds the section before decoding strictly, so another file not UTF-8 does not break it"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-file-diff.test.ts",
+          "test": "goes on past a page holding only removed files, and believes a patch only once the head is known from a later page of the same search"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-file-diff.test.ts",
+          "test": "answers a type change as its own reason and reads another file even when its bytes are not UTF-8"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/diff-draw-blocks.test.ts",
+          "test": "returns the same blocks when no line is cut, keeping a trailing gap"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/diff-draw-blocks.test.ts",
+          "test": "cuts at the limit, counts hunk lines and names the first annotation below"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/loaded-diffs-state.test.ts",
+          "test": "applies a loaded patch only when its counts match the file just read, forgetting it otherwise"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/loaded-diffs-state.test.ts",
+          "test": "keeps loaded tones when a list colouring replaces the tones of all changes or of a commit"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "keeps keyboard focus in the file when Load diff and Try again replace the button"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "comments on the last drawn line with the full hunk, keeping its quote after and its comment placed and sent"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "draws the gap after the last hunk when exactly 2,000 rows are drawn"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "keeps a 5,000-line file open once its patch arrives and leaves the default folds of the others as they were"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "forgets a loaded patch when a later read at the same head gives different line counts, and offers Load diff again"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "keeps loaded patches by their own diff key: a commit patch never draws in all changes, and both are kept when switching back"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "keeps the colours of a loaded file when the list colouring arrives after it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "draws through a hidden draft’s line first when Go to the comment sends the panel there"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "loads two pressed files one after the other and gives both their answer"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "refuses a loaded patch whose counts do not match the file listed now and offers Load diff again"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "keeps a file closed when the person closed it while its diff was loading"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "colours a loaded diff that arrives while a commit is shown and keeps the colours when All changes returns"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "takes loaded patches of the old base branch out of the files and forgets their key when the base branch changes"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "keeps an open box on the 1,990th hunk line when a gap of 100 lines is opened above it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "reaches a kept draft on the 1,990th hunk line with 100 opened lines above when Go to the comment is pressed"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "counts the same 2,000 hunk lines with whitespace hidden and shown and never splits a matched pair"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "focuses the block under the line when Show the next one is pressed by someone who cannot comment"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "keeps focus on the file head only when Show more lines makes the button disappear"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "stretches chosen lines with Line below past the last drawn line and keeps the bar and its actions"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "hides the footer while a wholly quiet loaded file shows only its quiet row, then draws lines and footer after Show"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/loaded-diffs-state.test.ts",
+          "test": "forgets one loaded file, one base branch or every commit entry except the chosen one"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/diff-draw-blocks.test.ts",
+          "test": "never counts opened context lines toward the limit"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/pull-request-file-diff.test.ts",
+          "test": "finds a section without diff --git lines by its paths"
+        }
+      ]
     }
   ]
 }

@@ -73,6 +73,7 @@ import type { PullRequestFileTones } from './pull-request-file-tones.ts'
 import { ReviewersLine } from './reviewers-line.ts'
 import type { ChangedImagesState } from './changed-images-state.ts'
 import type { PatchExpansionState } from './patch-expansion-state.ts'
+import type { LoadedDiffsState } from './loaded-diffs-state.ts'
 import type { FileFolds, FilesDisplay } from './pull-request-files-view.ts'
 
 type H = Html.H<PullRequestDetailPanelMessage>
@@ -472,6 +473,7 @@ export interface FoundPullRequestOptions {
   readonly viewedFiles: ViewedFilesState
   readonly changedImages: ChangedImagesState
   readonly patchExpansion: PatchExpansionState
+  readonly loadedDiffs: LoadedDiffsState
   readonly activity: ActivityDisplay
   readonly timeline: PullRequestTimelineState
   readonly reactors: ReactorsState
@@ -561,6 +563,7 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
           viewedFiles: options.viewedFiles,
           changedImages: options.changedImages,
           patchExpansion: options.patchExpansion,
+          loadedDiffs: options.loadedDiffs,
         }),
       ]
   }

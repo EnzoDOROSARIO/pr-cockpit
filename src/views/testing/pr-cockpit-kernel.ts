@@ -5,6 +5,7 @@ import { prCockpitPullRequestsDetail } from '../../contracts/pull-request-detail
 import { prCockpitPullRequestsFiles } from '../../contracts/pull-request-files-contract.ts'
 import { prCockpitPullRequestsChangedImage } from '../../contracts/pull-request-image-contract.ts'
 import { prCockpitPullRequestsFileText } from '../../contracts/pull-request-file-text-contract.ts'
+import { prCockpitPullRequestsFileDiff } from '../../contracts/pull-request-file-diff-contract.ts'
 import { prCockpitPullRequestsFilterOptions } from '../../contracts/pull-request-filter-options-contract.ts'
 import { prCockpitPullRequestsList } from '../../contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsTimeline } from '../../contracts/pull-request-timeline-contract.ts'
@@ -17,6 +18,7 @@ import { ProjectDirectory } from '../../server/projects/project-directory.ts'
 import { makePullRequestDetails } from '../../server/pull-requests/pull-request-details.ts'
 import { readPullRequestChangedImage } from '../../server/pull-requests/pull-request-changed-image.ts'
 import { readPullRequestFileText } from '../../server/pull-requests/pull-request-file-text.ts'
+import { readPullRequestFileDiff } from '../../server/pull-requests/pull-request-file-diff.ts'
 import { makePullRequestFilterChoices } from '../../server/pull-requests/pull-request-filter-choices.ts'
 import { makePullRequestList, PullRequestList } from '../../server/pull-requests/pull-request-list.ts'
 import { makeRefetchSignals, RefetchSignals } from '../../server/pull-requests/refetch-signals.ts'
@@ -75,6 +77,7 @@ export const makePrCockpitKernel = (options: PrCockpitKernelOptions): Effect.Eff
       answerOperation(prCockpitPullRequestsChangedImage, input => readPullRequestChangedImage(registry, input)),
       answerOperation(prCockpitPullRequestsTimeline, input => pullRequestDetails.timeline(input)),
       answerOperation(prCockpitPullRequestsFileText, input => readPullRequestFileText(registry, input)),
+      answerOperation(prCockpitPullRequestsFileDiff, input => readPullRequestFileDiff(registry, input)),
       answerOperation(prCockpitPullRequestsInvalidate, input => pullRequestDetails.invalidate(Option.fromUndefinedOr(input.pullRequest))),
       answerOperation(prCockpitProjectsList, () => projectDirectory.listProjects),
       streamOperation(prCockpitPullRequestsRefetchSignals, () => refetchSignals.signals),

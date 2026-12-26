@@ -22,7 +22,7 @@ import { headBranchLabelOf } from '../../domain/pull-request-branch-checkout.ts'
 import { diffLineKey, diffLineRefOf } from '../../domain/diff-placement.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
-import type { DiffLineRef } from '../../domain/pull-request-review.ts'
+import type { DiffLineRef, ReviewAnchor } from '../../domain/pull-request-review.ts'
 import type { PatchHunk } from '../../domain/unified-patch.ts'
 import { PullRequestTarget, pullRequestTargetKey, samePullRequestTarget } from '../../domain/pull-request-target.ts'
 import { copyTextToClipboard } from '../components/copy-to-clipboard.ts'
@@ -188,6 +188,7 @@ import { ViewedFileToggleRef } from '../pull-request-viewed-files/viewed-files-v
 import {
   gotChangedImageMessage,
   gotConversationMessage,
+  gotLoadedDiffMessage,
   gotPatchExpansionMessage,
   gotReactorMessage,
   gotViewedFilesMessage,
@@ -196,6 +197,37 @@ import {
 } from './pull-request-detail-panel-message.ts'
 import { ChangedImageMessage } from './changed-image-message.ts'
 import { HighlightPatchText, ReadPullRequestFileText } from './patch-expansion-commands.ts'
+import { HighlightLoadedDiff, ReadPullRequestFileDiff } from './loaded-diff-commands.ts'
+import { LoadedDiffMessage } from './loaded-diff-message.ts'
+import {
+  failLoadedDiff,
+  forgetLoadedDiffFile,
+  forgetLoadedDiffs,
+  forgetAllChangesDiffsExcept,
+  forgetLoadedDiffsOutsideBase,
+  initialLoadedDiffsState,
+  keepOnlyChosenCommitLoadedDiffs,
+  LoadedDiffsState,
+  patchMatchesFile,
+  pressLoadedDiff,
+  receiveLoadedDiff,
+  receiveLoadedDiffUnavailable,
+  revealDiffLinesThrough,
+  revealLimitOf,
+  showMoreDiffLines,
+  withLoadedPatches,
+} from './loaded-diffs-state.ts'
+import {
+  allChangesDiffKeyOf,
+  chosenCommitDiffKeyOf,
+  clearLoadedPatchesFromAnswer,
+  highlightedAllChangesTones,
+  highlightedCommitFiles,
+  listedFileForDiffKey,
+  removedLoadedPatches,
+  updateLoadedDiffAnswer,
+} from './loaded-diff-answers.ts'
+import { hunkLineCountOf, hunkLinesThroughAnchorOf } from './diff-draw-blocks.ts'
 import { PatchExpansionMessage } from './patch-expansion-message.ts'
 import {
   failPatchExpansion,
@@ -215,7 +247,7 @@ import type { PatchExpansionFocusTarget } from './patch-expansion-view.ts'
 import { parsedHunksOf } from './parsed-patch-hunks.ts'
 import { ReadPullRequestChangedImage } from './changed-image-commands.ts'
 import { ChangedImageAreaRef } from './changed-image-view.ts'
-import { FileHeadRef } from './diff-focus-refs.ts'
+import { DiffSpotUnderRef, FileHeadRef } from './diff-focus-refs.ts'
 import {
   ChangedImagesState,
   changedImageUrlLifetime,
@@ -228,7 +260,7 @@ import {
   receiveChangedImageOutput,
   startChangedImageRead,
 } from './changed-images-state.ts'
-import { highlightToneSources, PullRequestFileTones, ToneSource, toneSourcesOf } from './pull-request-file-tones.ts'
+import { highlightToneSources, PullRequestFileTones, ToneSource, toneSourcesOf, toneSourcesOfPatch } from './pull-request-file-tones.ts'
 import {
   detailActionFactsOf,
   displayPullRequestChecks,
@@ -586,6 +618,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   viewedFiles: ViewedFilesState,
   changedImages: ChangedImagesState,
   patchExpansion: PatchExpansionState,
+  loadedDiffs: LoadedDiffsState,
   refreshing: Schema.Boolean,
   detailReadAsked: Schema.Boolean,
   refreshFailure: Schema.NullOr(Schema.String),
@@ -635,6 +668,8 @@ type PullRequestPanelCommands =
   | ReadPullRequestTimeline
   | ReadPullRequestFileText
   | HighlightPatchText
+  | ReadPullRequestFileDiff
+  | HighlightLoadedDiff
   | RestoreReviewDrafts
   | ChangeConversationChoice
   | WritePullRequestReview
@@ -705,6 +740,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     viewedFiles: forgottenViewedFilesState($.model.viewedFiles),
     changedImages: forgetChangedImages($.model.changedImages),
     patchExpansion: forgetPatchExpansion($.model.patchExpansion),
+    loadedDiffs: forgetLoadedDiffs($.model.loadedDiffs),
     loadFailure: null,
     detailReadAsked: false,
     timeline: initialTimelineState,
@@ -960,8 +996,25 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
   const loadedWithoutDiff = loadAnswer && answer._tag === 'Found'
   const failedWithoutDiff = loadAnswer && answer._tag !== 'Found'
   const detailReadAsked = $.model.refreshing && $.model.detailReadAsked
+  const oldBaseBranch = baseBranchOf($.model)
+  const newBaseBranch = answer._tag === 'Found' ? answer.detail.baseBranch : null
+  const baseBranchChanged = target !== null && newBaseBranch !== null && oldBaseBranch !== newBaseBranch
+  const baseBranchCleanup = baseBranchChanged
+    ? (() => {
+        const loadedDiffs = forgetLoadedDiffsOutsideBase($.model.loadedDiffs, pullRequestTargetKey(target), newBaseBranch)
+        const removed = removedLoadedPatches($.model.loadedDiffs, loadedDiffs)
+        const answers = clearLoadedPatchesFromAnswer(loadedDiffAnswersOf($.model), removed)
+        return {
+          loadedDiffs,
+          files: answers.files,
+          commits: answers.commits,
+          ...forgetShownDiff($.model),
+        }
+      })()
+    : null
   const answered = cleared.evolve({
     detailReadAsked,
+    ...(baseBranchCleanup ?? null),
     ...(loadedWithoutDiff
       ? {
           loadingNewCommits: false,
@@ -1097,18 +1150,25 @@ const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFile
   const withoutRefusal = { ...model.review, tasks: model.review.tasks.filter(task => task.failure?._tag !== 'HeadMoved') }
   const review = !loadAnswer ? model.review : { ...withoutRefusal, shownShas: shownShasAfterLoad(model.review, headSha) }
   const baseBranch = baseBranchOf(model)
-  const previousDiffKey = shown === null ? null : changedImagesKeyOf(target, shownDiffOf(model.commits.chosen, shown.files.headSha), baseBranch)
-  const nextDiffKey = changedImagesKeyOf(target, shownDiffOf(model.commits.chosen, headSha), baseBranch)
-  const replacedDiff = previousDiffKey !== null && previousDiffKey !== nextDiffKey
+  const previousAllKey = shown === null ? null : allChangesDiffKeyOf(target, shown, baseBranch)
+  const nextAllKey = allChangesDiffKeyOf(target, { files: { headSha } }, baseBranch)
+  const replacedAllChanges = previousAllKey !== null && previousAllKey !== nextAllKey
+  let nextLoadedDiffs = target === null ? model.loadedDiffs : forgetAllChangesDiffsExcept(model.loadedDiffs, pullRequestTargetKey(target), nextAllKey)
+  const applied =
+    nextAllKey === null ? { files: output.files.files, state: nextLoadedDiffs } : withLoadedPatches(output.files.files, nextLoadedDiffs, nextAllKey)
+  nextLoadedDiffs = applied.state
+  const effectiveFiles = applied.files
+  const replacedShownDiff = replacedAllChanges && model.commits.chosen._tag === 'AllChanges'
   const answered = $.evolve({
-    files: answeredWith({ ...output, files: { ...output.files, headSha } }),
+    files: answeredWith({ ...output, files: { ...output.files, files: effectiveFiles, headSha } }),
     ...settledHead,
     loadingNewCommits,
     loadFailure,
     review,
-    ...(replacedDiff ? forgetShownDiff(model) : null),
+    ...(replacedShownDiff ? forgetShownDiff(model) : null),
+    loadedDiffs: nextLoadedDiffs,
   })
-  const sources = toneSourcesOf(output.files.files)
+  const sources = toneSourcesOf(effectiveFiles)
   const finished = settled(readingDetail(sources.length === 0 ? answered : answered.run(HighlightPullRequestFiles.make({ sources }))))
   const withFolds = seedViewedFolds(finished)
   const withCommits = loadedNewFiles && target !== null ? rereadCommitsList(withFolds, target, { freshForHead: headSha }) : withFolds
@@ -1701,7 +1761,10 @@ const chosenLinesStepped = ($: PullRequestDetailPanelUpdate, message: ChosenLine
     hideWhitespaceChanges: $.model.diffSettings.hideWhitespaceChanges,
     revealedWhitespace: $.model.revealedWhitespace,
   })
-  const next = $.evolve({ chosenLines: transition.state })
+  let next: PullRequestDetailPanelStep = $.evolve({ chosenLines: transition.state })
+  if ((message._tag === 'LineAbove' || message._tag === 'LineBelow') && transition.state.selection !== null) {
+    next = revealAnchorLines(next, transition.state.selection.anchor)
+  }
   const focus = transition.focus
   if (focus === null) {
     return next
@@ -1739,8 +1802,59 @@ const applyCommitsMessage = (
   const diffKeyChanged =
     changedImagesKeyOf(target, shownDiffInModel(source.model), baseBranch) !==
     changedImagesKeyOf(target, shownDiffOf(transition.state.chosen, shownFilesOf(source.model)?.files.headSha ?? null), baseBranch)
+  const nextChosenSha =
+    transition.state.chosen._tag === 'AllChanges'
+      ? null
+      : transition.state.chosen._tag === 'Found'
+        ? transition.state.chosen.files.sha
+        : transition.state.chosen.sha
+  let loadedDiffs =
+    target !== null && nextChosenSha !== null
+      ? keepOnlyChosenCommitLoadedDiffs(source.model.loadedDiffs, pullRequestTargetKey(target), nextChosenSha)
+      : source.model.loadedDiffs
+  let commits = transition.state
+  const tonesForHighlight = before.chosen._tag === 'Found' ? before.chosen.tones : {}
+  if (
+    message._tag === 'LoadedCommitFiles' &&
+    message.output._tag === 'Found' &&
+    commits.chosen._tag === 'Found' &&
+    commits.chosen.files.sha === message.sha &&
+    target !== null
+  ) {
+    const chosen = commits.chosen
+    const commitKey = chosenCommitDiffKeyOf(target, commits, baseBranch)
+    if (commitKey !== null) {
+      const applied = withLoadedPatches(chosen.files.files, loadedDiffs, commitKey)
+      loadedDiffs = applied.state
+      const openedPaths = chosen.files.files.flatMap((file, index) =>
+        file.patch === null && (applied.files[index]?.patch ?? null) !== null ? [file.path] : [],
+      )
+      if (applied.files !== chosen.files.files) {
+        commits = {
+          ...commits,
+          chosen: {
+            ...chosen,
+            files: { ...chosen.files, files: applied.files },
+            folds: {
+              ...chosen.folds,
+              ...Object.fromEntries(openedPaths.filter(path => !Object.hasOwn(chosen.folds, path)).map(path => [path, true])),
+            },
+          },
+        }
+      }
+    }
+  } else if (message._tag === 'HighlightedCommitFiles' && commits.chosen._tag === 'Found') {
+    commits = highlightedCommitFiles(
+      { ...source.model.commits, chosen: { ...commits.chosen, tones: tonesForHighlight } },
+      target,
+      baseBranch,
+      loadedDiffs,
+      commits.chosen.tones,
+    )
+  }
   const updated = source.evolve({
-    commits: transition.state,
+    commits,
+    loadedDiffs,
     ...(diffKeyChanged ? forgetShownDiff(source.model) : null),
     ...(opened || returnedToAll ? { review: cancelQuickApprovalArmed(source.model.review) } : null),
   })
@@ -1759,7 +1873,9 @@ const applyCommitsMessage = (
         next = next.run(ReadPullRequestCommitFiles.make({ pullRequest: target, sha: effect.sha }))
         break
       case 'HighlightCommitFiles': {
-        const sources = toneSourcesOf(effect.files)
+        const chosen = next.model.commits.chosen
+        const files = chosen._tag === 'Found' && chosen.files.sha === effect.sha ? chosen.files.files : effect.files
+        const sources = toneSourcesOf(files)
         if (sources.length > 0) {
           next = next.run(HighlightPullRequestCommitFiles.make({ sha: effect.sha, sources }))
         }
@@ -1866,6 +1982,23 @@ const receivedConversationMessage = ($: PullRequestDetailPanelUpdate, message: C
     : saved
 }
 
+const rowsThroughAnchor = (file: PullRequestFile | null, anchor: ReviewAnchor): number | null => {
+  if (file === null || file.patch === null) {
+    return null
+  }
+  return hunkLinesThroughAnchorOf(parsedHunksOf(file, file.patch), anchor)
+}
+
+const revealAnchorLines = (step: PullRequestDetailPanelStep, anchor: ReviewAnchor): PullRequestDetailPanelStep => {
+  const rows = rowsThroughAnchor(patchFileOfModel(step.model, anchor.path), anchor)
+  const diffKey = loadedDiffKeyOf(step.model)
+  if (rows === null || diffKey === null) {
+    return step
+  }
+  const loadedDiffs = revealDiffLinesThrough(step.model.loadedDiffs, diffKey, anchor.path, rows)
+  return loadedDiffs === step.model.loadedDiffs ? step : step.evolve({ loadedDiffs })
+}
+
 const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullRequest: PullRequestTarget): PullRequestDetailPanelStep => {
   switch (ask._tag) {
     case 'Write':
@@ -1874,14 +2007,18 @@ const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullReque
       return step.run(ReadReviewThreadComments.make({ pullRequest, threadId: ask.threadId, cursor: ask.cursor }))
     case 'FindReviewers':
       return step.run(FindPullRequestReviewers.make({ pullRequest, query: ask.query }))
-    case 'FocusField':
-      return step.run(HtmlCommand.focus(ReviewFieldRef.at(reviewFieldKey(ask.field)), () => reviewing(ReviewMessage.CompletedFocusField())))
-    case 'FocusLineButton':
-      return step.run(
+    case 'FocusField': {
+      const revealed = ask.field._tag === 'Line' ? revealAnchorLines(step, ask.field.anchor) : step
+      return revealed.run(HtmlCommand.focus(ReviewFieldRef.at(reviewFieldKey(ask.field)), () => reviewing(ReviewMessage.CompletedFocusField())))
+    }
+    case 'FocusLineButton': {
+      const revealed = ask.field._tag === 'Line' ? revealAnchorLines(step, ask.field.anchor) : step
+      return revealed.run(
         HtmlCommand.focus((ask.direction === 'above' ? LineAboveRef : LineBelowRef).at(reviewFieldKey(ask.field)), () =>
           reviewing(ReviewMessage.CompletedFocusField()),
         ),
       )
+    }
     case 'ShowFile': {
       const entered = step.model.view !== 'files' || step.model.commits.chosen._tag !== 'AllChanges'
       const fromCommit = step.model.commits.chosen._tag !== 'AllChanges'
@@ -2015,6 +2152,105 @@ const focusPatchExpansion = (step: PullRequestDetailPanelStep, target: PatchExpa
       return step.run(HtmlCommand.focus(patchGapButtonRefAt(target.path, target.gapIndex, target.press), patchExpansionFocusDone))
     case 'Opened':
       return step.run(HtmlCommand.focus(patchOpenedLinesRefAt(target.path, target.gapIndex, target.side), patchExpansionFocusDone))
+  }
+}
+
+const loadedDiffKeyOf = (model: Pick<PullRequestDetailPanelModel, 'target' | 'commits' | 'files' | 'detail'>): string | null =>
+  model.target === null ? null : changedImagesKeyOf(model.target, shownDiffInModel(model), baseBranchOf(model))
+
+const loadedDiffAnswersOf = (model: PullRequestDetailPanelModel) => ({
+  target: model.target,
+  baseBranch: baseBranchOf(model),
+  files: model.files,
+  fileFolds: model.fileFolds,
+  fileTones: model.fileTones,
+  commits: model.commits,
+})
+
+const loadedDiffMessageReceived = ($: PullRequestDetailPanelUpdate, message: LoadedDiffMessage): PullRequestDetailPanelStep => {
+  const { model } = $
+  switch (message._tag) {
+    case 'PressedLoadDiff':
+    case 'PressedTryAgain': {
+      const { pullRequest, shownDiff, path, previousPath, status, additions, deletions, diffKey } = message
+      const outcome = pressLoadedDiff(model.loadedDiffs, diffKey, path)
+      if (!outcome.read) {
+        return $.evolve({})
+      }
+      const step = $.evolve({ loadedDiffs: outcome.state }).run(
+        ReadPullRequestFileDiff.make({ pullRequest, shownDiff, path, previousPath, status, additions, deletions, diffKey }),
+      )
+      return focusFileHead(step, path)
+    }
+    case 'ShowMoreLines': {
+      const next = showMoreDiffLines(model.loadedDiffs, message.diffKey, message.path)
+      if (next === model.loadedDiffs) {
+        return $.evolve({})
+      }
+      const step = $.evolve({ loadedDiffs: next })
+      const file = patchFileOfModel(model, message.path)
+      if (file === null || file.patch === null) {
+        return step
+      }
+      const total = hunkLineCountOf(parsedHunksOf(file, file.patch))
+      return total <= revealLimitOf(next, message.diffKey, message.path) ? focusFileHead(step, message.path) : step
+    }
+    case 'ShowNextLines': {
+      const next = revealDiffLinesThrough(model.loadedDiffs, message.diffKey, message.path, message.through)
+      if (next === model.loadedDiffs) {
+        return $.evolve({})
+      }
+      const step = $.evolve({ loadedDiffs: next })
+      if (message.spotKey === null) {
+        return step
+      }
+      return step.run(HtmlCommand.focus(DiffSpotUnderRef.at(message.spotKey), () => gotLoadedDiffMessage(LoadedDiffMessage.Focused())))
+    }
+    case 'Loaded': {
+      const listed = listedFileForDiffKey(loadedDiffAnswersOf(model), message.diffKey, message.path)
+      if (listed === null || !patchMatchesFile(message.patch, listed)) {
+        const forgotten = forgetLoadedDiffFile(model.loadedDiffs, message.diffKey, message.path)
+        return forgotten === model.loadedDiffs ? $.evolve({}) : $.evolve({ loadedDiffs: forgotten })
+      }
+      const next = receiveLoadedDiff(model.loadedDiffs, message.diffKey, message.path, message.patch)
+      if (next === model.loadedDiffs) {
+        return $.evolve({})
+      }
+      const answers = updateLoadedDiffAnswer(loadedDiffAnswersOf(model), message.diffKey, {
+        patch: { path: message.path, patch: message.patch },
+      })
+      const step = $.evolve({
+        loadedDiffs: next,
+        files: answers.files,
+        fileFolds: answers.fileFolds,
+        fileTones: answers.fileTones,
+        commits: answers.commits,
+      })
+      if (answers.files === model.files && answers.commits === model.commits) {
+        return step
+      }
+      const sources = toneSourcesOfPatch(message.path, message.patch)
+      return sources.length === 0 ? step : step.run(HighlightLoadedDiff.make({ diffKey: message.diffKey, path: message.path, sources }))
+    }
+    case 'Unavailable': {
+      const next = receiveLoadedDiffUnavailable(model.loadedDiffs, message.diffKey, message.path, message.reason)
+      return next === model.loadedDiffs ? $.evolve({}) : $.evolve({ loadedDiffs: next })
+    }
+    case 'Failed': {
+      const next = failLoadedDiff(model.loadedDiffs, message.diffKey, message.path, message.message)
+      return next === model.loadedDiffs ? $.evolve({}) : $.evolve({ loadedDiffs: next })
+    }
+    case 'Highlighted': {
+      const answers = updateLoadedDiffAnswer(loadedDiffAnswersOf(model), message.diffKey, { tones: message.tones })
+      return $.evolve({
+        files: answers.files,
+        fileFolds: answers.fileFolds,
+        fileTones: answers.fileTones,
+        commits: answers.commits,
+      })
+    }
+    case 'Focused':
+      return $.evolve({})
   }
 }
 
@@ -2352,6 +2588,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       viewedFiles: initialViewedFilesState,
       changedImages: initialChangedImagesState,
       patchExpansion: initialPatchExpansionState,
+      loadedDiffs: initialLoadedDiffsState,
       refreshing: false,
       detailReadAsked: false,
       refreshFailure: null,
@@ -2494,7 +2731,11 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     GotViewedFilesMessage: ($, { message }) => viewedFilesMessageReceived($, message),
     GotChangedImageMessage: ($, { message }) => changedImageMessageReceived($, message),
     GotPatchExpansionMessage: ($, { message }) => patchExpansionMessageReceived($, message),
-    CompletedHighlightPullRequestFiles: ($, { tones }) => $.evolve({ fileTones: tones }),
+    GotLoadedDiffMessage: ($, { message }) => loadedDiffMessageReceived($, message),
+    CompletedHighlightPullRequestFiles: ($, { tones }) =>
+      $.evolve({
+        fileTones: highlightedAllChangesTones($.model.target, shownFilesOf($.model), baseBranchOf($.model), $.model.loadedDiffs, $.model.fileTones, tones),
+      }),
     FailedReadPullRequestFiles: ($, { failure }) =>
       settleQuickApprovalIn(
         $.model.loadingNewCommits && !$.model.refreshing
@@ -2589,6 +2830,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           viewedFiles: model.viewedFiles,
           changedImages: model.changedImages,
           patchExpansion: model.patchExpansion,
+          loadedDiffs: model.loadedDiffs,
           activity: displayPullRequestActivity(model.activity),
           timeline: model.timeline,
           reactors: model.reactors,
@@ -2627,6 +2869,8 @@ export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
       ReadPullRequestTimeline.layer,
       ReadPullRequestFileText.layer,
       HighlightPatchText.layer,
+      ReadPullRequestFileDiff.layer,
+      HighlightLoadedDiff.layer,
       RestoreReviewDrafts.layer,
       ChangeConversationChoice.layer,
       WritePullRequestReview.layer,
