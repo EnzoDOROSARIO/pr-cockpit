@@ -9,7 +9,10 @@ import type { PullRequestActivity, PullRequestComment } from '../domain/pull-req
 import { makePullRequestChecks } from '../domain/pull-request-checks.ts'
 import type { PullRequestCheck } from '../domain/pull-request-checks.ts'
 import type { PullRequestDetail } from '../domain/pull-request-detail.ts'
+import { isRepositoryFilePath } from '../domain/pull-request-files.ts'
 import type { PullRequestFile } from '../domain/pull-request-files.ts'
+import { decodeFileText, fileTextRevisionOf } from '../domain/pull-request-file-text.ts'
+import type { PullRequestFileText, PullRequestFileTextRequest } from '../domain/pull-request-file-text.ts'
 import { mergePullRequestFilterOptions } from '../domain/pull-request-filter-options.ts'
 import { matchesPullRequestFilters } from '../domain/pull-request-filters.ts'
 import { changedImagePlanOf, IMAGE_BYTE_LIMIT, imageSideOf, isGitLfsPointer } from '../domain/pull-request-image.ts'
@@ -139,6 +142,12 @@ export interface InMemoryActivityRead {
   readonly depth: number
   readonly continued: boolean
 }
+
+export interface InMemoryFileTextRead {
+  readonly pullRequest: PullRequestTarget
+  readonly request: PullRequestFileTextRequest
+}
+
 export interface InMemoryForgeStrategy {
   readonly strategy: ForgeStrategy
   readonly searches: () => ReadonlyArray<PullRequestSearchRequest>
@@ -150,6 +159,7 @@ export interface InMemoryForgeStrategy {
   readonly timelineReads: () => ReadonlyArray<InMemoryTimelineRead>
   readonly commitFilesReads: () => ReadonlyArray<InMemoryCommitFilesRead>
   readonly changedImageReads: () => ReadonlyArray<InMemoryChangedImageRead>
+  readonly fileTextReads: () => ReadonlyArray<InMemoryFileTextRead>
   readonly viewedFilesReads: () => ReadonlyArray<PullRequestTarget>
   readonly branchLookups: () => ReadonlyArray<BranchPullRequestRequest>
   readonly updateDetail: (detail: PullRequestDetail) => void
@@ -611,6 +621,29 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       return answer
     })
 
+  const fileTextReads: Array<InMemoryFileTextRead> = []
+
+  const pullRequestFileText = (pullRequest: PullRequestTarget, request: PullRequestFileTextRequest) =>
+    Effect.gen(function* () {
+      fileTextReads.push({ pullRequest, request })
+      yield* viewer
+      const revision = fileTextRevisionOf(request.shownDiff)
+      if (revision === null || !isRepositoryFilePath(request.path)) {
+        return yield* new ForgeRequestFailed({
+          host,
+          message: 'In-memory forge file text request refused: the path or revision is not valid',
+        })
+      }
+      const repository = repositoryOfTarget(pullRequest)
+      const found = options.contents?.find(
+        content => repositoryKey(content.repository) === repositoryKey(repository) && content.commit === revision && content.path === request.path,
+      )
+      if (found === undefined) {
+        return { _tag: 'Unavailable', reason: 'missing' } as const satisfies PullRequestFileText
+      }
+      return decodeFileText(found.bytes)
+    })
+
   const reviewerCandidates = (pullRequest: PullRequestTarget, search: string) =>
     Effect.map(findDetail(pullRequest), detail => ({
       candidates: candidates.filter(
@@ -686,6 +719,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     reviewThreadComments,
     pullRequestImage,
     pullRequestChangedImage,
+    pullRequestFileText,
     reviewerCandidates,
     runReviewWrite,
   }
@@ -700,6 +734,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     timelineReads: () => [...timelineReads],
     commitFilesReads: () => [...commitFilesReads],
     changedImageReads: () => [...changedImageReads],
+    fileTextReads: () => [...fileTextReads],
     viewedFilesReads: () => [...viewedFilesReads],
     branchLookups: () => [...branchLookups],
     updateDetail: detail => {

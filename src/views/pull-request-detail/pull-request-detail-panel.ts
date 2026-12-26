@@ -165,11 +165,30 @@ import { ViewedFileToggleRef } from '../pull-request-viewed-files/viewed-files-v
 import {
   gotChangedImageMessage,
   gotConversationMessage,
+  gotPatchExpansionMessage,
   gotViewedFilesMessage,
   PullRequestDetailPanelMessage,
   PullRequestPanelView,
 } from './pull-request-detail-panel-message.ts'
 import { ChangedImageMessage } from './changed-image-message.ts'
+import { HighlightPatchText, ReadPullRequestFileText } from './patch-expansion-commands.ts'
+import { PatchExpansionMessage } from './patch-expansion-message.ts'
+import {
+  failPatchExpansion,
+  forgetPatchExpansion,
+  initialPatchExpansionState,
+  PatchExpansionState,
+  patchExpansionFileOf,
+  patchTextToneSourceOf,
+  pressPatchGap,
+  receivePatchExpansionOutput,
+  receivePatchExpansionTones,
+  retryPatchExpansion,
+} from './patch-expansion-state.ts'
+import { patchFocusAfterGapPress, patchFocusAfterLoad, patchGapButtonRefAt, patchGapRowRefAt, patchOpenedLinesRefAt } from './patch-expansion-view.ts'
+import { patchFocusAllowed } from './patch-expansion-focus.ts'
+import type { PatchExpansionFocusTarget } from './patch-expansion-view.ts'
+import { parsedHunksOf } from './parsed-patch-hunks.ts'
 import { ReadPullRequestChangedImage } from './changed-image-commands.ts'
 import { ChangedImageAreaRef } from './changed-image-view.ts'
 import {
@@ -540,6 +559,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   revealedFiles: Schema.Array(Schema.String),
   viewedFiles: ViewedFilesState,
   changedImages: ChangedImagesState,
+  patchExpansion: PatchExpansionState,
   refreshing: Schema.Boolean,
   detailReadAsked: Schema.Boolean,
   refreshFailure: Schema.NullOr(Schema.String),
@@ -585,6 +605,8 @@ type PullRequestPanelCommands =
   | ReadPullRequestActivity
   | ReadPullRequestChangedImage
   | ReadPullRequestTimeline
+  | ReadPullRequestFileText
+  | HighlightPatchText
   | RestoreReviewDrafts
   | ChangeConversationChoice
   | WritePullRequestReview
@@ -653,6 +675,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     revealedFiles: [],
     viewedFiles: forgottenViewedFilesState($.model.viewedFiles),
     changedImages: forgetChangedImages($.model.changedImages),
+    patchExpansion: forgetPatchExpansion($.model.patchExpansion),
     loadFailure: null,
     detailReadAsked: false,
     timeline: initialTimelineState,
@@ -1047,7 +1070,7 @@ const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFile
     loadingNewCommits,
     loadFailure,
     review,
-    ...(replacedDiff ? { changedImages: forgetChangedImages(model.changedImages) } : null),
+    ...(replacedDiff ? { changedImages: forgetChangedImages(model.changedImages), patchExpansion: forgetPatchExpansion(model.patchExpansion) } : null),
   })
   const sources = toneSourcesOf(output.files.files)
   const finished = settled(readingDetail(sources.length === 0 ? answered : answered.run(HighlightPullRequestFiles.make({ sources }))))
@@ -1587,7 +1610,9 @@ const applyCommitsMessage = (
     changedImagesKeyOf(target, shownDiffOf(transition.state.chosen, shownFilesOf(source.model)?.files.headSha ?? null), baseBranch)
   const updated = source.evolve({
     commits: transition.state,
-    ...(diffKeyChanged ? { changedImages: forgetChangedImages(source.model.changedImages) } : null),
+    ...(diffKeyChanged
+      ? { changedImages: forgetChangedImages(source.model.changedImages), patchExpansion: forgetPatchExpansion(source.model.patchExpansion) }
+      : null),
     ...(opened || returnedToAll ? { review: cancelQuickApprovalArmed(source.model.review) } : null),
   })
   const settledReview = chosenChanged ? updated.evolve({ review: review => settleReviewShownShas(review, allChangesOnScreen(updated.model)) }) : updated
@@ -1836,6 +1861,122 @@ const changedImageMessageReceived = ($: PullRequestDetailPanelUpdate, message: C
   }
 }
 
+const patchFileOfModel = (model: Pick<PullRequestDetailPanelModel, 'commits' | 'files'>, path: string): PullRequestFile | null =>
+  chosenLinesFilesOf(model).find(file => file.path === path) ?? null
+
+const patchHunksOfFile = (file: PullRequestFile | null) => (file?.patch ? parsedHunksOf(file, file.patch) : [])
+
+const patchExpansionFocusDone = () => gotPatchExpansionMessage(PatchExpansionMessage.Focused())
+
+const focusPatchExpansion = (step: PullRequestDetailPanelStep, target: PatchExpansionFocusTarget | null): PullRequestDetailPanelStep => {
+  if (target === null) {
+    return step
+  }
+  switch (target._tag) {
+    case 'Row':
+      return step.run(HtmlCommand.focus(patchGapRowRefAt(target.path, target.gapIndex), patchExpansionFocusDone))
+    case 'Button':
+      return step.run(HtmlCommand.focus(patchGapButtonRefAt(target.path, target.gapIndex, target.press), patchExpansionFocusDone))
+    case 'Opened':
+      return step.run(HtmlCommand.focus(patchOpenedLinesRefAt(target.path, target.gapIndex, target.side), patchExpansionFocusDone))
+  }
+}
+
+const patchExpansionMessageReceived = ($: PullRequestDetailPanelUpdate, message: PatchExpansionMessage): PullRequestDetailPanelStep => {
+  const { model } = $
+  switch (message._tag) {
+    case 'PressedGap': {
+      const { pullRequest, shownDiff, path, diffKey, gapIndex, press } = message
+      const before = patchExpansionFileOf(model.patchExpansion, diffKey, path)
+      const outcome = pressPatchGap(model.patchExpansion, diffKey, path, gapIndex, press)
+      let step: PullRequestDetailPanelStep = $.evolve({ patchExpansion: outcome.state })
+      if (outcome.read) {
+        step = step.run(ReadPullRequestFileText.make({ pullRequest, shownDiff, path, diffKey }))
+        return focusPatchExpansion(step, { _tag: 'Row', path, gapIndex })
+      }
+      if (before._tag === 'Ready') {
+        const after = patchExpansionFileOf(outcome.state, diffKey, path)
+        if (after._tag === 'Ready') {
+          const file = patchFileOfModel(model, path)
+          return focusPatchExpansion(
+            step,
+            patchFocusAfterGapPress({
+              hunks: patchHunksOfFile(file),
+              ...(file === null ? null : { status: file.status }),
+              text: after.text,
+              openings: after.openings,
+              path,
+              gapIndex,
+              press,
+            }),
+          )
+        }
+      }
+      return focusPatchExpansion(step, { _tag: 'Row', path, gapIndex })
+    }
+    case 'PressedTryAgain': {
+      const { pullRequest, shownDiff, path, diffKey, gapIndex } = message
+      const outcome = retryPatchExpansion(model.patchExpansion, diffKey, path, gapIndex)
+      if (!outcome.read) {
+        return $.evolve({})
+      }
+      const step = $.evolve({ patchExpansion: outcome.state }).run(ReadPullRequestFileText.make({ pullRequest, shownDiff, path, diffKey }))
+      return focusPatchExpansion(step, { _tag: 'Row', path, gapIndex })
+    }
+    case 'Loaded': {
+      const { diffKey, path, output } = message
+      const before = patchExpansionFileOf(model.patchExpansion, diffKey, path)
+      const file = patchFileOfModel(model, path)
+      const hunks = patchHunksOfFile(file)
+      const next = receivePatchExpansionOutput(model.patchExpansion, diffKey, path, output, hunks)
+      if (next === model.patchExpansion) {
+        return $.evolve({})
+      }
+      let step: PullRequestDetailPanelStep = $.evolve({ patchExpansion: next })
+      const last = before._tag === 'Loading' ? before.pending.at(-1) : undefined
+      const entry = patchExpansionFileOf(next, diffKey, path)
+      if (entry._tag === 'Ready') {
+        step = step.run(HighlightPatchText.make({ diffKey, path, source: patchTextToneSourceOf(path, entry.text) }))
+        if (last === undefined) {
+          return step
+        }
+        if (!patchFocusAllowed(path, last.gapIndex)) {
+          return step
+        }
+        return focusPatchExpansion(
+          step,
+          patchFocusAfterLoad({
+            hunks,
+            ...(file === null ? null : { status: file.status }),
+            text: entry.text,
+            openings: entry.openings,
+            path,
+            gapIndex: last.gapIndex,
+          }),
+        )
+      }
+      return last === undefined || !patchFocusAllowed(path, last.gapIndex) ? step : focusPatchExpansion(step, { _tag: 'Row', path, gapIndex: last.gapIndex })
+    }
+    case 'Failed': {
+      const { diffKey, path } = message
+      const before = patchExpansionFileOf(model.patchExpansion, diffKey, path)
+      const next = failPatchExpansion(model.patchExpansion, diffKey, path)
+      if (next === model.patchExpansion) {
+        return $.evolve({})
+      }
+      const step = $.evolve({ patchExpansion: next })
+      const last = before._tag === 'Loading' ? before.pending.at(-1) : undefined
+      return last === undefined || !patchFocusAllowed(path, last.gapIndex) ? step : focusPatchExpansion(step, { _tag: 'Row', path, gapIndex: last.gapIndex })
+    }
+    case 'Highlighted': {
+      const next = receivePatchExpansionTones(model.patchExpansion, message.diffKey, message.path, message.tones)
+      return next === model.patchExpansion ? $.evolve({}) : $.evolve({ patchExpansion: next })
+    }
+    case 'Focused':
+      return $.evolve({})
+  }
+}
+
 const gotReviewMessage = PullRequestDetailPanelDef.update('GotReviewMessage', ($, { message }) => {
   const { target } = $.model
   if (target === null) {
@@ -2042,6 +2183,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       revealedFiles: [],
       viewedFiles: initialViewedFilesState,
       changedImages: initialChangedImagesState,
+      patchExpansion: initialPatchExpansionState,
       refreshing: false,
       detailReadAsked: false,
       refreshFailure: null,
@@ -2180,6 +2322,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     GotConversationMessage: ($, { message }) => receivedConversationMessage($, message),
     GotViewedFilesMessage: ($, { message }) => viewedFilesMessageReceived($, message),
     GotChangedImageMessage: ($, { message }) => changedImageMessageReceived($, message),
+    GotPatchExpansionMessage: ($, { message }) => patchExpansionMessageReceived($, message),
     CompletedHighlightPullRequestFiles: ($, { tones }) => $.evolve({ fileTones: tones }),
     FailedReadPullRequestFiles: ($, { failure }) =>
       settleQuickApprovalIn(
@@ -2270,6 +2413,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           revealedFiles: model.revealedFiles,
           viewedFiles: model.viewedFiles,
           changedImages: model.changedImages,
+          patchExpansion: model.patchExpansion,
           activity: displayPullRequestActivity(model.activity),
           timeline: model.timeline,
           review: model.review,
@@ -2304,6 +2448,8 @@ export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
       ReadPullRequestActivity.layer,
       ReadPullRequestChangedImage.layer,
       ReadPullRequestTimeline.layer,
+      ReadPullRequestFileText.layer,
+      HighlightPatchText.layer,
       RestoreReviewDrafts.layer,
       ChangeConversationChoice.layer,
       WritePullRequestReview.layer,

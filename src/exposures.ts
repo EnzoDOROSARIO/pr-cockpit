@@ -10,6 +10,7 @@ import { prCockpitPullRequestsFiles } from './contracts/pull-request-files-contr
 import { prCockpitPullRequestsTimeline } from './contracts/pull-request-timeline-contract.ts'
 import { prCockpitPullRequestsFilterOptions } from './contracts/pull-request-filter-options-contract.ts'
 import { prCockpitPullRequestsChangedImage, prCockpitPullRequestsImage } from './contracts/pull-request-image-contract.ts'
+import { prCockpitPullRequestsFileText } from './contracts/pull-request-file-text-contract.ts'
 import { prCockpitPullRequestsLinkedThreads } from './contracts/pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
@@ -51,6 +52,11 @@ export const prCockpitViewExposures: ReadonlyArray<ViewExposure> = [
     _tag: 'View',
     operation: prCockpitPullRequestsChangedImage.id,
     reason: 'The PR Cockpit Files changed list shows the before and after images of an image file a pull request changes.',
+  },
+  {
+    _tag: 'View',
+    operation: prCockpitPullRequestsFileText.id,
+    reason: 'The PR Cockpit Files changed list reads the text of a changed file to show the unchanged lines around its hunks.',
   },
   { _tag: 'View', operation: prCockpitPullRequestsReviewerCandidates.id, reason: 'The PR Cockpit Pull request panel’s reviewer picker searches with it.' },
   {

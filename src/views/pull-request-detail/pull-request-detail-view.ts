@@ -71,6 +71,7 @@ import type { DiffSettings } from './diff-settings-storage.ts'
 import type { PullRequestFileTones } from './pull-request-file-tones.ts'
 import { ReviewersLine } from './reviewers-line.ts'
 import type { ChangedImagesState } from './changed-images-state.ts'
+import type { PatchExpansionState } from './patch-expansion-state.ts'
 import type { FileFolds, FilesDisplay } from './pull-request-files-view.ts'
 
 type H = Html.H<PullRequestDetailPanelMessage>
@@ -468,6 +469,7 @@ export interface FoundPullRequestOptions {
   readonly revealedFiles: ReadonlyArray<string>
   readonly viewedFiles: ViewedFilesState
   readonly changedImages: ChangedImagesState
+  readonly patchExpansion: PatchExpansionState
   readonly activity: ActivityDisplay
   readonly timeline: PullRequestTimelineState
   readonly review: PullRequestReviewState
@@ -554,6 +556,7 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
           commits: options.commits,
           viewedFiles: options.viewedFiles,
           changedImages: options.changedImages,
+          patchExpansion: options.patchExpansion,
         }),
       ]
   }

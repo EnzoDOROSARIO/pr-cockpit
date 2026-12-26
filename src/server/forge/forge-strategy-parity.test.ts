@@ -662,3 +662,66 @@ describe('the in-memory forge answers changed images as the GitHub strategy does
     }),
   )
 })
+
+describe('the in-memory forge answers file text as the GitHub strategy does', () => {
+  const repository = makeRepositoryRef()
+  const headSha = '3'.repeat(40)
+  const parentSha = '4'.repeat(40)
+  const encodedText = new TextEncoder().encode('line one\nline two\n')
+  const encodedOther = new TextEncoder().encode('other file\n')
+  const invalidText = new Uint8Array([0xff, 0xfe])
+  const tooLarge = new Uint8Array(1024 * 1024 + 1)
+
+  const harnesses = () =>
+    Effect.gen(function* () {
+      const rawContents = new Map<string, Uint8Array>([
+        [`${headSha}:src/a.ts`, encodedText],
+        [`${headSha}:src/new-name.ts`, encodedOther],
+        [`${parentSha}:src/a.ts`, encodedText],
+        [`${headSha}:src/bad.ts`, invalidText],
+        [`${headSha}:src/big.ts`, tooLarge],
+      ])
+      const replaying = makeReplayingGitHubPort({
+        viewer: 'ada',
+        answerRaw: request => {
+          const found = rawContents.get(rawKeyOf(request))
+          return found === undefined
+            ? { _tag: 'Failure', error: new GitHubRequestFailed({ host: target.host, status: 404, message: 'answered 404' }) }
+            : { _tag: 'Answer', body: { _tag: 'Read', bytes: found } }
+        },
+      })
+      const gitHub = yield* makeGitHubStrategy(replaying.port)
+      const contents = [...rawContents.entries()].map(([key, bytes]) => {
+        const separator = key.indexOf(':')
+        return { repository, commit: key.slice(0, separator), path: key.slice(separator + 1), bytes }
+      })
+      const inMemory = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        details: [makePullRequestDetail({ number: 7, headSha })],
+        contents,
+      })
+      return { gitHub, inMemory, replaying }
+    })
+
+  it.effect('answers head, one commit, renamed path, missing, not text and too large alike, with no merge base read', () =>
+    Effect.gen(function* () {
+      const { gitHub, inMemory, replaying } = yield* harnesses()
+      const requests = [
+        { shownDiff: { _tag: 'AllChanges' as const, headSha }, path: 'src/a.ts' },
+        { shownDiff: { _tag: 'AllChanges' as const, headSha }, path: 'src/a.ts' },
+        { shownDiff: { _tag: 'OneCommit' as const, sha: headSha, parentSha }, path: 'src/a.ts' },
+        { shownDiff: { _tag: 'AllChanges' as const, headSha }, path: 'src/new-name.ts' },
+        { shownDiff: { _tag: 'AllChanges' as const, headSha }, path: 'src/missing.ts' },
+        { shownDiff: { _tag: 'AllChanges' as const, headSha }, path: 'src/bad.ts' },
+        { shownDiff: { _tag: 'AllChanges' as const, headSha }, path: 'src/big.ts' },
+      ]
+      for (const request of requests) {
+        const gitHubAnswer = yield* gitHub.pullRequestFileText(target, request)
+        const inMemoryAnswer = yield* inMemory.strategy.pullRequestFileText(target, request)
+        expect(inMemoryAnswer, JSON.stringify(request)).toEqual(gitHubAnswer)
+      }
+      expect(replaying.restCalls()).toEqual([])
+      expect(replaying.rawCalls()).toHaveLength(5)
+    }),
+  )
+})

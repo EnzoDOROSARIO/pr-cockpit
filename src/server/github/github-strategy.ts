@@ -12,6 +12,7 @@ import type { PullRequestFiles } from '../../domain/pull-request-files.ts'
 import { mergePullRequestFilterOptions } from '../../domain/pull-request-filter-options.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import type { PullRequestImageRef, PullRequestImageText } from '../../domain/pull-request-image.ts'
+import type { PullRequestFileTextRequest } from '../../domain/pull-request-file-text.ts'
 import { pullRequestReviewWriteRefusal } from '../../domain/pull-request-review.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import type { PullRequestFileViewedWrite } from '../../domain/pull-request-viewed-files.ts'
@@ -91,6 +92,7 @@ import {
 import type { DownloadGitHubImage } from './github-image-download.ts'
 import { makeGitHubChangedImageReader } from './github-changed-image.ts'
 import { makeGitHubCommitContentReader } from './github-commit-content.ts'
+import { makeGitHubFileTextReader } from './github-file-text.ts'
 import { makeGitHubMergeBaseReader } from './github-merge-base.ts'
 import {
   GITHUB_DESCRIPTION_HTML_QUERY,
@@ -793,12 +795,17 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     readBytes: readCommitContent,
     mergeBaseOf,
   })
+  const fileTextReader = makeGitHubFileTextReader({ readBytes: readCommitContent })
 
   const pullRequestChangedImage = Effect.fn('GitHubStrategy.pullRequestChangedImage')(function* (
     pullRequest: PullRequestTarget,
     request: Parameters<typeof changedImageReader>[1],
   ) {
     return yield* changedImageReader(pullRequest, request)
+  })
+
+  const pullRequestFileText = Effect.fn('GitHubStrategy.pullRequestFileText')(function* (pullRequest: PullRequestTarget, request: PullRequestFileTextRequest) {
+    return yield* fileTextReader(pullRequest, request)
   })
 
   const reviewerCandidates = Effect.fn('GitHubStrategy.reviewerCandidates')(function* (pullRequest: PullRequestTarget, search: string) {
@@ -922,6 +929,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     reviewThreadComments,
     pullRequestImage,
     pullRequestChangedImage,
+    pullRequestFileText,
     reviewerCandidates,
     runReviewWrite,
   }

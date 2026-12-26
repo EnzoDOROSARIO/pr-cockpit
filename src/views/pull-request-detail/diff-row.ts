@@ -48,10 +48,25 @@ const styles = {
 
 const signs = { added: '+', removed: '−', context: '', note: '' } as const satisfies Record<PatchLine['kind'], string>
 
-const LineText = <M>(h: Html.H<M>, line: PatchLine, tokens: LineTokens | null) =>
-  tokens === null
-    ? line.text
-    : tokens.map(token => (token.tone === null ? token.text : h.span.class(toneClasses[token.tone]).attr('data-tone', token.tone).children(token.text)))
+const stripBom = (text: string): string => (text.startsWith('\uFEFF') ? text.slice(1) : text)
+
+const LineText = <M>(h: Html.H<M>, line: PatchLine, tokens: LineTokens | null) => {
+  const text = stripBom(line.text)
+  if (tokens === null) {
+    return text
+  }
+  let stripped = false
+  const displayTokens = tokens.map(token => {
+    if (stripped || token.text === '') {
+      return token
+    }
+    stripped = true
+    return { ...token, text: stripBom(token.text) }
+  })
+  return displayTokens.map(token =>
+    token.tone === null ? token.text : h.span.class(toneClasses[token.tone]).attr('data-tone', token.tone).children(token.text),
+  )
+}
 
 export const DiffRow = <M>(
   h: Html.H<M>,

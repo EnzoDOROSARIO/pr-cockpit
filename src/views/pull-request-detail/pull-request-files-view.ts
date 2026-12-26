@@ -6,6 +6,7 @@ import { anchorInHunks, diffLineRefOf } from '../../domain/diff-placement.ts'
 import { initiallyOpenPaths, missingPatchReasonOf } from '../../domain/pull-request-files.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import { isImagePath } from '../../domain/pull-request-image.ts'
+import { patchBlocksOf } from '../../domain/patch-expansion.ts'
 import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
 import { LineCounts } from '../components/pull-request-meta.ts'
 import { css } from '../design/css.ts'
@@ -36,6 +37,10 @@ import type { ReviewThread } from '../../domain/pull-request-activity.ts'
 import { DiffRow } from './diff-row.ts'
 import { ChangedImageArea } from './changed-image-view.ts'
 import { changedImageEntryOf, changedImagesKeyOf } from './changed-images-state.ts'
+import { PatchGapRow, PatchOpenedLines } from './patch-expansion-view.ts'
+import type { PatchExpansionRequestFields } from './patch-expansion-message.ts'
+import { initialPatchExpansionState, patchExpansionFileOf } from './patch-expansion-state.ts'
+import type { PatchExpansionFile, PatchExpansionState } from './patch-expansion-state.ts'
 import type { ChangedImagesState } from './changed-images-state.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { parsedHunksOf } from './parsed-patch-hunks.ts'
@@ -119,21 +124,21 @@ const styles = {
       width: 'max-content',
       minWidth: '100%',
     },
-    '& [data-diff-content] > [data-diff-hunk-block]': {
+    '& [data-diff-content] > :is([data-diff-hunk-block], [data-diff-opened-lines])': {
       width: '100%',
       minWidth: 0,
     },
-    '& [data-diff-hunk-block] > [data-diff-line]': {
+    '& :is([data-diff-hunk-block], [data-diff-opened-lines]) > [data-diff-line]': {
       width: '100%',
       gridTemplateColumns: '5ch 5ch 2ch minmax(max-content, 1fr)',
     },
-    '& [data-diff-hunk-block] > [data-diff-line] > [data-diff-text]': {
+    '& :is([data-diff-hunk-block], [data-diff-opened-lines]) > [data-diff-line] > [data-diff-text]': {
       gridColumn: '4',
       gridRow: '1',
       whiteSpace: 'pre',
       overflowWrap: 'normal',
     },
-    '& [data-diff-hunk-block] > [data-diff-line] > [data-diff-number-side="old"]': {
+    '& :is([data-diff-hunk-block], [data-diff-opened-lines]) > [data-diff-line] > [data-diff-number-side="old"]': {
       position: 'sticky',
       left: 0,
       gridColumn: '1',
@@ -141,7 +146,7 @@ const styles = {
       zIndex: 2,
       backgroundColor: 'bg',
     },
-    '& [data-diff-hunk-block] > [data-diff-line] > [data-diff-number-side="new"]': {
+    '& :is([data-diff-hunk-block], [data-diff-opened-lines]) > [data-diff-line] > [data-diff-number-side="new"]': {
       position: 'sticky',
       left: '5ch',
       gridColumn: '2',
@@ -149,7 +154,7 @@ const styles = {
       zIndex: 2,
       backgroundColor: 'bg',
     },
-    '& [data-diff-hunk-block] > [data-diff-line] > [data-diff-sign]': {
+    '& :is([data-diff-hunk-block], [data-diff-opened-lines]) > [data-diff-line] > [data-diff-sign]': {
       position: 'sticky',
       left: '10ch',
       gridColumn: '3',
@@ -205,14 +210,15 @@ const styles = {
       width: '100cqi',
       zIndex: 5,
     },
-    '& [data-diff-hunk-block] > [data-diff-under-line], & [data-diff-hunk-block] > [data-pr-chosen-lines-bar], & [data-diff-hunk-block] > [data-diff-hunk]': {
-      position: 'sticky',
-      left: 0,
-      width: '100cqi',
-      maxWidth: '100cqi',
-      boxSizing: 'border-box',
-      zIndex: 1,
-    },
+    '& [data-diff-hunk-block] > [data-diff-under-line], & [data-diff-hunk-block] > [data-pr-chosen-lines-bar], & [data-diff-hunk-block] > [data-diff-hunk], & [data-diff-content] > [data-diff-gap]':
+      {
+        position: 'sticky',
+        left: 0,
+        width: '100cqi',
+        maxWidth: '100cqi',
+        boxSizing: 'border-box',
+        zIndex: 1,
+      },
   }),
   hunkHeader: css.class({ paddingBlock: 0.25, paddingInline: 1, backgroundColor: 'accent-subtle', color: 'fg-muted', overflowWrap: 'anywhere' }),
   note: css.class({ margin: 0, paddingBlock: 1, paddingInline: 1.25, color: 'fg-muted', fontSize: 'sm' }),
@@ -250,6 +256,12 @@ const FilePatch = (
   dragActive: boolean,
   choosingLinesActive: boolean,
   wrapLines: boolean,
+  patchEntry: PatchExpansionFile,
+  diffKey: string,
+  pullRequest: ReviewContext['pullRequest'],
+  shownTag: 'AllChanges' | 'OneCommit',
+  shownSha: string | null,
+  shownParent: string | null,
 ) =>
   DrawnPatch(h, {
     file,
@@ -262,6 +274,15 @@ const FilePatch = (
     dragActive,
     choosingLinesActive,
     wrapLines,
+    patchExpansion: {
+      entry: patchEntry,
+      request: {
+        pullRequest,
+        shownDiff: shownTag === 'AllChanges' ? { _tag: 'AllChanges', headSha: shownSha } : { _tag: 'OneCommit', sha: shownSha ?? '', parentSha: shownParent },
+        path: file.path,
+        diffKey,
+      },
+    },
   })
 
 const DrawnPatch = (
@@ -277,6 +298,10 @@ const DrawnPatch = (
     readonly dragActive?: boolean
     readonly choosingLinesActive?: boolean
     readonly wrapLines: boolean
+    readonly patchExpansion: {
+      readonly entry: PatchExpansionFile
+      readonly request: PatchExpansionRequestFields
+    }
   },
 ) => {
   const { file, tones, commentable, chooseLines, review, context, choiceAnchor } = options
@@ -284,6 +309,16 @@ const DrawnPatch = (
     return h.p.class(styles.note).attr('data-diff-missing', missingPatchReasonOf(file)).children(missingPatchTexts[missingPatchReasonOf(file)])
   }
   const hunks = parsedHunksOf(file, file.patch)
+  const entry = options.patchExpansion.entry
+  const ready = entry._tag === 'Ready' ? entry : null
+  const display = patchBlocksOf({
+    hunks,
+    status: file.status,
+    text: ready?.text ?? null,
+    ...(ready === null ? null : { openings: ready.openings }),
+  })
+  const plain = display._tag === 'Blocks' ? display : patchBlocksOf({ hunks, status: file.status, text: null })
+  const blocks = plain._tag === 'Blocks' ? plain.blocks : []
   const state = review?.context.review ?? context?.review ?? null
   const choosing = state?.choosing ?? null
   const picking = state?.choosingLines ?? null
@@ -301,13 +336,26 @@ const DrawnPatch = (
         .class(styles.patchContent)
         .attr('data-diff-content', '')
         .children(
-          hunks.map((hunk, index) => {
+          blocks.map(block => {
+            if (block._tag === 'Gap') {
+              return PatchGapRow(h, { request: options.patchExpansion.request, gap: block.gap, entry })
+            }
+            if (block._tag === 'OpenedLines') {
+              return PatchOpenedLines(h, {
+                path: file.path,
+                gapIndex: block.gapIndex,
+                side: block.side,
+                lines: block.lines,
+                tones: ready?.tones,
+              })
+            }
+            const { hunk, hunkIndex } = block
             const span = choiceAnchor === null ? null : anchorInHunks([hunk], choiceAnchor)
             return h.div
-              .key(String(index))
+              .key(`hunk:${hunkIndex}`)
               .attr('data-diff-hunk-block', '')
               .children(
-                h.div.class(styles.hunkHeader).attr('data-diff-hunk', '').children(hunk.header),
+                !block.hideHeader && h.div.class(styles.hunkHeader).attr('data-diff-hunk', '').children(hunk.header),
                 hunk.lines.flatMap((line, lineIndex) => {
                   const ref = diffLineRefOf(line)
                   const chosen = span !== null && lineIndex >= span.first && lineIndex <= span.last
@@ -374,10 +422,16 @@ const ChangedFile = (
     readonly viewed: ViewedFilesHere | undefined
     readonly changedImages: ChangedImagesState
     readonly changedImageDiffKey: string
+    readonly patchExpansion: PatchExpansionState
     readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
   },
 ) => {
   const { file, open, tones, review, context, commentable, chooseLines, wrapLines, viewed } = options
+  const patchEntry = patchExpansionFileOf(options.patchExpansion, options.changedImageDiffKey, file.path)
+  const shown = context.shownDiff
+  const shownTag = shown._tag
+  const shownSha = shown._tag === 'AllChanges' ? shown.headSha : shown.sha
+  const shownParent = shown._tag === 'OneCommit' ? shown.parentSha : null
   const visibleChoice = chooseLines ? visibleChosenLinesOf(context.chosenLines, context.shownDiff) : null
   const holdsChoice = visibleChoice !== null && visibleChoice.anchor.path === file.path && chosenLinesInFileOf(file, visibleChoice.anchor) !== null
   const choiceAnchor = holdsChoice && visibleChoice !== null ? visibleChoice.anchor : null
@@ -395,12 +449,39 @@ const ChangedFile = (
         entry: changedImageEntryOf(options.changedImages, options.changedImageDiffKey, file.path),
       })
     : null
+  const patchExpansion = {
+    entry: patchEntry,
+    request: {
+      pullRequest: context.pullRequest,
+      shownDiff:
+        shown._tag === 'AllChanges'
+          ? { _tag: 'AllChanges' as const, headSha: shown.headSha }
+          : { _tag: 'OneCommit' as const, sha: shown.sha, parentSha: shown.parentSha },
+      path: file.path,
+      diffKey: options.changedImageDiffKey,
+    },
+  }
   const patchContent = () =>
     holdsChoice
-      ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor, wrapLines })
+      ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor, wrapLines, patchExpansion })
       : fileReview !== null && (hasFileReview(fileReview) || liveHere)
-        ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor: null, wrapLines })
-        : h.lazy(FilePatch, file, tones, commentable, chooseLines, dragActive, choosingLinesActive, wrapLines)
+        ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor: null, wrapLines, patchExpansion })
+        : h.lazy(
+            FilePatch,
+            file,
+            tones,
+            commentable,
+            chooseLines,
+            dragActive,
+            choosingLinesActive,
+            wrapLines,
+            patchEntry,
+            options.changedImageDiffKey,
+            context.pullRequest,
+            shownTag,
+            shownSha,
+            shownParent,
+          )
   return h.section
     .key(file.path)
     .class(styles.file)
@@ -475,12 +556,13 @@ const FilesList = (
     readonly revealedFiles: ReadonlyArray<string>
     readonly viewed?: ViewedFilesHere
     readonly changedImages: ChangedImagesState
+    readonly patchExpansion: PatchExpansionState
     readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
     readonly toggleAllFiles: (open: boolean, paths: ReadonlyArray<string>) => PullRequestDetailPanelMessage
     readonly truncatedText?: string
   },
 ) => {
-  const { files, folds, tones, review, context, commentable, chooseLines, diffSettings, viewed, changedImages } = options
+  const { files, folds, tones, review, context, commentable, chooseLines, diffSettings, viewed, changedImages, patchExpansion } = options
   const changedImageDiffKey = changedImagesKeyOf(context.pullRequest, context.shownDiff, context.baseBranch ?? null)
   const threads = review?.threads ?? []
   const keptTestFilePaths = keptTestFilePathsOf({
@@ -560,6 +642,7 @@ const FilesList = (
         viewed,
         changedImages,
         changedImageDiffKey,
+        patchExpansion,
         toggleFile: options.toggleFile,
       }),
     ),
@@ -578,6 +661,7 @@ export interface FilesChangedOptions {
   readonly context: ReviewContext
   readonly viewed?: ViewedFilesHere
   readonly changedImages?: ChangedImagesState
+  readonly patchExpansion?: PatchExpansionState
   readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
   readonly toggleAllFiles: (open: boolean, paths: ReadonlyArray<string>) => PullRequestDetailPanelMessage
   readonly header?: View.Input<PullRequestDetailPanelMessage>
@@ -665,6 +749,7 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
               chooseLines,
               ...(options.viewed === undefined ? null : { viewed: options.viewed }),
               changedImages: options.changedImages ?? { diffKey: '', entries: {} },
+              patchExpansion: options.patchExpansion ?? initialPatchExpansionState,
               toggleFile: options.toggleFile,
               toggleAllFiles: options.toggleAllFiles,
               ...(options.truncatedText === undefined ? null : { truncatedText: options.truncatedText }),

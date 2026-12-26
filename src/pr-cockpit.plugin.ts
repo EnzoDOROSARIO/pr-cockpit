@@ -18,6 +18,7 @@ import { prCockpitPullRequestsFiles } from './contracts/pull-request-files-contr
 import { prCockpitPullRequestsFilterOptions } from './contracts/pull-request-filter-options-contract.ts'
 import { prCockpitPullRequestsChangedImage, prCockpitPullRequestsImage } from './contracts/pull-request-image-contract.ts'
 import { prCockpitPullRequestsTimeline } from './contracts/pull-request-timeline-contract.ts'
+import { prCockpitPullRequestsFileText } from './contracts/pull-request-file-text-contract.ts'
 import { prCockpitPullRequestsLinkedThreads } from './contracts/pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
@@ -41,6 +42,7 @@ import { PullRequestActions } from './server/pull-requests/pull-request-actions.
 import { PullRequestDetails } from './server/pull-requests/pull-request-details.ts'
 import { PullRequestFilterChoices } from './server/pull-requests/pull-request-filter-choices.ts'
 import { readPullRequestChangedImage } from './server/pull-requests/pull-request-changed-image.ts'
+import { readPullRequestFileText } from './server/pull-requests/pull-request-file-text.ts'
 import { readPullRequestImage } from './server/pull-requests/pull-request-image.ts'
 import { PullRequestList } from './server/pull-requests/pull-request-list.ts'
 import { PullRequestReviews } from './server/pull-requests/pull-request-reviews.ts'
@@ -131,6 +133,7 @@ export default definePlugin({
       contribute(prCockpitPullRequestsThreadComments).impl({ name: 'pr-cockpit', run: input => pullRequestReviews.threadComments(input) }),
       contribute(prCockpitPullRequestsImage).impl({ name: 'pr-cockpit', run: input => readPullRequestImage(registry, input) }),
       contribute(prCockpitPullRequestsChangedImage).impl({ name: 'pr-cockpit', run: input => readPullRequestChangedImage(registry, input) }),
+      contribute(prCockpitPullRequestsFileText).impl({ name: 'pr-cockpit', run: input => readPullRequestFileText(registry, input) }),
       contribute(prCockpitPullRequestsReviewerCandidates).impl({ name: 'pr-cockpit', run: input => pullRequestReviews.reviewerCandidates(input) }),
       contribute(prCockpitPullRequestsWriteReview).impl({ name: 'pr-cockpit', run: input => pullRequestReviews.write(input) }),
       contribute(prCockpitPullRequestsRunAction).impl({ name: 'pr-cockpit', run: input => pullRequestActions.run(input) }),

@@ -3620,6 +3620,105 @@
           "test": "keeps one-commit images when new all-changes commits load, since the shown commit diff stays"
         }
       ]
+    },
+    {
+      "id": "pull-request-unchanged-lines",
+      "title": "Show the unchanged lines around the changes of a diff",
+      "summary": "In Files changed, each gap before, between and after the hunks shows how many unchanged lines are hidden and buttons that open 20 lines from the top, 20 from the bottom, or all of them up to 1,000 lines (one button when 20 or fewer are left; before the first hunk only upward, after the last only downward, and the last gap has no count until its file is read). Nothing is read before the first press; that press reads the file once at the commit of the new side of the shown diff (head commit or one-commit commit), up to 1 MB, and later presses reuse its text. Loading takes the row's place with aria-busy, a failure says so in one sentence with Try again except when retrying cannot help (too large or not UTF-8 text), and Try again reads again. Every patch line with a new number is checked against the text first; a mismatch shows no opened lines and says the file no longer matches this diff. Opened lines are display-only context rows with both line numbers and syntax colours, work with Wrap long lines on and off, have no comment button, drag start or line choice, keep the last valid line of a drag's hunk, and hide the next hunk's header once their gap is wholly open. Opens stay while that diff is on screen through folds and refreshes and are forgotten with the diff, using the same diff key as changed images; every button is reachable and named in full, and focus moves to the next button of the gap or to the opened lines when the pressed button goes away. Opening lines in one file redraws only that file.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.fileText"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/domain/patch-expansion.test.ts",
+          "test": "finds the gaps before, between and after hunks with both line numbers, shifted after additions or deletions"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/patch-expansion.test.ts",
+          "test": "checks the patch against the text before showing anything"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/patch-expansion.test.ts",
+          "test": "opens 20 lines from the top or bottom, opens all, numbers both sides, and hides the next hunk header when the gap is open"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-file-text.test.ts",
+          "test": "reads the new side at the head commit, encodes the path, and reuses the cached bytes"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-file-text.test.ts",
+          "test": "answers too-large, not-text, missing, time and other failure with their own reasons"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-file-text.test.ts",
+          "test": "answers the file text through the registered forge, at the head or one commit"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/forge/forge-strategy-parity.test.ts",
+          "test": "answers head, one commit, renamed path, missing, not text and too large alike, with no merge base read"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/patch-expansion-state.test.ts",
+          "test": "reads only on the first press, queues further presses while loading, and applies them when the text arrives"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/patch-expansion-state.test.ts",
+          "test": "keeps a mismatch as its own state and failure reasons with their retry rules"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-patch-expansion.scene.test.ts",
+          "test": "reads nothing before the press, reads once for several presses, shows loading in place, opens rows with both numbers and colours, and hides an open gap’s hunk header"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-patch-expansion.scene.test.ts",
+          "test": "checks the patch against the text before showing anything, and says the file no longer matches the diff"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-patch-expansion.scene.test.ts",
+          "test": "shows a failure sentence, offers Try again only when retrying can help, and opens what was asked after a retry"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-patch-expansion.scene.test.ts",
+          "test": "shows no comment button on an opened line, and keeps a drag’s last valid line when it passes over opened lines"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-patch-expansion.scene.test.ts",
+          "test": "sends exactly the same write for a comment on one line and on several lines after expansion as without it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-patch-expansion.scene.test.ts",
+          "test": "keeps what is opened through folds and refreshes, and forgets it with another diff, including a one-commit diff"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-patch-expansion.scene.test.ts",
+          "test": "keeps opened lines through a refresh of the same diff"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-patch-expansion.scene.test.ts",
+          "test": "forgets opened lines when new commits load and ignores the late answer for the old diff"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-patch-expansion.scene.test.ts",
+          "test": "shows both line numbers on opened lines after a hunk that adds a line"
+        }
+      ]
     }
   ]
 }

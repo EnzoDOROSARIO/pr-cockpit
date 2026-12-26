@@ -1,6 +1,5 @@
 import { defineOperation } from '@notrecode/kernel/operation'
 import { Schema } from 'effect'
-import { CommitSha } from '../domain/pull-request-commits.ts'
 import { PullRequestFileStatus, RepositoryFilePath } from '../domain/pull-request-files.ts'
 import {
   ChangedImageUnavailableReason,
@@ -9,6 +8,7 @@ import {
   PullRequestImageUnavailableReason,
 } from '../domain/pull-request-image.ts'
 import { PullRequestTarget } from '../domain/pull-request-target.ts'
+import { PullRequestShownDiff } from './pull-request-shown-diff.ts'
 import { pullRequestReadFailures } from './pull-request-read-outcomes.ts'
 
 export const PullRequestImageInput = Schema.Struct({ pullRequest: PullRequestTarget, ...PullRequestImageRef.fields })
@@ -30,11 +30,8 @@ export const prCockpitPullRequestsImage = defineOperation({
   output: PullRequestImageOutput,
 })
 
-export const ChangedImageShownDiff = Schema.TaggedUnion({
-  AllChanges: { headSha: Schema.NullOr(CommitSha) },
-  OneCommit: { sha: CommitSha, parentSha: Schema.NullOr(CommitSha) },
-})
-export type ChangedImageShownDiff = typeof ChangedImageShownDiff.Type
+export const ChangedImageShownDiff = PullRequestShownDiff
+export type ChangedImageShownDiff = PullRequestShownDiff
 
 export const PullRequestChangedImageInput = Schema.Struct({
   pullRequest: PullRequestTarget,

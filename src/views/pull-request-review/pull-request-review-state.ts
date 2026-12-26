@@ -624,8 +624,8 @@ const dragChoosing = (
   if (choosing === null) {
     return review
   }
-  const to = clampedLineRefInHunks(hunksInDiff(facts, choosing.path), choosing.from, message.ref)
-  if (to === null || (to.side === choosing.to.side && to.line === choosing.to.line)) {
+  const to = clampedLineRefInHunks(hunksInDiff(facts, choosing.path), choosing.from, message.ref) ?? choosing.to
+  if (to.side === choosing.to.side && to.line === choosing.to.line) {
     return review
   }
   return { ...review, choosing: { ...choosing, to } }
@@ -650,7 +650,8 @@ const releasedLineDrag = (review: PullRequestReviewState, message: Extract<Revie
     return step(cleared)
   }
   const hunks = hunksInDiff(facts, choosing.path)
-  const found = anchorBetweenWithinHunk(hunks, choosing.path, choosing.from, message.to)
+  const reached = clampedLineRefInHunks(hunks, choosing.from, message.to) ?? choosing.to
+  const found = anchorBetweenWithinHunk(hunks, choosing.path, choosing.from, reached)
   const quote = found === null ? null : quotedLinesAt([{ header: '', lines: found.lines }], found.anchor)
   if (found === null || quote === null) {
     return step(cleared)

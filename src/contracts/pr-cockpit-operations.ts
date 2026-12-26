@@ -9,6 +9,7 @@ import { prCockpitPullRequestsFiles } from './pull-request-files-contract.ts'
 import { prCockpitPullRequestsTimeline } from './pull-request-timeline-contract.ts'
 import { prCockpitPullRequestsFilterOptions } from './pull-request-filter-options-contract.ts'
 import { prCockpitPullRequestsChangedImage, prCockpitPullRequestsImage } from './pull-request-image-contract.ts'
+import { prCockpitPullRequestsFileText } from './pull-request-file-text-contract.ts'
 import { prCockpitPullRequestsLinkedThreads } from './pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './pull-request-refresh-contracts.ts'
@@ -39,6 +40,7 @@ export const prCockpitOperations = [
   prCockpitPullRequestsThreadComments,
   prCockpitPullRequestsImage,
   prCockpitPullRequestsChangedImage,
+  prCockpitPullRequestsFileText,
   prCockpitPullRequestsReviewerCandidates,
   prCockpitPullRequestsWriteReview,
   prCockpitForgesList,
