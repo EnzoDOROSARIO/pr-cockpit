@@ -221,6 +221,15 @@ export const patchMatchesFile = (patch: string, file: Pick<PullRequestFile, 'add
   return counts.additions === file.additions && counts.deletions === file.deletions
 }
 
+export const keepOnlyFileTones = (tones: PullRequestFileTones, files: ReadonlyArray<PullRequestFile>): PullRequestFileTones => {
+  const paths = new Set(files.map(file => file.path))
+  const entries = Object.entries(tones)
+  if (entries.every(([path]) => paths.has(path))) {
+    return tones
+  }
+  return Object.fromEntries(entries.filter(([path]) => paths.has(path)))
+}
+
 export const filesWithoutLoadedPatches = (files: ReadonlyArray<PullRequestFile>, state: LoadedDiffsState, diffKey: string): ReadonlyArray<PullRequestFile> => {
   const paths = new Set(loadedDiffPathsAt(state, diffKey))
   return paths.size === 0 ? files : files.map(file => (paths.has(file.path) && file.patch !== null ? { ...file, patch: null } : file))
@@ -275,15 +284,11 @@ export const keepLoadedTones = (
   state: LoadedDiffsState,
   diffKey: string,
 ): PullRequestFileTones => {
-  const paths = loadedDiffPathsAt(state, diffKey)
-  if (paths.length === 0) {
-    return incoming
-  }
-  const kept: Record<string, FileTones> = { ...incoming }
-  for (const path of paths) {
-    const held = existing[path]
-    if (held !== undefined) {
-      kept[path] = held
+  const loaded = new Set(loadedDiffPathsAt(state, diffKey))
+  const kept: Record<string, FileTones> = { ...existing }
+  for (const [path, tones] of Object.entries(incoming)) {
+    if (!loaded.has(path) || kept[path] === undefined) {
+      kept[path] = tones
     }
   }
   return kept

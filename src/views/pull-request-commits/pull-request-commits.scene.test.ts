@@ -469,8 +469,7 @@ describe('Pull request panel: commits of a pull request', () => {
           files: [makePullRequestFile({ path: 'src/a.ts' }), makePullRequestFile({ path: 'src/b.ts' })],
         }),
       )
-      truncated.expect(Locator.attr('data-pr-files-listed')).toHaveText(/Only the first 300 files are shown/u)
-      truncated.expect(Locator.attr('data-pr-files-listed')).toHaveText(/Open the pull request on its forge/u)
+      truncated.expect(Locator.attr('data-pr-files-listed')).toHaveText('The first 2 files')
     }),
   )
 

@@ -5,9 +5,11 @@ import { FIXTURE_HEAD_SHA, makePullRequestTarget } from '../../testing/pull-requ
 import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
 import { ViewedFilesMessage } from './viewed-files-message.ts'
 import {
+  beginViewedMoreRead,
   beginViewedRead,
   forgottenViewedFilesState,
   initialViewedFilesState,
+  nextViewedMoreRead,
   pressViewedFile,
   readMarksAfterAnswer,
   readMarksAfterFiles,
@@ -359,5 +361,107 @@ describe('Viewed files state', () => {
     const cut = readFound(initialViewedFilesState, { 'src/a.ts': 'viewed' })
     const cutState = { ...cut, read: { _tag: 'Found' as const, answer: { ...usableViewedAnswer(cut, head)!, truncated: true } } }
     expect(seedViewedFoldsOf(cutState, files, head).foldedPaths).toEqual(['src/a.ts'])
+  })
+
+  it('stops reading later viewed pages when a later page names another head, and a new first read starts over', () => {
+    const started = beginViewedRead(initialViewedFilesState, target)
+    const found = receiveViewedFiles(
+      started.state,
+      ViewedFilesMessage.LoadedViewedFiles({
+        ...started.request,
+        output: { _tag: 'Found', viewedFiles: { ...marks({ 'src/a.ts': 'unviewed' }), truncated: true, nextCursor: 'c1' }, fetchedAt },
+      }),
+      target,
+    )
+    const more = beginViewedMoreRead(found, target, 'c1')!
+    const movedAnswer = ViewedFilesMessage.LoadedViewedFiles({
+      ...more.request,
+      after: 'c1',
+      output: { _tag: 'Found', viewedFiles: marks({ 'src/z.ts': 'viewed' }, { headSha: pushedHead }), fetchedAt },
+    })
+    const moved = receiveViewedFiles(more.state, movedAnswer, target)
+    expect(moved.more).toEqual({ _tag: 'Stopped' })
+    expect(nextViewedMoreRead(moved, target, head, 5)).toBeNull()
+
+    const again = beginViewedRead(moved, target)
+    expect(again.state.more).toEqual({ _tag: 'Idle' })
+    const fresh = receiveViewedFiles(
+      again.state,
+      ViewedFilesMessage.LoadedViewedFiles({
+        ...again.request,
+        output: { _tag: 'Found', viewedFiles: { ...marks({ 'src/b.ts': 'viewed' }), truncated: true, nextCursor: 'c2' }, fetchedAt },
+      }),
+      target,
+    )
+    expect(nextViewedMoreRead(fresh, target, head, 5)?.request).toEqual({ pullRequest: target, readSeq: 4, afterWrite: 0, after: 'c2' })
+  })
+
+  it('keeps a mark written while a later viewed page was read and drops that older answer', () => {
+    const started = beginViewedRead(initialViewedFilesState, target)
+    const found = receiveViewedFiles(
+      started.state,
+      ViewedFilesMessage.LoadedViewedFiles({
+        ...started.request,
+        output: {
+          _tag: 'Found',
+          viewedFiles: { ...marks({ 'src/a.ts': 'unviewed' }), truncated: true, nextCursor: 'c1' },
+          fetchedAt,
+        },
+      }),
+      target,
+    )
+    const more = beginViewedMoreRead(found, target, 'c1')!
+    const pressed = pressViewedFile(more.state, { path: 'src/a.ts', shownHeadSha: head })!
+    const done = settleViewedWrite(pressed.state, writeMessage(pressed.request.write, pressed.request.writeId, { _tag: 'Done' }), target, head)!
+    expect(usableViewedAnswer(done.state, head)?.states['src/a.ts']).toBe('viewed')
+
+    const stale = receiveViewedFiles(
+      done.state,
+      ViewedFilesMessage.LoadedViewedFiles({
+        ...more.request,
+        after: 'c1',
+        output: {
+          _tag: 'Found',
+          viewedFiles: { ...marks({ 'src/a.ts': 'unviewed', 'src/b.ts': 'viewed' }), truncated: true, nextCursor: 'c2' },
+          fetchedAt,
+        },
+      }),
+      target,
+    )
+    expect(usableViewedAnswer(stale, head)?.states['src/a.ts']).toBe('viewed')
+    expect(stale.more).toEqual({ _tag: 'Idle' })
+  })
+
+  it('does not end a newer first read when an older later page answer arrives', () => {
+    const started = beginViewedRead(initialViewedFilesState, target)
+    const found = receiveViewedFiles(
+      started.state,
+      ViewedFilesMessage.LoadedViewedFiles({
+        ...started.request,
+        output: {
+          _tag: 'Found',
+          viewedFiles: { ...marks({ 'src/a.ts': 'unviewed' }), truncated: true, nextCursor: 'c1' },
+          fetchedAt,
+        },
+      }),
+      target,
+    )
+    const more = beginViewedMoreRead(found, target, 'c1')!
+    const previous = usableViewedAnswer(found, head)
+    const reading: ViewedFilesState = { ...more.state, read: { _tag: 'Reading', previous }, readSeq: more.state.readSeq + 1 }
+    const after = receiveViewedFiles(
+      reading,
+      ViewedFilesMessage.LoadedViewedFiles({
+        ...more.request,
+        after: 'c1',
+        output: {
+          _tag: 'Found',
+          viewedFiles: { ...marks({ 'src/a.ts': 'viewed', 'src/b.ts': 'viewed' }), truncated: true, nextCursor: 'c2' },
+          fetchedAt,
+        },
+      }),
+      target,
+    )
+    expect(after.read).toEqual({ _tag: 'Reading', previous })
   })
 })

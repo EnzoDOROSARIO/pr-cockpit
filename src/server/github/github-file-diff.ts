@@ -2,18 +2,12 @@ import { Cache, Duration, Effect, Exit, Schema } from 'effect'
 import { isFullCommitSha } from '../../domain/pull-request-image.ts'
 import { diffFileSectionBytes, FILE_DIFF_RESPONSE_BYTE_LIMIT, validateFileDiffPatch } from '../../domain/pull-request-file-diff.ts'
 import type { FileDiffUnavailableReason, PullRequestFileDiff, PullRequestFileDiffRequest } from '../../domain/pull-request-file-diff.ts'
-import { isRepositoryFilePath } from '../../domain/pull-request-files.ts'
+import { isRepositoryFilePath, PULL_REQUEST_FILES_PAGE_LIMIT } from '../../domain/pull-request-files.ts'
 import { repositoryOfTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { ForgeRequestFailed } from '../forge/forge-strategy.ts'
 import type { ForgeError } from '../forge/forge-strategy.ts'
-import {
-  GITHUB_FILES_PAGE_LIMIT,
-  GITHUB_FILES_PAGE_SIZE,
-  gitHubPullRequestFilesPath,
-  GitHubPullRequestFilesPage,
-  headShaOfFilesPage,
-} from './github-pull-request-files.ts'
+import { GITHUB_FILES_PAGE_SIZE, gitHubPullRequestFilesPath, GitHubPullRequestFilesPage, headShaOfFilesPage } from './github-pull-request-files.ts'
 import { GITHUB_COMMITS_PAGE_SIZE, GitHubCommitFilesAnswer, gitHubCommitFilesPath } from './github-pull-request-commits.ts'
 import type { GitHubPortError, GitHubRawRequest, GitHubRawResponse, GitHubRestRequest, GitHubRestResponse } from './github-port.ts'
 
@@ -78,7 +72,7 @@ const readPagePatch = (
       }
       let headKnown = false
       let foundPatch: string | null | undefined = undefined
-      for (let page = 1; page <= GITHUB_FILES_PAGE_LIMIT; page += 1) {
+      for (let page = 1; page <= PULL_REQUEST_FILES_PAGE_LIMIT; page += 1) {
         const files = yield* restPage(dependencies, pullRequest, gitHubPullRequestFilesPath(pullRequest, page), decodeFilesPage, 'changed files')
         const pageHead = headShaOfFilesPage(files)
         if (pageHead !== null) {
@@ -114,7 +108,7 @@ const readPagePatch = (
     if (!isFullCommitSha(shown.sha)) {
       return null
     }
-    for (let page = 1; page <= GITHUB_FILES_PAGE_LIMIT; page += 1) {
+    for (let page = 1; page <= PULL_REQUEST_FILES_PAGE_LIMIT; page += 1) {
       const answer = yield* restPage(dependencies, pullRequest, gitHubCommitFilesPath(pullRequest, shown.sha, page), decodeCommitFiles, 'commit files')
       if (answer.sha !== shown.sha) {
         return null

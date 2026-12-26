@@ -349,7 +349,7 @@ describe('PullRequestDetailPanel story', () => {
       const readFiles = ReadPullRequestFiles.make({ pullRequest: target })
       const readActivity = ReadPullRequestActivity.make({ pullRequest: target })
       const sources = toneSourcesOf([makePullRequestFile()])
-      const highlight = HighlightPullRequestFiles.make({ sources })
+      const highlight = HighlightPullRequestFiles.make({ sources, diffKey: 'github.com/octo-org/octo-repo#7|main|all:aaaa' })
       const toned = PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: yield* highlightToneSources(sources) })
       const viewedLoaded = (readSeq: number, afterWrite: number, headSha: string) =>
         PullRequestDetailPanelMessage.GotViewedFilesMessage({

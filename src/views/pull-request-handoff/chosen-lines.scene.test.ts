@@ -215,6 +215,8 @@ const headUnknownContext: ReviewContext = {
     diffOnScreen: true,
     verdicts: [],
     diff: { _tag: 'Read', files: [headUnknownFile] },
+    filesTruncated: false,
+    filesAtLimit: false,
     newCommits: 'none',
   },
   shownDiff: { _tag: 'AllChanges', headSha: null },

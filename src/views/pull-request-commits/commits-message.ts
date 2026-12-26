@@ -17,6 +17,18 @@ export const CommitsMessage = UiSchema.TaggedEnum({
   FailedReadCommits: { pullRequest: PullRequestTarget, message: Schema.String },
   LoadedCommitFiles: { pullRequest: PullRequestTarget, sha: Schema.String, output: PullRequestCommitFilesOutput },
   FailedReadCommitFiles: { pullRequest: PullRequestTarget, sha: Schema.String, message: Schema.String },
-  HighlightedCommitFiles: { sha: Schema.String, tones: PullRequestFileTones },
+  LoadedMoreCommitFiles: {
+    pullRequest: PullRequestTarget,
+    sha: Schema.String,
+    page: Schema.Int,
+    output: PullRequestCommitFilesOutput,
+  },
+  FailedReadMoreCommitFiles: {
+    pullRequest: PullRequestTarget,
+    sha: Schema.String,
+    page: Schema.Int,
+    message: Schema.String,
+  },
+  HighlightedCommitFiles: { sha: Schema.String, tones: PullRequestFileTones, diffKey: Schema.optionalKey(Schema.String) },
 })
 export type CommitsMessage = typeof CommitsMessage.Type

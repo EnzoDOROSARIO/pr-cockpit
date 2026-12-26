@@ -9,14 +9,19 @@ import type { PullRequestAction, PullRequestActionResult } from '../../domain/pu
 import type { PullRequestActivity, ReviewThreadCommentsPage } from '../../domain/pull-request-activity.ts'
 import type { PullRequestReactors } from '../../domain/pull-request-reactors.ts'
 import type { PullRequestChecks } from '../../domain/pull-request-checks.ts'
-import type { PullRequestCommitFiles, PullRequestCommits } from '../../domain/pull-request-commits.ts'
+import type { PullRequestCommitFiles, PullRequestCommitFilesReadRequest, PullRequestCommits } from '../../domain/pull-request-commits.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
-import type { PullRequestFiles } from '../../domain/pull-request-files.ts'
+import type { PullRequestFiles, PullRequestFilesReadRequest } from '../../domain/pull-request-files.ts'
 import type { PullRequestFilterOptionKind, PullRequestFilterOptions } from '../../domain/pull-request-filter-options.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidates } from '../../domain/pull-request-review.ts'
 import type { PullRequestTimeline } from '../../domain/pull-request-timeline.ts'
-import type { PullRequestFileViewedResult, PullRequestFileViewedWrite, PullRequestViewedFiles } from '../../domain/pull-request-viewed-files.ts'
+import type {
+  PullRequestFileViewedResult,
+  PullRequestFileViewedWrite,
+  PullRequestViewedFiles,
+  PullRequestViewedFilesReadRequest,
+} from '../../domain/pull-request-viewed-files.ts'
 import type { PullRequestChangedImage, PullRequestChangedImageRequest, PullRequestImageRef, PullRequestImageResult } from '../../domain/pull-request-image.ts'
 import type { PullRequestFileText, PullRequestFileTextRequest } from '../../domain/pull-request-file-text.ts'
 import type { PullRequestFileDiff, PullRequestFileDiffRequest } from '../../domain/pull-request-file-diff.ts'
@@ -142,7 +147,10 @@ export interface ForgeStrategy {
   readonly pullRequestFilterOptions: (request: PullRequestFilterOptionsRequest) => Effect.Effect<PullRequestFilterOptionsAnswer, ForgeError>
   readonly pullRequestDetail: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestDetail, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestChecks: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestChecks, ForgeError | ForgePullRequestNotFound>
-  readonly pullRequestFiles: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestFiles, ForgeError | ForgePullRequestNotFound>
+  readonly pullRequestFiles: (
+    pullRequest: PullRequestTarget,
+    request?: PullRequestFilesReadRequest,
+  ) => Effect.Effect<PullRequestFiles, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestCommits: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestCommits, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestTimeline: (
     pullRequest: PullRequestTarget,
@@ -151,8 +159,12 @@ export interface ForgeStrategy {
   readonly pullRequestCommitFiles: (
     pullRequest: PullRequestTarget,
     sha: string,
+    request?: PullRequestCommitFilesReadRequest,
   ) => Effect.Effect<PullRequestCommitFiles, ForgeError | ForgePullRequestNotFound | ForgeCommitNotFound>
-  readonly pullRequestViewedFiles: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestViewedFiles, ForgeError | ForgePullRequestNotFound>
+  readonly pullRequestViewedFiles: (
+    pullRequest: PullRequestTarget,
+    request?: PullRequestViewedFilesReadRequest,
+  ) => Effect.Effect<PullRequestViewedFiles, ForgeError | ForgePullRequestNotFound>
   readonly setPullRequestFileViewed: (
     pullRequest: PullRequestTarget,
     write: PullRequestFileViewedWrite,

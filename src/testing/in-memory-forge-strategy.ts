@@ -10,8 +10,16 @@ import type { PullRequestReactors } from '../domain/pull-request-reactors.ts'
 import { makePullRequestChecks } from '../domain/pull-request-checks.ts'
 import type { PullRequestCheck } from '../domain/pull-request-checks.ts'
 import type { PullRequestDetail } from '../domain/pull-request-detail.ts'
-import { isRepositoryFilePath } from '../domain/pull-request-files.ts'
-import type { PullRequestFile } from '../domain/pull-request-files.ts'
+import {
+  PULL_REQUEST_FILES_FIRST_PAGES,
+  PULL_REQUEST_FILES_PAGE_LIMIT,
+  PULL_REQUEST_FILES_PAGE_SIZE,
+  isRepositoryFilePath,
+  withinPatchLimit,
+} from '../domain/pull-request-files.ts'
+import type { PullRequestFile, PullRequestFilesReadRequest } from '../domain/pull-request-files.ts'
+import type { PullRequestCommitFilesReadRequest } from '../domain/pull-request-commits.ts'
+import type { PullRequestViewedFilesReadRequest } from '../domain/pull-request-viewed-files.ts'
 import { decodeFileText, fileTextRevisionOf } from '../domain/pull-request-file-text.ts'
 import { diffFileSectionBytes, validateFileDiffPatch } from '../domain/pull-request-file-diff.ts'
 import type { PullRequestFileDiff, PullRequestFileDiffRequest } from '../domain/pull-request-file-diff.ts'
@@ -364,14 +372,42 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       return Effect.map(findDetail(pullRequest), detail => makePullRequestChecks(detail.headSha, checks.get(pullRequestTargetKey(pullRequest)) ?? []))
     })
 
-  const pullRequestFiles = (pullRequest: PullRequestTarget) =>
+  const pullRequestFiles = (pullRequest: PullRequestTarget, request: PullRequestFilesReadRequest = {}) =>
     Effect.suspend(() => {
       filesReads.push(pullRequest)
-      return Effect.map(findDetail(pullRequest), detail => ({
-        files: files.get(pullRequestTargetKey(pullRequest)) ?? [],
-        truncated: false,
-        headSha: detail.headSha,
-      }))
+      if (request.page !== undefined && (request.page < 1 || request.page > PULL_REQUEST_FILES_PAGE_LIMIT)) {
+        return Effect.fail(
+          new ForgeRequestFailed({
+            host,
+            message: `In-memory forge changed files request refused: page ${request.page} is outside 1 to ${PULL_REQUEST_FILES_PAGE_LIMIT}`,
+          }),
+        )
+      }
+      if (request.page !== undefined && request.expectedHeadSha === undefined) {
+        return Effect.fail(new ForgeRequestFailed({ host, message: 'In-memory forge changed files request refused: expectedHeadSha is missing' }))
+      }
+      const all = files.get(pullRequestTargetKey(pullRequest)) ?? []
+      const pageOf = (page: number) => withinPatchLimit(all.slice((page - 1) * PULL_REQUEST_FILES_PAGE_SIZE, page * PULL_REQUEST_FILES_PAGE_SIZE))
+      return Effect.map(findDetail(pullRequest), detail => {
+        if (request.page !== undefined) {
+          if (request.expectedHeadSha !== detail.headSha) {
+            return { files: [], truncated: false, headSha: detail.headSha }
+          }
+          const page = pageOf(request.page)
+          return { files: page, truncated: page.length === PULL_REQUEST_FILES_PAGE_SIZE, headSha: detail.headSha }
+        }
+        const pages: Array<ReadonlyArray<PullRequestFile>> = []
+        let truncated = false
+        for (let page = 1; page <= PULL_REQUEST_FILES_FIRST_PAGES; page += 1) {
+          const read = pageOf(page)
+          pages.push(read)
+          truncated = read.length === PULL_REQUEST_FILES_PAGE_SIZE
+          if (!truncated) {
+            break
+          }
+        }
+        return { files: pages.flat(), truncated, headSha: detail.headSha }
+      })
     })
 
   const pullRequestCommits = (pullRequest: PullRequestTarget) =>
@@ -398,11 +434,19 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       })
     })
 
-  const pullRequestCommitFiles = (pullRequest: PullRequestTarget, sha: string) =>
+  const pullRequestCommitFiles = (pullRequest: PullRequestTarget, sha: string, request: PullRequestCommitFilesReadRequest = {}) =>
     Effect.suspend(() => {
       commitFilesReads.push({ pullRequest, sha })
+      if (request.page !== undefined && (request.page < 1 || request.page > PULL_REQUEST_FILES_PAGE_LIMIT)) {
+        return Effect.fail(
+          new ForgeRequestFailed({
+            host,
+            message: `In-memory forge commit files request refused: page ${request.page} is outside 1 to ${PULL_REQUEST_FILES_PAGE_LIMIT}`,
+          }),
+        )
+      }
       return Effect.flatMap(findDetail(pullRequest), () => {
-        const found = readInMemoryPullRequestCommitFiles(commits.get(pullRequestTargetKey(pullRequest)) ?? noInMemoryPullRequestCommits, sha)
+        const found = readInMemoryPullRequestCommitFiles(commits.get(pullRequestTargetKey(pullRequest)) ?? noInMemoryPullRequestCommits, sha, request)
         return found === null
           ? Effect.fail(
               new ForgeCommitNotFound({
@@ -415,11 +459,11 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       })
     })
 
-  const pullRequestViewedFiles = (pullRequest: PullRequestTarget) =>
+  const pullRequestViewedFiles = (pullRequest: PullRequestTarget, request: PullRequestViewedFilesReadRequest = {}) =>
     Effect.suspend(() => {
       viewedFilesReads.push(pullRequest)
       return Effect.map(findDetail(pullRequest), detail =>
-        readInMemoryViewedFiles(viewedFiles.get(pullRequestTargetKey(pullRequest)) ?? noInMemoryViewedFiles, detail.headSha),
+        readInMemoryViewedFiles(viewedFiles.get(pullRequestTargetKey(pullRequest)) ?? noInMemoryViewedFiles, detail.headSha, request.after),
       )
     })
 

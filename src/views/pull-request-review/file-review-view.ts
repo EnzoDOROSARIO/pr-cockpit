@@ -11,7 +11,6 @@ import {
   isDiffLineAt,
   quotedLinesAt,
 } from '../../domain/diff-placement.ts'
-import type { DraftStanding } from '../../domain/diff-placement.ts'
 import type { ReviewThread } from '../../domain/pull-request-activity.ts'
 import { reviewAnchorKey } from '../../domain/pull-request-review.ts'
 import { lastMarkedRowOf, realRowsOf, rowMarkedInSpan } from '../../domain/whitespace-changes.ts'
@@ -23,7 +22,8 @@ import { ChosenLinesFieldButton, ChosenLinesFieldFeedback } from '../pull-reques
 import { chosenLinesInFilesOf, chosenLinesLabelOf, neighbourAnchorOf, stretchedAnchorTaken } from '../pull-request-handoff/chosen-lines-state.ts'
 import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
 import type { KeptComment, LineField } from './pull-request-review-message.ts'
-import { threadCommentsOf } from './pull-request-review-state.ts'
+import { FILE_NOT_LISTED_SENTENCE, threadCommentsOf } from './pull-request-review-state.ts'
+import type { ShownDraftStanding } from './pull-request-review-state.ts'
 import { reviewCardClasses } from './review-card-style.ts'
 import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
@@ -101,6 +101,8 @@ const styles = {
     whiteSpace: 'nowrap',
   }),
   place: css.class({ color: 'fg-muted', fontSize: 'xs', fontWeight: 'medium' }),
+  path: css.class({ fontFamily: 'mono' }),
+  range: css.class({ fontFamily: 'sans' }),
   actions: css.class({ display: 'inline-flex', alignItems: 'center', gap: 0.25, marginInlineStart: 'auto' }),
   remove: css.class({ _hover: { color: 'danger-ink' }, _focusVisible: { color: 'danger-ink' } }),
   body: css.class({
@@ -118,7 +120,7 @@ const styles = {
 
 export interface ReviewSpot {
   readonly threads: ReadonlyArray<ReviewThread>
-  readonly kept: ReadonlyArray<{ readonly comment: KeptComment; readonly standing: DraftStanding }>
+  readonly kept: ReadonlyArray<{ readonly comment: KeptComment; readonly standing: ShownDraftStanding }>
   readonly writing: ReadonlyArray<{ readonly field: LineField; readonly text: string }>
 }
 
@@ -288,27 +290,33 @@ export const hasFileReview = (review: FileReview): boolean => review.byLine.size
 
 const isEmptySpot = (spot: ReviewSpot) => spot.threads.length === 0 && spot.kept.length === 0 && spot.writing.length === 0
 
-const standingNotes: Readonly<Record<DraftStanding, string | null>> = {
+const standingNotes: Readonly<Record<ShownDraftStanding, string | null>> = {
   placed: null,
   changed: 'These lines or the ones next to them may have changed since you wrote this.',
   missing: 'The diff no longer shows these lines, so this cannot be sent: copy what you need, then remove it.',
+  'not-loaded': null,
+  'not-listed': FILE_NOT_LISTED_SENTENCE,
 }
 
-const KeptCommentCard = (h: ReviewH, comment: KeptComment, standing: DraftStanding) => {
+const KeptCommentCard = (h: ReviewH, comment: KeptComment, standing: ShownDraftStanding) => {
   const { anchor, body, quote } = comment
   const place = anchorLabel(anchor)
   const note = standingNotes[standing]
   return h.article
     .key(`kept:${reviewAnchorKey(anchor)}`)
     .class(`${reviewCardClasses.dashedCard} ${styles.kept} ${phoneTargets}`)
-    .attr('aria-label', `Your comment on ${place}, not sent yet`)
+    .attr('aria-label', `Your comment on ${anchor.path}, ${place}, not sent yet`)
     .attr('data-pr-kept-comment', standing)
     .children(
       h.div.class(styles.row).children(
         h.span.class(styles.draftChip).children('Not sent yet'),
-        h.span.class(styles.place).children(chosenLinesLabelOf(anchor)),
+        h.span
+          .class(styles.place)
+          .children(h.span.class(styles.path).children(anchor.path), h.span.class(styles.range).children(`, ${chosenLinesLabelOf(anchor)}`)),
         h.span.class(styles.actions).children(
           standing !== 'missing' &&
+            standing !== 'not-loaded' &&
+            standing !== 'not-listed' &&
             h.button
               .attr('type', 'button')
               .class(buttonClasses.ghostXs)
@@ -446,9 +454,37 @@ export const FileReviewLeftovers = (h: ReviewH, review: FileReview) =>
     .attr('data-diff-leftovers', '')
     .children(Spot(h, review.context, { spot: review.leftovers, onItsLine: false }))
 
-export const DraftsOffTheDiff = (h: ReviewH, paths: ReadonlySet<string>, context: ReviewContext) => {
+export const DraftsOffTheDiff = (
+  h: ReviewH,
+  paths: ReadonlySet<string>,
+  context: ReviewContext,
+  options: { readonly threads?: ReadonlyArray<ReviewThread>; readonly filesTruncated?: boolean; readonly filesAtLimit?: boolean } = {},
+) => {
   const kept = context.review.drafts.comments.filter(({ anchor }) => !paths.has(anchor.path))
   const writing = lineFieldsOf(context).filter(({ field }) => !paths.has(field.anchor.path))
+  if (options.filesTruncated === true) {
+    const threads = (options.threads ?? []).filter(thread => !paths.has(thread.path))
+    const atLimit = options.filesAtLimit === true
+    const standing = atLimit ? ('not-listed' as const) : ('not-loaded' as const)
+    const spot: ReviewSpot = { threads, kept: kept.map(comment => ({ comment, standing })), writing }
+    return (
+      !isEmptySpot(spot) &&
+      h.section
+        .key(atLimit ? 'comments-not-listed' : 'comments-not-loaded')
+        .class(styles.under)
+        .attr('aria-label', atLimit ? 'Comments and discussions on files GitHub does not list' : 'Comments and discussions on files not loaded yet')
+        .children(
+          h.p
+            .class(panelClasses.note)
+            .children(
+              atLimit
+                ? 'These are on files past the 3,000 that GitHub lists for a pull request.'
+                : 'These are on files not among the files loaded so far: load more files to check whether they are in this diff.',
+            ),
+          ...Spot(h, context, { spot, onItsLine: false }),
+        )
+    )
+  }
   const spot: ReviewSpot = { threads: [], kept: kept.map(comment => ({ comment, standing: 'missing' as const })), writing }
   return (
     !isEmptySpot(spot) &&

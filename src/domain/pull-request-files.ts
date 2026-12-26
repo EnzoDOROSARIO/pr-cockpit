@@ -37,6 +37,30 @@ export type PullRequestFiles = typeof PullRequestFiles.Type
 /** The patch text one answer carries: past it, files keep their counts and lose their patch. */
 export const PATCH_CHARACTERS_LIMIT = 4_000_000
 
+export const PULL_REQUEST_FILES_PAGE_SIZE = 100
+export const PULL_REQUEST_FILES_FIRST_PAGES = 3
+export const PULL_REQUEST_FILES_PAGE_LIMIT = 30
+export const PULL_REQUEST_FILES_LIMIT = PULL_REQUEST_FILES_PAGE_SIZE * PULL_REQUEST_FILES_PAGE_LIMIT
+
+export const PullRequestFilesPage = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).check(Schema.isLessThanOrEqualTo(PULL_REQUEST_FILES_PAGE_LIMIT))
+
+export interface PullRequestFilesReadRequest {
+  readonly page?: number
+  readonly expectedHeadSha?: string
+}
+
+export const mergePullRequestFiles = (existing: ReadonlyArray<PullRequestFile>, added: ReadonlyArray<PullRequestFile>): ReadonlyArray<PullRequestFile> => {
+  const seen = new Set(existing.map(file => file.path))
+  const merged = [...existing]
+  for (const file of added) {
+    if (!seen.has(file.path)) {
+      seen.add(file.path)
+      merged.push(file)
+    }
+  }
+  return merged.length === existing.length && added.length === 0 ? existing : merged
+}
+
 export const withinPatchLimit = (files: ReadonlyArray<PullRequestFile>, limit: number = PATCH_CHARACTERS_LIMIT): ReadonlyArray<PullRequestFile> => {
   let left = limit
   return files.map(file => {

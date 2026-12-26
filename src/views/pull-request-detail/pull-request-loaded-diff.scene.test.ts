@@ -22,7 +22,12 @@ import {
   makePullRequestTarget,
   makeReviewThread,
 } from '../../testing/pull-request-fixtures.ts'
-import { HighlightPullRequestCommitFiles, ReadPullRequestCommitFiles, ReadPullRequestCommits } from '../pull-request-commits/commits-commands.ts'
+import {
+  HighlightPullRequestCommitFiles,
+  ReadMorePullRequestCommitFiles,
+  ReadPullRequestCommitFiles,
+  ReadPullRequestCommits,
+} from '../pull-request-commits/commits-commands.ts'
 import { CommitsMessage } from '../pull-request-commits/commits-message.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import { reviewing } from '../pull-request-review/review-context.ts'
@@ -38,10 +43,12 @@ import { HighlightPatchText, ReadPullRequestFileText } from './patch-expansion-c
 import { PatchExpansionMessage } from './patch-expansion-message.ts'
 import type { DiffSettings } from './diff-settings-storage.ts'
 import { LoadedDiffMessage } from './loaded-diff-message.ts'
-import { highlightToneSources, toneSourcesOf } from './pull-request-file-tones.ts'
+import { highlightToneSources, ToneSource, toneSourcesOf } from './pull-request-file-tones.ts'
 import {
+  HighlightMorePullRequestFiles,
   HighlightPullRequestFiles,
   PullRequestDetailPanel,
+  ReadMorePullRequestFiles,
   ReadPullRequestDetail,
   ReadPullRequestFiles,
   ReadPullRequestPanelParams,
@@ -74,9 +81,9 @@ const bigPatch = (count: number) =>
 
 const activityAt = (sha = head): PullRequestActivity => makePullRequestActivity({ headSha: sha })
 
-const foundFiles = (files: ReadonlyArray<PullRequestFile>, headSha = head): PullRequestFilesOutput => ({
+const foundFiles = (files: ReadonlyArray<PullRequestFile>, headSha = head, truncated = false): PullRequestFilesOutput => ({
   _tag: 'Found',
-  files: { files, headSha, truncated: false },
+  files: { files, headSha, truncated },
   fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
 })
 
@@ -122,6 +129,7 @@ const filesScene = (
     readonly activity?: PullRequestActivity
     readonly pendingTones?: boolean
     readonly diffSettings?: DiffSettings
+    readonly truncated?: boolean
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -133,7 +141,10 @@ const filesScene = (
     })
     s.click(HtmlLocator.role('button', { name: /^Files changed/u }))
     settleActivityRead(s, options.activity === undefined ? activityAt(headSha) : { ...options.activity, headSha })
-    s.resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output: foundFiles(files, headSha) }))
+    s.resolve(
+      ReadPullRequestFiles,
+      PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output: foundFiles(files, headSha, options.truncated === true) }),
+    )
     const sources = toneSourcesOf(files)
     if (sources.length > 0 && options.pendingTones !== true) {
       s.resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: yield* highlightToneSources(sources) }))
@@ -251,7 +262,7 @@ const answerViewedAgain = (s: Scene, readSeq: number, headSha = head) =>
     ),
   )
 
-const pickCommitScene = (s: Scene, sha: string, files: ReadonlyArray<PullRequestFile>, parentSha = '1'.repeat(40)) => {
+const pickCommitScene = (s: Scene, sha: string, files: ReadonlyArray<PullRequestFile>, parentSha = '1'.repeat(40), truncated = false) => {
   const commit = makePullRequestCommit({ sha, message: 'Change the file' })
   s.click(Locator.attr('data-pr-commit-chooser'))
   s.resolve(
@@ -277,7 +288,7 @@ const pickCommitScene = (s: Scene, sha: string, files: ReadonlyArray<PullRequest
         sha,
         output: {
           _tag: 'Found',
-          commitFiles: { sha, parentSha, isMerge: false, files, truncated: false },
+          commitFiles: { sha, parentSha, isMerge: false, files, truncated },
           fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
         } satisfies PullRequestCommitFilesOutput,
       }),
@@ -285,6 +296,52 @@ const pickCommitScene = (s: Scene, sha: string, files: ReadonlyArray<PullRequest
   )
   return s
 }
+
+const SourcesArgs = Schema.Struct({ sources: Schema.Array(ToneSource), diffKey: Schema.String })
+const MoreSourcesArgs = Schema.Struct({ sources: Schema.Array(ToneSource), commitSha: Schema.NullOr(Schema.String), diffKey: Schema.String })
+const CommitSourcesArgs = Schema.Struct({ sha: Schema.String, sources: Schema.Array(ToneSource), diffKey: Schema.String })
+
+const resolveMoreHighlight = (s: Scene, commitSha: string | null) =>
+  Effect.gen(function* () {
+    const entry = s.current.pending.find(each => each.command.name === 'pr-cockpit/HighlightMorePullRequestFiles')
+    if (entry === undefined) {
+      throw new Error('expected a pending more-files highlight')
+    }
+    const args = yield* Schema.decodeUnknownEffect(MoreSourcesArgs)(entry.command.args)
+    if (args.commitSha !== commitSha) {
+      throw new Error(`expected a highlight for commit ${String(commitSha)}`)
+    }
+    const tones = args.sources.length === 0 ? {} : yield* highlightToneSources(args.sources)
+    return s.resolve(HighlightMorePullRequestFiles, PullRequestDetailPanelMessage.CompletedMorePullRequestFiles({ tones, commitSha: args.commitSha }))
+  })
+
+const resolvePullHighlight = (s: Scene) =>
+  Effect.gen(function* () {
+    const entry = s.current.pending.find(each => each.command.name === 'pr-cockpit/HighlightPullRequestFiles')
+    if (entry === undefined) {
+      throw new Error('expected a pending files highlight')
+    }
+    const args = yield* Schema.decodeUnknownEffect(SourcesArgs)(entry.command.args)
+    const tones = args.sources.length === 0 ? {} : yield* highlightToneSources(args.sources)
+    return s.resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones, diffKey: args.diffKey }))
+  })
+
+const resolveCommitHighlight = (s: Scene, sha: string) =>
+  Effect.gen(function* () {
+    const entry = s.current.pending.find(each => each.command.name === 'pr-cockpit/HighlightPullRequestCommitFiles')
+    if (entry === undefined) {
+      throw new Error('expected a pending commit-files highlight')
+    }
+    const args = yield* Schema.decodeUnknownEffect(CommitSourcesArgs)(entry.command.args)
+    if (args.sha !== sha) {
+      throw new Error('expected a highlight for the chosen commit')
+    }
+    const tones = args.sources.length === 0 ? {} : yield* highlightToneSources(args.sources)
+    return s.resolve(
+      HighlightPullRequestCommitFiles,
+      PullRequestDetailPanelMessage.GotCommitsMessage({ message: CommitsMessage.HighlightedCommitFiles({ sha, tones, diffKey: args.diffKey }) }),
+    )
+  })
 
 const WriteArgs = Schema.Struct({ pullRequest: PullRequestTarget, write: PullRequestReviewWrite })
 
@@ -978,6 +1035,11 @@ describe('Pull request panel: loading a diff too large to show', () => {
       if (s.current.pending.some(entry => entry.command.name === 'pr-cockpit/ReadPullRequestActivity')) {
         settleActivityRead(s, activityAt())
       }
+      s.resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output: foundFiles([file], head) }))
+      if (s.current.pending.some(entry => entry.command.name === 'pr-cockpit/HighlightPullRequestFiles')) {
+        s.resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: {} }))
+      }
+      settleViewed(s)
       s.expect(inFile(file.path, Locator.attr('data-diff-patch'))).toBeAbsent()
       s.expect(inFile(file.path, Locator.attr('data-load-diff'))).toExist()
       const newArgs = pressLoad(s, file.path)
@@ -1151,6 +1213,307 @@ describe('Pull request panel: loading a diff too large to show', () => {
       s.expect(Locator.inside(bar, button('Line above'))).toExist()
       s.expect(Locator.inside(bar, button('Line below'))).toExist()
       s.expect(Locator.inside(bar, button('Clear'))).toExist()
+    }),
+  )
+
+  it.effect('colours both pages when two Load more answers arrive before the first page colours finish', () =>
+    Effect.gen(function* () {
+      const tonePatch = '@@ -1 +1 @@\n-const a = 1\n+const a = 2'
+      const first = makePullRequestFile({ path: 'src/first.ts', patch: tonePatch, additions: 1, deletions: 1 })
+      const page4 = makePullRequestFile({ path: 'src/page4.ts', patch: tonePatch, additions: 1, deletions: 1 })
+      const page5 = makePullRequestFile({ path: 'src/page5.ts', patch: tonePatch, additions: 1, deletions: 1 })
+      let s = yield* filesScene([first], { truncated: true })
+
+      s.click(Locator.attr('data-load-more-files'))
+      s.resolve(
+        ReadMorePullRequestFiles,
+        PullRequestDetailPanelMessage.SucceededReadMorePullRequestFiles({
+          pullRequest: target,
+          page: 4,
+          expectedHeadSha: head,
+          output: foundFiles([page4], head, true),
+        }),
+      )
+      s.click(Locator.attr('data-load-more-files'))
+      s.resolve(
+        ReadMorePullRequestFiles,
+        PullRequestDetailPanelMessage.SucceededReadMorePullRequestFiles({
+          pullRequest: target,
+          page: 5,
+          expectedHeadSha: head,
+          output: foundFiles([page5], head, false),
+        }),
+      )
+      s = yield* resolveMoreHighlight(s, null)
+      s = yield* resolveMoreHighlight(s, null)
+      expect(s.all(inFile(page4.path, Locator.attr('data-tone'))).length).toBeGreaterThan(0)
+      expect(s.all(inFile(page5.path, Locator.attr('data-tone'))).length).toBeGreaterThan(0)
+    }),
+  )
+
+  it.effect('keeps later page colours when the first files finish colouring afterwards', () =>
+    Effect.gen(function* () {
+      const tonePatch = '@@ -1 +1 @@\n-const a = 1\n+const a = 2'
+      const first = makePullRequestFile({ path: 'src/first.ts', patch: tonePatch, additions: 1, deletions: 1 })
+      const later = makePullRequestFile({ path: 'src/later.ts', patch: tonePatch, additions: 1, deletions: 1 })
+      let s = yield* filesScene([first], { truncated: true, pendingTones: true })
+      s.click(Locator.attr('data-load-more-files'))
+      s.resolve(
+        ReadMorePullRequestFiles,
+        PullRequestDetailPanelMessage.SucceededReadMorePullRequestFiles({
+          pullRequest: target,
+          page: 4,
+          expectedHeadSha: head,
+          output: foundFiles([later], head, false),
+        }),
+      )
+      s = yield* resolveMoreHighlight(s, null)
+      expect(s.all(inFile(later.path, Locator.attr('data-tone'))).length).toBeGreaterThan(0)
+      s = yield* resolvePullHighlight(s)
+      expect(s.all(inFile(first.path, Locator.attr('data-tone'))).length).toBeGreaterThan(0)
+      expect(s.all(inFile(later.path, Locator.attr('data-tone'))).length).toBeGreaterThan(0)
+    }),
+  )
+
+  it.effect('keeps later page colours of one commit when its first files finish colouring afterwards', () =>
+    Effect.gen(function* () {
+      const commitSha = '2222222222222222222222222222222222222222'
+      const parentSha = '1'.repeat(40)
+      const tonePatch = '@@ -1 +1 @@\n-const a = 1\n+const a = 2'
+      const first = makePullRequestFile({ path: 'src/first.ts', patch: tonePatch, additions: 1, deletions: 1 })
+      const later = makePullRequestFile({ path: 'src/later.ts', patch: tonePatch, additions: 1, deletions: 1 })
+      let s = yield* filesScene([makePullRequestFile({ path: 'README.md' })])
+      pickCommitScene(s, commitSha, [first], parentSha, true)
+      s.click(Locator.attr('data-load-more-files'))
+      s.resolve(
+        ReadMorePullRequestCommitFiles,
+        PullRequestDetailPanelMessage.GotCommitsMessage({
+          message: CommitsMessage.LoadedMoreCommitFiles({
+            pullRequest: target,
+            sha: commitSha,
+            page: 4,
+            output: {
+              _tag: 'Found',
+              commitFiles: { sha: commitSha, parentSha, isMerge: false, files: [later], truncated: false },
+              fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
+            } satisfies PullRequestCommitFilesOutput,
+          }),
+        }),
+      )
+      s = yield* resolveMoreHighlight(s, commitSha)
+      expect(s.all(inFile(later.path, Locator.attr('data-tone'))).length).toBeGreaterThan(0)
+      s = yield* resolveCommitHighlight(s, commitSha)
+      expect(s.all(inFile(first.path, Locator.attr('data-tone'))).length).toBeGreaterThan(0)
+      expect(s.all(inFile(later.path, Locator.attr('data-tone'))).length).toBeGreaterThan(0)
+    }),
+  )
+
+  it.effect('keeps a loaded diff of a later page loaded and coloured after a same-head re-read dropped it from the first list', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile({ path: 'src/big.ts', patch: null, additions: 1, deletions: 1 })
+      const other = makePullRequestFile({ path: 'src/other.ts', patch: null, additions: 1, deletions: 1 })
+      const s = yield* filesScene([file])
+      const args = pressLoad(s, file.path)
+      yield* answerLoadedEffect(s, args, patch)
+      s.expect(inFile(file.path, Locator.attr('data-diff-patch'))).toExist()
+
+      s.click(button('Refresh')).expectHas(RefreshPullRequest.make({ pullRequest: target }))
+      s.resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: activityAt() })
+      s.resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output: foundFiles([other], head, true) }))
+      if (s.current.pending.some(entry => entry.command.name === 'pr-cockpit/HighlightPullRequestFiles')) {
+        s.resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: {} }))
+      }
+      settleViewed(s)
+      s.expect(inFile(file.path, Locator.attr('data-diff-file'))).toBeAbsent()
+
+      s.click(Locator.attr('data-load-more-files'))
+      s.resolve(
+        ReadMorePullRequestFiles,
+        PullRequestDetailPanelMessage.SucceededReadMorePullRequestFiles({
+          pullRequest: target,
+          page: 4,
+          expectedHeadSha: head,
+          output: foundFiles([file], head, false),
+        }),
+      )
+      expect(s.current.pending.some(entry => entry.command.name === 'pr-cockpit/HighlightMorePullRequestFiles')).toBe(true)
+      const withTones = yield* resolveMoreHighlight(s, null)
+      withTones.expect(inFile(file.path, Locator.attr('data-diff-patch'))).toExist()
+      expect(withTones.all(inFile(file.path, Locator.attr('data-tone'))).length).toBeGreaterThan(0)
+    }),
+  )
+
+  it.effect('keeps a commit loaded diff loaded and coloured when a later commit page carries it plain', () =>
+    Effect.gen(function* () {
+      const commitSha = '2222222222222222222222222222222222222222'
+      const parentSha = '1'.repeat(40)
+      const file = makePullRequestFile({ path: 'src/big.ts', patch: null, additions: 1, deletions: 1 })
+      const laterFile = makePullRequestFile({ path: 'src/other.ts', patch: null, additions: 1, deletions: 1 })
+      const s = yield* filesScene([makePullRequestFile({ path: 'README.md' })])
+      pickCommitScene(s, commitSha, [file], parentSha, true)
+      const args = pressLoad(s, file.path)
+      yield* answerLoadedEffect(s, args, patch)
+      s.click(button('All changes'))
+      settleAllViewed(s)
+
+      pickCommitScene(s, commitSha, [laterFile], parentSha, true)
+      s.click(Locator.attr('data-load-more-files'))
+      s.resolve(
+        ReadMorePullRequestCommitFiles,
+        PullRequestDetailPanelMessage.GotCommitsMessage({
+          message: CommitsMessage.LoadedMoreCommitFiles({
+            pullRequest: target,
+            sha: commitSha,
+            page: 4,
+            output: {
+              _tag: 'Found',
+              commitFiles: { sha: commitSha, parentSha, isMerge: false, files: [file], truncated: false },
+              fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
+            } satisfies PullRequestCommitFilesOutput,
+          }),
+        }),
+      )
+      expect(s.current.pending.some(entry => entry.command.name === 'pr-cockpit/HighlightMorePullRequestFiles')).toBe(true)
+      const withTones = yield* resolveMoreHighlight(s, commitSha)
+      withTones.expect(inFile(file.path, Locator.attr('data-diff-patch'))).toExist()
+      expect(withTones.all(inFile(file.path, Locator.attr('data-tone'))).length).toBeGreaterThan(0)
+    }),
+  )
+
+  it.effect('keeps later pages and the loaded diff after a same-head re-read compares the first list without loaded patches', () =>
+    Effect.gen(function* () {
+      const first = Array.from({ length: 300 }, (_, index) =>
+        makePullRequestFile({
+          path: `src/f${index}.ts`,
+          patch: null,
+          additions: index === 0 ? 1 : 0,
+          deletions: index === 0 ? 1 : 0,
+        }),
+      )
+      const loaded = first[0]!
+      const page4 = Array.from({ length: 100 }, (_, index) => makePullRequestFile({ path: `src/g${index}.ts`, patch: null, additions: 0, deletions: 0 }))
+      const s = yield* filesScene(first, { truncated: true })
+      const args = pressLoad(s, loaded.path)
+      yield* answerLoadedEffect(s, args, patch)
+      s.expect(inFile(loaded.path, Locator.attr('data-diff-patch'))).toExist()
+      s.click(Locator.attr('data-load-more-files'))
+      s.resolve(
+        ReadMorePullRequestFiles,
+        PullRequestDetailPanelMessage.SucceededReadMorePullRequestFiles({
+          pullRequest: target,
+          page: 4,
+          expectedHeadSha: head,
+          output: foundFiles(page4, head, true),
+        }),
+      )
+      expect(s.all(Locator.attr('data-diff-file'))).toHaveLength(400)
+
+      s.click(button('Refresh')).expectHas(RefreshPullRequest.make({ pullRequest: target }))
+      s.resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: activityAt() })
+      s.resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output: foundFiles(first, head, true) }))
+      if (s.current.pending.some(entry => entry.command.name === 'pr-cockpit/HighlightPullRequestFiles')) {
+        s.resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: {} }))
+      }
+      settleViewed(s)
+      expect(s.all(Locator.attr('data-diff-file'))).toHaveLength(400)
+      expect(s.all(inFile(loaded.path, Locator.attr('data-diff-patch')))).toHaveLength(1)
+      expect(s.all(inFile(loaded.path, Locator.attr('data-tone'))).length).toBeGreaterThan(0)
+    }),
+  )
+
+  it.effect('ignores a first files highlight result for another diff key', () =>
+    Effect.gen(function* () {
+      const tonePatch = '@@ -1 +1 @@\n-const a = 1\n+const a = 2'
+      const file = makePullRequestFile({ path: 'src/tone.ts', patch: tonePatch, additions: 1, deletions: 1 })
+      const s = yield* filesScene([file], { pendingTones: true })
+      const entry = s.current.pending.find(each => each.command.name === 'pr-cockpit/HighlightPullRequestFiles')
+      expect(entry).toBeDefined()
+      const args = yield* Schema.decodeUnknownEffect(SourcesArgs)(entry!.command.args)
+      const tones = yield* highlightToneSources(args.sources)
+      s.resolve(HighlightPullRequestFiles, PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones, diffKey: 'another-key' }))
+      expect(s.all(inFile(file.path, Locator.attr('data-tone')))).toHaveLength(0)
+    }),
+  )
+
+  it.effect('ignores later all-changes highlight results for another diff key', () =>
+    Effect.gen(function* () {
+      const tonePatch = '@@ -1 +1 @@\n-const a = 1\n+const a = 2'
+      const first = makePullRequestFile({ path: 'src/first.ts', patch: null, additions: 0, deletions: 0 })
+      const later = makePullRequestFile({ path: 'src/later.ts', patch: tonePatch, additions: 1, deletions: 1 })
+      const s = yield* filesScene([first], { truncated: true })
+      s.click(Locator.attr('data-load-more-files'))
+      s.resolve(
+        ReadMorePullRequestFiles,
+        PullRequestDetailPanelMessage.SucceededReadMorePullRequestFiles({
+          pullRequest: target,
+          page: 4,
+          expectedHeadSha: head,
+          output: foundFiles([later], head, false),
+        }),
+      )
+      const entry = s.current.pending.find(each => each.command.name === 'pr-cockpit/HighlightMorePullRequestFiles')
+      expect(entry).toBeDefined()
+      const args = yield* Schema.decodeUnknownEffect(MoreSourcesArgs)(entry!.command.args)
+      const tones = yield* highlightToneSources(args.sources)
+      s.resolve(HighlightMorePullRequestFiles, PullRequestDetailPanelMessage.CompletedMorePullRequestFiles({ tones, commitSha: null, diffKey: 'another-key' }))
+      expect(s.all(inFile(later.path, Locator.attr('data-tone')))).toHaveLength(0)
+    }),
+  )
+
+  it.effect('ignores a commit first highlight result for another diff key', () =>
+    Effect.gen(function* () {
+      const commitSha = '2222222222222222222222222222222222222222'
+      const tonePatch = '@@ -1 +1 @@\n-const a = 1\n+const a = 2'
+      const file = makePullRequestFile({ path: 'src/tone.ts', patch: tonePatch, additions: 1, deletions: 1 })
+      const s = yield* filesScene([makePullRequestFile({ path: 'README.md' })])
+      pickCommitScene(s, commitSha, [file], '1'.repeat(40))
+      const entry = s.current.pending.find(each => each.command.name === 'pr-cockpit/HighlightPullRequestCommitFiles')
+      expect(entry).toBeDefined()
+      const args = yield* Schema.decodeUnknownEffect(CommitSourcesArgs)(entry!.command.args)
+      const tones = yield* highlightToneSources(args.sources)
+      s.resolve(
+        HighlightPullRequestCommitFiles,
+        PullRequestDetailPanelMessage.GotCommitsMessage({
+          message: CommitsMessage.HighlightedCommitFiles({ sha: commitSha, tones, diffKey: 'another-key' }),
+        }),
+      )
+      expect(s.all(inFile(file.path, Locator.attr('data-tone')))).toHaveLength(0)
+    }),
+  )
+
+  it.effect('ignores later one-commit highlight results for another diff key', () =>
+    Effect.gen(function* () {
+      const commitSha = '2222222222222222222222222222222222222222'
+      const parentSha = '1'.repeat(40)
+      const tonePatch = '@@ -1 +1 @@\n-const a = 1\n+const a = 2'
+      const initial = makePullRequestFile({ path: 'src/initial.ts', patch: null, additions: 0, deletions: 0 })
+      const later = makePullRequestFile({ path: 'src/later.ts', patch: tonePatch, additions: 1, deletions: 1 })
+      const s = yield* filesScene([makePullRequestFile({ path: 'README.md' })])
+      pickCommitScene(s, commitSha, [initial], parentSha, true)
+      s.click(Locator.attr('data-load-more-files'))
+      s.resolve(
+        ReadMorePullRequestCommitFiles,
+        PullRequestDetailPanelMessage.GotCommitsMessage({
+          message: CommitsMessage.LoadedMoreCommitFiles({
+            pullRequest: target,
+            sha: commitSha,
+            page: 4,
+            output: {
+              _tag: 'Found',
+              commitFiles: { sha: commitSha, parentSha, isMerge: false, files: [later], truncated: false },
+              fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
+            } satisfies PullRequestCommitFilesOutput,
+          }),
+        }),
+      )
+      const entry = s.current.pending.find(each => each.command.name === 'pr-cockpit/HighlightMorePullRequestFiles')
+      expect(entry).toBeDefined()
+      const args = yield* Schema.decodeUnknownEffect(MoreSourcesArgs)(entry!.command.args)
+      const tones = yield* highlightToneSources(args.sources)
+      s.resolve(HighlightMorePullRequestFiles, PullRequestDetailPanelMessage.CompletedMorePullRequestFiles({ tones, commitSha, diffKey: 'another-key' }))
+      expect(s.all(inFile(later.path, Locator.attr('data-tone')))).toHaveLength(0)
     }),
   )
 })

@@ -46,6 +46,37 @@ describe('PullRequestViewedFiles.viewedFiles', () => {
     }),
   )
 
+  it.effect('reads the first three pages of viewed states, then only the one page after the cursor', () =>
+    Effect.gen(function* () {
+      const states = Object.fromEntries(Array.from({ length: 430 }, (_, index) => [`f${index}.ts`, index < 2 ? 'viewed' : 'unviewed'] as const))
+      const { service, forge } = yield* serverWith({ viewedFiles: [{ pullRequest: target, states }] })
+
+      const first = yield* service.viewedFiles(target)
+      expect(first).toMatchObject({ _tag: 'Found', viewedFiles: { headSha: head, truncated: true, nextCursor: '300' } })
+      if (first._tag !== 'Found') {
+        throw new Error('expected found')
+      }
+      expect(Object.keys(first.viewedFiles.states)).toHaveLength(300)
+
+      const second = yield* service.viewedFiles({ ...target, after: first.viewedFiles.nextCursor! })
+      expect(second).toMatchObject({ _tag: 'Found', viewedFiles: { headSha: head, truncated: true, nextCursor: '400' } })
+      if (second._tag !== 'Found') {
+        throw new Error('expected found')
+      }
+      expect(Object.keys(second.viewedFiles.states)).toHaveLength(100)
+      expect(Object.keys(second.viewedFiles.states)).toContain('f399.ts')
+
+      const third = yield* service.viewedFiles({ ...target, after: second.viewedFiles.nextCursor! })
+      expect(third).toMatchObject({ _tag: 'Found', viewedFiles: { headSha: head, truncated: false } })
+      if (third._tag !== 'Found') {
+        throw new Error('expected found')
+      }
+      expect(Object.keys(third.viewedFiles.states)).toHaveLength(30)
+      expect('nextCursor' in third.viewedFiles).toBe(false)
+      expect(forge.viewedFilesReads()).toHaveLength(3)
+    }),
+  )
+
   it.effect('answers unsupported host, not found, sign-in and forge failures as read outcomes', () =>
     Effect.gen(function* () {
       const { service } = yield* serverWith()

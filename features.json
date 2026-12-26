@@ -560,7 +560,7 @@
     {
       "id": "pull-request-diffs",
       "title": "Read a pull request's diffs without leaving its panel",
-      "summary": "Files changed, beside Summary in the Pull request panel, shows every changed file's unified diff with its line numbers, status and counts, its lines coloured by NOTREcode's own syntax highlighter (a removed line in its old side's grammar, a language it has no grammar for left plain). Each file folds on its own or all at once; large files, and those past 1,500 changed lines, start folded. A file without text to show says why (binary, moved without changes, too large), and past 300 files the panel says it stopped. The pull request’s own diffs are read only once the view is opened, then again on Refresh. When new commits are pushed, the diff on screen stays until Load new commits is pressed.",
+      "summary": "Files changed, beside Summary in the Pull request panel, shows every changed file's unified diff with its line numbers, status and counts, its lines coloured by NOTREcode's own syntax highlighter (a removed line in its old side's grammar, a language it has no grammar for left plain). Each file folds on its own or all at once; large files, and those past 1,500 changed lines, start folded. A file without text to show says why (binary, moved without changes, too large), and past 300 files it loads more files up to 3,000. The pull request’s own diffs are read only once the view is opened, then again on Refresh. When new commits are pushed, the diff on screen stays until Load new commits is pressed.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.files"],
       "proof": [
@@ -4009,7 +4009,7 @@
     {
       "id": "pull-request-large-diff",
       "title": "Load a diff that was too large to show",
-      "summary": "In Files changed, a changed file whose patch is missing with changed lines keeps its sentence and gets a Load diff button. Nothing is read before the press; loading shows Loading the diff… in place of the row; the answer is the diff in place, or one sentence saying why not with Try again only when retrying can help. The read is for one file at the exact shown diff: all changes from the merge base to the shown head, or the one commit shown, never the pull request as it is now. The file list page is used first when it carries the patch; otherwise the compare or commit diff is read as a unified diff up to 32 MB with a time limit, its asked file cut out by bytes by exact path with quoted paths, spaces, renames and type changes, and checked for parseable hunks and matching added and removed counts before it is shown. A 406 says GitHub does not give the diff of this file with the forge link when the panel has one; one file patch is at most 4,000,000 characters. Whole-diff bytes are cached for a short time and bounded in number and bytes, including when a file is not text; failures are never cached; file reads use the command queue. Loaded patches are kept per diff key: all changes forget theirs when the pull request, head or base changes; one commit forgets its own when another commit is chosen; the counts are checked again when the patch arrives and at every re-read and it is forgotten if they differ; a person's own closed or open choice wins over opening a loaded file. A loaded patch enters only its own diff's files, keeps its file open by default and ignores the loaded patches for the default folds of the other files. It enters the normal files list, so comments, threads, drafts, submit, expansion, colours, whitespace and viewed work as usual and a draft written earlier is placed again; a patch that arrives while another diff is shown is still coloured for its own diff. The 2,000-line limit counts hunk lines of the real patch everywhere: opened context lines never count and hiding whitespace reaches the same hunk lines, with a matched pair never split. A wholly quiet whitespace-only file shows only its quiet row without the footer until Show reveals its lines and the footer returns. Files say how many hunk lines and what discussions, kept comments or open boxes lie below, Show as many more lines as remain (at most 2,000), and Show the next one draws through the next thread, draft or open box and focuses the block under its line; going to a comment or stretching chosen lines draws through its line first, and Show more lines keeps focus in the file head only when the button disappears. A line over 1,000 characters is drawn cut with how many characters remain while its real text stays in quotes and hand-offs.",
+      "summary": "In Files changed, a changed file whose patch is missing with changed lines keeps its sentence and gets a Load diff button. Nothing is read before the press; loading shows Loading the diff… in place of the row; the answer is the diff in place, or one sentence saying why not with Try again only when retrying can help. The read is for one file at the exact shown diff: all changes from the merge base to the shown head, or the one commit shown, never the pull request as it is now. The file list page is used first when it carries the patch, searching up to 30 pages and stopping at the file; otherwise the compare or commit diff is read as a unified diff up to 32 MB with a time limit, its asked file cut out by bytes by exact path with quoted paths, spaces, renames and type changes, and checked for parseable hunks and matching added and removed counts before it is shown. A 406 says GitHub does not give the diff of this file with the forge link when the panel has one; one file patch is at most 4,000,000 characters. Whole-diff bytes are cached for a short time and bounded in number and bytes, including when a file is not text; failures are never cached; file reads use the command queue. Loaded patches are kept per diff key: all changes forget theirs when the pull request, head or base changes; one commit forgets its own when another commit is chosen; the counts are checked again when the patch arrives and at every re-read and it is forgotten if they differ; a person's own closed or open choice wins over opening a loaded file. A loaded patch enters only its own diff's files, keeps its file open by default and ignores the loaded patches for the default folds of the other files; later pages of all changes or one commit apply the loaded patches again and colour the files they fill in. It enters the normal files list, so comments, threads, drafts, submit, expansion, colours, whitespace and viewed work as usual and a draft written earlier is placed again; a patch that arrives while another diff is shown is still coloured for its own diff. The 2,000-line limit counts hunk lines of the real patch everywhere: opened context lines never count and hiding whitespace reaches the same hunk lines, with a matched pair never split. A wholly quiet whitespace-only file shows only its quiet row without the footer until Show reveals its lines and the footer returns. Files say how many hunk lines and what discussions, kept comments or open boxes lie below, Show as many more lines as remain (at most 2,000), and Show the next one draws through the next thread, draft or open box and focuses the block under its line; going to a comment or stretching chosen lines draws through its line first, and Show more lines keeps focus in the file head only when the button disappears. A line over 1,000 characters is drawn cut with how many characters remain while its real text stays in quotes and hand-offs.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.fileDiff"],
       "proof": [
@@ -4287,6 +4287,345 @@
           "kind": "unit",
           "file": "src/domain/pull-request-file-diff.test.ts",
           "test": "finds a section without diff --git lines by its paths"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-file-diff.test.ts",
+          "test": "finds a file listed past page 3 with four requests and stops at its page, for all changes and one commit"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "keeps a loaded diff of a later page loaded and coloured after a same-head re-read dropped it from the first list"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "keeps a commit loaded diff loaded and coloured when a later commit page carries it plain"
+        }
+      ]
+    },
+    {
+      "id": "pull-request-more-files",
+      "title": "Load the changed files past the first 300",
+      "summary": "The Files changed view loads the rest of a pull request's or one commit's changed files: the first 300 come in three pages of 100, and Load more files reads 100 more per press up to GitHub's 3,000 files and page 30, then says the limit is reached; a failed page says so with Try again. A later page is read against the same shown head: if the head moved between pages, nothing is added and the usual new commits notice shows. No file appears twice, none is lost and order is kept; the patch character limit applies to each page read, not to all pages together. A page entry belongs to one diff — same pull request, same base, same head or commit, same first-read list — and is forgotten only when one of those really changes: folding a file or finishing a commit colouring keeps the place; a same-head re-read compares the first list without loaded patches and keeps later pages and the loaded diff; a same-head re-read during the first Load more keeps the press loading; replacing the head or diff forgets its entry, an answer for a forgotten entry changes nothing, and coming back works from page 4 after the first read. When a detail names another base with files shown, the files are read again, the old files stay whole with their heading not using the new base's total and Load more is disabled until the answer, an old-base page answer is ignored, and the server's cached files of the old base are dropped; when the base becomes known after the files, the entry moves to the new key and later files and a page being read stay. The count says how many files are loaded and, when the pull request detail gives the total, of how many; a cut list whose total is not known says The first N files. Two quick Load more answers both colour their pages; a first colouring keeps later ones, late colours merge only into their own diff key for all changes and one commit, and a new head keeps no tone of a file it does not have; loaded patches stay loaded and coloured when later pages arrive. A kept comment or thread on a file not among the files loaded so far names its file and line on its card, with Load more files offered; the section says once that the file is not among the files loaded so far and to load more files to check whether it is in this diff, submitting a review holding such a comment is blocked with that clear reason, and once every page is loaded it is shown as no longer in this diff. At the 3,000 limit the section says these are on files past the 3,000 that GitHub lists for a pull request, while the kept comment's card, submit window and blocked review say GitHub does not list this file and the comment must be removed before the review can be sent. Viewed states are read three pages at most and the states of later files only once those files are loaded; the viewed count never counts a file whose state is unknown; a later page that names another head stops further later-page requests until a new first read, a mark written during a later page read is not overwritten by its older answer, and an older later-page answer does not end a newer first read. Files loaded later use initiallyOpenPaths for their own default folds without changing the folds of the first files.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.files", "prCockpit.pullRequests.commitFiles", "prCockpit.pullRequests.viewedFiles"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/contracts/pull-request-files-contract.test.ts",
+          "test": "takes a later page only with its expected head, within 1 to 30"
+        },
+        {
+          "kind": "unit",
+          "file": "src/contracts/pull-request-files-contract.test.ts",
+          "test": "carries a found page or HeadMoved, and its read failures"
+        },
+        {
+          "kind": "unit",
+          "file": "src/contracts/pull-request-commits-contract.test.ts",
+          "test": "takes a later page of commit files within 1 to 30 without another head"
+        },
+        {
+          "kind": "unit",
+          "file": "src/contracts/pull-request-commits-contract.test.ts",
+          "test": "carries commit files with whether more remain, and commit not found"
+        },
+        {
+          "kind": "unit",
+          "file": "src/contracts/pull-request-viewed-files-contract.test.ts",
+          "test": "takes an optional after cursor or null beside afterWrite"
+        },
+        {
+          "kind": "unit",
+          "file": "src/contracts/pull-request-viewed-files-contract.test.ts",
+          "test": "carries states, truncated and an optional nextCursor"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-files.test.ts",
+          "test": "reads page after page, and says when it stopped at 300 files"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-files.test.ts",
+          "test": "reads one later page against the shown head, adds nothing when the head moved, and stops at 30 pages of 100"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-files.test.ts",
+          "test": "applies the patch character limit to each page read, not to all pages together"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-commits.test.ts",
+          "test": "reads page after page and says when it stopped at 300 files"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-commits.test.ts",
+          "test": "reads one later page of commit files, refuses page 31, and keeps the patch budget per page"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-viewed-files.test.ts",
+          "test": "stops after three pages and says the list is truncated"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-viewed-files.test.ts",
+          "test": "reads only the one page after a cursor, and says whether another follows"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-details.test.ts",
+          "test": "reads a later page against its shown head, answers HeadMoved for another head and caches each page apart"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-details.test.ts",
+          "test": "caches a later page of commit files apart from the first read"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-viewed-files.test.ts",
+          "test": "reads the first three pages of viewed states, then only the one page after the cursor"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/forge/forge-strategy-parity.test.ts",
+          "test": "answers the first 300 files, one later page, and a moved head alike"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/forge/forge-strategy-parity.test.ts",
+          "test": "answers the first 300 files of one commit and a later page alike"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/forge/forge-strategy-parity.test.ts",
+          "test": "answers three pages of viewed states and then one page after its cursor alike"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "loads more files, retries a failed page, keeps order and says the loaded count of the total"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "stops at 3,000 files and says so instead of offering another page"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "keeps loaded pages and own folds on a same-head re-read, then forgets them at a new head"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "adds nothing when the head moved between pages and shows the new commits notice"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "shows comments and discussions on unloaded files as not loaded yet, blocks sending clearly, and places them after Load more files"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "reads the viewed states of later files only when those files are loaded and never counts unknown states"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "uses initiallyOpenPaths for later files without changing the folds of the first ones"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "loads more files of one commit and counts what is loaded"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/pull-request-review-state.test.ts",
+          "test": "tells a comment on a file not loaded yet from one on a file no longer in this diff"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "names a moved file’s old path and says why a file shows no lines, and when files are left out"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-commits/pull-request-commits.scene.test.ts",
+          "test": "draws a root commit, an empty commit and a truncated commit"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/file-pages-state.test.ts",
+          "test": "treats page 31 and 3,000 files as the limit"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "drops files that left the diff on a same-head re-read under 300 files"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "drops later pages when the same-head re-read changes the first list and starts Load more again from page 4"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "drops later pages when the base changes at the same head, in either answer order, and starts Load more from page 4"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "forgets file pages when the head is replaced, ignores the old page answer, and works from page 4 on coming back"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "stops Load more at page 30 even when duplicates were dropped, for all changes and one commit"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "reads the viewed states of later files only when those files are loaded and never counts unknown states"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "stops asking for later viewed pages when the answer names another head, counting the requests"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-viewed-files/viewed-files-state.test.ts",
+          "test": "stops reading later viewed pages when a later page names another head, and a new first read starts over"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-viewed-files/viewed-files-state.test.ts",
+          "test": "keeps a mark written while a later viewed page was read and drops that older answer"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-viewed-files/viewed-files-state.test.ts",
+          "test": "does not end a newer first read when an older later page answer arrives"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "shows comments and discussions on unloaded files as not loaded yet, blocks sending clearly, and places them after Load more files"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "at the 3,000 limit says GitHub does not list the file in the section, the card and the submit window"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "colours both pages when two Load more answers arrive before the first page colours finish"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "keeps later page colours when the first files finish colouring afterwards"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "keeps later page colours of one commit when its first files finish colouring afterwards"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "keeps a loaded diff of a later page loaded and coloured after a same-head re-read dropped it from the first list"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "keeps a commit loaded diff loaded and coloured when a later commit page carries it plain"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/file-pages-state.test.ts",
+          "test": "says a page entry belongs to the same pull request, base, head or commit and first-read list"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/file-pages-state.test.ts",
+          "test": "moves a page entry to the new key without changing it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "keeps the commit page after folding a file and asks for page 6 next"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "keeps the commit page loading when a file is folded while page 4 is read"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "keeps later pages and the loaded diff after a same-head re-read compares the first list without loaded patches"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "keeps the first Load more loading when a same-head re-read answers before it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "re-reads the files when only the detail names a new base, keeping the old files until the answer and ignoring the old page answer"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-details.test.ts",
+          "test": "drops the cached files of the old base when a fresh detail names another base"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-more-files.story.test.ts",
+          "test": "moves the page entry and keeps later files and a page being read when the base becomes known late"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-more-files.story.test.ts",
+          "test": "drops tones of files a new head does not have"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "at the 3,000 limit with only a thread the section does not give advice to remove a comment"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "ignores a first files highlight result for another diff key"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "ignores later all-changes highlight results for another diff key"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "ignores a commit first highlight result for another diff key"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-loaded-diff.scene.test.ts",
+          "test": "ignores later one-commit highlight results for another diff key"
         }
       ]
     }

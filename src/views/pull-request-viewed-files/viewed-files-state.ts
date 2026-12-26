@@ -23,6 +23,14 @@ export const ViewedFilesRead = Schema.TaggedUnion({
 })
 export type ViewedFilesRead = typeof ViewedFilesRead.Type
 
+export const ViewedFilesMore = Schema.TaggedUnion({
+  Idle: {},
+  Reading: { cursor: Schema.String, readSeq: Schema.Int },
+  Failed: { cursor: Schema.String, message: Schema.String },
+  Stopped: {},
+})
+export type ViewedFilesMore = typeof ViewedFilesMore.Type
+
 export const ViewedFilesState = Schema.Struct({
   read: ViewedFilesRead,
   writes: Schema.Record(Schema.String, ViewedFileWrite),
@@ -32,6 +40,7 @@ export const ViewedFilesState = Schema.Struct({
   foldsSeeded: Schema.Boolean,
   rereadWanted: Schema.Boolean,
   extraReadHead: Schema.NullOr(Schema.String),
+  more: ViewedFilesMore,
 })
 export type ViewedFilesState = typeof ViewedFilesState.Type
 
@@ -44,6 +53,7 @@ export const initialViewedFilesState: ViewedFilesState = {
   foldsSeeded: false,
   rereadWanted: false,
   extraReadHead: null,
+  more: { _tag: 'Idle' },
 }
 
 export type SeenViewedFileState = ViewedFileState | 'unknown'
@@ -94,7 +104,7 @@ export interface ViewedFilesHere {
 
 export const viewedFilesHereOf = (state: ViewedFilesState, shownHeadSha: string | null): ViewedFilesHere => ({
   answer: usableViewedAnswer(state, shownHeadSha),
-  failure: state.read._tag === 'Failed' ? state.read.message : null,
+  failure: state.read._tag === 'Failed' ? state.read.message : state.more._tag === 'Failed' ? state.more.message : null,
   writes: state.writes,
 })
 
@@ -102,6 +112,7 @@ export interface ReadViewedRequest {
   readonly pullRequest: PullRequestTarget
   readonly readSeq: number
   readonly afterWrite: number
+  readonly after?: string | null
 }
 
 export const beginViewedRead = (
@@ -114,10 +125,51 @@ export const beginViewedRead = (
       ...state,
       readSeq,
       rereadWanted: false,
+      more: { _tag: 'Idle' },
       read: { _tag: 'Reading', previous: latestAnswerOf(state.read) },
     },
     request: { pullRequest, readSeq, afterWrite: state.writeEpoch },
   }
+}
+
+export const beginViewedMoreRead = (
+  state: ViewedFilesState,
+  pullRequest: PullRequestTarget,
+  cursor: string,
+): { readonly state: ViewedFilesState; readonly request: ReadViewedRequest } | null => {
+  if (state.more._tag === 'Reading') {
+    return null
+  }
+  const readSeq = state.readSeq + 1
+  return {
+    state: { ...state, readSeq, more: { _tag: 'Reading', cursor, readSeq } },
+    request: { pullRequest, readSeq, afterWrite: state.writeEpoch, after: cursor },
+  }
+}
+
+export const nextViewedMoreRead = (
+  state: ViewedFilesState,
+  pullRequest: PullRequestTarget,
+  shownHeadSha: string | null,
+  loadedFilesCount: number,
+): { readonly state: ViewedFilesState; readonly request: ReadViewedRequest } | null => {
+  if (shownHeadSha === null || state.read._tag !== 'Found' || state.more._tag !== 'Idle') {
+    return null
+  }
+  const answer = usableViewedAnswer(state, shownHeadSha)
+  if (answer === null || answer.nextCursor === undefined || loadedFilesCount <= Object.keys(answer.states).length) {
+    return null
+  }
+  return beginViewedMoreRead(state, pullRequest, answer.nextCursor)
+}
+
+export const retryMoreViewedRead = (state: ViewedFilesState, pullRequest: PullRequestTarget) => {
+  if (state.more._tag !== 'Failed') {
+    return null
+  }
+  const { cursor } = state.more
+  const idle = { ...state, more: { _tag: 'Idle' as const } }
+  return beginViewedMoreRead(idle, pullRequest, cursor)
 }
 
 export const hasWaitingViewedWrite = (state: ViewedFilesState): boolean => Object.values(state.writes).some(write => write._tag === 'Busy')
@@ -168,18 +220,61 @@ export const readMarksAfterAnswer = (
   return { state: { ...state, rereadWanted: true, extraReadHead: shownHeadSha }, read: true }
 }
 
+const receiveMoreViewedFiles = (
+  state: ViewedFilesState,
+  message: Extract<ViewedFilesMessage, { readonly _tag: 'LoadedViewedFiles' | 'FailedReadViewedFiles' }>,
+  target: PullRequestTarget,
+): ViewedFilesState => {
+  if (
+    !samePullRequestTarget(target, message.pullRequest) ||
+    state.more._tag !== 'Reading' ||
+    message.after !== state.more.cursor ||
+    message.readSeq !== state.more.readSeq
+  ) {
+    return state
+  }
+  if (message._tag === 'FailedReadViewedFiles') {
+    return { ...state, more: { _tag: 'Failed', cursor: state.more.cursor, message: message.message } }
+  }
+  if (message.output._tag !== 'Found') {
+    return { ...state, more: { _tag: 'Failed', cursor: state.more.cursor, message: readFailureMessage(message.output) } }
+  }
+  if (state.read._tag !== 'Found') {
+    return { ...state, more: { _tag: 'Idle' } }
+  }
+  const current = state.read.answer
+  if (current.headSha !== message.output.viewedFiles.headSha) {
+    return { ...state, more: { _tag: 'Stopped' } }
+  }
+  if (message.afterWrite !== state.writeEpoch) {
+    return { ...state, more: { _tag: 'Idle' } }
+  }
+  const nextAnswer: PullRequestViewedFiles = {
+    headSha: current.headSha,
+    states: { ...current.states, ...message.output.viewedFiles.states },
+    truncated: message.output.viewedFiles.truncated,
+    ...(message.output.viewedFiles.nextCursor === undefined ? null : { nextCursor: message.output.viewedFiles.nextCursor }),
+  }
+  return {
+    ...state,
+    read: { _tag: 'Found', answer: nextAnswer },
+    writes: writesAfterAnswer(state.writes, nextAnswer),
+    more: { _tag: 'Idle' },
+  }
+}
+
 export const receiveViewedFiles = (
   state: ViewedFilesState,
   message: Extract<ViewedFilesMessage, { readonly _tag: 'LoadedViewedFiles' | 'FailedReadViewedFiles' }>,
   target: PullRequestTarget | null,
 ): ViewedFilesState => {
-  if (
-    target === null ||
-    !samePullRequestTarget(target, message.pullRequest) ||
-    state.read._tag !== 'Reading' ||
-    message.readSeq !== state.readSeq ||
-    message.afterWrite !== state.writeEpoch
-  ) {
+  if (target === null || !samePullRequestTarget(target, message.pullRequest)) {
+    return state
+  }
+  if (message.after !== undefined) {
+    return receiveMoreViewedFiles(state, message, target)
+  }
+  if (state.read._tag !== 'Reading' || message.readSeq !== state.readSeq || message.afterWrite !== state.writeEpoch) {
     return state
   }
   if (message._tag === 'FailedReadViewedFiles') {
@@ -366,6 +461,7 @@ export const forgottenViewedFilesState = (state: ViewedFilesState): ViewedFilesS
   foldsSeeded: false,
   rereadWanted: false,
   extraReadHead: null,
+  more: { _tag: 'Idle' },
 })
 
 export interface ViewedFoldSeeds {

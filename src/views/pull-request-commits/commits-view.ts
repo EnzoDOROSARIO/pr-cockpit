@@ -14,7 +14,7 @@ import type { ChangedImagesState } from '../pull-request-detail/changed-images-s
 import type { PatchExpansionState } from '../pull-request-detail/patch-expansion-state.ts'
 import type { LoadedDiffsState } from '../pull-request-detail/loaded-diffs-state.ts'
 import { FilesChanged } from '../pull-request-detail/pull-request-files-view.ts'
-import type { FileFolds, FilesDisplay } from '../pull-request-detail/pull-request-files-view.ts'
+import type { FileFolds, FilesDisplay, FilesLoadMore } from '../pull-request-detail/pull-request-files-view.ts'
 import type { DiffSettings } from '../pull-request-detail/diff-settings-storage.ts'
 import type { PullRequestFileTones } from '../pull-request-detail/pull-request-file-tones.ts'
 import { choiceListClasses } from '../pull-requests/choice-list.ts'
@@ -182,6 +182,9 @@ export interface FilesChangedWithCommitsOptions {
   readonly changedImages: ChangedImagesState
   readonly patchExpansion: PatchExpansionState
   readonly loadedDiffs: LoadedDiffsState
+  readonly totalFiles?: number | null
+  readonly allChangesLoadMore?: FilesLoadMore
+  readonly commitLoadMore?: FilesLoadMore | null
 }
 
 export const FilesChangedWithCommits = (h: ReviewH, options: FilesChangedWithCommitsOptions) => {
@@ -231,6 +234,7 @@ export const FilesChangedWithCommits = (h: ReviewH, options: FilesChangedWithCom
               refetchFailure: null,
             }
   const viewed = allChanges ? viewedFilesHereOf(options.viewedFiles, context.facts.headSha) : null
+  const loadMore = allChanges ? options.allChangesLoadMore : chosen._tag === 'Found' ? (options.commitLoadMore ?? undefined) : undefined
   return FilesChanged(h, {
     display,
     folds: allChanges ? options.folds : chosen._tag === 'Found' ? chosen.folds : {},
@@ -245,6 +249,8 @@ export const FilesChangedWithCommits = (h: ReviewH, options: FilesChangedWithCom
     patchExpansion: options.patchExpansion,
     loadedDiffs: options.loadedDiffs,
     ...(viewed === null ? null : { viewed }),
+    ...(allChanges && options.totalFiles !== undefined && options.totalFiles !== null ? { totalFiles: options.totalFiles } : null),
+    ...(loadMore === undefined ? null : { loadMore }),
     toggleFile: allChanges
       ? (path, open) => PullRequestDetailPanelMessage.ToggledFile({ path, open })
       : (path, open) => commitsMessage(CommitsMessage.ToggledCommitFile({ path, open })),
@@ -259,7 +265,6 @@ export const FilesChangedWithCommits = (h: ReviewH, options: FilesChangedWithCom
           emptyText: 'This commit changes no files.',
           failedPrefix: `The changes of commit ${chosenShort ?? ''} could not be read`,
           failedRetry: { label: 'Try again', message: commitsMessage(CommitsMessage.RetriedCommit()) },
-          truncatedText: 'Only the first 300 files are shown. Open the pull request on its forge to see the rest.',
         }),
   })
 }

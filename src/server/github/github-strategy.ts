@@ -7,8 +7,8 @@ import { ForgeHost, repositorySlug } from '../../domain/forge-repository.ts'
 import type { RepositoryRef } from '../../domain/forge-repository.ts'
 import { makePullRequestChecks } from '../../domain/pull-request-checks.ts'
 import type { PullRequestCheck } from '../../domain/pull-request-checks.ts'
-import { withinPatchLimit } from '../../domain/pull-request-files.ts'
-import type { PullRequestFiles } from '../../domain/pull-request-files.ts'
+import { PULL_REQUEST_FILES_FIRST_PAGES, PULL_REQUEST_FILES_PAGE_LIMIT, withinPatchLimit } from '../../domain/pull-request-files.ts'
+import type { PullRequestFiles, PullRequestFilesReadRequest } from '../../domain/pull-request-files.ts'
 import { mergePullRequestFilterOptions } from '../../domain/pull-request-filter-options.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import type { PullRequestImageRef, PullRequestImageText } from '../../domain/pull-request-image.ts'
@@ -16,7 +16,8 @@ import type { PullRequestFileTextRequest } from '../../domain/pull-request-file-
 import type { PullRequestFileDiffRequest } from '../../domain/pull-request-file-diff.ts'
 import { pullRequestReviewWriteRefusal } from '../../domain/pull-request-review.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
-import type { PullRequestFileViewedWrite } from '../../domain/pull-request-viewed-files.ts'
+import type { PullRequestFileViewedWrite, PullRequestViewedFilesReadRequest } from '../../domain/pull-request-viewed-files.ts'
+import type { PullRequestCommitFilesReadRequest } from '../../domain/pull-request-commits.ts'
 import { pullRequestTargetKey, pullRequestTargetOf, repositoryOfTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
@@ -91,7 +92,6 @@ import { readPullRequestCommitFiles, readPullRequestCommits } from './github-pul
 import { readPullRequestTimeline } from './github-pull-request-timeline.ts'
 import type { GitHubPullRequestCommitsDependencies } from './github-pull-request-commits.ts'
 import {
-  GITHUB_FILES_PAGE_LIMIT,
   GITHUB_FILES_PAGE_SIZE,
   gitHubPullRequestFilesPath,
   headShaOfFilesPage,
@@ -494,16 +494,51 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     return { files: filesAgain, headSha: headShaOfFilesPage(filesAgain) ?? headRefOid }
   })
 
-  const pullRequestFiles = Effect.fn('GitHubStrategy.pullRequestFiles')(function* (pullRequest: PullRequestTarget) {
+  const readLaterFilesPage = Effect.fnUntraced(function* (pullRequest: PullRequestTarget, page: number, expectedHeadSha: string) {
+    let raw = yield* readFilesPage(pullRequest, page)
+    let head = headShaOfFilesPage(raw)
+    if (head === null) {
+      const { headRefOid } = yield* readActionTarget(pullRequest)
+      if (raw.length === 0) {
+        head = headRefOid
+      } else {
+        raw = yield* readFilesPage(pullRequest, page)
+        head = headShaOfFilesPage(raw) ?? headRefOid
+      }
+    }
+    if (head !== expectedHeadSha) {
+      return { files: [], truncated: false, headSha: head } satisfies PullRequestFiles
+    }
+    return {
+      files: withinPatchLimit(raw.map(toPullRequestFile)),
+      truncated: raw.length === GITHUB_FILES_PAGE_SIZE,
+      headSha: head,
+    } satisfies PullRequestFiles
+  })
+
+  const pullRequestFiles = Effect.fn('GitHubStrategy.pullRequestFiles')(function* (pullRequest: PullRequestTarget, request: PullRequestFilesReadRequest = {}) {
+    if (request.page !== undefined) {
+      if (request.page < 1 || request.page > PULL_REQUEST_FILES_PAGE_LIMIT) {
+        return yield* new ForgeRequestFailed({
+          host,
+          message: `GitHub changed files request refused: page ${request.page} is outside 1 to ${PULL_REQUEST_FILES_PAGE_LIMIT}`,
+        })
+      }
+      if (request.expectedHeadSha === undefined) {
+        return yield* new ForgeRequestFailed({ host, message: 'GitHub changed files request refused: expectedHeadSha is missing' })
+      }
+      return yield* readLaterFilesPage(pullRequest, request.page, request.expectedHeadSha)
+    }
     const { files: firstPage, headSha } = yield* readFirstFilesPage(pullRequest)
-    const files = firstPage.map(toPullRequestFile)
+    const pages: Array<typeof GitHubPullRequestFilesPage.Type> = [firstPage]
     let truncated = firstPage.length === GITHUB_FILES_PAGE_SIZE
-    for (let page = 2; truncated && page <= GITHUB_FILES_PAGE_LIMIT; page += 1) {
+    for (let page = 2; truncated && page <= PULL_REQUEST_FILES_FIRST_PAGES; page += 1) {
       const read = yield* readFilesPage(pullRequest, page)
-      files.push(...read.map(toPullRequestFile))
+      pages.push(read)
       truncated = read.length === GITHUB_FILES_PAGE_SIZE
     }
-    const found: PullRequestFiles = { files: withinPatchLimit(files), truncated, headSha }
+    const files = pages.flatMap(page => withinPatchLimit(page.map(toPullRequestFile)))
+    const found: PullRequestFiles = { files, truncated, headSha }
     return found
   })
 
@@ -515,8 +550,12 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     return yield* readPullRequestTimeline(pullRequest, before, { runReadQuery, missingPullRequest, unreadableAnswer })
   })
 
-  const pullRequestCommitFiles = Effect.fn('GitHubStrategy.pullRequestCommitFiles')(function* (pullRequest: PullRequestTarget, sha: string) {
-    return yield* readPullRequestCommitFiles(pullRequest, sha, commitsDependencies)
+  const pullRequestCommitFiles = Effect.fn('GitHubStrategy.pullRequestCommitFiles')(function* (
+    pullRequest: PullRequestTarget,
+    sha: string,
+    request?: PullRequestCommitFilesReadRequest,
+  ) {
+    return yield* readPullRequestCommitFiles(pullRequest, sha, commitsDependencies, request)
   })
 
   const pullRequestForBranch = Effect.fn('GitHubStrategy.pullRequestForBranch')(function* (request: BranchPullRequestRequest) {
@@ -913,8 +952,11 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
       }),
     )
 
-  const pullRequestViewedFiles = Effect.fn('GitHubStrategy.pullRequestViewedFiles')(function* (pullRequest: PullRequestTarget) {
-    return yield* readGitHubViewedFiles(pullRequest, viewedFilesContext)
+  const pullRequestViewedFiles = Effect.fn('GitHubStrategy.pullRequestViewedFiles')(function* (
+    pullRequest: PullRequestTarget,
+    request?: PullRequestViewedFilesReadRequest,
+  ) {
+    return yield* readGitHubViewedFiles(pullRequest, viewedFilesContext, request)
   })
 
   const setPullRequestFileViewed = Effect.fn('GitHubStrategy.setPullRequestFileViewed')(function* (

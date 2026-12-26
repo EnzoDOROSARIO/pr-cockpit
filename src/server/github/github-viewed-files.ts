@@ -5,6 +5,7 @@ import type {
   PullRequestFileViewedResult,
   PullRequestFileViewedWrite,
   PullRequestViewedFiles,
+  PullRequestViewedFilesReadRequest,
   ViewedFileState,
 } from '../../domain/pull-request-viewed-files.ts'
 import type { ForgeError, ForgePullRequestNotFound } from '../forge/forge-strategy.ts'
@@ -139,19 +140,20 @@ const decodeMark = Schema.decodeUnknownOption(GitHubMarkFileAsViewedData)
 export const readGitHubViewedFiles = (
   pullRequest: PullRequestTarget,
   context: GitHubViewedFilesContext,
+  request: PullRequestViewedFilesReadRequest = {},
 ): Effect.Effect<PullRequestViewedFiles, ForgeError | ForgePullRequestNotFound> =>
   Effect.gen(function* () {
     const { owner, name } = repositoryOfTarget(pullRequest)
-    for (let attempt = 0; ; attempt += 1) {
-      let headSha: string | null = null
-      const states = new Map<string, ViewedFileState>()
-      let after: string | null = null
-      let truncated = false
-      let headMoved = false
-      let lastResponse: GitHubGraphqlResponse | null = null
-      for (let page = 0; page < GITHUB_VIEWED_FILES_PAGE_LIMIT; page += 1) {
-        const response = yield* context.runReadQuery(GITHUB_VIEWED_FILES_QUERY, { owner, name, number: pullRequest.number, after })
-        lastResponse = response
+    const readPage = (
+      after: string | null,
+    ): Effect.Effect<{ readonly response: GitHubGraphqlResponse; readonly page: GitHubViewedFilesPage }, ForgeError | ForgePullRequestNotFound> =>
+      Effect.gen(function* () {
+        const response = yield* context.runReadQuery(GITHUB_VIEWED_FILES_QUERY, {
+          owner,
+          name,
+          number: pullRequest.number,
+          after,
+        })
         const data = yield* decodeViewedFilesPage(response.data).pipe(
           Effect.mapError(error => context.unreadableAnswer('viewed files', response, error.message)),
         )
@@ -159,28 +161,52 @@ export const readGitHubViewedFiles = (
         if (repository === null || repository.pullRequest === null) {
           return yield* context.missingPullRequest(pullRequest, response)
         }
-        const read = toGitHubViewedFilesPage(repository.pullRequest)
+        return { response, page: toGitHubViewedFilesPage(repository.pullRequest) }
+      })
+    if (request.after !== undefined && request.after !== null) {
+      const firstPage = yield* readPage(request.after)
+      const listed = firstPage.page
+      return {
+        headSha: listed.headSha,
+        states: Object.fromEntries(listed.files.map(file => [file.path, file.state])),
+        truncated: listed.hasNextPage,
+        ...(listed.hasNextPage && listed.nextCursor !== null ? { nextCursor: listed.nextCursor } : null),
+      }
+    }
+    for (let attempt = 0; ; attempt += 1) {
+      let headSha: string | null = null
+      const states = new Map<string, ViewedFileState>()
+      let after: string | null = null
+      let truncated = false
+      let nextCursor: string | null = null
+      let headMoved = false
+      let lastResponse: GitHubGraphqlResponse | null = null
+      for (let page = 0; page < GITHUB_VIEWED_FILES_PAGE_LIMIT; page += 1) {
+        const listed: { readonly response: GitHubGraphqlResponse; readonly page: GitHubViewedFilesPage } = yield* readPage(after)
+        lastResponse = listed.response
         if (headSha === null) {
-          headSha = read.headSha
-        } else if (headSha !== read.headSha) {
+          headSha = listed.page.headSha
+        } else if (headSha !== listed.page.headSha) {
           headMoved = true
           break
         }
-        for (const file of read.files) {
+        for (const file of listed.page.files) {
           states.set(file.path, file.state)
         }
-        if (!read.hasNextPage) {
+        if (!listed.page.hasNextPage) {
           break
         }
-        if (read.nextCursor === null) {
+        if (listed.page.nextCursor === null) {
           truncated = true
+          nextCursor = null
           break
         }
         if (page === GITHUB_VIEWED_FILES_PAGE_LIMIT - 1) {
           truncated = true
+          nextCursor = listed.page.nextCursor
           break
         }
-        after = read.nextCursor
+        after = listed.page.nextCursor
       }
       const failureResponse = lastResponse ?? { data: null, errors: [], rateLimit: Option.none() }
       if (headMoved) {
@@ -196,7 +222,12 @@ export const readGitHubViewedFiles = (
       if (headSha === null) {
         return yield* context.unreadableAnswer('viewed files', failureResponse, 'no page read')
       }
-      return { headSha, states: Object.fromEntries(states), truncated }
+      return {
+        headSha,
+        states: Object.fromEntries(states),
+        truncated,
+        ...(nextCursor === null ? null : { nextCursor }),
+      }
     }
   })
 

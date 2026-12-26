@@ -9,7 +9,7 @@ import { ForgeRegistry } from '../forge/forge-registry.ts'
 import { pullRequestReadFailureOf, unsupportedHost } from './pull-request-details.ts'
 
 export interface PullRequestViewedFilesShape {
-  readonly viewedFiles: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestViewedFilesOutput>
+  readonly viewedFiles: (input: PullRequestTarget & { readonly after?: string | null }) => Effect.Effect<PullRequestViewedFilesOutput>
   readonly setFileViewed: (input: SetPullRequestFileViewedInput) => Effect.Effect<PullRequestFileViewedOutput>
 }
 
@@ -20,12 +20,15 @@ export class PullRequestViewedFiles extends Context.Service<PullRequestViewedFil
 export const makePullRequestViewedFiles: Effect.Effect<PullRequestViewedFilesShape, never, ForgeRegistry> = Effect.gen(function* () {
   const registry = yield* ForgeRegistry
 
-  const viewedFiles = Effect.fn('PullRequestViewedFiles.viewedFiles')(function* (pullRequest: PullRequestTarget) {
+  const viewedFiles = Effect.fn('PullRequestViewedFiles.viewedFiles')(function* ({
+    after,
+    ...pullRequest
+  }: PullRequestTarget & { readonly after?: string | null }) {
     const strategy = registry.strategyFor(pullRequest.host)
     if (Option.isNone(strategy)) {
       return unsupportedHost(pullRequest.host)
     }
-    const read = yield* Effect.result(strategy.value.pullRequestViewedFiles(pullRequest))
+    const read = yield* Effect.result(strategy.value.pullRequestViewedFiles(pullRequest, after === undefined ? undefined : { after }))
     if (read._tag === 'Failure') {
       return pullRequestReadFailureOf(strategy.value, read.failure)
     }

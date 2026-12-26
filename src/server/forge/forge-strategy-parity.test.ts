@@ -847,3 +847,166 @@ describe('the in-memory forge answers file diffs as the GitHub strategy does', (
     }),
   )
 })
+
+const pageOfParity = (request: { readonly path: string }): number => Number(/[?&]page=(?<page>\d+)/u.exec(request.path)?.groups?.page ?? '1')
+const rawParityFile = (path: string, ref: string) => ({
+  filename: path,
+  status: 'modified',
+  additions: 1,
+  deletions: 0,
+  contents_url: `https://api.github.com/repos/octo-org/octo-repo/contents/${path}?ref=${ref}`,
+})
+const listedParityFile = (path: string) => makePullRequestFile({ path, status: 'modified', additions: 1, deletions: 0, patch: null })
+
+describe('the in-memory forge answers files and viewed files pages as the GitHub strategy does', () => {
+  it.effect('answers the first 300 files, one later page, and a moved head alike', () =>
+    Effect.gen(function* () {
+      const all = Array.from({ length: 330 }, (_, index) => `f${index}.ts`)
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        details: [makePullRequestDetail({ number: 7, headSha: seenHead })],
+        files: [{ pullRequest: target, files: all.map(listedParityFile) }],
+      })
+      const port = makeReplayingGitHubPort({
+        viewer: 'ada',
+        answerRest: request => ({
+          _tag: 'Answer',
+          body: all.slice((pageOfParity(request) - 1) * 100, pageOfParity(request) * 100).map(path => rawParityFile(path, seenHead)),
+        }),
+      })
+      const gitHub = yield* makeGitHubStrategy(port.port)
+
+      const [gitHubFirst, inMemoryFirst] = [yield* gitHub.pullRequestFiles(target), yield* forge.strategy.pullRequestFiles(target)]
+      expect(inMemoryFirst).toEqual(gitHubFirst)
+      expect(gitHubFirst).toMatchObject({ truncated: true, headSha: seenHead })
+      expect(gitHubFirst.files).toHaveLength(300)
+
+      const [gitHubLater, inMemoryLater] = [
+        yield* gitHub.pullRequestFiles(target, { page: 4, expectedHeadSha: seenHead }),
+        yield* forge.strategy.pullRequestFiles(target, { page: 4, expectedHeadSha: seenHead }),
+      ]
+      expect(inMemoryLater).toEqual(gitHubLater)
+      expect(gitHubLater).toMatchObject({ truncated: false, headSha: seenHead })
+      expect(gitHubLater.files.map(file => file.path)).toEqual(all.slice(300))
+
+      const movedPort = makeReplayingGitHubPort({
+        viewer: 'ada',
+        answerRest: request => ({
+          _tag: 'Answer',
+          body: all.slice((pageOfParity(request) - 1) * 100, pageOfParity(request) * 100).map(path => rawParityFile(path, pushedHead)),
+        }),
+      })
+      const movedGitHub = yield* makeGitHubStrategy(movedPort.port)
+      forge.updateDetail(makePullRequestDetail({ number: 7, headSha: pushedHead }))
+      const [gitHubMoved, inMemoryMoved] = [
+        yield* movedGitHub.pullRequestFiles(target, { page: 4, expectedHeadSha: seenHead }),
+        yield* forge.strategy.pullRequestFiles(target, { page: 4, expectedHeadSha: seenHead }),
+      ]
+      expect(gitHubMoved).toEqual({ files: [], truncated: false, headSha: pushedHead })
+      expect(inMemoryMoved).toEqual(gitHubMoved)
+    }),
+  )
+
+  it.effect('answers the first 300 files of one commit and a later page alike', () =>
+    Effect.gen(function* () {
+      const baseSha = 'abcdefabcdefabcdefabcdefabcdefabcdefabcd'
+      const all = Array.from({ length: 301 }, (_, index) => `c${index}.ts`)
+      const commit = {
+        ...makePullRequestCommit({ sha: seenHead, message: 'Many files' }),
+        parentSha: baseSha,
+        files: all.map(listedParityFile),
+      }
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        details: [makePullRequestDetail({ number: 7, headSha: seenHead })],
+        commits: [{ pullRequest: target, commits: [commit] }],
+      })
+      const port = makeReplayingGitHubPort({
+        viewer: 'ada',
+        answer: () => ({ _tag: 'Failure', error: new GitHubRequestFailed({ host: target.host, status: null, message: 'unexpected query' }) }),
+        answerRest: request => ({
+          _tag: 'Answer',
+          body: {
+            sha: seenHead,
+            parents: [{ sha: baseSha }],
+            files: all.slice((pageOfParity(request) - 1) * 100, pageOfParity(request) * 100).map(path => {
+              const { contents_url: _, ...rest } = rawParityFile(path, seenHead)
+              return rest
+            }),
+          },
+        }),
+      })
+      const gitHub = yield* makeGitHubStrategy(port.port)
+
+      const [gitHubFirst, inMemoryFirst] = [
+        yield* gitHub.pullRequestCommitFiles(target, seenHead),
+        yield* forge.strategy.pullRequestCommitFiles(target, seenHead),
+      ]
+      expect(inMemoryFirst).toEqual(gitHubFirst)
+      expect(gitHubFirst).toMatchObject({ sha: seenHead, parentSha: baseSha, truncated: true })
+      expect(gitHubFirst.files).toHaveLength(300)
+
+      const [gitHubLater, inMemoryLater] = [
+        yield* gitHub.pullRequestCommitFiles(target, seenHead, { page: 4 }),
+        yield* forge.strategy.pullRequestCommitFiles(target, seenHead, { page: 4 }),
+      ]
+      expect(inMemoryLater).toEqual(gitHubLater)
+      expect(gitHubLater).toMatchObject({ truncated: false })
+      expect(gitHubLater.files.map(file => file.path)).toEqual(all.slice(300))
+    }),
+  )
+
+  it.effect('answers three pages of viewed states and then one page after its cursor alike', () =>
+    Effect.gen(function* () {
+      const paths = Array.from({ length: 330 }, (_, index) => `v${index}.ts`)
+      const states = Object.fromEntries(paths.map((path, index) => [path, index % 2 === 0 ? ('viewed' as const) : ('unviewed' as const)]))
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        details: [makePullRequestDetail({ number: 7, headSha: seenHead })],
+        viewedFiles: [{ pullRequest: target, states }],
+      })
+      const nodeOf = (path: string) => ({ path, viewerViewedState: states[path] === 'viewed' ? 'VIEWED' : 'UNVIEWED' })
+      const port = makeReplayingGitHubPort({
+        viewer: 'ada',
+        answer: ({ variables }) => {
+          const after = variables.after === null || variables.after === undefined ? 0 : Number(String(variables.after).replace('cursor-', '')) * 100
+          const slice = paths.slice(after, after + 100)
+          const more = after + 100 < paths.length
+          return {
+            _tag: 'Answer',
+            data: {
+              repository: {
+                pullRequest: {
+                  headRefOid: seenHead,
+                  files: {
+                    pageInfo: { hasNextPage: more, endCursor: more ? `cursor-${after / 100 + 1}` : null },
+                    nodes: slice.map(nodeOf),
+                  },
+                },
+              },
+            },
+          }
+        },
+      })
+      const gitHub = yield* makeGitHubStrategy(port.port)
+
+      const [gitHubFirst, inMemoryFirst] = [yield* gitHub.pullRequestViewedFiles(target), yield* forge.strategy.pullRequestViewedFiles(target)]
+      expect(gitHubFirst).toMatchObject({ headSha: seenHead, truncated: true })
+      expect(inMemoryFirst).toMatchObject({ headSha: seenHead, truncated: true })
+      expect(inMemoryFirst.states).toEqual(gitHubFirst.states)
+      expect(Object.keys(gitHubFirst.states)).toHaveLength(300)
+      expect(gitHubFirst.nextCursor).toBe('cursor-3')
+      expect(inMemoryFirst.nextCursor).toBe('300')
+
+      const [gitHubLater, inMemoryLater] = [
+        yield* gitHub.pullRequestViewedFiles(target, { after: gitHubFirst.nextCursor! }),
+        yield* forge.strategy.pullRequestViewedFiles(target, { after: inMemoryFirst.nextCursor! }),
+      ]
+      expect(gitHubLater).toMatchObject({ headSha: seenHead, truncated: false })
+      expect(inMemoryLater).toMatchObject({ headSha: seenHead, truncated: false })
+      expect(inMemoryLater.states).toEqual(gitHubLater.states)
+      expect(Object.keys(gitHubLater.states)).toHaveLength(30)
+      expect(port.graphqlCalls()).toHaveLength(4)
+    }),
+  )
+})

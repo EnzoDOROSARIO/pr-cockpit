@@ -9,19 +9,35 @@ import { readPullRequestViewedFiles } from '../queries/get-pull-request-viewed-f
 import { ViewedFilesMessage } from './viewed-files-message.ts'
 
 export class ReadPullRequestViewedFiles extends Command.Service<ReadPullRequestViewedFiles>()('pr-cockpit/ReadPullRequestViewedFiles', {
-  args: { pullRequest: PullRequestTarget, readSeq: Schema.Int, afterWrite: Schema.Int },
+  args: {
+    pullRequest: PullRequestTarget,
+    readSeq: Schema.Int,
+    afterWrite: Schema.Int,
+    after: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  },
   success: PullRequestDetailPanelMessage,
   mode: 'switch',
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* KernelClient
-      return ({ pullRequest, readSeq, afterWrite }) =>
-        readPullRequestViewedFiles(pullRequest, afterWrite).pipe(
+      return ({ pullRequest, readSeq, afterWrite, after }) =>
+        readPullRequestViewedFiles(pullRequest, afterWrite, after).pipe(
           Effect.match({
-            onSuccess: output => gotViewedFilesMessage(ViewedFilesMessage.LoadedViewedFiles({ pullRequest, readSeq, afterWrite, output })),
+            onSuccess: output =>
+              gotViewedFilesMessage(
+                ViewedFilesMessage.LoadedViewedFiles({ pullRequest, readSeq, afterWrite, ...(after === undefined ? null : { after }), output }),
+              ),
             onFailure: failure =>
-              gotViewedFilesMessage(ViewedFilesMessage.FailedReadViewedFiles({ pullRequest, readSeq, afterWrite, message: failure.message })),
+              gotViewedFilesMessage(
+                ViewedFilesMessage.FailedReadViewedFiles({
+                  pullRequest,
+                  readSeq,
+                  afterWrite,
+                  ...(after === undefined ? null : { after }),
+                  message: failure.message,
+                }),
+              ),
           }),
           Effect.provideService(KernelClient, client),
         )

@@ -1,4 +1,5 @@
-import type { PullRequestCommit, PullRequestCommitFiles, PullRequestCommits } from '../domain/pull-request-commits.ts'
+import type { PullRequestCommit, PullRequestCommitFiles, PullRequestCommitFilesReadRequest, PullRequestCommits } from '../domain/pull-request-commits.ts'
+import { PULL_REQUEST_FILES_FIRST_PAGES, PULL_REQUEST_FILES_PAGE_SIZE, withinPatchLimit } from '../domain/pull-request-files.ts'
 import type { PullRequestFile } from '../domain/pull-request-files.ts'
 
 export interface InMemoryCommit extends PullRequestCommit {
@@ -20,15 +21,44 @@ export const readInMemoryPullRequestCommits = (entry: InMemoryPullRequestCommits
   truncated: entry.truncated,
 })
 
-export const readInMemoryPullRequestCommitFiles = (entry: InMemoryPullRequestCommits, sha: string): PullRequestCommitFiles | null => {
+const commitFilePage = (files: ReadonlyArray<PullRequestFile>, page: number): ReadonlyArray<PullRequestFile> =>
+  withinPatchLimit(files.slice((page - 1) * PULL_REQUEST_FILES_PAGE_SIZE, page * PULL_REQUEST_FILES_PAGE_SIZE))
+
+export const readInMemoryPullRequestCommitFiles = (
+  entry: InMemoryPullRequestCommits,
+  sha: string,
+  request: PullRequestCommitFilesReadRequest = {},
+): PullRequestCommitFiles | null => {
   const commit = entry.commits.find(candidate => candidate.sha === sha)
-  return commit === undefined
-    ? null
-    : {
-        sha: commit.sha,
-        parentSha: commit.parentSha ?? null,
-        isMerge: commit.isMerge,
-        files: commit.files ?? [],
-        truncated: commit.filesTruncated ?? false,
-      }
+  if (commit === undefined) {
+    return null
+  }
+  const all = commit.files ?? []
+  if (request.page !== undefined) {
+    const page = commitFilePage(all, request.page)
+    return {
+      sha: commit.sha,
+      parentSha: commit.parentSha ?? null,
+      isMerge: commit.isMerge,
+      files: page,
+      truncated: page.length === PULL_REQUEST_FILES_PAGE_SIZE,
+    }
+  }
+  const pages: Array<ReadonlyArray<PullRequestFile>> = []
+  let truncated = false
+  for (let page = 1; page <= PULL_REQUEST_FILES_FIRST_PAGES; page += 1) {
+    const read = commitFilePage(all, page)
+    pages.push(read)
+    truncated = read.length === PULL_REQUEST_FILES_PAGE_SIZE
+    if (!truncated) {
+      break
+    }
+  }
+  return {
+    sha: commit.sha,
+    parentSha: commit.parentSha ?? null,
+    isMerge: commit.isMerge,
+    files: pages.flat(),
+    truncated: truncated || (commit.filesTruncated ?? false),
+  }
 }

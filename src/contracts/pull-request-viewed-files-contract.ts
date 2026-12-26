@@ -19,6 +19,9 @@ export const PullRequestViewedFilesInput = Schema.Struct({
     description:
       'How many file-mark writes the panel has seen settle. The forge does not use it: it only keeps a read asked after a write was answered from sharing an identical read that left before it.',
   }),
+  after: Schema.optionalKey(Schema.NullOr(Schema.String)).annotate({
+    description: 'The nextCursor of an earlier answer, to read the states of the next 100 files only when they are loaded.',
+  }),
 })
 export type PullRequestViewedFilesInput = typeof PullRequestViewedFilesInput.Type
 
@@ -26,7 +29,7 @@ export const prCockpitPullRequestsViewedFiles = defineOperation({
   id: 'prCockpit.pullRequests.viewedFiles',
   kind: 'query',
   description:
-    'Which files of one pull request are marked as viewed on GitHub for the PR Cockpit Files changed list: the head commit, each file’s state (viewed, unviewed, or changed since viewed) by path, and whether the list stopped before every file; or a sign-in, not-found or forge failure outcome. Read from the forge each time. Read-only. The input’s afterWrite is not used by the forge: it distinguishes a read asked after a mark write settled from one that left before, so the client does not share the older answer.',
+    'Which files of one pull request are marked as viewed on GitHub for the PR Cockpit Files changed list: the head commit, each file’s state (viewed, unviewed, or changed since viewed) by path, whether the list stopped before every file, and nextCursor when a later page can be read; or a sign-in, not-found or forge failure outcome. Without after, reads up to 3 pages of 100 files; with after, reads the one page after that cursor. Read from the forge each time. Read-only. The input’s afterWrite is not used by the forge: it helps keep a read asked after a mark write settled from sharing an older answer.',
   input: PullRequestViewedFilesInput,
   output: PullRequestViewedFilesOutput,
 })

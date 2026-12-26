@@ -31,4 +31,8 @@ export const PullRequestCommitFiles = Schema.Struct({
 })
 export type PullRequestCommitFiles = typeof PullRequestCommitFiles.Type
 
+export interface PullRequestCommitFilesReadRequest {
+  readonly page?: number
+}
+
 export const newestCommitsFirst = (commits: ReadonlyArray<PullRequestCommit>): ReadonlyArray<PullRequestCommit> => commits.toReversed()

@@ -45,6 +45,8 @@ const contextOf = (
     diffOnScreen: true,
     verdicts: [],
     diff: { _tag: 'Read', files: [testFile] },
+    filesTruncated: false,
+    filesAtLimit: false,
     newCommits: 'none',
   },
   shownDiff: options.shownDiff ?? { _tag: 'AllChanges', headSha: FIXTURE_HEAD_SHA },

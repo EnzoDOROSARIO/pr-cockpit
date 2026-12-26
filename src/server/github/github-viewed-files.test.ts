@@ -170,6 +170,20 @@ describe('GitHubStrategy.pullRequestViewedFiles', () => {
     }),
   )
 
+  it.effect('reads only the one page after a cursor, and says whether another follows', () =>
+    Effect.gen(function* () {
+      const { strategy, port } = yield* strategyWith(call =>
+        call.variables.after === 'cursor-3' ? pageAnswer(head, [{ path: 'src/late.ts', viewerViewedState: 'VIEWED' }], 'cursor-4') : pageAnswer(head, [], null),
+      )
+      const result = yield* Effect.result(strategy.pullRequestViewedFiles(target, { after: 'cursor-3' }))
+      expect(settledOf(result)).toEqual({
+        _tag: 'Success',
+        success: { headSha: head, states: { 'src/late.ts': 'viewed' }, truncated: true, nextCursor: 'cursor-4' },
+      })
+      expect(port.graphqlCalls().map(call => [call.operationName, call.variables.after])).toEqual([['PrCockpitPullRequestViewedFiles', 'cursor-3']])
+    }),
+  )
+
   it.effect('stops after three pages and says the list is truncated', () =>
     Effect.gen(function* () {
       const { result, calls } = yield* runRead(call => {
@@ -184,6 +198,7 @@ describe('GitHubStrategy.pullRequestViewedFiles', () => {
           headSha: head,
           states: { 'f0.ts': 'viewed', 'f1.ts': 'viewed', 'f2.ts': 'viewed' },
           truncated: true,
+          nextCursor: 'cursor-3',
         },
       })
       expect(calls.map(call => call.variables.after)).toEqual([null, 'cursor-1', 'cursor-2'])

@@ -522,6 +522,76 @@ describe('GitHubStrategy.pullRequestCommitFiles', () => {
     }),
   )
 
+  it.effect('reads one later page of commit files, refuses page 31, and keeps the patch budget per page', () =>
+    Effect.gen(function* () {
+      const each = 'x'.repeat(3_000_000)
+      const later = yield* strategyWith(
+        () => commitsAnswer([]),
+        request =>
+          request.path.endsWith('&page=4')
+            ? { _tag: 'Answer', body: commitAnswer(askedSha, { files: [file('page4.ts', { patch: each })] }) }
+            : request.path.endsWith('&page=30')
+              ? { _tag: 'Answer', body: commitAnswer(askedSha, { files: filesOf(100, 2900) }) }
+              : { _tag: 'Answer', body: commitAnswer(askedSha, { files: filesOf(100) }) },
+      )
+      const page4 = yield* later.strategy.pullRequestCommitFiles(target, askedSha, { page: 4 })
+      expect(page4).toEqual({
+        sha: askedSha,
+        parentSha,
+        isMerge: false,
+        files: [expect.objectContaining({ path: 'page4.ts', patch: each })],
+        truncated: false,
+      })
+      expect(later.replaying.restCalls().map(call => call.path)).toEqual([`/repos/octo-org/octo-repo/commits/${askedSha}?per_page=100&page=4`])
+
+      const page30 = yield* later.strategy.pullRequestCommitFiles(target, askedSha, { page: 30 })
+      expect([page30.files.length, page30.truncated]).toEqual([100, true])
+      const refused = yield* Effect.flip(later.strategy.pullRequestCommitFiles(target, askedSha, { page: 31 }))
+      expect(refused).toMatchObject({ _tag: 'ForgeRequestFailed' })
+      expect(refused.message).toContain('outside 1 to 30')
+
+      const across = yield* strategyWith(
+        () => commitsAnswer([]),
+        request =>
+          request.path.endsWith('&page=1')
+            ? {
+                _tag: 'Answer',
+                body: commitAnswer(askedSha, {
+                  files: [
+                    file('one.txt', { patch: each }),
+                    file('rest.txt', { patch: 'x'.repeat(PATCH_CHARACTERS_LIMIT - each.length + 1) }),
+                    ...filesOf(98, 2),
+                  ],
+                }),
+              }
+            : { _tag: 'Answer', body: commitAnswer(askedSha, { files: [file('page2.txt', { patch: each })] }) },
+      )
+      const first = yield* across.strategy.pullRequestCommitFiles(target, askedSha)
+      expect(first.files.slice(0, 2).map(({ path, patch }) => [path, patch === null ? null : patch.length])).toEqual([
+        ['one.txt', 3_000_000],
+        ['rest.txt', null],
+      ])
+      expect(first.files.at(-1)).toMatchObject({ path: 'page2.txt', patch: each })
+      const gated = yield* strategyWith(
+        () => commitsAnswer([]),
+        request =>
+          request.path.endsWith('&page=1')
+            ? { _tag: 'Answer', body: commitAnswer(askedSha, { files: filesOf(100) }) }
+            : {
+                _tag: 'Answer',
+                body: commitAnswer(askedSha, {
+                  files: [file('over.txt', { patch: 'y'.repeat(3_000_000) }), file('over2.txt', { patch: 'y'.repeat(3_000_000) })],
+                }),
+              },
+      )
+      const laterPage = yield* gated.strategy.pullRequestCommitFiles(target, askedSha, { page: 2 })
+      expect(laterPage.files.map(({ path, patch }) => [path, patch === null ? null : patch.length])).toEqual([
+        ['over.txt', 3_000_000],
+        ['over2.txt', null],
+      ])
+    }),
+  )
+
   it.effect('refuses a commit answer whose SHA is not the one asked, on the first page or a later one', () =>
     Effect.gen(function* () {
       const first = yield* strategyWith(

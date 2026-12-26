@@ -1,6 +1,7 @@
 import { defineOperation } from '@notrecode/kernel/operation'
 import { Schema } from 'effect'
 import { CommitSha, PullRequestCommitFiles, PullRequestCommits } from '../domain/pull-request-commits.ts'
+import { PULL_REQUEST_FILES_LIMIT, PullRequestFilesPage } from '../domain/pull-request-files.ts'
 import { PullRequestTarget } from '../domain/pull-request-target.ts'
 import { pullRequestReadFailures } from './pull-request-read-outcomes.ts'
 
@@ -25,6 +26,9 @@ export const prCockpitPullRequestsCommits = defineOperation({
 export const PullRequestCommitFilesInput = Schema.Struct({
   pullRequest: PullRequestTarget,
   sha: CommitSha,
+  page: Schema.optionalKey(PullRequestFilesPage).annotate({
+    description: 'The later page of 100 files to read; left out for the first read of up to 300 files.',
+  }),
 })
 export type PullRequestCommitFilesInput = typeof PullRequestCommitFilesInput.Type
 
@@ -41,8 +45,7 @@ export type PullRequestCommitFilesOutput = typeof PullRequestCommitFilesOutput.T
 export const prCockpitPullRequestsCommitFiles = defineOperation({
   id: 'prCockpit.pullRequests.commitFiles',
   kind: 'query',
-  description:
-    'The files one commit of a pull request changes for the PR Cockpit Pull request panel, compared with its first parent: path, status, line counts and unified diff, up to 300 files, with the commit SHA, first parent, whether it is a merge and whether more files remain; or a sign-in, commit-not-found, not-found or forge failure outcome. Answers are shared for 60 seconds; a new push does not drop them, and an explicit refresh does. Read-only.',
+  description: `The files one commit of a pull request changes for the PR Cockpit Pull request panel, compared with its first parent: path, status, line counts and unified diff. Without page, up to the first 300 files in three pages of 100; with page, that one later page of 100. Stops at GitHub’s ${PULL_REQUEST_FILES_LIMIT} files. The patch limit applies to each page read. With the commit SHA, first parent, whether it is a merge and whether more files remain; or a sign-in, commit-not-found, not-found or forge failure outcome. Answers are shared for 60 seconds; a new push does not drop them, and an explicit refresh does. Read-only.`,
   input: PullRequestCommitFilesInput,
   output: PullRequestCommitFilesOutput,
 })

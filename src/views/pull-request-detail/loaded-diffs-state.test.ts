@@ -140,7 +140,8 @@ describe('loaded diffs state', () => {
     const state = loadedState()
     const tones = { 'src/big.ts': { n1: [{ text: 'new', tone: 'keyword' as const }] } }
     expect(keepLoadedTones(tones, {}, state, 'all-key')).toEqual(tones)
-    expect(keepLoadedTones(tones, {}, state, 'commit-key')).toEqual({})
+    expect(keepLoadedTones(tones, {}, state, 'commit-key')).toEqual(tones)
+    expect(keepLoadedTones(tones, { 'src/other.ts': {} }, state, 'all-key')).toEqual({ ...tones, 'src/other.ts': {} })
 
     const model = answers()
     const allKey = changedImagesKeyOf(target, { _tag: 'AllChanges', headSha: head }, 'main')

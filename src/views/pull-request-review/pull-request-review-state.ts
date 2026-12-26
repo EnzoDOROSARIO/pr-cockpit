@@ -4,7 +4,7 @@ import type { PullRequestReviewOutput } from '../../contracts/pull-request-revie
 import { PullRequestComment, ReviewThreadCommentsPage, ReviewVerdict } from '../../domain/pull-request-activity.ts'
 import type { PullRequestActivity, ReviewThread } from '../../domain/pull-request-activity.ts'
 import { anchorBetweenWithinHunk, clampedLineRefInHunks, draftStandingIn, quotedLinesAt } from '../../domain/diff-placement.ts'
-import type { QuotedLines } from '../../domain/diff-placement.ts'
+import type { DraftStanding, QuotedLines } from '../../domain/diff-placement.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import {
   DiffLineRef,
@@ -127,8 +127,14 @@ export interface ReviewFacts {
   readonly diffOnScreen: boolean
   readonly verdicts: ReadonlyArray<ReviewVerdict>
   readonly diff: { readonly _tag: 'Reading' } | { readonly _tag: 'Unreadable' } | { readonly _tag: 'Read'; readonly files: ReadonlyArray<PullRequestFile> }
+  readonly filesTruncated: boolean
+  readonly filesAtLimit: boolean
   readonly newCommits: 'none' | 'waiting' | 'loading'
 }
+
+export type ShownDraftStanding = DraftStanding | 'not-loaded' | 'not-listed'
+
+export const FILE_NOT_LISTED_SENTENCE = 'GitHub does not list this file: remove this comment before the review can be sent.'
 
 export type ReviewAsk =
   | { readonly _tag: 'Write'; readonly write: PullRequestReviewWrite }
@@ -225,6 +231,8 @@ export type SubmissionBlock =
   | { readonly _tag: 'MaybeSent' }
   | { readonly _tag: 'UnsavedEdit'; readonly anchor: ReviewAnchor }
   | { readonly _tag: 'LinesMissing' }
+  | { readonly _tag: 'LinesNotLoaded' }
+  | { readonly _tag: 'FileNotListed' }
   | { readonly _tag: 'SummaryTooLong' }
   | { readonly _tag: 'SummaryMissing'; readonly verdict: ReviewVerdict }
 
@@ -267,8 +275,16 @@ export const submissionStandingOf = (review: PullRequestReviewState, facts: Revi
   if (unsaved !== undefined) {
     return blocked({ _tag: 'UnsavedEdit', anchor: unsaved })
   }
-  if (comments.some(comment => draftStandingIn(diff.files, comment) === 'missing')) {
+  if (
+    comments.some(
+      comment =>
+        draftStandingIn(diff.files, comment) === 'missing' && (diff.files.some(file => file.path === comment.anchor.path) || facts.filesTruncated !== true),
+    )
+  ) {
     return blocked({ _tag: 'LinesMissing' })
+  }
+  if (comments.some(comment => !diff.files.some(file => file.path === comment.anchor.path) && facts.filesTruncated === true)) {
+    return blocked({ _tag: facts.filesAtLimit ? 'FileNotListed' : 'LinesNotLoaded' })
   }
   if (body.trim() !== '' && !isCommentBody(body)) {
     return blocked({ _tag: 'SummaryTooLong' })

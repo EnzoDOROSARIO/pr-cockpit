@@ -74,7 +74,7 @@ import { ReviewersLine } from './reviewers-line.ts'
 import type { ChangedImagesState } from './changed-images-state.ts'
 import type { PatchExpansionState } from './patch-expansion-state.ts'
 import type { LoadedDiffsState } from './loaded-diffs-state.ts'
-import type { FileFolds, FilesDisplay } from './pull-request-files-view.ts'
+import type { FileFolds, FilesDisplay, FilesLoadMore } from './pull-request-files-view.ts'
 
 type H = Html.H<PullRequestDetailPanelMessage>
 
@@ -182,7 +182,11 @@ export const displayPullRequestChecks = (result: PullRequestChecksResult): Check
 }
 
 const filesDisplayOfAnswer = (answer: PullRequestFilesOutput, refetchFailure: string | null): FilesDisplay =>
-  answer._tag === 'Found' ? { _tag: 'Found', files: answer.files, refetchFailure } : { _tag: 'Failed', message: readFailureMessage(answer) }
+  answer._tag === 'Found'
+    ? { _tag: 'Found', files: answer.files, refetchFailure }
+    : answer._tag === 'HeadMoved'
+      ? { _tag: 'Failed', message: 'The changed files are at another head.' }
+      : { _tag: 'Failed', message: readFailureMessage(answer) }
 
 export const displayPullRequestFiles = (result: PullRequestFilesResult): FilesDisplay => {
   switch (result._tag) {
@@ -474,6 +478,9 @@ export interface FoundPullRequestOptions {
   readonly changedImages: ChangedImagesState
   readonly patchExpansion: PatchExpansionState
   readonly loadedDiffs: LoadedDiffsState
+  readonly filesTotalFiles: number | null
+  readonly allChangesLoadMore: FilesLoadMore
+  readonly commitLoadMore: FilesLoadMore | null
   readonly activity: ActivityDisplay
   readonly timeline: PullRequestTimelineState
   readonly reactors: ReactorsState
@@ -564,6 +571,9 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
           changedImages: options.changedImages,
           patchExpansion: options.patchExpansion,
           loadedDiffs: options.loadedDiffs,
+          totalFiles: options.filesTotalFiles,
+          allChangesLoadMore: options.allChangesLoadMore,
+          commitLoadMore: options.commitLoadMore,
         }),
       ]
   }

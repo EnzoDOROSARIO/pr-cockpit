@@ -79,6 +79,8 @@ interface ParsedRestRequest {
 
 const bytes = (text: string): RawReplay => ({ _tag: 'Answer', body: { _tag: 'Read', bytes: new TextEncoder().encode(text) } })
 
+const pageNumberOf = (path: string): number => Number(/[?&]page=(?<page>\d+)/u.exec(path)?.groups?.page ?? '1')
+
 describe('makeGitHubFileDiffReader', () => {
   it.effect('takes a patch from the file list page without reading the full diff', () =>
     Effect.gen(function* () {
@@ -383,6 +385,57 @@ describe('makeGitHubFileDiffReader', () => {
       const readInvalid = yield* invalid.readerEffect
       expect(yield* Effect.flip(readInvalid(target, requestOf({ path: 'src/../a.ts' })))).toMatchObject({ _tag: 'ForgeRequestFailed' })
       expect(invalid.replaying.restCalls()).toEqual([])
+    }),
+  )
+
+  it.effect('finds a file listed past page 3 with four requests and stops at its page, for all changes and one commit', () =>
+    Effect.gen(function* () {
+      const patchText = '@@ -1 +1 @@\n-old\n+new'
+      const listedAt = (path: string, patch?: string) => ({
+        filename: path,
+        status: 'modified',
+        additions: 1,
+        deletions: 1,
+        contents_url: `https://api.github.com/repos/octo-org/octo-repo/contents/${path}?ref=${headSha}`,
+        ...(patch === undefined ? null : { patch }),
+      })
+      const changed = requestOf({ path: 'src/page4.ts' })
+      const all = makeReader({
+        page: req => {
+          const page = pageNumberOf(req.path)
+          return page === 4
+            ? { _tag: 'Answer', body: [listedAt(changed.path, patchText)] }
+            : { _tag: 'Answer', body: Array.from({ length: 100 }, (_, index) => listedAt(`src/filler-${page}-${index}.ts`)) }
+        },
+      })
+      const allRead = yield* all.readerEffect
+      expect(yield* allRead(target, changed)).toEqual({ _tag: 'Found', patch: patchText })
+      expect(all.replaying.restCalls().map(call => call.path)).toEqual([
+        '/repos/octo-org/octo-repo/pulls/7/files?per_page=100&page=1',
+        '/repos/octo-org/octo-repo/pulls/7/files?per_page=100&page=2',
+        '/repos/octo-org/octo-repo/pulls/7/files?per_page=100&page=3',
+        '/repos/octo-org/octo-repo/pulls/7/files?per_page=100&page=4',
+      ])
+      expect(all.replaying.rawCalls()).toEqual([])
+
+      const oneCommit = requestOf({ path: 'src/page4-commit.ts', shownDiff: { _tag: 'OneCommit', sha: headSha, parentSha } })
+      const commit = makeReader({
+        page: req => {
+          const page = pageNumberOf(req.path)
+          const files =
+            page === 4 ? [listedAt(oneCommit.path, patchText)] : Array.from({ length: 100 }, (_, index) => listedAt(`src/filler-${page}-${index}.ts`))
+          return { _tag: 'Answer', body: { sha: headSha, parents: [{ sha: parentSha }], files } }
+        },
+      })
+      const commitRead = yield* commit.readerEffect
+      expect(yield* commitRead(target, oneCommit)).toEqual({ _tag: 'Found', patch: patchText })
+      expect(commit.replaying.restCalls().map(call => call.path)).toEqual([
+        `/repos/octo-org/octo-repo/commits/${headSha}?per_page=100&page=1`,
+        `/repos/octo-org/octo-repo/commits/${headSha}?per_page=100&page=2`,
+        `/repos/octo-org/octo-repo/commits/${headSha}?per_page=100&page=3`,
+        `/repos/octo-org/octo-repo/commits/${headSha}?per_page=100&page=4`,
+      ])
+      expect(commit.replaying.rawCalls()).toEqual([])
     }),
   )
 })

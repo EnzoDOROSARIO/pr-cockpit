@@ -43,6 +43,8 @@ const facts: ReviewFacts = {
   diffOnScreen: false,
   verdicts: ['comment', 'approve', 'request-changes'],
   diff: { _tag: 'Read', files: [makePullRequestFile()] },
+  filesTruncated: false,
+  filesAtLimit: false,
   newCommits: 'none',
 }
 
@@ -747,6 +749,21 @@ describe('submissionStandingOf', () => {
     expect(submissionOf(review, { ...facts, diff: { _tag: 'Read', files: [] } })).toBe('LinesMissing')
   })
 
+  it('tells a comment on a file not loaded yet from one on a file no longer in this diff', () => {
+    const later = { ...kept, anchor: { path: 'src/later.ts', start: null, end: { side: 'new' as const, line: 1 } } }
+    const laterReview = withDrafts({ comments: [later] })
+    expect(submissionOf(laterReview, { ...facts, filesTruncated: true })).toBe('LinesNotLoaded')
+    expect(submissionOf(laterReview, { ...facts, filesTruncated: true, filesAtLimit: true })).toBe('FileNotListed')
+    expect(submissionOf(laterReview, { ...facts, filesTruncated: false })).toBe('LinesMissing')
+    expect(
+      submissionOf(review, {
+        ...facts,
+        filesTruncated: true,
+        diff: { _tag: 'Read', files: [makePullRequestFile({ path: 'src/queue.ts', patch: '@@ -1 +1 @@\n-other\n+other' })] },
+      }),
+    ).toBe('LinesMissing')
+  })
+
   it('says a summary the forge would refuse is too long, and that nobody may review a locked pull request', () => {
     const long = withDrafts({ texts: [{ field: summary, text: 'x'.repeat(COMMENT_MAX_LENGTH + 1) }] })
     expect(submissionOf(long, facts)).toBe('SummaryTooLong')
@@ -943,6 +960,8 @@ describe('the rule for the commits shown when the window opens, walked over ever
       diffOnScreen,
       verdicts: ['comment', 'approve', 'request-changes'],
       diff: newCommits === 'loading' || state.diff === null ? { _tag: 'Reading' } : { _tag: 'Read', files: [makePullRequestFile()] },
+      filesTruncated: false,
+      filesAtLimit: false,
       newCommits,
     }
   }

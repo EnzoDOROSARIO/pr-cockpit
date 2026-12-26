@@ -256,6 +256,47 @@ describe('PullRequestDetails.files', () => {
     }),
   )
 
+  it.effect('drops the cached files of the old base when a fresh detail names another base', () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.UTC(2026, 11, 13, 12, 0, 0))
+      const file = makePullRequestFile()
+      const forge = forgeWith({ files: [{ pullRequest: target, files: [file] }] })
+      const { service } = yield* makeHarness([forge])
+      yield* service.detail(target)
+      yield* TestClock.adjust('50 seconds')
+      yield* service.files(target)
+      expect(forge.filesReads()).toHaveLength(1)
+
+      forge.updateDetail({ ...openDetail, baseBranch: 'develop' })
+      yield* TestClock.adjust('11 seconds')
+      yield* service.detail(target)
+      yield* service.files(target)
+      expect(forge.filesReads()).toHaveLength(2)
+    }),
+  )
+
+  it.effect('reads a later page against its shown head, answers HeadMoved for another head and caches each page apart', () =>
+    Effect.gen(function* () {
+      const pushed = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567'
+      const files = Array.from({ length: 30 }, (_, index) => makePullRequestFile({ path: `f${index}.ts` }))
+      const forge = forgeWith({ files: [{ pullRequest: target, files }] })
+      const { service } = yield* makeHarness([forge])
+
+      expect(yield* service.files(target)).toMatchObject({ _tag: 'Found', files: { files, truncated: false } })
+      expect(yield* service.files({ ...target, page: 4, expectedHeadSha: openDetail.headSha })).toMatchObject({
+        _tag: 'Found',
+        files: { files: [], truncated: false },
+      })
+      yield* service.files({ ...target, page: 4, expectedHeadSha: openDetail.headSha })
+      expect(forge.filesReads()).toHaveLength(2)
+
+      forge.updateDetail({ ...openDetail, headSha: pushed })
+      const moved = yield* service.files({ ...target, page: 5, expectedHeadSha: openDetail.headSha })
+      expect(moved).toMatchObject({ _tag: 'HeadMoved', headSha: pushed })
+      expect(moved).toHaveProperty('fetchedAt')
+    }),
+  )
+
   it.effect('answers a missing pull request and an unsupported host as outcomes', () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness([forgeWith({ details: [] })])
@@ -366,6 +407,22 @@ describe('PullRequestDetails.commitFiles', () => {
       yield* service.invalidate(Option.none())
       yield* service.commitFiles(input)
       expect(forge.commitFilesReads()).toHaveLength(4)
+    }),
+  )
+
+  it.effect('caches a later page of commit files apart from the first read', () =>
+    Effect.gen(function* () {
+      const commit = { ...makePullRequestCommit(), parentSha: olderSha, files: [makePullRequestFile()] }
+      const forge = forgeWith({ commits: [{ pullRequest: target, commits: [commit] }] })
+      const { service } = yield* makeHarness([forge])
+
+      expect(yield* service.commitFiles({ pullRequest: target, sha: commit.sha })).toMatchObject({ _tag: 'Found' })
+      expect(yield* service.commitFiles({ pullRequest: target, sha: commit.sha, page: 4 })).toMatchObject({
+        _tag: 'Found',
+        commitFiles: { sha: commit.sha, files: [], truncated: false },
+      })
+      yield* service.commitFiles({ pullRequest: target, sha: commit.sha, page: 4 })
+      expect(forge.commitFilesReads()).toHaveLength(2)
     }),
   )
 

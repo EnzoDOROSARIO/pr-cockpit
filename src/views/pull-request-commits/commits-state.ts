@@ -303,6 +303,9 @@ export const commitsTransition = (state: PullRequestCommitsState, message: Commi
         effects: [{ _tag: 'HighlightCommitFiles', sha, files: files.files }],
       }
     }
+    case 'LoadedMoreCommitFiles':
+    case 'FailedReadMoreCommitFiles':
+      return unchanged(state)
     case 'HighlightedCommitFiles': {
       const chosen = state.chosen
       if (chosen._tag !== 'Found' || chosen.files.sha !== message.sha) {

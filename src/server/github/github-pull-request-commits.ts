@@ -1,6 +1,6 @@
 import { Effect, Schema } from 'effect'
-import type { PullRequestCommit, PullRequestCommitFiles, PullRequestCommits } from '../../domain/pull-request-commits.ts'
-import { withinPatchLimit } from '../../domain/pull-request-files.ts'
+import type { PullRequestCommit, PullRequestCommitFiles, PullRequestCommitFilesReadRequest, PullRequestCommits } from '../../domain/pull-request-commits.ts'
+import { PULL_REQUEST_FILES_FIRST_PAGES, PULL_REQUEST_FILES_PAGE_LIMIT, withinPatchLimit } from '../../domain/pull-request-files.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import { repositoryOfTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
@@ -225,30 +225,52 @@ export const readPullRequestCommitFiles = (
   pullRequest: PullRequestTarget,
   sha: string,
   dependencies: GitHubPullRequestCommitsDependencies,
+  request: PullRequestCommitFilesReadRequest = {},
 ): Effect.Effect<PullRequestCommitFiles, ForgeError | ForgeCommitNotFound | ForgePullRequestNotFound> =>
   Effect.gen(function* () {
+    const readPage = (page: number) =>
+      Effect.gen(function* () {
+        const answer = yield* readCommitFilesAnswer(pullRequest, sha, page, dependencies)
+        const read = toPullRequestCommitFilesPage(answer, sha)
+        if (read === null) {
+          return yield* new ForgeRequestFailed({
+            host: pullRequest.host,
+            message: `GitHub commit files answer unreadable: answered ${answer.sha} instead of ${sha}`,
+          })
+        }
+        return read
+      })
+    if (request.page !== undefined) {
+      if (request.page < 1 || request.page > PULL_REQUEST_FILES_PAGE_LIMIT) {
+        return yield* new ForgeRequestFailed({
+          host: pullRequest.host,
+          message: `GitHub commit files request refused: page ${request.page} is outside 1 to ${PULL_REQUEST_FILES_PAGE_LIMIT}`,
+        })
+      }
+      const read = yield* readPage(request.page)
+      return {
+        sha,
+        parentSha: read.parentSha,
+        isMerge: read.isMerge,
+        files: withinPatchLimit(read.files),
+        truncated: read.files.length === GITHUB_COMMITS_PAGE_SIZE,
+      }
+    }
     const files: Array<PullRequestFile> = []
     let parentSha: string | null = null
     let isMerge = false
     let truncated = false
-    for (let page = 1; page <= GITHUB_COMMITS_PAGE_LIMIT; page += 1) {
-      const answer = yield* readCommitFilesAnswer(pullRequest, sha, page, dependencies)
-      const read = toPullRequestCommitFilesPage(answer, sha)
-      if (read === null) {
-        return yield* new ForgeRequestFailed({
-          host: pullRequest.host,
-          message: `GitHub commit files answer unreadable: answered ${answer.sha} instead of ${sha}`,
-        })
-      }
+    for (let page = 1; page <= PULL_REQUEST_FILES_FIRST_PAGES; page += 1) {
+      const read = yield* readPage(page)
       if (page === 1) {
         parentSha = read.parentSha
         isMerge = read.isMerge
       }
-      files.push(...read.files)
+      files.push(...withinPatchLimit(read.files))
       truncated = read.files.length === GITHUB_COMMITS_PAGE_SIZE
       if (!truncated) {
         break
       }
     }
-    return { sha, parentSha, isMerge, files: withinPatchLimit(files), truncated }
+    return { sha, parentSha, isMerge, files, truncated }
   })

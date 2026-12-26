@@ -4,7 +4,6 @@ import { phoneTargets } from '@notrecode/web-plugin/design'
 import { closeButton, dialogClasses } from '@notrecode/web-plugin/dialog-chrome'
 import type { ReviewVerdict } from '../../domain/pull-request-activity.ts'
 import { anchorLabel, draftStandingIn } from '../../domain/diff-placement.ts'
-import type { DraftStanding } from '../../domain/diff-placement.ts'
 import { reviewAnchorKey } from '../../domain/pull-request-review.ts'
 import { oneCommitCoverageTextOf } from '../pull-request-commits/commits-state.ts'
 import { css } from '../design/css.ts'
@@ -20,7 +19,8 @@ import {
   taskOf,
   verdictInForce,
 } from './pull-request-review-state.ts'
-import type { ReviewFacts, SubmissionBlock, SubmissionStanding } from './pull-request-review-state.ts'
+import { FILE_NOT_LISTED_SENTENCE } from './pull-request-review-state.ts'
+import type { ReviewFacts, ShownDraftStanding, SubmissionBlock, SubmissionStanding } from './pull-request-review-state.ts'
 import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
 import { ReviewTextArea, SUBMIT_REVIEW_DIALOG_ID, TaskProblem } from './review-field-view.ts'
@@ -124,9 +124,11 @@ const verdictTexts: Readonly<Record<ReviewVerdict, { readonly label: string; rea
   'request-changes': { label: 'Request changes', hint: 'Something must change before the merge. Say what in the summary.' },
 }
 
-const standingWarnings: Readonly<Record<Exclude<DraftStanding, 'placed'>, string>> = {
+const standingWarnings: Readonly<Record<Exclude<ShownDraftStanding, 'placed'>, string>> = {
   changed: 'These lines or the ones next to them may have changed since you wrote this.',
   missing: 'The diff no longer shows these lines: remove this comment to submit the review.',
+  'not-loaded': 'This comment is on a file not among the files loaded so far: load more files to check it.',
+  'not-listed': FILE_NOT_LISTED_SENTENCE,
 }
 
 const missingSummaryTexts: Readonly<Record<ReviewVerdict, string>> = {
@@ -159,6 +161,10 @@ const blockText = (block: SubmissionBlock, diffFailure: string | null): string =
       return `You changed your comment on ${block.anchor.path}, ${anchorLabel(block.anchor)}, without updating it. Update it or cancel the change first.`
     case 'LinesMissing':
       return 'The diff no longer shows the lines of one of your comments: remove that comment first.'
+    case 'LinesNotLoaded':
+      return 'A comment is on a file not among the files loaded so far: load more files to check it before sending the review.'
+    case 'FileNotListed':
+      return FILE_NOT_LISTED_SENTENCE
     case 'SummaryTooLong':
       return 'The summary is too long for the forge: shorten it.'
     case 'SummaryMissing':
@@ -218,7 +224,7 @@ const SubmissionStatus = (
 
 const summary: ReviewField = { _tag: 'Summary' }
 
-const KeptCommentRow = (h: ReviewH, comment: KeptComment, standing: DraftStanding) => {
+const KeptCommentRow = (h: ReviewH, comment: KeptComment, standing: ShownDraftStanding) => {
   const place = `${comment.anchor.path}, ${anchorLabel(comment.anchor)}`
   return h.li
     .key(reviewAnchorKey(comment.anchor))
@@ -323,7 +329,23 @@ export const SubmitReviewDialog = (h: ReviewH, options: { readonly context: Revi
                       h.ul
                         .class(styles.comments)
                         .attr('aria-label', commentsHeading)
-                        .children(comments.map(comment => KeptCommentRow(h, comment, diff._tag === 'Read' ? draftStandingIn(diff.files, comment) : 'placed'))),
+                        .children(
+                          comments.map(comment =>
+                            KeptCommentRow(
+                              h,
+                              comment,
+                              diff._tag === 'Read'
+                                ? diff.files.some(file => file.path === comment.anchor.path)
+                                  ? draftStandingIn(diff.files, comment)
+                                  : facts.filesTruncated === true
+                                    ? facts.filesAtLimit
+                                      ? 'not-listed'
+                                      : 'not-loaded'
+                                    : 'missing'
+                                : 'placed',
+                            ),
+                          ),
+                        ),
                     ),
                   unfinished > 0 &&
                     h.p

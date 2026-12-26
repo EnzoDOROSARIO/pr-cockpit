@@ -20,6 +20,7 @@ import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import { PullRequestActivityDepth } from '../../domain/pull-request-activity.ts'
 import { headBranchLabelOf } from '../../domain/pull-request-branch-checkout.ts'
 import { diffLineKey, diffLineRefOf } from '../../domain/diff-placement.ts'
+import { mergePullRequestFiles } from '../../domain/pull-request-files.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import type { DiffLineRef, ReviewAnchor } from '../../domain/pull-request-review.ts'
@@ -73,7 +74,12 @@ import {
   ChosenLinesActionRef,
   ChosenLinesBelowRef,
 } from '../pull-request-handoff/chosen-lines-view.ts'
-import { HighlightPullRequestCommitFiles, ReadPullRequestCommitFiles, ReadPullRequestCommits } from '../pull-request-commits/commits-commands.ts'
+import {
+  HighlightPullRequestCommitFiles,
+  ReadMorePullRequestCommitFiles,
+  ReadPullRequestCommitFiles,
+  ReadPullRequestCommits,
+} from '../pull-request-commits/commits-commands.ts'
 import { CommitsMessage } from '../pull-request-commits/commits-message.ts'
 import { changeConversationChoice, readConversationChoice } from '../pull-request-conversation/conversation-choice-storage.ts'
 import {
@@ -122,6 +128,21 @@ import {
   ReactorsState,
   ReactorMessage,
 } from '../pull-request-reactors/reactor-state.ts'
+import {
+  failMoreFilePage,
+  filePageEntryOf,
+  filePageLimitReached,
+  filePageRelationOf,
+  forgetFilePageEntry,
+  headMovedFilePage,
+  initialFilePagesState,
+  moveFilePageEntry,
+  receiveMoreFilePage,
+  startLoadMoreFilePage,
+  FilePagesState,
+} from './file-pages-state.ts'
+import type { FilePageIdentity, FilePageRelation } from './file-pages-state.ts'
+import type { FilesLoadMore } from './pull-request-files-view.ts'
 import { defaultDiffSettings, DiffSettings, diffSettingsChanges, readDiffSettings } from './diff-settings-storage.ts'
 import { heldWhitespaceKeysOf, whitespaceShownFileKey, whitespaceShownHunkKey } from './whitespace-hunks.ts'
 import { reviewFieldKey, ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
@@ -175,10 +196,12 @@ import {
   beginViewedRead,
   forgottenViewedFilesState,
   initialViewedFilesState,
+  nextViewedMoreRead,
   pressViewedFile,
   readMarksAfterAnswer,
   readMarksAfterFiles,
   receiveViewedFiles,
+  retryMoreViewedRead,
   seedViewedFoldsOf,
   settleViewedWrite,
   takePendingViewedRead,
@@ -201,13 +224,16 @@ import { HighlightLoadedDiff, ReadPullRequestFileDiff } from './loaded-diff-comm
 import { LoadedDiffMessage } from './loaded-diff-message.ts'
 import {
   failLoadedDiff,
+  filesWithoutLoadedPatches,
   forgetLoadedDiffFile,
   forgetLoadedDiffs,
   forgetAllChangesDiffsExcept,
   forgetLoadedDiffsOutsideBase,
   initialLoadedDiffsState,
   keepOnlyChosenCommitLoadedDiffs,
+  keepOnlyFileTones,
   LoadedDiffsState,
+  mergeFileTones,
   patchMatchesFile,
   pressLoadedDiff,
   receiveLoadedDiff,
@@ -364,6 +390,27 @@ export class ReadPullRequestFiles extends Command.Service<ReadPullRequestFiles>(
   )
 }
 
+export class ReadMorePullRequestFiles extends Command.Service<ReadMorePullRequestFiles>()('pr-cockpit/ReadMorePullRequestFiles', {
+  args: { pullRequest: PullRequestTarget, page: Schema.Int, expectedHeadSha: Schema.String },
+  success: PullRequestDetailPanelMessage,
+  mode: 'switch',
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* KernelClient
+      return ({ pullRequest, page, expectedHeadSha }) =>
+        readPullRequestFiles(pullRequest, page, expectedHeadSha).pipe(
+          Effect.match({
+            onSuccess: output => PullRequestDetailPanelMessage.SucceededReadMorePullRequestFiles({ pullRequest, page, expectedHeadSha, output }),
+            onFailure: failure =>
+              PullRequestDetailPanelMessage.FailedReadMorePullRequestFiles({ pullRequest, page, expectedHeadSha, message: failure.message }),
+          }),
+          Effect.provideService(KernelClient, client),
+        )
+    }),
+  )
+}
+
 export class ReadPullRequestActivity extends Command.Service<ReadPullRequestActivity>()('pr-cockpit/ReadPullRequestActivity', {
   args: { pullRequest: PullRequestTarget, depth: Schema.optionalKey(Schema.Int) },
   success: PullRequestDetailPanelMessage,
@@ -474,12 +521,22 @@ export class FindPullRequestReviewers extends Command.Service<FindPullRequestRev
  * language's grammar from the page. A file in a language it has no grammar for stays plain.
  */
 export class HighlightPullRequestFiles extends Command.Service<HighlightPullRequestFiles>()('pr-cockpit/HighlightPullRequestFiles', {
-  args: { sources: Schema.Array(ToneSource) },
+  args: { sources: Schema.Array(ToneSource), diffKey: Schema.String },
   success: PullRequestDetailPanelMessage,
   mode: 'switch',
 }) {
-  static readonly layer = this.toLayer(({ sources }) =>
-    highlightToneSources(sources).pipe(Effect.map(tones => PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones }))),
+  static readonly layer = this.toLayer(({ sources, diffKey }) =>
+    highlightToneSources(sources).pipe(Effect.map(tones => PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones, diffKey }))),
+  )
+}
+
+export class HighlightMorePullRequestFiles extends Command.Service<HighlightMorePullRequestFiles>()('pr-cockpit/HighlightMorePullRequestFiles', {
+  args: { sources: Schema.Array(ToneSource), commitSha: Schema.NullOr(Schema.String), diffKey: Schema.String },
+  success: PullRequestDetailPanelMessage,
+  mode: 'queue',
+}) {
+  static readonly layer = this.toLayer(({ sources, commitSha, diffKey }) =>
+    highlightToneSources(sources).pipe(Effect.map(tones => PullRequestDetailPanelMessage.CompletedMorePullRequestFiles({ tones, commitSha, diffKey }))),
   )
 }
 
@@ -605,6 +662,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   tabTitle: Schema.NullOr(Schema.String),
   view: PullRequestPanelView,
   commits: PullRequestCommitsState,
+  filePages: FilePagesState,
   conversation: ConversationState,
   conversationLoad: ConversationLoadState,
   activityDepth: PullRequestActivityDepth,
@@ -630,6 +688,8 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   detail: RemoteAnswer(PullRequestDetailPage, PullRequestDetailUnreadable),
   checks: RemoteAnswer(PullRequestChecksPage, PullRequestChecksUnreadable),
   files: RemoteAnswer(PullRequestFilesOutput, PullRequestFilesUnreadable),
+  filesBaseBranch: Schema.NullOr(Schema.String),
+  filesFirstReadCount: Schema.Int,
   loadingNewCommits: Schema.Boolean,
   newestHead: Schema.NullOr(HeardHead),
   heldHead: Schema.NullOr(Schema.String),
@@ -658,6 +718,9 @@ type PullRequestPanelCommands =
   | ReadPullRequestChecks
   | ReadPullRequestLinkedThreads
   | ReadPullRequestFiles
+  | ReadMorePullRequestFiles
+  | HighlightMorePullRequestFiles
+  | ReadMorePullRequestCommitFiles
   | ReadPullRequestViewedFiles
   | WritePullRequestFileViewed
   | ReadPullRequestCommits
@@ -728,6 +791,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     restored: true,
     target,
     commits: initialCommitsState,
+    filePages: initialFilePagesState,
     conversation: initialConversationState,
     conversationLoad: initialConversationLoadState,
     activityDepth: 1,
@@ -741,6 +805,8 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     changedImages: forgetChangedImages($.model.changedImages),
     patchExpansion: forgetPatchExpansion($.model.patchExpansion),
     loadedDiffs: forgetLoadedDiffs($.model.loadedDiffs),
+    filesBaseBranch: null,
+    filesFirstReadCount: 0,
     loadFailure: null,
     detailReadAsked: false,
     timeline: initialTimelineState,
@@ -823,6 +889,21 @@ const startPendingViewedRead = (step: PullRequestDetailPanelStep, target: PullRe
   return pending === null ? step : step.evolve({ viewedFiles: pending.state }).run(ReadPullRequestViewedFiles.make(pending.request))
 }
 
+const startViewedMoreIfNeeded = (step: PullRequestDetailPanelStep, target: PullRequestTarget | null): PullRequestDetailPanelStep => {
+  if (target === null || !allChangesView(step.model)) {
+    return step
+  }
+  const shown = shownFilesOf(step.model)
+  if (shown === null) {
+    return step
+  }
+  const next = nextViewedMoreRead(step.model.viewedFiles, target, shown.files.headSha, shown.files.files.length)
+  if (next === null) {
+    return step
+  }
+  return step.evolve({ viewedFiles: next.state }).run(ReadPullRequestViewedFiles.make(next.request))
+}
+
 const seedViewedFolds = (step: PullRequestDetailPanelStep): PullRequestDetailPanelStep => {
   const { model } = step
   if (!allChangesView(model)) {
@@ -845,7 +926,7 @@ const seedViewedFolds = (step: PullRequestDetailPanelStep): PullRequestDetailPan
   return step.evolve({ viewedFiles: seeded.state, fileFolds: folds })
 }
 
-const viewedFilesMessageReceived = ($: PullRequestDetailPanelUpdate, message: ViewedFilesMessage): PullRequestDetailPanelStep => {
+const applyViewedFilesMessage = ($: PullRequestDetailPanelUpdate, message: ViewedFilesMessage): PullRequestDetailPanelStep => {
   const { model } = $
   const { target } = model
   switch (message._tag) {
@@ -873,6 +954,10 @@ const viewedFilesMessageReceived = ($: PullRequestDetailPanelUpdate, message: Vi
     case 'RetriedRead': {
       if (target === null || !allChangesView(model)) {
         return $.evolve({})
+      }
+      const retriedMore = retryMoreViewedRead(model.viewedFiles, target)
+      if (retriedMore !== null) {
+        return $.evolve({ viewedFiles: retriedMore.state }).run(ReadPullRequestViewedFiles.make(retriedMore.request))
       }
       const started = beginViewedRead(model.viewedFiles, target)
       return $.evolve({ viewedFiles: started.state }).run(ReadPullRequestViewedFiles.make(started.request))
@@ -930,6 +1015,11 @@ const viewedFilesMessageReceived = ($: PullRequestDetailPanelUpdate, message: Vi
     case 'CompletedFocusToggle':
       return $.evolve({})
   }
+}
+
+const viewedFilesMessageReceived = ($: PullRequestDetailPanelUpdate, message: ViewedFilesMessage): PullRequestDetailPanelStep => {
+  const step = applyViewedFilesMessage($, message)
+  return message._tag === 'LoadedViewedFiles' || message._tag === 'FailedReadViewedFiles' ? startViewedMoreIfNeeded(step, $.model.target) : step
 }
 
 const rereadCommitsList = (
@@ -999,15 +1089,51 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
   const oldBaseBranch = baseBranchOf($.model)
   const newBaseBranch = answer._tag === 'Found' ? answer.detail.baseBranch : null
   const baseBranchChanged = target !== null && newBaseBranch !== null && oldBaseBranch !== newBaseBranch
+  const shownBefore = shownFilesOf($.model)
+  const filesPageRelation: FilePageRelation | null =
+    target !== null && shownBefore !== null && newBaseBranch !== null
+      ? (() => {
+          const firstRead = shownBefore.files.files.slice(0, $.model.filesFirstReadCount)
+          const before: FilePageIdentity = {
+            pullRequest: pullRequestTargetKey(target),
+            baseBranch: $.model.filesBaseBranch,
+            headSha: shownBefore.files.headSha,
+            commitSha: null,
+            firstRead,
+          }
+          return filePageRelationOf(before, { ...before, baseBranch: newBaseBranch })
+        })()
+      : null
   const baseBranchCleanup = baseBranchChanged
     ? (() => {
         const loadedDiffs = forgetLoadedDiffsOutsideBase($.model.loadedDiffs, pullRequestTargetKey(target), newBaseBranch)
         const removed = removedLoadedPatches($.model.loadedDiffs, loadedDiffs)
         const answers = clearLoadedPatchesFromAnswer(loadedDiffAnswersOf($.model), removed)
+        let filePages = $.model.filePages
+        let filesBaseBranch = $.model.filesBaseBranch
+        if (filesPageRelation === 'base-became-known' && shownBefore !== null) {
+          const oldKey = allChangesDiffKeyOf(target, shownBefore, filesBaseBranch)
+          const newKey = allChangesDiffKeyOf(target, shownBefore, newBaseBranch)
+          if (oldKey !== null && newKey !== null) {
+            filePages = moveFilePageEntry(filePages, oldKey, newKey)
+          }
+          filesBaseBranch = newBaseBranch
+        } else if (filesPageRelation === 'changed' && shownBefore !== null) {
+          const oldKey = filesBaseBranch === null ? null : allChangesDiffKeyOf(target, shownBefore, filesBaseBranch)
+          const newKey = newBaseBranch === null ? null : allChangesDiffKeyOf(target, shownBefore, newBaseBranch)
+          if (oldKey !== null) {
+            filePages = forgetFilePageEntry(filePages, oldKey)
+          }
+          if (newKey !== null) {
+            filePages = forgetFilePageEntry(filePages, newKey)
+          }
+        }
         return {
           loadedDiffs,
           files: answers.files,
           commits: answers.commits,
+          filePages,
+          filesBaseBranch,
           ...forgetShownDiff($.model),
         }
       })()
@@ -1041,9 +1167,12 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
         ? rereadTimelineWhenShown(withActivity, target, { force: heldPage !== null })
         : withActivity.evolve({ timeline: initialTimelineState })
       : withActivity
+  const filesBaseChanged = filesPageRelation === 'changed' && shownBefore !== null
   const rereadsFiles =
-    changed && files._tag !== 'Initial' && !files.waiting && ((view === 'files' && shownFilesOf($.model) === null) || filesOutsideView($.model))
-  const read = rereadsFiles ? withTimeline.evolve({ files: readingAnswer }).run(ReadPullRequestFiles.make({ pullRequest: target })) : withTimeline
+    !files.waiting &&
+    (filesBaseChanged || (changed && files._tag !== 'Initial' && ((view === 'files' && shownFilesOf($.model) === null) || filesOutsideView($.model))))
+  const read =
+    rereadsFiles && target !== null ? withTimeline.evolve({ files: readingAnswer }).run(ReadPullRequestFiles.make({ pullRequest: target })) : withTimeline
   const tabTitle = tabTitleOf(page)
   const titled = tabTitle === null || tabTitle === $.model.tabTitle ? read : read.evolve({ tabTitle }).emit(IslandEvents.TitleChanged({ title: tabTitle }))
   const settled = settleQuickApprovalIn(titled)
@@ -1099,7 +1228,7 @@ const switchToView = (step: PullRequestDetailPanelStep | PullRequestDetailPanelU
   const settled = allChangesOnScreen(chosen.model) ? chosen.evolve({ review: review => settleReviewShownShas(review, true) }) : chosen
   const reading = target === null ? settled : readShownAgain(settled, target, true)
   const withTimeline = target === null ? reading : rereadTimelineWhenShown(reading, target, { force: false })
-  return settleQuickApprovalIn(seedViewedFolds(startViewedReadWhenShown(withTimeline, target)))
+  return startViewedMoreIfNeeded(settleQuickApprovalIn(seedViewedFolds(startViewedReadWhenShown(withTimeline, target))), target)
 }
 
 const selectedView = PullRequestDetailPanelDef.update('SelectedView', ($, { view }) => (view === $.model.view ? $.model : switchToView($, view)))
@@ -1113,12 +1242,42 @@ const forgetShownDiff = (model: Pick<PullRequestDetailPanelModel, 'changedImages
   revealedWhitespace: [],
 })
 
+const updateFilesAnswer = (
+  answer: RemoteAnswer<PullRequestFilesOutput, PullRequestFilesUnreadable>,
+  update: (output: PullRequestFilesOutput) => PullRequestFilesOutput,
+): RemoteAnswer<PullRequestFilesOutput, PullRequestFilesUnreadable> => {
+  switch (answer._tag) {
+    case 'Initial':
+      return answer
+    case 'Success': {
+      const value = update(answer.value)
+      return value === answer.value ? answer : { ...answer, value }
+    }
+    case 'Failure': {
+      const previous = answer.previous === null ? null : update(answer.previous)
+      return previous === answer.previous ? answer : { ...answer, previous }
+    }
+  }
+}
+
+const filesAnswerWithMore = (
+  answer: RemoteAnswer<PullRequestFilesOutput, PullRequestFilesUnreadable>,
+  files: ReadonlyArray<PullRequestFile>,
+  truncated: boolean,
+  headSha: string | null,
+  fetchedAt: DateTime.Utc,
+): RemoteAnswer<PullRequestFilesOutput, PullRequestFilesUnreadable> =>
+  updateFilesAnswer(answer, output => (output._tag === 'Found' ? { ...output, files: { ...output.files, files, truncated, headSha }, fetchedAt } : output))
+
 const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFiles', ($, { output }) => {
   const { model } = $
   const shown = shownFilesOf(model)
   const loadAnswer = model.loadingNewCommits && !model.refreshing
   const loadingNewCommits = loadAnswer ? false : model.loadingNewCommits
   const settled = settleFilesRead
+  if (output._tag === 'HeadMoved') {
+    return settled($.evolve(newestHeadAfter(model, output.headSha, output.fetchedAt)))
+  }
   if (output._tag !== 'Found') {
     const message = readFailureMessage(output)
     const loadFailure = loadAnswer ? message : model.loadFailure
@@ -1150,17 +1309,66 @@ const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFile
   const withoutRefusal = { ...model.review, tasks: model.review.tasks.filter(task => task.failure?._tag !== 'HeadMoved') }
   const review = !loadAnswer ? model.review : { ...withoutRefusal, shownShas: shownShasAfterLoad(model.review, headSha) }
   const baseBranch = baseBranchOf(model)
-  const previousAllKey = shown === null ? null : allChangesDiffKeyOf(target, shown, baseBranch)
+  const oldAllKey = target === null || shown === null ? null : allChangesDiffKeyOf(target, shown, model.filesBaseBranch)
   const nextAllKey = allChangesDiffKeyOf(target, { files: { headSha } }, baseBranch)
-  const replacedAllChanges = previousAllKey !== null && previousAllKey !== nextAllKey
   let nextLoadedDiffs = target === null ? model.loadedDiffs : forgetAllChangesDiffsExcept(model.loadedDiffs, pullRequestTargetKey(target), nextAllKey)
-  const applied =
-    nextAllKey === null ? { files: output.files.files, state: nextLoadedDiffs } : withLoadedPatches(output.files.files, nextLoadedDiffs, nextAllKey)
+  const firstReadOf = (files: ReadonlyArray<PullRequestFile>, key: string | null): ReadonlyArray<PullRequestFile> =>
+    key === null ? files : filesWithoutLoadedPatches(files, model.loadedDiffs, key)
+  const pageRelation: FilePageRelation =
+    target !== null && shown !== null
+      ? filePageRelationOf(
+          {
+            pullRequest: pullRequestTargetKey(target),
+            baseBranch: model.filesBaseBranch,
+            headSha: shown.files.headSha,
+            commitSha: null,
+            firstRead: firstReadOf(shown.files.files.slice(0, model.filesFirstReadCount), oldAllKey),
+          },
+          {
+            pullRequest: pullRequestTargetKey(target),
+            baseBranch,
+            headSha,
+            commitSha: null,
+            firstRead: firstReadOf(output.files.files, nextAllKey),
+          },
+        )
+      : 'changed'
+  const keepLaterFiles = shown !== null && (pageRelation === 'same' || pageRelation === 'base-became-known')
+  const replacedAllChanges = shown !== null && pageRelation === 'changed' && oldAllKey !== null && nextAllKey !== null && oldAllKey !== nextAllKey
+  let filePages = model.filePages
+  let incomingFiles = output.files.files
+  let incomingTruncated = output.files.truncated
+  if (shown !== null) {
+    if (pageRelation === 'base-became-known') {
+      if (oldAllKey !== null && nextAllKey !== null) {
+        filePages = moveFilePageEntry(filePages, oldAllKey, nextAllKey)
+      }
+    } else if (pageRelation === 'changed') {
+      if (oldAllKey !== null) {
+        filePages = forgetFilePageEntry(filePages, oldAllKey)
+      }
+      if (nextAllKey !== null) {
+        filePages = forgetFilePageEntry(filePages, nextAllKey)
+      }
+    }
+    if (keepLaterFiles) {
+      const extra = shown.files.files.slice(model.filesFirstReadCount)
+      if (extra.length > 0) {
+        incomingFiles = mergePullRequestFiles(output.files.files, extra)
+      }
+      incomingTruncated = shown.files.truncated
+    }
+  }
+  const applied = nextAllKey === null ? { files: incomingFiles, state: nextLoadedDiffs } : withLoadedPatches(incomingFiles, nextLoadedDiffs, nextAllKey)
   nextLoadedDiffs = applied.state
   const effectiveFiles = applied.files
   const replacedShownDiff = replacedAllChanges && model.commits.chosen._tag === 'AllChanges'
   const answered = $.evolve({
-    files: answeredWith({ ...output, files: { ...output.files, files: effectiveFiles, headSha } }),
+    files: answeredWith({ ...output, files: { ...output.files, files: effectiveFiles, truncated: incomingTruncated, headSha } }),
+    filesBaseBranch: baseBranch,
+    filesFirstReadCount: output.files.files.length,
+    filePages,
+    fileTones: keepOnlyFileTones(model.fileTones, effectiveFiles),
     ...settledHead,
     loadingNewCommits,
     loadFailure,
@@ -1169,16 +1377,172 @@ const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFile
     loadedDiffs: nextLoadedDiffs,
   })
   const sources = toneSourcesOf(effectiveFiles)
-  const finished = settled(readingDetail(sources.length === 0 ? answered : answered.run(HighlightPullRequestFiles.make({ sources }))))
+  const finished = settled(
+    readingDetail(sources.length === 0 || nextAllKey === null ? answered : answered.run(HighlightPullRequestFiles.make({ sources, diffKey: nextAllKey }))),
+  )
   const withFolds = seedViewedFolds(finished)
   const withCommits = loadedNewFiles && target !== null ? rereadCommitsList(withFolds, target, { freshForHead: headSha }) : withFolds
+  const withMoreViewed = startViewedMoreIfNeeded(withCommits, target)
   const putAnotherHeadOnScreen = hasCommit(headSha) && (shown === null || shown.files.headSha !== headSha)
-  if (target === null || !putAnotherHeadOnScreen || !allChangesOnScreen(withCommits.model)) {
-    return withCommits
+  if (target === null || !putAnotherHeadOnScreen || !allChangesOnScreen(withMoreViewed.model)) {
+    return withMoreViewed
   }
-  const after = readMarksAfterFiles(withCommits.model.viewedFiles, headSha)
-  const evolved = after.state === withCommits.model.viewedFiles ? withCommits : withCommits.evolve({ viewedFiles: after.state })
+  const after = readMarksAfterFiles(withMoreViewed.model.viewedFiles, headSha)
+  const evolved = after.state === withMoreViewed.model.viewedFiles ? withMoreViewed : withMoreViewed.evolve({ viewedFiles: after.state })
   return after.read ? startPendingViewedRead(evolved, target) : evolved
+})
+
+const clickedLoadMoreFiles = PullRequestDetailPanelDef.update('ClickedLoadMoreFiles', ($, { commitSha }) => {
+  const { model } = $
+  const { target } = model
+  if (target === null) {
+    return $.evolve({})
+  }
+  const baseBranch = baseBranchOf(model)
+  if (commitSha === null) {
+    if (model.commits.chosen._tag !== 'AllChanges') {
+      return $.evolve({})
+    }
+    const shown = shownFilesOf(model)
+    if (shown === null || shown.files.headSha === null || !shown.files.truncated) {
+      return $.evolve({})
+    }
+    if (model.files.waiting || model.filesBaseBranch !== baseBranch) {
+      return $.evolve({})
+    }
+    const diffKey = allChangesDiffKeyOf(target, shown, baseBranch)
+    if (diffKey === null) {
+      return $.evolve({})
+    }
+    const entry = filePageEntryOf(model.filePages, diffKey)
+    if (filePageLimitReached(shown.files.files.length, entry)) {
+      return $.evolve({})
+    }
+    const started = startLoadMoreFilePage(model.filePages, diffKey)
+    if (started.page === null) {
+      return $.evolve({})
+    }
+    return $.evolve({ filePages: started.state }).run(
+      ReadMorePullRequestFiles.make({ pullRequest: target, page: started.page, expectedHeadSha: shown.files.headSha }),
+    )
+  }
+  const chosen = model.commits.chosen
+  if (chosen._tag !== 'Found' || chosen.files.sha !== commitSha || !chosen.files.truncated) {
+    return $.evolve({})
+  }
+  const diffKey = chosenCommitDiffKeyOf(target, model.commits, baseBranch)
+  if (diffKey === null) {
+    return $.evolve({})
+  }
+  const entry = filePageEntryOf(model.filePages, diffKey)
+  if (filePageLimitReached(chosen.files.files.length, entry)) {
+    return $.evolve({})
+  }
+  const started = startLoadMoreFilePage(model.filePages, diffKey)
+  if (started.page === null) {
+    return $.evolve({})
+  }
+  return $.evolve({ filePages: started.state }).run(ReadMorePullRequestCommitFiles.make({ pullRequest: target, sha: chosen.files.sha, page: started.page }))
+})
+
+const moreFilesRead = PullRequestDetailPanelDef.update('SucceededReadMorePullRequestFiles', ($, message) => {
+  const { model } = $
+  const { pullRequest, page, expectedHeadSha, output } = message
+  const { target } = model
+  if (target === null || !samePullRequestTarget(target, pullRequest)) {
+    return $.evolve({})
+  }
+  const shown = shownFilesOf(model)
+  const baseBranch = baseBranchOf(model)
+  const diffKey = allChangesDiffKeyOf(target, shown, baseBranch)
+  if (shown === null || diffKey === null) {
+    return $.evolve({})
+  }
+  const entry = filePageEntryOf(model.filePages, diffKey)
+  if (!entry.loading || entry.nextPage !== page) {
+    return $.evolve({})
+  }
+  if (output._tag === 'HeadMoved') {
+    return $.evolve({
+      filePages: headMovedFilePage(model.filePages, diffKey, page),
+      ...newestHeadAfter(model, output.headSha, output.fetchedAt),
+    })
+  }
+  if (output._tag !== 'Found') {
+    return $.evolve({ filePages: failMoreFilePage(model.filePages, diffKey, page, readFailureMessage(output)) })
+  }
+  if (output.files.headSha !== expectedHeadSha) {
+    return $.evolve({
+      filePages: headMovedFilePage(model.filePages, diffKey, page),
+      ...newestHeadAfter(model, output.files.headSha ?? expectedHeadSha, output.fetchedAt),
+    })
+  }
+  const existingPaths = new Set(shown.files.files.map(file => file.path))
+  const merged = mergePullRequestFiles(shown.files.files, output.files.files)
+  const applied = withLoadedPatches(merged, model.loadedDiffs, diffKey)
+  const colourFiles = merged.flatMap((before, index) => {
+    const after = applied.files[index] ?? before
+    const added = !existingPaths.has(before.path)
+    const filled = before.patch === null && after.patch !== null
+    return added || filled ? [after] : []
+  })
+  let step: PullRequestDetailPanelStep = $.evolve({
+    files: filesAnswerWithMore(model.files, applied.files, output.files.truncated, expectedHeadSha, output.fetchedAt),
+    filePages: receiveMoreFilePage(model.filePages, diffKey, page),
+    loadedDiffs: applied.state,
+  })
+  const sources = toneSourcesOf(colourFiles)
+  if (sources.length > 0) {
+    step = step.run(HighlightMorePullRequestFiles.make({ sources, commitSha: null, diffKey }))
+  }
+  return startViewedMoreIfNeeded(step, target)
+})
+
+const moreFilesFailed = PullRequestDetailPanelDef.update('FailedReadMorePullRequestFiles', ($, message) => {
+  const { model } = $
+  const { target } = model
+  if (target === null || !samePullRequestTarget(target, message.pullRequest)) {
+    return $.evolve({})
+  }
+  const shown = shownFilesOf(model)
+  const diffKey = allChangesDiffKeyOf(target, shown, baseBranchOf(model))
+  if (diffKey === null) {
+    return $.evolve({})
+  }
+  const next = failMoreFilePage(model.filePages, diffKey, message.page, message.message)
+  return next === model.filePages ? $.evolve({}) : $.evolve({ filePages: next })
+})
+
+const moreFilesHighlighted = PullRequestDetailPanelDef.update('CompletedMorePullRequestFiles', ($, { tones, commitSha, diffKey }) => {
+  const { model } = $
+  const baseBranch = baseBranchOf(model)
+  if (commitSha === null) {
+    const currentKey = allChangesDiffKeyOf(model.target, shownFilesOf(model), baseBranch)
+    if (diffKey !== undefined && (currentKey === null || currentKey !== diffKey)) {
+      return $.evolve({})
+    }
+    const files = shownFilesOf(model)?.files.files
+    return $.evolve({
+      fileTones: mergeFileTones(
+        files === undefined ? model.fileTones : keepOnlyFileTones(model.fileTones, files),
+        files === undefined ? tones : keepOnlyFileTones(tones, files),
+      ),
+    })
+  }
+  const chosen = model.commits.chosen
+  if (chosen._tag !== 'Found' || chosen.files.sha !== commitSha) {
+    return $.evolve({})
+  }
+  const currentKey = chosenCommitDiffKeyOf(model.target, model.commits, baseBranch)
+  if (diffKey !== undefined && (currentKey === null || currentKey !== diffKey)) {
+    return $.evolve({})
+  }
+  return $.evolve({
+    commits: {
+      ...model.commits,
+      chosen: { ...chosen, tones: mergeFileTones(keepOnlyFileTones(chosen.tones, chosen.files.files), keepOnlyFileTones(tones, chosen.files.files)) },
+    },
+  })
 })
 
 const toggledAllFiles = PullRequestDetailPanelDef.update('ToggledAllFiles', ($, { open, paths }) => {
@@ -1447,6 +1811,8 @@ const reviewFactsOf = (model: PullRequestDetailPanelModel): ReviewFacts => {
   const detailHeadSha = headShaOf(latestDetail)
   const newestHeadSha = model.newestHead?.sha ?? null
   const shownHeadSha = diffOnScreen && shown !== null ? shown.files.headSha : detailHeadSha
+  const allKey = allChangesDiffKeyOf(model.target, shown, baseBranchOf(model))
+  const allEntry = filePageEntryOf(model.filePages, allKey ?? '')
   return {
     headSha: shown?.files.headSha ?? null,
     shownHeadSha,
@@ -1465,6 +1831,8 @@ const reviewFactsOf = (model: PullRequestDetailPanelModel): ReviewFacts => {
         : shown === null
           ? { _tag: 'Unreadable' }
           : { _tag: 'Read', files: shown.files.files },
+    filesTruncated: shown?.files.truncated ?? false,
+    filesAtLimit: shown !== null && filePageLimitReached(shown.files.files.length, allEntry),
     newCommits,
   }
 }
@@ -1799,6 +2167,12 @@ const applyCommitsMessage = (
   const returnedToAll = before.chosen._tag !== 'AllChanges' && transition.state.chosen._tag === 'AllChanges'
   const chosenChanged = transition.state.chosen !== before.chosen
   const baseBranch = baseBranchOf(source.model)
+  if (message._tag === 'HighlightedCommitFiles' && message.diffKey !== undefined) {
+    const key = target !== null && transition.state.chosen._tag === 'Found' ? chosenCommitDiffKeyOf(target, transition.state, baseBranch) : null
+    if (key === null || key !== message.diffKey) {
+      return source.evolve({})
+    }
+  }
   const diffKeyChanged =
     changedImagesKeyOf(target, shownDiffInModel(source.model), baseBranch) !==
     changedImagesKeyOf(target, shownDiffOf(transition.state.chosen, shownFilesOf(source.model)?.files.headSha ?? null), baseBranch)
@@ -1812,6 +2186,40 @@ const applyCommitsMessage = (
     target !== null && nextChosenSha !== null
       ? keepOnlyChosenCommitLoadedDiffs(source.model.loadedDiffs, pullRequestTargetKey(target), nextChosenSha)
       : source.model.loadedDiffs
+  let filePages = source.model.filePages
+  if (before.chosen._tag === 'Found' && target !== null) {
+    const beforeKey = chosenCommitDiffKeyOf(target, before, baseBranch)
+    if (transition.state.chosen._tag === 'Found') {
+      const afterChosen = transition.state.chosen
+      const afterKey = chosenCommitDiffKeyOf(target, transition.state, baseBranch)
+      const relation = filePageRelationOf(
+        {
+          pullRequest: pullRequestTargetKey(target),
+          baseBranch,
+          headSha: null,
+          commitSha: before.chosen.files.sha,
+          firstRead: before.chosen.files.files,
+        },
+        {
+          pullRequest: pullRequestTargetKey(target),
+          baseBranch,
+          headSha: null,
+          commitSha: afterChosen.files.sha,
+          firstRead: afterChosen.files.files,
+        },
+      )
+      if (relation === 'changed') {
+        if (beforeKey !== null) {
+          filePages = forgetFilePageEntry(filePages, beforeKey)
+        }
+        if (afterKey !== null) {
+          filePages = forgetFilePageEntry(filePages, afterKey)
+        }
+      }
+    } else if (beforeKey !== null) {
+      filePages = forgetFilePageEntry(filePages, beforeKey)
+    }
+  }
   let commits = transition.state
   const tonesForHighlight = before.chosen._tag === 'Found' ? before.chosen.tones : {}
   if (
@@ -1845,15 +2253,16 @@ const applyCommitsMessage = (
     }
   } else if (message._tag === 'HighlightedCommitFiles' && commits.chosen._tag === 'Found') {
     commits = highlightedCommitFiles(
-      { ...source.model.commits, chosen: { ...commits.chosen, tones: tonesForHighlight } },
+      { ...source.model.commits, chosen: { ...commits.chosen, tones: keepOnlyFileTones(tonesForHighlight, commits.chosen.files.files) } },
       target,
       baseBranch,
       loadedDiffs,
-      commits.chosen.tones,
+      keepOnlyFileTones(commits.chosen.tones, commits.chosen.files.files),
     )
   }
   const updated = source.evolve({
     commits,
+    filePages,
     loadedDiffs,
     ...(diffKeyChanged ? forgetShownDiff(source.model) : null),
     ...(opened || returnedToAll ? { review: cancelQuickApprovalArmed(source.model.review) } : null),
@@ -1876,19 +2285,89 @@ const applyCommitsMessage = (
         const chosen = next.model.commits.chosen
         const files = chosen._tag === 'Found' && chosen.files.sha === effect.sha ? chosen.files.files : effect.files
         const sources = toneSourcesOf(files)
-        if (sources.length > 0) {
-          next = next.run(HighlightPullRequestCommitFiles.make({ sha: effect.sha, sources }))
+        const diffKey = chosenCommitDiffKeyOf(target, next.model.commits, baseBranch)
+        if (sources.length > 0 && diffKey !== null) {
+          next = next.run(HighlightPullRequestCommitFiles.make({ sha: effect.sha, sources, diffKey }))
         }
         break
       }
     }
   }
   const withViewed = returnedToAll ? startViewedReadWhenShown(next, target) : next
-  return seedViewedFolds(withViewed)
+  return startViewedMoreIfNeeded(seedViewedFolds(withViewed), target)
+}
+
+const applyMoreCommitFilesMessage = (
+  $: PullRequestDetailPanelUpdate,
+  message: Extract<CommitsMessage, { readonly _tag: 'LoadedMoreCommitFiles' | 'FailedReadMoreCommitFiles' }>,
+  target: PullRequestTarget | null,
+): PullRequestDetailPanelStep => {
+  const { model } = $
+  if (target === null || !samePullRequestTarget(target, message.pullRequest)) {
+    return $.evolve({})
+  }
+  const chosen = model.commits.chosen
+  if (chosen._tag !== 'Found' || chosen.files.sha !== message.sha) {
+    return $.evolve({})
+  }
+  const diffKey = chosenCommitDiffKeyOf(target, model.commits, baseBranchOf(model))
+  if (diffKey === null) {
+    return $.evolve({})
+  }
+  const entry = filePageEntryOf(model.filePages, diffKey)
+  if (!entry.loading || entry.nextPage !== message.page) {
+    return $.evolve({})
+  }
+  if (message._tag === 'FailedReadMoreCommitFiles') {
+    const next = failMoreFilePage(model.filePages, diffKey, message.page, message.message)
+    return next === model.filePages ? $.evolve({}) : $.evolve({ filePages: next })
+  }
+  if (message.output._tag !== 'Found') {
+    const problem = message.output._tag === 'CommitNotFound' ? message.output.message : readFailureMessage(message.output)
+    return $.evolve({ filePages: failMoreFilePage(model.filePages, diffKey, message.page, problem) })
+  }
+  if (message.output.commitFiles.sha !== message.sha) {
+    return $.evolve({
+      filePages: failMoreFilePage(model.filePages, diffKey, message.page, `The answer did not name commit ${message.sha.slice(0, 7)}.`),
+    })
+  }
+  const existingPaths = new Set(chosen.files.files.map(file => file.path))
+  const merged = mergePullRequestFiles(chosen.files.files, message.output.commitFiles.files)
+  const applied = withLoadedPatches(merged, model.loadedDiffs, diffKey)
+  const colourFiles = merged.flatMap((before, index) => {
+    const after = applied.files[index] ?? before
+    const added = !existingPaths.has(before.path)
+    const filled = before.patch === null && after.patch !== null
+    return added || filled ? [after] : []
+  })
+  let step: PullRequestDetailPanelStep = $.evolve({
+    commits: {
+      ...model.commits,
+      chosen: {
+        ...chosen,
+        files: {
+          ...chosen.files,
+          files: applied.files,
+          parentSha: message.output.commitFiles.parentSha,
+          isMerge: message.output.commitFiles.isMerge,
+          truncated: message.output.commitFiles.truncated,
+        },
+      },
+    },
+    filePages: receiveMoreFilePage(model.filePages, diffKey, message.page),
+    loadedDiffs: applied.state,
+  })
+  const sources = toneSourcesOf(colourFiles)
+  if (sources.length > 0) {
+    step = step.run(HighlightMorePullRequestFiles.make({ sources, commitSha: message.sha, diffKey }))
+  }
+  return step
 }
 
 const gotCommitsMessage = ($: PullRequestDetailPanelUpdate, message: CommitsMessage): PullRequestDetailPanelStep =>
-  applyCommitsMessage($, message, $.model.target)
+  message._tag === 'LoadedMoreCommitFiles' || message._tag === 'FailedReadMoreCommitFiles'
+    ? applyMoreCommitFilesMessage($, message, $.model.target)
+    : applyCommitsMessage($, message, $.model.target)
 
 const succeededTimeline = (
   $: PullRequestDetailPanelUpdate,
@@ -2575,6 +3054,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       tabTitle: null,
       view: 'summary',
       commits: initialCommitsState,
+      filePages: initialFilePagesState,
       conversation: initialConversationState,
       conversationLoad: initialConversationLoadState,
       activityDepth: 1,
@@ -2600,6 +3080,8 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       detail: notAskedAnswer,
       checks: notAskedAnswer,
       files: notAskedAnswer,
+      filesBaseBranch: null,
+      filesFirstReadCount: 0,
       loadingNewCommits: false,
       newestHead: null,
       heldHead: null,
@@ -2711,6 +3193,10 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     FailedReadPullRequestLinkedThreads: ($, { failure }) => linkedThreadsReadFailed($, failure),
     SelectedView: selectedView,
     SucceededReadPullRequestFiles: ($, message) => withHeldWhitespaceShown(filesRead($, message)),
+    ClickedLoadMoreFiles: clickedLoadMoreFiles,
+    SucceededReadMorePullRequestFiles: moreFilesRead,
+    FailedReadMorePullRequestFiles: moreFilesFailed,
+    CompletedMorePullRequestFiles: moreFilesHighlighted,
     SucceededReadPullRequestActivity: ($, message) => withHeldWhitespaceShown(activityRead($, message)),
     FailedReadPullRequestActivity: ($, { failure, depth }) => {
       const wantedDepth = depth ?? 1
@@ -2732,10 +3218,19 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     GotChangedImageMessage: ($, { message }) => changedImageMessageReceived($, message),
     GotPatchExpansionMessage: ($, { message }) => patchExpansionMessageReceived($, message),
     GotLoadedDiffMessage: ($, { message }) => loadedDiffMessageReceived($, message),
-    CompletedHighlightPullRequestFiles: ($, { tones }) =>
-      $.evolve({
-        fileTones: highlightedAllChangesTones($.model.target, shownFilesOf($.model), baseBranchOf($.model), $.model.loadedDiffs, $.model.fileTones, tones),
-      }),
+    CompletedHighlightPullRequestFiles: ($, { tones, diffKey }) => {
+      const shown = shownFilesOf($.model)
+      const baseBranch = baseBranchOf($.model)
+      const currentKey = allChangesDiffKeyOf($.model.target, shown, baseBranch)
+      if (diffKey !== undefined && (currentKey === null || currentKey !== diffKey)) {
+        return $.evolve({})
+      }
+      const existing = shown === null ? $.model.fileTones : keepOnlyFileTones($.model.fileTones, shown.files.files)
+      const incoming = shown === null ? tones : keepOnlyFileTones(tones, shown.files.files)
+      return $.evolve({
+        fileTones: highlightedAllChangesTones($.model.target, shown, baseBranch, $.model.loadedDiffs, existing, incoming),
+      })
+    },
     FailedReadPullRequestFiles: ($, { failure }) =>
       settleQuickApprovalIn(
         $.model.loadingNewCommits && !$.model.refreshing
@@ -2806,13 +3301,41 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     ClickedRetryTimeline: clickedRetryTimeline,
     ClickedTimelineCommit: ($, { sha }) => clickedTimelineCommit($, sha),
   },
-  view: (h, model) =>
-    h.main
+  view: (h, model) => {
+    const baseBranch = baseBranchOf(model)
+    const shownFiles = shownFilesOf(model)
+    const allKey = allChangesDiffKeyOf(model.target, shownFiles, baseBranch)
+    const allEntry = filePageEntryOf(model.filePages, allKey ?? '')
+    const chosenCommit = model.commits.chosen
+    const commitKey = chosenCommit._tag === 'Found' ? chosenCommitDiffKeyOf(model.target, model.commits, baseBranch) : null
+    const commitEntry = commitKey === null ? null : filePageEntryOf(model.filePages, commitKey)
+    const filesTotalFiles =
+      shownFiles !== null && model.filesBaseBranch === baseBranch ? (foundDetailOf(latestValueOf(model.detail))?.changeSize?.changedFiles ?? null) : null
+    const allChangesLoadMore: FilesLoadMore = {
+      loading: allEntry.loading,
+      failure: allEntry.failure,
+      limitReached: filePageLimitReached(shownFiles?.files.files.length ?? 0, allEntry),
+      disabled: model.files.waiting || (shownFiles !== null && model.filesBaseBranch !== baseBranch),
+      onClick: PullRequestDetailPanelMessage.ClickedLoadMoreFiles({ commitSha: null }),
+    }
+    const commitLoadMore: FilesLoadMore | null =
+      chosenCommit._tag === 'Found' && commitEntry !== null
+        ? {
+            loading: commitEntry.loading,
+            failure: commitEntry.failure,
+            limitReached: filePageLimitReached(chosenCommit.files.files.length, commitEntry),
+            disabled: false,
+            onClick: PullRequestDetailPanelMessage.ClickedLoadMoreFiles({ commitSha: chosenCommit.files.sha }),
+          }
+        : null
+    return h.main
       .class(panelClasses.pageLane)
       .attr('data-pr-cockpit', 'pull-request')
       .children(
         PullRequestDetailContent(h, {
           display: displayPullRequestDetail({ restored: model.restored, openedPullRequest: model.target, result: model.detail }),
+          allChangesLoadMore,
+          commitLoadMore,
           view: model.view,
           commits: model.commits,
           conversation: model.conversation,
@@ -2831,6 +3354,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           changedImages: model.changedImages,
           patchExpansion: model.patchExpansion,
           loadedDiffs: model.loadedDiffs,
+          filesTotalFiles,
           activity: displayPullRequestActivity(model.activity),
           timeline: model.timeline,
           reactors: model.reactors,
@@ -2848,7 +3372,8 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           handoffTargets: handoffTargetsOf(model.linkedThreads),
           handoffState: model.handoff,
         }),
-      ),
+      )
+  },
 })
 
 export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
@@ -2859,10 +3384,13 @@ export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
       ReadPullRequestDetail.layer,
       ReadPullRequestChecks.layer,
       ReadPullRequestFiles.layer,
+      ReadMorePullRequestFiles.layer,
+      HighlightMorePullRequestFiles.layer,
       ReadPullRequestViewedFiles.layer,
       WritePullRequestFileViewed.layer,
       ReadPullRequestCommits.layer,
       ReadPullRequestCommitFiles.layer,
+      ReadMorePullRequestCommitFiles.layer,
       ReadPullRequestActivity.layer,
       ReadPullRequestReactors.layer,
       ReadPullRequestChangedImage.layer,

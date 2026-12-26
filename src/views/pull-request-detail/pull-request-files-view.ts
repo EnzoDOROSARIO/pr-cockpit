@@ -2,7 +2,7 @@ import type { View } from '@effect/ui'
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { iconMasks } from '@notrecode/web-plugin/icons'
 import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
-import { initiallyOpenPaths, missingPatchReasonOf } from '../../domain/pull-request-files.ts'
+import { initiallyOpenPaths, missingPatchReasonOf, PULL_REQUEST_FILES_LIMIT } from '../../domain/pull-request-files.ts'
 import { DIFF_LINES_PER_REVEAL } from '../../domain/pull-request-file-diff.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import { isImagePath } from '../../domain/pull-request-image.ts'
@@ -72,6 +72,14 @@ export type FilesDisplay =
   | { readonly _tag: 'Loading' }
   | { readonly _tag: 'Found'; readonly files: FilesListing; readonly refetchFailure: string | null }
   | { readonly _tag: 'Failed'; readonly message: string }
+
+export interface FilesLoadMore {
+  readonly loading: boolean
+  readonly failure: string | null
+  readonly limitReached: boolean
+  readonly disabled: boolean
+  readonly onClick: PullRequestDetailPanelMessage
+}
 
 /** What the person opened (`true`) or folded (`false`), by path; every other file is as `initiallyOpenPaths` has it. */
 export type FileFolds = Readonly<Record<string, boolean>>
@@ -274,6 +282,8 @@ const styles = {
     color: 'fg-muted',
     fontSize: 'xs',
   }),
+  moreFiles: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, minWidth: 0, paddingBlock: 0.5 }),
+  moreFilesProblem: css.class({ margin: 0, minWidth: 0, color: 'danger-ink', fontSize: 'sm', overflowWrap: 'anywhere' }),
 }
 
 const missingPatchTexts = {
@@ -790,6 +800,56 @@ const hiddenFilesSentence = (hidden: { readonly count: number; readonly withDisc
     hidden.withDiscussionOrComments === 0 ? '' : `, ${hidden.withDiscussionOrComments} with discussions or comments not sent`
   }`
 
+const LoadMoreFilesFooter = (
+  h: ReviewH,
+  options: { readonly files: FilesListing; readonly loadMore?: FilesLoadMore },
+): false | ReturnType<ReviewH['div']> | ReturnType<ReviewH['p']> => {
+  const { files, loadMore } = options
+  if (!files.truncated) {
+    return false
+  }
+  if (loadMore?.limitReached === true) {
+    return h.p
+      .class(styles.note)
+      .attr('data-pr-files-limit', '')
+      .children(`GitHub lists at most ${PULL_REQUEST_FILES_LIMIT.toLocaleString('en-US')} files, so the rest are not shown.`)
+  }
+  if (loadMore === undefined) {
+    return false
+  }
+  if (loadMore.failure !== null) {
+    return h.div
+      .class(styles.moreFiles)
+      .attr('data-pr-load-more', '')
+      .children(
+        h.p
+          .class(styles.moreFilesProblem)
+          .attr('role', 'alert')
+          .attr('data-pr-more-files-error', '')
+          .children(`More files could not be read: ${loadMore.failure}`),
+        h.button
+          .attr('type', 'button')
+          .class(`${buttonClasses.secondarySm} ${phoneTargets}`)
+          .attr('data-load-more-files', '')
+          .on('click', loadMore.onClick)
+          .children('Try again'),
+      )
+  }
+  return h.div
+    .class(styles.moreFiles)
+    .attr('data-pr-load-more', '')
+    .children(
+      h.button
+        .attr('type', 'button')
+        .class(`${buttonClasses.secondarySm} ${phoneTargets}`)
+        .attr('data-load-more-files', '')
+        .attr('aria-busy', String(loadMore.loading))
+        .disabled(loadMore.loading || loadMore.disabled)
+        .on('click', loadMore.onClick)
+        .children(loadMore.loading ? 'Loading more files…' : 'Load more files'),
+    )
+}
+
 const FilesList = (
   h: ReviewH,
   options: {
@@ -810,7 +870,8 @@ const FilesList = (
     readonly loadedDiffs: LoadedDiffsState
     readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
     readonly toggleAllFiles: (open: boolean, paths: ReadonlyArray<string>) => PullRequestDetailPanelMessage
-    readonly truncatedText?: string
+    readonly totalFiles?: number | null
+    readonly loadMore?: FilesLoadMore
   },
 ) => {
   const { files, folds, tones, review, context, commentable, chooseLines, diffSettings, viewed, changedImages, patchExpansion, loadedDiffs } = options
@@ -845,9 +906,11 @@ const FilesList = (
               h.span
                 .attr('data-pr-files-listed', String(files.files.length))
                 .children(
-                  files.truncated
-                    ? (options.truncatedText ?? `The first ${files.files.length} files. Open the pull request on its forge to see the rest.`)
-                    : `${files.files.length} ${files.files.length === 1 ? 'file' : 'files'}`,
+                  files.truncated && options.totalFiles !== undefined && options.totalFiles !== null
+                    ? `${files.files.length.toLocaleString('en-US')} of ${options.totalFiles.toLocaleString('en-US')} files`
+                    : files.truncated
+                      ? `The first ${files.files.length.toLocaleString('en-US')} ${files.files.length === 1 ? 'file' : 'files'}`
+                      : `${files.files.length.toLocaleString('en-US')} ${files.files.length === 1 ? 'file' : 'files'}`,
                 ),
               hidden.count > 0 && !allHidden && h.span.attr('data-pr-test-files-hidden', '').children(`, ${hiddenSentence}`),
             ),
@@ -900,7 +963,14 @@ const FilesList = (
         toggleFile: options.toggleFile,
       }),
     ),
-    review !== null && DraftsOffTheDiff(h, new Set(files.files.map(file => file.path)), review.context),
+    review === null
+      ? false
+      : DraftsOffTheDiff(h, new Set(files.files.map(file => file.path)), review.context, {
+          threads: review.threads,
+          filesTruncated: files.truncated,
+          filesAtLimit: review.context.facts.filesAtLimit,
+        }),
+    LoadMoreFilesFooter(h, { files, ...(options.loadMore === undefined ? null : { loadMore: options.loadMore }) }),
   ]
 }
 
@@ -925,7 +995,8 @@ export interface FilesChangedOptions {
   readonly emptyText?: string
   readonly failedPrefix?: string
   readonly failedRetry?: { readonly label: string; readonly message: PullRequestDetailPanelMessage }
-  readonly truncatedText?: string
+  readonly totalFiles?: number | null
+  readonly loadMore?: FilesLoadMore
 }
 
 const ONE_COMMIT_NEW_COMMITS_MESSAGE =
@@ -1010,7 +1081,8 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
               loadedDiffs: options.loadedDiffs ?? initialLoadedDiffsState,
               toggleFile: options.toggleFile,
               toggleAllFiles: options.toggleAllFiles,
-              ...(options.truncatedText === undefined ? null : { truncatedText: options.truncatedText }),
+              ...(options.totalFiles === undefined ? null : { totalFiles: options.totalFiles }),
+              ...(options.loadMore === undefined ? null : { loadMore: options.loadMore }),
             })),
     )
 }

@@ -11,12 +11,14 @@ export const ViewedFilesMessage = UiSchema.TaggedEnum({
     pullRequest: PullRequestTarget,
     readSeq: Schema.Int,
     afterWrite: Schema.Int,
+    after: Schema.optionalKey(Schema.NullOr(Schema.String)),
     output: PullRequestViewedFilesOutput,
   },
   FailedReadViewedFiles: {
     pullRequest: PullRequestTarget,
     readSeq: Schema.Int,
     afterWrite: Schema.Int,
+    after: Schema.optionalKey(Schema.NullOr(Schema.String)),
     message: Schema.String,
   },
   SucceededWriteFile: {

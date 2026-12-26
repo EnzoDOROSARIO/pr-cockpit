@@ -4,10 +4,18 @@ import { pullRequestWriteResults } from './pull-request-action.ts'
 export const ViewedFileState = Schema.Literals(['viewed', 'unviewed', 'changed-since-viewed'])
 export type ViewedFileState = typeof ViewedFileState.Type
 
+export const PULL_REQUEST_VIEWED_FILES_PAGE_SIZE = 100
+export const PULL_REQUEST_VIEWED_FILES_FIRST_PAGES = 3
+
+export interface PullRequestViewedFilesReadRequest {
+  readonly after?: string | null
+}
+
 export const PullRequestViewedFiles = Schema.Struct({
   headSha: Schema.String,
   states: Schema.Record(Schema.String, ViewedFileState),
   truncated: Schema.Boolean,
+  nextCursor: Schema.optionalKey(Schema.String),
 })
 export type PullRequestViewedFiles = typeof PullRequestViewedFiles.Type
 

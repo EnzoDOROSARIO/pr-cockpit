@@ -48,6 +48,8 @@ const facts = (overrides: Partial<ReviewFacts> = {}): ReviewFacts => ({
   diffOnScreen: false,
   verdicts: ['comment', 'approve', 'request-changes'],
   diff: { _tag: 'Read', files: [makePullRequestFile()] },
+  filesTruncated: false,
+  filesAtLimit: false,
   newCommits: 'none',
   ...overrides,
 })

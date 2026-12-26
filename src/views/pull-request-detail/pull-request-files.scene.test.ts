@@ -286,7 +286,7 @@ describe('Pull request panel: files changed', () => {
         .expect(inFile('schema.json', Locator.attr('data-diff-missing')))
         .toHaveAttribute('data-diff-missing', 'too-large')
         .expect(Locator.attr('data-pr-files-listed'))
-        .toHaveText('The first 3 files. Open the pull request on its forge to see the rest.')
+        .toHaveText('3 of 5 files')
     }),
   )
 

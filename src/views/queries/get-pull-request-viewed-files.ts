@@ -10,10 +10,14 @@ export class PullRequestViewedFilesUnreadable extends Schema.TaggedError<PullReq
   { message: Schema.String },
 ) {}
 
-export const readPullRequestViewedFiles = Effect.fn('readPullRequestViewedFiles')(function* (target: PullRequestTarget, afterWrite: number) {
+export const readPullRequestViewedFiles = Effect.fn('readPullRequestViewedFiles')(function* (
+  target: PullRequestTarget,
+  afterWrite: number,
+  after?: string | null,
+) {
   const client = yield* KernelClient
   const answer: PullRequestViewedFilesOutput = yield* client
-    .invoke(prCockpitPullRequestsViewedFiles, { ...target, afterWrite })
+    .invoke(prCockpitPullRequestsViewedFiles, { ...target, afterWrite, ...(after === undefined ? null : { after }) })
     .pipe(Effect.mapError(error => new PullRequestViewedFilesUnreadable({ message: explainError(error).text })))
   return answer
 })

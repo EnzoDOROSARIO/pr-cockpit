@@ -10,10 +10,11 @@ export class PullRequestFilesUnreadable extends Schema.TaggedError<PullRequestFi
   { message: Schema.String },
 ) {}
 
-export const readPullRequestFiles = Effect.fn('readPullRequestFiles')(function* (target: PullRequestTarget) {
+export const readPullRequestFiles = Effect.fn('readPullRequestFiles')(function* (target: PullRequestTarget, page?: number, expectedHeadSha?: string) {
   const client = yield* KernelClient
+  const input = page === undefined ? target : { ...target, page, ...(expectedHeadSha === undefined ? null : { expectedHeadSha }) }
   const answer: PullRequestFilesOutput = yield* client
-    .invoke(prCockpitPullRequestsFiles, target)
+    .invoke(prCockpitPullRequestsFiles, input)
     .pipe(Effect.mapError(error => new PullRequestFilesUnreadable({ message: explainError(error).text })))
   return answer
 })

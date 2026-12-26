@@ -1,3 +1,4 @@
+import { PULL_REQUEST_VIEWED_FILES_FIRST_PAGES, PULL_REQUEST_VIEWED_FILES_PAGE_SIZE } from '../domain/pull-request-viewed-files.ts'
 import type { PullRequestFileViewedResult, PullRequestFileViewedWrite, PullRequestViewedFiles, ViewedFileState } from '../domain/pull-request-viewed-files.ts'
 
 export interface InMemoryViewedFiles {
@@ -17,11 +18,22 @@ export interface InMemoryViewedFilesWriteOutcome {
   readonly result: PullRequestFileViewedResult
 }
 
-export const readInMemoryViewedFiles = (files: InMemoryViewedFiles, headSha: string): PullRequestViewedFiles => ({
-  headSha,
-  states: files.states,
-  truncated: files.truncated,
-})
+export const readInMemoryViewedFiles = (files: InMemoryViewedFiles, headSha: string, after?: string | null): PullRequestViewedFiles => {
+  const entries = Object.entries(files.states)
+  const offset = after === undefined || after === null ? 0 : Number(after)
+  const start = Number.isInteger(offset) && offset >= 0 ? offset : 0
+  const take =
+    after === undefined || after === null ? PULL_REQUEST_VIEWED_FILES_PAGE_SIZE * PULL_REQUEST_VIEWED_FILES_FIRST_PAGES : PULL_REQUEST_VIEWED_FILES_PAGE_SIZE
+  const slice = entries.slice(start, start + take)
+  const next = start + slice.length
+  const hasMore = next < entries.length
+  return {
+    headSha,
+    states: Object.fromEntries(slice),
+    truncated: after === undefined || after === null ? hasMore || files.truncated : hasMore,
+    ...(hasMore ? { nextCursor: String(next) } : null),
+  }
+}
 
 export const applyInMemoryFileViewedWrite = (
   files: InMemoryViewedFiles,
