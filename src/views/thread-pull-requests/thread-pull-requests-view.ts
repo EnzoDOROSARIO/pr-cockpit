@@ -140,6 +140,7 @@ const styles = {
     minWidth: 0,
     paddingBlock: 1.25,
     paddingInline: 1,
+    isolation: 'isolate',
     transitionProperty: 'background-color',
     transitionDuration: 'fast',
     transitionTimingFunction: 'hover',

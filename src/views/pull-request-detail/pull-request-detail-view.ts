@@ -221,7 +221,7 @@ export const newestChecksRollupOf = (detail: PullRequestDetail, checks: ChecksDi
   checks._tag === 'Found' ? checks.checks.rollup : detail.checksState
 
 const styles = {
-  content: css.class({ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }),
+  content: css.class({ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0, isolation: 'isolate' }),
   facts: css.class({
     display: 'flex',
     alignItems: 'center',
