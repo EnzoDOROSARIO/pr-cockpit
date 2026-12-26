@@ -32,7 +32,7 @@ import { FileTreeRowRef, FileTreeToggleRef } from './file-tree-refs.ts'
 const target = makePullRequestTarget(7)
 const detail = makePullRequestDetail({ number: 7, changeSize: { additions: 120, deletions: 8, changedFiles: 1 }, headSha: FIXTURE_HEAD_SHA })
 const activity = makePullRequestActivity({ headSha: FIXTURE_HEAD_SHA })
-const openSettings: DiffSettings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: true }
+const openSettings: DiffSettings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: true, sideBySide: false }
 
 const filesStory = (
   settings: DiffSettings,

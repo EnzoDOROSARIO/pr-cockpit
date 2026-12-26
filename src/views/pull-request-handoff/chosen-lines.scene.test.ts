@@ -221,7 +221,7 @@ const headUnknownContext: ReviewContext = {
   },
   shownDiff: { _tag: 'AllChanges', headSha: null },
   chosenLines: initialChosenLinesState,
-  diffSettings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false },
+  diffSettings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false, sideBySide: false },
   revealedWhitespace: [],
   pullRequest: target,
   pullRequestUrl: 'https://github.com/octo-org/octo-repo/pull/7',

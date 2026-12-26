@@ -1108,7 +1108,7 @@ describe('Pull request panel: loading a diff too large to show', () => {
       const visit = (hideWhitespaceChanges: boolean) =>
         Effect.gen(function* () {
           const s = yield* filesScene([file], {
-            diffSettings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges, showFileTree: false },
+            diffSettings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges, showFileTree: false, sideBySide: false },
           })
           const args = pressLoad(s, file.path)
           yield* answerLoadedEffect(s, args, patchText)
@@ -1135,7 +1135,9 @@ describe('Pull request panel: loading a diff too large to show', () => {
         ...Array.from({ length: count }, (_, index) => `+const line${index + 1} = ${index + 1}`),
       ].join('\n')
       const file = makePullRequestFile({ path: 'src/quiet.ts', patch: null, additions: count, deletions: count })
-      const s = yield* filesScene([file], { diffSettings: { wrapLines: true, hideTestFiles: false, showFileTree: false, hideWhitespaceChanges: true } })
+      const s = yield* filesScene([file], {
+        diffSettings: { wrapLines: true, hideTestFiles: false, showFileTree: false, hideWhitespaceChanges: true, sideBySide: false },
+      })
       const args = pressLoad(s, file.path)
       yield* answerLoadedEffect(s, args, patchText)
       s.expect(inFile(file.path, Locator.attr('data-diff-whitespace-only', 'file'))).toExist()

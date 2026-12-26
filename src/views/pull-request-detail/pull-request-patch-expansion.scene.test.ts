@@ -736,7 +736,7 @@ describe('Pull request panel: unchanged lines around hunks', () => {
         ' const e = 7',
       ].join('\n')
       const file = makePullRequestFile({ path: 'src/quiet-pair.ts', patch: quietPatch, additions: 1, deletions: 1 })
-      const s = yield* filesScene([file], head, { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true, showFileTree: false })
+      const s = yield* filesScene([file], head, { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true, showFileTree: false, sideBySide: false })
       const quiet = inFile(file.path, Locator.attr('data-diff-whitespace-only', 'file'))
       s.expect(quiet).toHaveText(/Only whitespace changes here/)
       s.expect(inFile(file.path, Locator.attr('data-diff-gap'))).toHaveCount(0)
@@ -789,7 +789,7 @@ describe('Pull request panel: unchanged lines around hunks', () => {
         return `const line${line} = ${line}`
       }).join('\n')
       const file = makePullRequestFile({ path: 'src/hidden-pairs.ts', patch: hiddenPatch, additions: 2, deletions: 2 })
-      const s = yield* filesScene([file], head, { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true, showFileTree: false })
+      const s = yield* filesScene([file], head, { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true, showFileTree: false, sideBySide: false })
       const rowsOf = (kind: string) => s.all(inFile(file.path, Locator.attr('data-diff-line', kind))).map(Locator.textOf)
       expect(rowsOf('context')).toContain('44const pair = false')
       expect(rowsOf('removed')).toEqual(['6−const flag = true'])

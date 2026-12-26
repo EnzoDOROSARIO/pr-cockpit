@@ -13,6 +13,7 @@ import { decodeFileTreeFiles, fileTreeFileTitleOf, fileTreeFolderPathsOf, fileTr
 import type { FileTreeInput, FileTreeRow } from './file-tree.ts'
 import { fileTreeNearestVisibleKeyOf } from './file-tree-state.ts'
 import { FileTreeRowRef, FileTreeToggleRef } from './file-tree-refs.ts'
+import { fileTreeLayerWidth } from './file-tree-width.ts'
 
 export const FILE_TREE_DIALOG_ID = 'pull-request-file-tree'
 
@@ -21,7 +22,6 @@ const styles = {
   toggle: css.class({ '&[aria-pressed="true"]': { backgroundColor: 'bg-hover', color: 'fg' } }),
   layer: css.class({
     flex: '0 0 auto',
-    width: 'min(16rem, 40%)',
     minWidth: 0,
     alignSelf: 'flex-start',
     position: 'sticky',
@@ -535,7 +535,7 @@ const renderFileTree = (
   if (!drawer) {
     return h.div
       .key('file-tree-layer')
-      .class(styles.layer)
+      .class(`${styles.layer} ${fileTreeLayerWidth}`)
       .attr('data-pr-file-tree', '')
       .children(renderTreePanel(h, data, activeKey, null))
   }

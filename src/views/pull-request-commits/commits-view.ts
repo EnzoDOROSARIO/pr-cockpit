@@ -175,6 +175,7 @@ export interface FilesChangedWithCommitsOptions {
   readonly fileTree: FileTreeState
   readonly tones: PullRequestFileTones
   readonly diffSettings: DiffSettings
+  readonly diffAreaNarrow?: boolean
   readonly diffOptionsOpen: boolean
   readonly revealedFiles: ReadonlyArray<string>
   readonly revealedWhitespace: ReadonlyArray<string>
@@ -243,6 +244,7 @@ export const FilesChangedWithCommits = (h: ReviewH, options: FilesChangedWithCom
     fileTree: options.fileTree,
     tones: allChanges ? options.tones : chosen._tag === 'Found' ? chosen.tones : {},
     diffSettings: options.diffSettings,
+    layoutNarrow: options.diffAreaNarrow ?? false,
     diffOptionsOpen: options.diffOptionsOpen,
     revealedFiles: options.revealedFiles,
     revealedWhitespace: options.revealedWhitespace,

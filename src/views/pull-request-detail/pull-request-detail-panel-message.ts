@@ -93,7 +93,7 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   BlurredFileTreeRow: {},
   ChoseFileInTree: { path: Schema.String, key: Schema.String },
   ClosedFileTreeDrawer: { restoreFocus: Schema.Boolean },
-  MeasuredFileTreeLayout: { compact: Schema.Boolean },
+  MeasuredFileTreeLayout: { compact: Schema.Boolean, diffNarrow: Schema.optionalKey(Schema.Boolean) },
   ShowedFileTreeTestFiles: {},
   CompletedFocusFileTree: {},
   CompletedFocusDiffLine: { path: Schema.String, found: Schema.Boolean },

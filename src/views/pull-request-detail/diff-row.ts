@@ -51,7 +51,7 @@ const signs = { added: '+', removed: '−', context: '', note: '' } as const sat
 
 const stripBom = (text: string): string => (text.startsWith('\uFEFF') ? text.slice(1) : text)
 
-const LineText = <M>(h: Html.H<M>, line: PatchLine, tokens: LineTokens | null) => {
+export const DiffLineText = <M>(h: Html.H<M>, line: PatchLine, tokens: LineTokens | null) => {
   const rawText = stripBom(line.text)
   const cut = cutDiffLineText(rawText)
   const displayTokens =
@@ -131,7 +131,7 @@ export const DiffRow = <M>(
       h.span
         .class(styles.text)
         .attr('data-diff-text', '')
-        .children(LineText(h, line, options.tokens)),
+        .children(DiffLineText(h, line, options.tokens)),
       options.gutter,
     )
 }

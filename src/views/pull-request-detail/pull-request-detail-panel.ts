@@ -706,6 +706,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   fileTree: FileTreeState,
   fileTones: PullRequestFileTones,
   diffSettings: DiffSettings,
+  diffAreaNarrow: Schema.Boolean,
   diffOptionsOpen: Schema.Boolean,
   revealedFiles: Schema.Array(Schema.String),
   revealedWhitespace: Schema.Array(Schema.String),
@@ -1634,14 +1635,16 @@ const openedDiffOptions = PullRequestDetailPanelDef.update('OpenedDiffOptions', 
 
 const closedDiffOptions = PullRequestDetailPanelDef.update('ClosedDiffOptions', $ => ($.model.diffOptionsOpen ? $.evolve({ diffOptionsOpen: false }) : $.model))
 
+const sameDiffSettings = (left: DiffSettings, right: DiffSettings): boolean =>
+  left.wrapLines === right.wrapLines &&
+  left.hideTestFiles === right.hideTestFiles &&
+  left.hideWhitespaceChanges === right.hideWhitespaceChanges &&
+  left.showFileTree === right.showFileTree &&
+  left.sideBySide === right.sideBySide
+
 const applyChangedDiffSettings = ($: PullRequestDetailPanelUpdate, settings: DiffSettings) => {
   const previous = $.model.diffSettings
-  if (
-    previous.wrapLines === settings.wrapLines &&
-    previous.hideTestFiles === settings.hideTestFiles &&
-    previous.hideWhitespaceChanges === settings.hideWhitespaceChanges &&
-    previous.showFileTree === settings.showFileTree
-  ) {
+  if (sameDiffSettings(previous, settings)) {
     return $.evolve({})
   }
   return $.evolve({
@@ -1655,12 +1658,7 @@ const changedDiffSettings = PullRequestDetailPanelDef.update('ChangedDiffSetting
 
 const receivedDiffSettings = PullRequestDetailPanelDef.update('ReceivedDiffSettings', ($, { settings }) => {
   const previous = $.model.diffSettings
-  if (
-    previous.wrapLines === settings.wrapLines &&
-    previous.hideTestFiles === settings.hideTestFiles &&
-    previous.hideWhitespaceChanges === settings.hideWhitespaceChanges &&
-    previous.showFileTree === settings.showFileTree
-  ) {
+  if (sameDiffSettings(previous, settings)) {
     return $.evolve({})
   }
   return $.evolve({
@@ -1847,20 +1845,28 @@ const closedFileTreeDrawer = ($: PullRequestDetailPanelUpdate, restoreFocus: boo
   return restoreFocus ? step.run(HtmlCommand.focus(FileTreeToggleRef, () => PullRequestDetailPanelMessage.CompletedFocusFileTree())) : step
 }
 
-const measuredFileTreeLayout = ($: PullRequestDetailPanelUpdate, compact: boolean): PullRequestDetailPanelStep => {
+const measuredFileTreeLayout = ($: PullRequestDetailPanelUpdate, compact: boolean, diffNarrow?: boolean): PullRequestDetailPanelStep => {
   const state = $.model.fileTree
-  if (state.compact === compact && (compact || !state.drawerOpen)) {
+  const nextNarrow = diffNarrow ?? $.model.diffAreaNarrow
+  const narrowChanged = nextNarrow !== $.model.diffAreaNarrow
+  const treeChanged = !(state.compact === compact && (compact || !state.drawerOpen))
+  if (!treeChanged && !narrowChanged) {
     return $.evolve({})
   }
-  const closingSheet = state.compact && state.drawerOpen && !compact
+  const closingSheet = treeChanged && state.compact && state.drawerOpen && !compact
   const step = $.evolve({
-    fileTree: {
-      ...state,
-      compact,
-      ...(compact ? null : { drawerOpen: false, focused: false }),
-    },
+    ...(narrowChanged ? { diffAreaNarrow: nextNarrow } : null),
+    ...(treeChanged
+      ? {
+          fileTree: {
+            ...state,
+            compact,
+            ...(compact ? null : { drawerOpen: false, focused: false }),
+          },
+        }
+      : null),
   })
-  const updated = afterFileTreeFilesChanged($.model, step)
+  const updated = treeChanged ? afterFileTreeFilesChanged($.model, step) : step
   const next = 'run' in updated ? updated : step
   return closingSheet ? next.run(HtmlCommand.focus(FileTreeToggleRef, () => PullRequestDetailPanelMessage.CompletedFocusFileTree())) : next
 }
@@ -3605,6 +3611,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       fileTree: initialFileTreeState,
       fileTones: {},
       diffSettings: defaultDiffSettings,
+      diffAreaNarrow: false,
       diffOptionsOpen: false,
       revealedFiles: [],
       revealedWhitespace: [],
@@ -3809,7 +3816,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     BlurredFileTreeRow: blurredFileTreeRow,
     ChoseFileInTree: ($, message) => choseFileInTree($, message),
     ClosedFileTreeDrawer: ($, { restoreFocus }) => closedFileTreeDrawer($, restoreFocus),
-    MeasuredFileTreeLayout: ($, { compact }) => measuredFileTreeLayout($, compact),
+    MeasuredFileTreeLayout: ($, { compact, diffNarrow }) => measuredFileTreeLayout($, compact, diffNarrow),
     ShowedFileTreeTestFiles: showedFileTreeTestFiles,
     CompletedFocusFileTree: $ => $.evolve({}),
     TickedDetailTimer: detailTimerTicked,
@@ -3911,6 +3918,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           fileTree: model.fileTree,
           fileTones: model.fileTones,
           diffSettings: model.diffSettings,
+          diffAreaNarrow: model.diffAreaNarrow,
           diffOptionsOpen: model.diffOptionsOpen,
           revealedFiles: model.revealedFiles,
           revealedWhitespace: model.revealedWhitespace,
@@ -3937,8 +3945,13 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           handoffState: model.handoff,
         }),
       )
+    const treeOpen = !model.fileTree.compact && model.diffSettings.showFileTree
     return typeof ResizeObserver !== 'undefined' && typeof document !== 'undefined'
-      ? root.onMount(FileTreeLayoutProbe().pipe(Mount.map(compact => PullRequestDetailPanelMessage.MeasuredFileTreeLayout({ compact }))))
+      ? root.onMount(
+          FileTreeLayoutProbe({ treeOpen }).pipe(
+            Mount.map(({ compact, diffNarrow }) => PullRequestDetailPanelMessage.MeasuredFileTreeLayout({ compact, diffNarrow })),
+          ),
+        )
       : root
   },
 })

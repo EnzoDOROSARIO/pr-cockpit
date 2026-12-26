@@ -3,12 +3,21 @@ import { Effect, Fiber, Stream } from 'effect'
 import { vi } from 'vitest'
 import { diffLineKey } from '../../domain/diff-placement.ts'
 import type { DiffLineRef } from '../../domain/pull-request-review.ts'
-import { LINE_BUTTON_SELECTOR, LINE_HUNK_SELECTOR, LINE_ROW_SELECTOR, lineAtPointerY, lineDragStream, rememberLineDragStart } from './line-drag.ts'
+import {
+  LINE_BUTTON_SELECTOR,
+  LINE_HUNK_SELECTOR,
+  LINE_ROW_SELECTOR,
+  lineAtPointer,
+  lineAtPointerY,
+  lineDragStream,
+  rememberLineDragStart,
+} from './line-drag.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
 
 interface FakeEvent {
   readonly type?: string
   readonly pointerType?: string
+  readonly clientX?: number
   readonly clientY?: number
   readonly buttons?: number
   readonly key?: string
@@ -73,18 +82,28 @@ class FakeRow {
   bottom: number
   readonly closestButton: FakeButton | null = null
 
-  constructor(ref: DiffLineRef, top: number, bottom: number) {
+  readonly left: number | undefined
+  readonly right: number | undefined
+
+  constructor(ref: DiffLineRef, top: number, bottom: number, bounds?: { readonly left: number; readonly right: number }) {
     this.attrs = { 'data-diff-row-side': ref.side, 'data-diff-row-line': String(ref.line) }
     this.top = top
     this.bottom = bottom
+    this.left = bounds?.left
+    this.right = bounds?.right
   }
 
   getAttribute(name: string): string | null {
     return this.attrs[name] ?? null
   }
 
-  getBoundingClientRect(): { readonly top: number; readonly bottom: number } {
-    return { top: this.top, bottom: this.bottom }
+  getBoundingClientRect(): { readonly top: number; readonly bottom: number; readonly left?: number; readonly right?: number } {
+    return {
+      top: this.top,
+      bottom: this.bottom,
+      ...(this.left === undefined ? null : { left: this.left }),
+      ...(this.right === undefined ? null : { right: this.right }),
+    }
   }
 
   closest(selector: string): FakeButton | null {
@@ -155,6 +174,7 @@ class FakeDocument extends FakeTarget {
 
 const path = 'src/queue.ts'
 const newRef = (line: number): DiffLineRef => ({ side: 'new', line })
+const dragOldRef = (line: number): DiffLineRef => ({ side: 'old', line })
 const rowsFor = (count: number) => Array.from({ length: count }, (_, index) => new FakeRow(newRef(index + 1), index * 20, (index + 1) * 20))
 
 const setup = (from: DiffLineRef = newRef(1)) => {
@@ -200,6 +220,14 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+const sideBySideRow = (ref: DiffLineRef, index: number, column: 'old' | 'new') => ({
+  ref,
+  top: index * 20,
+  bottom: (index + 1) * 20,
+  left: column === 'old' ? 0 : 100,
+  right: column === 'old' ? 100 : 200,
+})
+
 describe('lineAtPointerY', () => {
   const boxes = [
     { ref: newRef(1), top: 0, bottom: 20 },
@@ -214,6 +242,53 @@ describe('lineAtPointerY', () => {
     expect(lineAtPointerY(boxes, 60)).toEqual(newRef(3))
     expect(lineAtPointerY(boxes, 200)).toEqual(newRef(3))
     expect(lineAtPointerY([], 10)).toBeNull()
+  })
+
+  it('picks the left or right half of a side by side row by x', () => {
+    const sideBySide = [
+      { ref: newRef(1), top: 0, bottom: 20, left: 0, right: 100 },
+      { ref: newRef(1), top: 0, bottom: 20, left: 100, right: 200 },
+      { ref: { side: 'old' as const, line: 2 }, top: 20, bottom: 40, left: 0, right: 100 },
+      { ref: newRef(2), top: 20, bottom: 40, left: 100, right: 200 },
+    ]
+    expect(lineAtPointer(sideBySide, 20, 10)).toEqual(newRef(1))
+    expect(lineAtPointer(sideBySide, 150, 10)).toEqual(newRef(1))
+    expect(lineAtPointer(sideBySide, 20, 30)).toEqual({ side: 'old', line: 2 })
+    expect(lineAtPointer(sideBySide, 150, 30)).toEqual(newRef(2))
+    expect(lineAtPointer(sideBySide, 250, 30)).toEqual(newRef(2))
+    expect(lineAtPointer(sideBySide, undefined, 30)).toEqual(newRef(2))
+  })
+
+  it('keeps to the pointer column over an empty half, taking the closest line above in that column and the one below when none is above', () => {
+    const moreRemoved = [
+      sideBySideRow(dragOldRef(1), 0, 'old'),
+      sideBySideRow(newRef(1), 0, 'new'),
+      sideBySideRow(dragOldRef(2), 1, 'old'),
+      sideBySideRow(dragOldRef(3), 2, 'old'),
+    ]
+    const moreAdded = [
+      sideBySideRow(dragOldRef(1), 0, 'old'),
+      sideBySideRow(newRef(1), 0, 'new'),
+      sideBySideRow(newRef(2), 1, 'new'),
+      sideBySideRow(newRef(3), 2, 'new'),
+    ]
+    const cases = [
+      [moreRemoved, 150, 30, newRef(1)],
+      [moreRemoved, 150, 50, newRef(1)],
+      [moreRemoved, 20, 30, dragOldRef(2)],
+      [moreRemoved, 20, 50, dragOldRef(3)],
+      [moreRemoved, 150, -10, newRef(1)],
+      [moreRemoved, 20, 90, dragOldRef(3)],
+      [moreAdded, 20, 30, dragOldRef(1)],
+      [moreAdded, 20, 50, dragOldRef(1)],
+      [moreAdded, 150, 30, newRef(2)],
+      [moreAdded, 150, 50, newRef(3)],
+      [moreAdded, 20, -10, dragOldRef(1)],
+      [moreAdded, 150, 90, newRef(3)],
+    ] as const
+    for (const [rows, x, y, expected] of cases) {
+      expect(lineAtPointer(rows, x, y)).toEqual(expected)
+    }
   })
 })
 
@@ -461,6 +536,113 @@ describe('line drag stream', () => {
         expect(messages).toEqual([ReviewMessage.CancelledLineDrag()])
         targets.document.dispatch('pointerdown', {})
         noListeners(targets)
+      }
+    }),
+  )
+  it.effect('drags between halves of a side by side row using the pointer x', () =>
+    Effect.gen(function* () {
+      const rows = [
+        new FakeRow(dragOldRef(1), 0, 20, { left: 0, right: 100 }),
+        new FakeRow(newRef(1), 0, 20, { left: 100, right: 200 }),
+        new FakeRow(dragOldRef(2), 20, 40, { left: 0, right: 100 }),
+        new FakeRow(newRef(2), 20, 40, { left: 100, right: 200 }),
+      ]
+      const hunk = new FakeHunk(rows)
+      const from = newRef(1)
+      const button = new FakeButton(diffLineKey(path, from), hunk)
+      const document = new FakeDocument([button], () => button)
+      const window = new FakeTarget()
+      vi.stubGlobal('document', document)
+      vi.stubGlobal('window', window)
+      rememberLineDragStart(diffLineKey(path, from), 150, 10)
+      const listening = yield* lineDragStream({ path, from }).pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped({ startImmediately: true }))
+      yield* Effect.yieldNow
+      document.dispatch('pointermove', { pointerType: 'mouse', clientX: 50, clientY: 30 })
+      document.dispatch('pointerup', { pointerType: 'mouse', clientX: 150, clientY: 30, target: null })
+      const messages = [...(yield* Fiber.join(listening))]
+      expect(messages).toEqual([
+        ReviewMessage.MovedLineDrag({ ref: dragOldRef(2) }),
+        ReviewMessage.ReleasedLineDrag({ to: newRef(2), overPressedButton: false }),
+      ])
+    }),
+  )
+
+  it.effect('keeps the column on move and release over an empty half in both directions', () =>
+    Effect.gen(function* () {
+      const cases = [
+        {
+          rows: [
+            new FakeRow(dragOldRef(1), 0, 20, { left: 0, right: 100 }),
+            new FakeRow(newRef(1), 0, 20, { left: 100, right: 200 }),
+            new FakeRow(dragOldRef(2), 20, 40, { left: 0, right: 100 }),
+            new FakeRow(dragOldRef(3), 40, 60, { left: 0, right: 100 }),
+          ],
+          from: newRef(1),
+          x: 150,
+          y: 50,
+          moved: [],
+          released: newRef(1),
+        },
+        {
+          rows: [
+            new FakeRow(dragOldRef(1), 0, 20, { left: 0, right: 100 }),
+            new FakeRow(newRef(1), 0, 20, { left: 100, right: 200 }),
+            new FakeRow(newRef(2), 20, 40, { left: 100, right: 200 }),
+            new FakeRow(newRef(3), 40, 60, { left: 100, right: 200 }),
+          ],
+          from: dragOldRef(1),
+          x: 20,
+          y: 50,
+          moved: [],
+          released: dragOldRef(1),
+        },
+        {
+          rows: [
+            new FakeRow(dragOldRef(1), 0, 20, { left: 0, right: 100 }),
+            new FakeRow(newRef(1), 0, 20, { left: 100, right: 200 }),
+            new FakeRow(newRef(2), 20, 40, { left: 100, right: 200 }),
+            new FakeRow(newRef(3), 40, 60, { left: 100, right: 200 }),
+          ],
+          from: dragOldRef(1),
+          x: 20,
+          y: 30,
+          moved: [],
+          released: dragOldRef(1),
+        },
+        {
+          rows: [
+            new FakeRow(dragOldRef(1), 0, 20, { left: 0, right: 100 }),
+            new FakeRow(newRef(1), 0, 20, { left: 100, right: 200 }),
+            new FakeRow(dragOldRef(2), 20, 40, { left: 0, right: 100 }),
+            new FakeRow(dragOldRef(3), 40, 60, { left: 0, right: 100 }),
+          ],
+          from: dragOldRef(3),
+          x: 150,
+          y: 30,
+          moved: [newRef(1)],
+          released: newRef(1),
+        },
+      ]
+      for (const trial of cases) {
+        const hunk = new FakeHunk(trial.rows)
+        const button = new FakeButton(diffLineKey(path, trial.from), hunk)
+        const document = new FakeDocument([button], () => button)
+        const window = new FakeTarget()
+        vi.stubGlobal('document', document)
+        vi.stubGlobal('window', window)
+        rememberLineDragStart(diffLineKey(path, trial.from), trial.x, 10)
+        const listening = yield* lineDragStream({ path, from: trial.from }).pipe(
+          Stream.take(trial.moved.length + 1),
+          Stream.runCollect,
+          Effect.forkScoped({ startImmediately: true }),
+        )
+        yield* Effect.yieldNow
+        document.dispatch('pointermove', { pointerType: 'mouse', clientX: trial.x, clientY: trial.y })
+        document.dispatch('pointerup', { pointerType: 'mouse', clientX: trial.x, clientY: trial.y, target: null })
+        const messages = [...(yield* Fiber.join(listening))]
+        const expected: Array<ReviewMessage> = trial.moved.map(ref => ReviewMessage.MovedLineDrag({ ref }))
+        expected.push(ReviewMessage.ReleasedLineDrag({ to: trial.released, overPressedButton: false }))
+        expect(messages).toEqual(expected)
       }
     }),
   )

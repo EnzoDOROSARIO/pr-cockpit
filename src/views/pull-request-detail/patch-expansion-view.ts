@@ -4,10 +4,13 @@ import { phoneTargets } from '@notrecode/web-plugin/design'
 import { gapActionsOf, gapTextOf, PATCH_TEXT_MISMATCH_SENTENCE, patchBlocksOf } from '../../domain/patch-expansion.ts'
 import type { GapPress, PatchBlocksOptions, RemainingGap } from '../../domain/patch-expansion.ts'
 import type { PatchLine } from '../../domain/unified-patch.ts'
+import { sideBySideRowsOf } from '../../domain/side-by-side.ts'
+import { realRowsOf } from '../../domain/whitespace-changes.ts'
 import { css } from '../design/css.ts'
 import { tokensOfLine } from './pull-request-file-tones.ts'
 import type { FileTones } from './pull-request-file-tones.ts'
 import { DiffRow } from './diff-row.ts'
+import { SideBySideDiffRow } from './side-by-side-view.ts'
 import { gotPatchExpansionMessage } from './pull-request-detail-panel-message.ts'
 import type { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { PatchExpansionMessage } from './patch-expansion-message.ts'
@@ -113,6 +116,8 @@ export const PatchOpenedLines = (
     readonly side: 'top' | 'bottom' | 'all'
     readonly lines: ReadonlyArray<PatchLine>
     readonly tones: FileTones | undefined
+    readonly sideBySide?: boolean
+    readonly wrapLines?: boolean
   },
 ) =>
   h.div
@@ -122,14 +127,25 @@ export const PatchOpenedLines = (
     .attr('tabIndex', '-1')
     .attr('data-diff-opened-lines', JSON.stringify([options.path, options.gapIndex, options.side]))
     .children(
-      options.lines.map((line, index) =>
-        DiffRow(h, {
-          line,
-          tokens: tokensOfLine(options.tones, line),
-          commented: false,
-          gutter: null,
-        }).key(String(index)),
-      ),
+      options.sideBySide === true
+        ? sideBySideRowsOf(realRowsOf({ header: '', lines: options.lines })).map((row, index) =>
+            SideBySideDiffRow(h, {
+              row,
+              tones: options.tones,
+              wrapLines: options.wrapLines ?? true,
+              singleColumn: null,
+              left: { commented: false, picking: false, gutter: null },
+              right: { commented: false, picking: false, gutter: null },
+            }).key(String(index)),
+          )
+        : options.lines.map((line, index) =>
+            DiffRow(h, {
+              line,
+              tokens: tokensOfLine(options.tones, line),
+              commented: false,
+              gutter: null,
+            }).key(String(index)),
+          ),
     )
 
 const pendingHere = (entry: PatchExpansionFile, gapIndex: number): boolean =>

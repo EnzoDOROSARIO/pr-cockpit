@@ -179,6 +179,7 @@ describe('Pull request panel: changed images', () => {
         hideTestFiles: true,
         hideWhitespaceChanges: false,
         showFileTree: false,
+        sideBySide: false,
       })
       s.expect(Locator.attr('data-diff-file', file.path)).toBeAbsent().expect(Locator.attr('data-pr-test-files-hidden')).toHaveText(', 1 test file hidden')
       expect(hasPending(s, 'pr-cockpit/ReadPullRequestChangedImage')).toBe(false)

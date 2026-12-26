@@ -488,6 +488,7 @@ export interface FoundPullRequestOptions {
   readonly fileTree: FileTreeState
   readonly fileTones: PullRequestFileTones
   readonly diffSettings: DiffSettings
+  readonly diffAreaNarrow: boolean
   readonly diffOptionsOpen: boolean
   readonly revealedFiles: ReadonlyArray<string>
   readonly revealedWhitespace: ReadonlyArray<string>
@@ -580,6 +581,7 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
           fileTree: options.fileTree,
           tones: options.fileTones,
           diffSettings: options.diffSettings,
+          diffAreaNarrow: options.diffAreaNarrow,
           diffOptionsOpen: options.diffOptionsOpen,
           revealedFiles: options.revealedFiles,
           revealedWhitespace: options.revealedWhitespace,

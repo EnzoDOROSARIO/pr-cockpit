@@ -5032,7 +5032,7 @@
     {
       "id": "pull-request-file-tree",
       "title": "Move between the changed files with a file tree",
-      "summary": "In Files changed, the File tree button at the end of the toolbar opens a tree of the drawn files beside the diffs; its choice is remembered as showFileTree, off at first, and aria-pressed and its tooltip show whether the tree is open, while Enter and Space act once through the button’s native click. The tree lists the files in diff order, with each folder where its first file comes, single-child folder chains joined, and a file and folder of the same path both shown; folders are open at first, one button folds or opens them all, their folds last while the panel shows the pull request and survive reading the files again, and another pull request forgets them. The layout probe measures the workbench pane’s content box against the paneCompact query, so its model agrees with the CSS even when a scrollbar takes room: on a wide pane (42rem container width or more) the pane sticks at the right under the sticky panel header, 16rem wide and at most 40% of the files area, scrolls on its own, and the files area keeps its left edge while growing right to the panel padding by its own calc so the title, actions and tabs above do not move. Below 42rem the same button opens a modal dialog sheet at the right edge with native dialog, backdrop, popup, initial focus on the current row, brought into view with nearest, instant scrolling, or with no row on the close button, focus kept inside, and Escape, a backdrop press or the close button closing it and returning focus to the tree button, while choosing a file closes it and moves to the file; if the pane becomes wide while the sheet is open focus goes to the tree button, and nothing moves when it was closed; a remembered wide setting does not open it by itself. Hidden test files use the same keptTestFilePathsOf computation as the diff, so thread, kept-comment and revealed files stay in both and the tree foot says how many are hidden with Show. Rows are compact (28px, 44px on a phone), indented by depth, show a chevron for folders and the host’s file icon on the name’s optical line, cut names with the full path (and old path for a renamed file) in the title, and keep fixed columns at the right for the shared per-file comment count (including the same more mark as the file heading, and no count in a one-commit view) with screen-reader words, the viewed tick, and the status letter with its colour and word, each a direct cell of the row’s meta line. Choosing a file opens its folded diff, brings its heading to the top under the sticky header, focuses it, marks it aria-current and choosing it again goes again, without reading the forge; one commit keeps that commit’s files and choosing there stays in the commit. The tree is the ARIA tree with one tab stop, Up/Down/Home/End and Left/Right folding and moving to parent/child, Enter and Space choosing, focus kept on a visible row when folders fold or the list changes: folding a folder moves to that folder, and a removed file moves to the closest surviving row by its place in the previous list (the next one, else the previous one); every message that can change the drawn files runs the same normalization, skipping entirely when the tree is hidden or the list is unchanged so typing a comment does not rebuild it; later pages from Load more files join the tree, in all changes and in one commit, while closed folders stay closed and the current row stays put; a re-read that shortens the list after a base change moves a removed current row to the nearest surviving row by its previous place; while the list is truncated a quiet line at the tree’s end reuses the files view’s numbers and words to say the tree lists only the files loaded so far, and at the 3,000 limit says GitHub lists at most 3,000 files so the rest are not shown, while comments and discussions on files not loaded yet stay in the files view’s section and the tree’s line does not contradict it; opening Files changed on a file from a remark’s Go to the comment makes that file the current tree row too, as when a file is opened another way; browser keys and modified combinations stay with the browser, and a lazy draw keeps typing or dragging from redrawing the tree and opening it from redrawing the diffs.",
+      "summary": "In Files changed, the File tree button at the end of the toolbar opens a tree of the drawn files beside the diffs; its choice is remembered as showFileTree, off at first, and aria-pressed and its tooltip show whether the tree is open, while Enter and Space act once through the button’s native click. The tree lists the files in diff order, with each folder where its first file comes, single-child folder chains joined, and a file and folder of the same path both shown; folders are open at first, one button folds or opens them all, their folds last while the panel shows the pull request and survive reading the files again, and another pull request forgets them. The layout probe measures the workbench pane’s content box against the paneCompact query, so its model agrees with the CSS even when a scrollbar takes room: on a wide pane (42rem container width or more) the pane sticks at the right under the sticky panel header, 16rem wide and at most 40% of the files area, scrolls on its own, and the files area keeps its left edge while growing right to the panel padding by its own calc so the title, actions and tabs above do not move. Below 42rem the same button opens a modal dialog sheet at the right edge with native dialog, backdrop, popup, initial focus on the current row, brought into view with nearest, instant scrolling, or with no row on the close button, focus kept inside, and Escape, a backdrop press or the close button closing it and returning focus to the tree button, while choosing a file closes it and moves to the file; if the pane becomes wide while the sheet is open focus goes to the tree button, and nothing moves when it was closed; a remembered wide setting does not open it by itself. Hidden test files use the same keptTestFilePathsOf computation as the diff, so thread, kept-comment and revealed files stay in both and the tree foot says how many are hidden with Show. Rows are compact (28px, 44px on a phone), indented by depth, show a chevron for folders and the host’s file icon on the name’s optical line, cut names with the full path (and old path for a renamed file) in the title, and keep fixed columns at the right for the shared per-file comment count (including the same more mark as the file heading, and no count in a one-commit view) with screen-reader words, the viewed tick, and the status letter with its colour and word, each a direct cell of the row’s meta line. Choosing a file opens its folded diff, brings its heading to the top under the sticky header, focuses it, marks it aria-current and choosing it again goes again, without reading the forge; one commit keeps that commit’s files and choosing there stays in the commit. The tree is the ARIA tree with one tab stop, Up/Down/Home/End and Left/Right folding and moving to parent/child, Enter and Space choosing, focus kept on a visible row when folders fold or the list changes: folding a folder moves to that folder, and a removed file moves to the closest surviving row by its place in the previous list (the next one, else the previous one); every message that can change the drawn files runs the same normalization, skipping entirely when the tree is hidden or the list is unchanged so typing a comment does not rebuild it; later pages from Load more files join the tree, in all changes and in one commit, while closed folders stay closed and the current row stays put; a re-read that shortens the list after a base change moves a removed current row to the nearest surviving row by its previous place; while the list is truncated a quiet line at the tree’s end reuses the files view’s numbers and words to say the tree lists only the files loaded so far, and at the 3,000 limit says GitHub lists at most 3,000 files so the rest are not shown, while comments and discussions on files not loaded yet stay in the files view’s section and the tree’s line does not contradict it; opening Files changed on a file from a remark’s Go to the comment makes that file the current tree row too, as when a file is opened another way; browser keys and modified combinations stay with the browser, and a lazy draw keeps typing or dragging from redrawing the tree and opening it from redrawing the diffs. The same layout probe is mounted at the panel root, measures the pane compact before files arrive and the diff column's content width inside its padding and without its scrollbar once it exists, predicts that width before any column exists from the pane less the open tree's shared width source and gap, keeps the last measured width while the column is gone unless the pane width changes, and ignores a mutation that finds the column it already watches, so a narrow panel draws neither a tree column nor side by side first and an open tree counts for the side by side 42rem limit.",
       "surfaces": ["web"],
       "operations": [
         "prCockpit.pullRequests.files",
@@ -5256,6 +5256,270 @@
           "kind": "scene",
           "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
           "test": "moves the current tree row to the nearest remaining row when a base change shortens the files list"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree-layout-probe.test.ts",
+          "test": "measures a narrow pane and a narrow diff column before files are drawn"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree-layout-probe.test.ts",
+          "test": "predicts the first opening with the tree open from the pane less the tree width and gap"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree-layout-probe.test.ts",
+          "test": "keeps the last measured column width while the column is gone unless the pane changes"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree-layout-probe.test.ts",
+          "test": "does nothing when a mutation finds the column it already watches"
+        }
+      ]
+    },
+    {
+      "id": "pull-request-side-by-side",
+      "title": "Show a diff side by side",
+      "summary": "In Files changed, a two-button icon group in the toolbar switches between Unified (the default) and Side by side, with the same stroke on both icons, names and tooltips Unified and Side by side, aria-pressed, and keyboard activation; the choice is remembered as sideBySide like the other diff settings for every pull request and for the diff of one commit. Side by side draws the same patch hunks, whitespace hiding and expanded lines with old text and numbers on the left and new on the right: an unchanged line is one row on both sides, removed and added lines in a run face each other in order, a leftover faces an empty hatched cell, a newline note stays on its own side, a hidden whitespace pair shows old and new text both unchanged, expanded unchanged lines show both sides without a comment button, a file with only added or only removed lines uses one full-width column, and every half is at least one code line high even when its line is blank, so unchanged, removed and added blank lines and an empty hatched half stay visible and commentable in both wrap modes. Below 42rem of the diff column's own content width the switch is not shown and the diff is unified whatever is remembered, while widening restores the choice without changing it; the panel root's layout probe measures compact before files arrive and the diff column inside its padding and without its scrollbar with one ResizeObserver, predicts the first diff column width from the pane less the open tree's shared width source and gap before any column exists, keeps the last measured width while the column is gone unless the pane width changes, and ignores mutations that find the column it already watches, so a narrow panel never draws side by side or a tree column first on the first opening or returning from Conversation, while opening the tree counts and can bring the diff back to unified and closing it brings side by side back. The panel still grows right only through growRightWithinPane while the tree is a column. Each half carries its pointer side and number, unchanged halves both mean the new side, line-drag picks the half under the pointer x so drags work in one column or across the two while over an empty half it stays in that pointer column and takes the nearest line above there (below if none is above), Shift-click and Choose lines work column by column or across with the wide button covering its whole half, and there is one comment button per half that holds a line with the unchanged one on the right in left-then-right DOM order. Review anchors and quotes, kept drafts, threads, comment boxes, chosen-lines bars and hand-off to a thread are the same in both layouts, and switching with a box open, lines chosen or a thread open keeps the text, focus target, choice and fold. Wrap on gives both halves of each row the same height and lets a selection drag started in one half of one file take only that half's code text, never the other half, numbers or signs; only a plain main press sets that side, a right press and macOS Ctrl+click leave it alone, and the limit clears on a press outside the file's rows or when a selection starts outside them (Select all or a selection from another file), so selections from outside still take both. Wrap off keeps each half one code line high and scrolls it as a hidden-scrollbar container whose programmatic or selection-drag scroll is transferred to the shared position and reset, so a match found in the page, scrollIntoView on a text range, Find and a selection dragged past the edge bring the text into view while numbers, signs and comment buttons stay put; only the text of every row and both columns moves with one shared sideways position, one thin native scroller sticky at the bottom of the file is the only scrollbar, hidden when nothing overflows, with content-visibility keeping 2,000 rows smooth; a sideways wheel, Shift+wheel or sideways single-finger drag moves it while a mostly vertical wheel or finger drag keeps scrolling the page, rows allow pinch-zoom and a second finger ends the sideways drag, rows opened or drawn after a scroll start at that position, the position clamps when the overflow shrinks, one column never pushes the other out of sight and the page never scrolls sideways. Syntax colours, comment marks, sticky headers, viewed files and folding match unified; lazy files stay lazy and a 2,000-hunk-line limit counts hunk lines without losing or repeating a line, long lines over 1,000 characters cut on each side, Load diff, Load more files and revealing lines to a comment all work the same. Opening a link to a comment in the diff marks its removed or added line and focuses its box in both layouts.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.files", "prCockpit.pullRequests.commitFiles"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/domain/side-by-side.test.ts",
+          "test": "puts unchanged lines on both sides and pairs removed and added lines with empty leftovers"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/side-by-side.test.ts",
+          "test": "draws a hidden whitespace pair with the old text on the left, the new text on the right, both unchanged"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/side-by-side.test.ts",
+          "test": "keeps a newline note on its own side"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/side-by-side.test.ts",
+          "test": "draws expanded unchanged lines on both sides"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/side-by-side.test.ts",
+          "test": "uses one column for a file with only added or only removed lines"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/side-by-side.test.ts",
+          "test": "reads old lines from the left column and new lines from the right in order for generated hunks"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "draws unchanged lines on both sides, pairs removed and added lines, and hatches an empty leftover"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "uses one full width column for a file with only added or only removed lines"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "cuts a line over 1,000 characters on each side and keeps its comment quote whole"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "switches layout from the toolbar with a click, remembers it, and follows another panel"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "sends the same review comment for an added, removed or unchanged line in both layouts"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "sends the same review comment for ranges inside the right column, from left to right, across an unequal run and across hidden whitespace"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "marks both columns for a range across a hidden whitespace pair"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "marks the removed or added line and focuses its comment box from a comment link in both layouts"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "draws threads on both sides of one row left side first and keeps a comment box under it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "shows a kept draft made in unified in side by side and sends it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "switches layout with a comment box open and a thread open without losing text, focus target or fold"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "keeps the choice on a commit and its chosen line bar when the layout switches"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "hands the same chosen lines to a linked thread for each selection in both layouts"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "hides the switch and draws unified while the diff column is narrow, then brings side by side back when it widens"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "sends the same quote to the review for an added, removed or unchanged line in both layouts"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "limits side by side hunks by hunk lines, pairs what is shown and reveals the rest without losing or repeating a line"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "draws a thread, kept comment and open box beyond the 2,000 line limit when Show the next one reveals them in side by side"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "draws expanded unchanged lines on both sides with no comment button"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.story.test.ts",
+          "test": "keeps the remembered choice when the diff column becomes narrow and brings the choice back when it widens"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.story.test.ts",
+          "test": "opening the tree can make the diff column narrow and closing it brings side by side back"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.story.test.ts",
+          "test": "keeps the same anchor and quote for a dragged range in both layouts"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/line-drag.test.ts",
+          "test": "picks the left or right half of a side by side row by x"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/line-drag.test.ts",
+          "test": "drags between halves of a side by side row using the pointer x"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree-layout-probe.test.ts",
+          "test": "measures the diff column content width separately from the pane for the side by side limit"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "draws files unified on the first drawing when the panel was already measured narrow"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/side-by-side-scroll.test.ts",
+          "test": "takes the widest text past its own cell as the one extent of the file"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/side-by-side-scroll.test.ts",
+          "test": "moves only the text with one transform and leaves it alone at the start"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/side-by-side-scroll.test.ts",
+          "test": "brings a position past the new end back to the end and never below zero"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/side-by-side-scroll.test.ts",
+          "test": "moves on a sideways wheel or Shift + wheel, keeps a mostly vertical wheel for the page, and stops at each end"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/side-by-side-scroll.test.ts",
+          "test": "names the side of the half a press starts in and no side outside the rows"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/line-drag.test.ts",
+          "test": "keeps to the pointer column over an empty half, taking the closest line above in that column and the one below when none is above"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/line-drag.test.ts",
+          "test": "keeps the column on move and release over an empty half in both directions"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree-layout-probe.test.ts",
+          "test": "measures a narrow pane and a narrow diff column before files are drawn"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-side-by-side.scene.test.ts",
+          "test": "gives really blank changed and unchanged lines both cells and their comment buttons in both wrap modes"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/side-by-side-scroll.test.ts",
+          "test": "limits a press to the patch own cells and only counts a plain main press"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/side-by-side-scroll.test.ts",
+          "test": "names a selection anchor outside the patch rows so it clears the limited half"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/side-by-side-scroll.test.ts",
+          "test": "moves a cell sideways scroll onto the shared scroller and holds it to the limits"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/side-by-side-scroll.test.ts",
+          "test": "ends a sideways touch drag when a second finger arrives and ignores the pinch fingers after"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree-layout-probe.test.ts",
+          "test": "predicts the first opening with the tree open from the pane less the tree width and gap"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree-layout-probe.test.ts",
+          "test": "keeps the last measured column width while the column is gone unless the pane changes"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree-layout-probe.test.ts",
+          "test": "does nothing when a mutation finds the column it already watches"
         }
       ]
     }

@@ -166,7 +166,7 @@ const openFilesScene = (options: {
       PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({
         params: writePullRequestPanelParams(target),
         ...(options.showFileTree === true
-          ? { diffSettings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: true } }
+          ? { diffSettings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: true, sideBySide: false } }
           : null),
       }),
     )

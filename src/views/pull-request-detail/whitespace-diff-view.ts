@@ -1,5 +1,7 @@
 import { anchorInHunks, isDiffLineAt } from '../../domain/diff-placement.ts'
 import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
+import { sideBySideRowsOf } from '../../domain/side-by-side.ts'
+import type { SideBySideSingleColumn } from '../../domain/side-by-side.ts'
 import type { PatchHunk } from '../../domain/unified-patch.ts'
 import { lastMarkedRowOf, rowMarkedInSpan } from '../../domain/whitespace-changes.ts'
 import type { WhitespaceLine } from '../../domain/whitespace-changes.ts'
@@ -13,6 +15,7 @@ import { DiffRow } from './diff-row.ts'
 import { diffSpotUnderKeyOf } from './diff-focus-refs.ts'
 import { tokensOfLine } from './pull-request-file-tones.ts'
 import type { FileTones } from './pull-request-file-tones.ts'
+import { SideBySideDiffRow } from './side-by-side-view.ts'
 
 const styles = {
   hunkHeader: css.class({
@@ -42,6 +45,9 @@ export const HunkBlock = (
     readonly choiceAnchor: ReviewAnchor | null
     readonly dragActive?: boolean
     readonly choosingLinesActive?: boolean
+    readonly sideBySide?: boolean
+    readonly singleColumn?: SideBySideSingleColumn
+    readonly wrapLines?: boolean
   },
 ) => {
   const { hunk, hunks, rows, filePath, tones, commentable, chooseLines, review, context, choiceAnchor } = options
@@ -57,43 +63,105 @@ export const HunkBlock = (
   const endsOnOld = choiceAnchor?.end.side === 'old'
   const lastChosenRow = span === null || choiceAnchor === null ? null : lastMarkedRowOf(fullRows, span, endsOnOld)
   const rowReview = review === null ? null : hunkRowsReviewOf({ review, path: filePath, hunk, hunks, rows })
+  const rowState = rows.map((entry, rowIndex) => {
+    const chosen = span !== null && choiceAnchor !== null && rowMarkedInSpan(entry, span, endsOnOld)
+    return {
+      entry,
+      chosen,
+      commented: (rowReview?.commented.has(rowIndex) ?? false) || chosen,
+      spot: rowReview?.spots.get(rowIndex),
+    }
+  })
+  const gutterOfRow = (rowIndex: number) => {
+    const entry = rows[rowIndex]
+    if (entry === undefined) {
+      return null
+    }
+    const line = entry.drawnLine
+    return commentable
+      ? LineCommentButton(h, {
+          path: filePath,
+          hunk,
+          hunks,
+          line,
+          writing: review?.writing ?? [],
+          kept: review?.context.review.drafts.comments.map(comment => comment.anchor) ?? [],
+          dragTarget: dragging && choosing !== null && entry.hunkLines.some(({ line: hunkLine }) => isDiffLineAt(hunkLine, choosing.to.side, choosing.to.line)),
+          picking: pickingHere,
+          pickingFieldKey: pickingHere && picking !== null ? picking.fieldKey : null,
+          choosingLines: choosingLinesActive,
+        })
+      : chooseLines
+        ? ChooseLineButton(h, { path: filePath, line, chosen: rowState[rowIndex]?.chosen ?? false })
+        : null
+  }
+  const barOfRow = (rowIndex: number) =>
+    span !== null && lastChosenRow === rowIndex && context !== null && choiceAnchor !== null
+      ? ChosenLinesBar(h, {
+          context,
+          hunk,
+          anchor: choiceAnchor,
+          lines: span.lines.slice(span.first, span.last + 1),
+          rows: fullRows,
+        })
+      : null
+  const header = options.hideHeader !== true && h.div.class(styles.hunkHeader).attr('data-diff-hunk', '').children(hunk.header)
+  if (options.sideBySide === true) {
+    const singleColumn = options.singleColumn ?? null
+    return h.div
+      .key(`hunk:${options.hunkIndex}`)
+      .attr('data-diff-hunk-block', '')
+      .children(
+        header,
+        sideBySideRowsOf(rows).flatMap((visualRow, visualIndex) => {
+          const renderCell = (cell: (typeof visualRow)['left']) => {
+            const stateOfRow = cell.sourceRow === null ? undefined : rowState[cell.sourceRow]
+            const hasLine = cell.visual !== 'empty' && cell.visual !== 'note' && cell.sourceRow !== null
+            const gutter = hasLine && !(visualRow.kind === 'unchanged' && cell.column === 'old') && cell.sourceRow !== null ? gutterOfRow(cell.sourceRow) : null
+            return {
+              commented: stateOfRow?.commented ?? false,
+              picking: pickingHere,
+              gutter,
+            }
+          }
+          const row = SideBySideDiffRow(h, {
+            row: visualRow,
+            tones,
+            wrapLines: options.wrapLines ?? true,
+            singleColumn,
+            left: renderCell(visualRow.left),
+            right: renderCell(visualRow.right),
+          }).key(`sbs:${visualRow.sourceRows.join(',')}:${visualIndex}`)
+          const bar = lastChosenRow !== null && visualRow.sourceRows.includes(lastChosenRow) ? barOfRow(lastChosenRow) : null
+          const spots = visualRow.sourceRows.flatMap(sourceRow => {
+            const spot = rowReview?.spots.get(sourceRow)
+            return spot === undefined || review === null
+              ? []
+              : [
+                  HunkSpotUnder(h, {
+                    review,
+                    spot,
+                    key: `under:${options.hunkIndex}:${sourceRow}`,
+                    refKey: diffSpotUnderKeyOf(options.filePath, options.hunkIndex, sourceRow),
+                  }),
+                ]
+          })
+          return [row, ...(bar === null ? [] : [bar]), ...spots]
+        }),
+      )
+  }
   return h.div
     .key(`hunk:${options.hunkIndex}`)
     .attr('data-diff-hunk-block', '')
     .children(
-      options.hideHeader !== true && h.div.class(styles.hunkHeader).attr('data-diff-hunk', '').children(hunk.header),
+      header,
       rows.flatMap((entry, rowIndex) => {
         const line = entry.drawnLine
-        const chosen = span !== null && choiceAnchor !== null && rowMarkedInSpan(entry, span, endsOnOld)
-        const bar =
-          span !== null && lastChosenRow === rowIndex && context !== null && choiceAnchor !== null
-            ? ChosenLinesBar(h, {
-                context,
-                hunk,
-                anchor: choiceAnchor,
-                lines: span.lines.slice(span.first, span.last + 1),
-                rows: fullRows,
-              })
-            : null
-        const gutter = commentable
-          ? LineCommentButton(h, {
-              path: filePath,
-              hunk,
-              hunks,
-              line,
-              writing: review?.writing ?? [],
-              kept: review?.context.review.drafts.comments.map(comment => comment.anchor) ?? [],
-              dragTarget:
-                dragging && choosing !== null && entry.hunkLines.some(({ line: hunkLine }) => isDiffLineAt(hunkLine, choosing.to.side, choosing.to.line)),
-              picking: pickingHere,
-              pickingFieldKey: pickingHere && picking !== null ? picking.fieldKey : null,
-              choosingLines: choosingLinesActive,
-            })
-          : chooseLines
-            ? ChooseLineButton(h, { path: filePath, line, chosen })
-            : null
-        const commented = (rowReview?.commented.has(rowIndex) ?? false) || chosen
-        const spot = rowReview?.spots.get(rowIndex)
+        const stateOfRow = rowState[rowIndex]
+        const bar = barOfRow(rowIndex)
+        const gutter = gutterOfRow(rowIndex)
+        const commented = stateOfRow?.commented ?? false
+        const spot = stateOfRow?.spot
         return [
           DiffRow(h, {
             line,

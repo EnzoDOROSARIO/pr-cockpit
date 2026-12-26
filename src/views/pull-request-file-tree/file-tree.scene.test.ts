@@ -185,7 +185,7 @@ const treeDialogScene = (
     return yield* HtmlScene.make(Harness, {})
   })
 
-const openSettings: DiffSettings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: true }
+const openSettings: DiffSettings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: true, sideBySide: false }
 const closedSettings: DiffSettings = { ...openSettings, showFileTree: false }
 const focused = [HtmlCommand.Focus, { found: true }] as const
 
@@ -295,7 +295,7 @@ describe('Pull request panel: file tree', () => {
       s.keydown(treeToggle, 'Enter').expectIgnored()
       expect(s.current.defaultPrevented).toBe(false)
       s.keydown(treeToggle, 'Enter', { repeat: true }).expectDefaultPrevented(true)
-      s.click(treeToggle).expectExact(KeepDiffSettings.make({ settings: { ...closedSettings, showFileTree: true } }))
+      s.click(treeToggle).expectExact(KeepDiffSettings.make({ settings: { ...closedSettings, showFileTree: true, sideBySide: false } }))
       s.resolve(KeepDiffSettings, Component.noop)
       s.expect(tree)
         .toExist()

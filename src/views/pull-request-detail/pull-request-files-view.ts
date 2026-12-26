@@ -9,6 +9,7 @@ import { isImagePath } from '../../domain/pull-request-image.ts'
 import { patchBlocksOf } from '../../domain/patch-expansion.ts'
 import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
 import type { PatchLine } from '../../domain/unified-patch.ts'
+import { sideBySideSingleColumnOf } from '../../domain/side-by-side.ts'
 import { LineCounts } from '../components/pull-request-meta.ts'
 import { css } from '../design/css.ts'
 import { DraftsOffTheDiff, FileReviewLeftovers, fileCommentCountOf, fileReviewOf, hasFileReview } from '../pull-request-review/file-review-view.ts'
@@ -58,6 +59,7 @@ import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-messa
 import { parsedHunksOf } from './parsed-patch-hunks.ts'
 import { realRowsOf } from '../../domain/whitespace-changes.ts'
 import { HunkBlock } from './whitespace-diff-view.ts'
+import { SideBySideScroller, SideBySideSelection } from './side-by-side-scroll.ts'
 import { hunkHoldsOutline, isWhitespaceShown, whitespaceHunksOf, whitespaceRowsOf, whitespaceShownFor } from './whitespace-hunks.ts'
 import { WhitespaceOnlyRow } from './whitespace-quiet-row.ts'
 import { diffSpotUnderKeyOf, FileHeadRef } from './diff-focus-refs.ts'
@@ -107,6 +109,59 @@ const styles = {
   toolbarInfo: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, minWidth: 0 }),
   countAndHidden: css.class({ display: 'inline-flex', alignItems: 'baseline', flexWrap: 'wrap', minWidth: 0 }),
   toolbarActions: css.class({ display: 'flex', alignItems: 'center', gap: 1, flex: 'none', marginInlineStart: 'auto' }),
+  layoutSwitch: css.class({
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 0.25,
+    padding: 0.25,
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'border',
+    borderRadius: 'md',
+    backgroundColor: 'bg-muted',
+    flex: 'none',
+  }),
+  layoutButton: css.class({
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '28px',
+    height: '24px',
+    padding: 0,
+    borderWidth: '0',
+    borderRadius: 'sm',
+    backgroundColor: 'transparent',
+    color: 'fg-muted',
+    cursor: 'pointer',
+    transitionProperty: 'background-color, color',
+    transitionDuration: 'fast',
+    transitionTimingFunction: 'hover',
+    '&[aria-pressed="true"]': { backgroundColor: 'bg-raised', color: 'fg', boxShadow: '0 1px 2px rgb(0 0 0 / 0.12)' },
+    _hover: { color: 'fg' },
+    _focusVisible: { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: 'focus', outlineOffset: '-2px' },
+    _motionReduce: { transitionProperty: 'none' },
+    phone: { minWidth: '44px', minHeight: '44px' },
+  }),
+  layoutIcon: css.class({ position: 'relative', display: 'block', width: '14px', height: '12px' }),
+  layoutUnifiedIcon: css.class({
+    backgroundImage: 'linear-gradient(to bottom, currentColor 0 2px, transparent 2px 5px, currentColor 5px 7px, transparent 7px 10px, currentColor 10px 12px)',
+  }),
+  layoutSplitIcon: css.class({
+    boxSizing: 'border-box',
+    borderWidth: '2px',
+    borderStyle: 'solid',
+    borderColor: 'currentColor',
+    borderRadius: 'xs',
+    '&::after': {
+      content: '""',
+      position: 'absolute',
+      top: '-2px',
+      bottom: '-2px',
+      left: 'calc(50% - 1px)',
+      width: '2px',
+      backgroundColor: 'currentColor',
+    },
+  }),
   file: css.class({
     minWidth: 0,
     borderWidth: '1px',
@@ -114,6 +169,7 @@ const styles = {
     borderColor: 'border',
     borderRadius: 'md',
     overflow: 'hidden',
+    '&[data-diff-sbs-file]': { overflow: 'clip' },
   }),
   fileHeading: css.class({
     margin: 0,
@@ -149,8 +205,24 @@ const styles = {
     fontSize: 'xs',
     lineHeight: 'code',
     '&[data-diff-dragging]': { userSelect: 'none' },
+    '&[data-diff-sbs-select="old"] [data-diff-sbs-side="new"]': { userSelect: 'none' },
+    '&[data-diff-sbs-select="new"] [data-diff-sbs-side="old"]': { userSelect: 'none' },
   }),
   patchContent: css.class({ minWidth: 0 }),
+  sideBySideScroller: css.class({
+    position: 'sticky',
+    bottom: 0,
+    zIndex: 4,
+    display: 'none',
+    width: '100%',
+    overflowX: 'auto',
+    overflowY: 'hidden',
+    height: '12px',
+    boxSizing: 'border-box',
+    scrollbarWidth: 'thin',
+    backgroundColor: 'bg',
+  }),
+  sideBySideSpacer: css.class({ height: '1px' }),
   patchUnwrapped: css.class({
     overflowX: 'auto',
     containerType: 'inline-size',
@@ -311,6 +383,7 @@ const FilePatch = (
   dragActive: boolean,
   choosingLinesActive: boolean,
   wrapLines: boolean,
+  sideBySide: boolean,
   hideWhitespaceChanges: boolean,
   revealedWhitespace: string,
   patchEntry: PatchExpansionFile,
@@ -336,6 +409,7 @@ const FilePatch = (
     dragActive,
     choosingLinesActive,
     wrapLines,
+    sideBySide,
     hideWhitespaceChanges,
     revealedWhitespace,
     pullRequestUrl,
@@ -378,6 +452,7 @@ const DrawnPatch = (
     readonly dragActive?: boolean
     readonly choosingLinesActive?: boolean
     readonly wrapLines: boolean
+    readonly sideBySide: boolean
     readonly hideWhitespaceChanges: boolean
     readonly revealedWhitespace: string
     readonly pullRequestUrl: string
@@ -456,6 +531,7 @@ const DrawnPatch = (
   }
   const patchFile = patch === file.patch ? file : { ...file, patch }
   const hunks = parsedHunksOf(patchFile, patch)
+  const singleColumn = options.sideBySide ? sideBySideSingleColumnOf(hunks) : null
   const entry = options.patchExpansion.entry
   const ready = entry._tag === 'Ready' ? entry : null
   const display = patchBlocksOf({
@@ -522,9 +598,18 @@ const DrawnPatch = (
     }
   }
   const draw = drawDiffBlocks({ blocks, rowsOf: rowsOfHunk, limit: revealLimit, annotations })
-  return h.div
-    .class(options.wrapLines ? styles.patch : `${styles.patch} ${styles.patchUnwrapped}`)
+  const scroller =
+    options.sideBySide && !options.wrapLines && typeof document !== 'undefined'
+      ? h.div
+          .class(styles.sideBySideScroller)
+          .attr('data-diff-sbs-scroller', '')
+          .onMount(SideBySideScroller({}))
+          .children(h.div.class(styles.sideBySideSpacer).attr('data-diff-sbs-scroller-spacer', ''))
+      : null
+  const patchElement = h.div
+    .class(options.sideBySide || options.wrapLines ? styles.patch : `${styles.patch} ${styles.patchUnwrapped}`)
     .attr('data-diff-patch', '')
+    .attr('data-diff-layout', options.sideBySide ? 'side-by-side' : 'unified')
     .attr('data-diff-wrap', options.wrapLines ? 'on' : 'off')
     .attr('data-diff-dragging', dragActive ? '' : undefined)
     .children(
@@ -545,6 +630,8 @@ const DrawnPatch = (
                     side: block.side,
                     lines: block.lines,
                     tones: ready?.tones,
+                    sideBySide: options.sideBySide,
+                    wrapLines: options.wrapLines,
                   })
                 }
                 const { hunk, hunkIndex, hideHeader } = block
@@ -576,6 +663,9 @@ const DrawnPatch = (
                   choiceAnchor,
                   dragActive,
                   choosingLinesActive,
+                  sideBySide: options.sideBySide,
+                  singleColumn,
+                  wrapLines: options.wrapLines,
                 })
               }),
           !whollyQuiet &&
@@ -610,7 +700,9 @@ const DrawnPatch = (
                     .children('Show the next one'),
               ),
         ),
+      scroller,
     )
+  return options.sideBySide && typeof document !== 'undefined' ? patchElement.onMount(SideBySideSelection({})) : patchElement
 }
 
 const CommentCount = (h: ReviewH, { commentCount, hasMoreComments }: FileReview) =>
@@ -634,6 +726,7 @@ const ChangedFile = (
     readonly commentable: boolean
     readonly chooseLines: boolean
     readonly wrapLines: boolean
+    readonly sideBySide: boolean
     readonly hideWhitespaceChanges: boolean
     readonly revealedWhitespace: string
     readonly viewed: ViewedFilesHere | undefined
@@ -644,7 +737,7 @@ const ChangedFile = (
     readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
   },
 ) => {
-  const { file, open, tones, review, context, commentable, chooseLines, wrapLines, viewed } = options
+  const { file, open, tones, review, context, commentable, chooseLines, wrapLines, sideBySide, viewed } = options
   const patchEntry = patchExpansionFileOf(options.patchExpansion, options.changedImageDiffKey, file.path)
   const loadedDiffEntry = loadedDiffFileOf(options.loadedDiffs, options.changedImageDiffKey, file.path)
   const loadedDiffRevealLimit = revealLimitOf(options.loadedDiffs, options.changedImageDiffKey, file.path)
@@ -707,6 +800,7 @@ const ChangedFile = (
           context,
           choiceAnchor,
           wrapLines,
+          sideBySide,
           hideWhitespaceChanges: options.hideWhitespaceChanges,
           revealedWhitespace: options.revealedWhitespace,
           pullRequestUrl: context.pullRequestUrl,
@@ -723,6 +817,7 @@ const ChangedFile = (
             context,
             choiceAnchor: null,
             wrapLines,
+            sideBySide,
             hideWhitespaceChanges: options.hideWhitespaceChanges,
             revealedWhitespace: options.revealedWhitespace,
             pullRequestUrl: context.pullRequestUrl,
@@ -738,6 +833,7 @@ const ChangedFile = (
             dragActive,
             choosingLinesActive,
             wrapLines,
+            sideBySide,
             options.hideWhitespaceChanges,
             options.revealedWhitespace,
             patchEntry,
@@ -755,6 +851,7 @@ const ChangedFile = (
     .class(styles.file)
     .attr('aria-label', file.path)
     .attr('data-diff-file', file.path)
+    .attr('data-diff-sbs-file', sideBySide && !wrapLines ? '' : undefined)
     .children(
       h.h3.class(styles.fileHeading).children(
         h.button
@@ -857,6 +954,26 @@ const LoadMoreFilesFooter = (
     )
 }
 
+const DiffLayoutSwitch = (h: ReviewH, options: { readonly settings: DiffSettings }) => {
+  const { settings } = options
+  const option = (sideBySide: boolean, label: string, icon: string) =>
+    h.button
+      .attr('type', 'button')
+      .class(`${styles.layoutButton} ${phoneTargets}`)
+      .attr('data-pr-diff-layout-option', sideBySide ? 'side-by-side' : 'unified')
+      .attr('aria-label', label)
+      .attr('aria-pressed', String(settings.sideBySide === sideBySide))
+      .attr('data-tip', label)
+      .on('click', PullRequestDetailPanelMessage.ChangedDiffSettings({ settings: { ...settings, sideBySide } }))
+      .children(h.span.class(`${styles.layoutIcon} ${icon}`).attr('aria-hidden', 'true'))
+  return h.div
+    .class(styles.layoutSwitch)
+    .attr('role', 'group')
+    .attr('aria-label', 'Diff layout')
+    .attr('data-pr-diff-layout-switch', '')
+    .children(option(false, 'Unified', styles.layoutUnifiedIcon), option(true, 'Side by side', styles.layoutSplitIcon))
+}
+
 const FilesList = (
   h: ReviewH,
   options: {
@@ -880,9 +997,26 @@ const FilesList = (
     readonly toggleAllFiles: (open: boolean, paths: ReadonlyArray<string>) => PullRequestDetailPanelMessage
     readonly totalFiles?: number | null
     readonly loadMore?: FilesLoadMore
+    readonly layoutNarrow: boolean
   },
 ) => {
-  const { files, folds, tones, review, context, commentable, chooseLines, diffSettings, viewed, changedImages, patchExpansion, loadedDiffs, fileTree } = options
+  const {
+    files,
+    folds,
+    tones,
+    review,
+    context,
+    commentable,
+    chooseLines,
+    diffSettings,
+    viewed,
+    changedImages,
+    patchExpansion,
+    loadedDiffs,
+    fileTree,
+    layoutNarrow,
+  } = options
+  const sideBySide = diffSettings.sideBySide && !layoutNarrow
   const changedImageDiffKey = changedImagesKeyOf(context.pullRequest, context.shownDiff, context.baseBranch ?? null)
   const threads = review?.threads ?? []
   const drawnFiles = visibleDiffFilesOf({
@@ -957,6 +1091,7 @@ const FilesList = (
           viewed !== undefined && ViewedFilesCount(h, { files: files.files, viewed }),
         ),
       h.div.class(styles.toolbarActions).children(
+        !layoutNarrow && DiffLayoutSwitch(h, { settings: diffSettings }),
         DiffOptionsMenu(h, {
           open: options.diffOptionsOpen,
           settings: diffSettings,
@@ -982,41 +1117,45 @@ const FilesList = (
     ),
     viewed !== undefined && ViewedFilesTruncatedNote(h, { viewed }),
     h.div.class(styles.split).children(
-      h.div.class(styles.diffColumn).children(
-        allHidden &&
-          h.div
-            .class(styles.allHidden)
-            .attr('data-pr-test-files-all-hidden', '')
-            .children(h.p.class(styles.allHiddenNote).children(allHiddenSentence), ShowTestFilesButton(h, diffSettings)),
-        ...drawnFiles.map(file =>
-          ChangedFile(h, {
-            file,
-            open: isOpen(file.path),
-            tones: tones[file.path],
-            review,
-            context,
-            commentable,
-            chooseLines,
-            wrapLines: diffSettings.wrapLines,
-            hideWhitespaceChanges: diffSettings.hideWhitespaceChanges,
-            revealedWhitespace: whitespaceShownFor(options.revealedWhitespace, file.path),
-            viewed,
-            changedImages,
-            changedImageDiffKey,
-            patchExpansion,
-            loadedDiffs,
-            toggleFile: options.toggleFile,
-          }),
-        ),
-        review === null
-          ? false
-          : DraftsOffTheDiff(h, new Set(files.files.map(file => file.path)), review.context, {
-              threads: review.threads,
-              filesTruncated: files.truncated,
-              filesAtLimit: review.context.facts.filesAtLimit,
+      h.div
+        .class(styles.diffColumn)
+        .attr('data-pr-diff-column', '')
+        .children(
+          allHidden &&
+            h.div
+              .class(styles.allHidden)
+              .attr('data-pr-test-files-all-hidden', '')
+              .children(h.p.class(styles.allHiddenNote).children(allHiddenSentence), ShowTestFilesButton(h, diffSettings)),
+          ...drawnFiles.map(file =>
+            ChangedFile(h, {
+              file,
+              open: isOpen(file.path),
+              tones: tones[file.path],
+              review,
+              context,
+              commentable,
+              chooseLines,
+              wrapLines: diffSettings.wrapLines,
+              sideBySide,
+              hideWhitespaceChanges: diffSettings.hideWhitespaceChanges,
+              revealedWhitespace: whitespaceShownFor(options.revealedWhitespace, file.path),
+              viewed,
+              changedImages,
+              changedImageDiffKey,
+              patchExpansion,
+              loadedDiffs,
+              toggleFile: options.toggleFile,
             }),
-        LoadMoreFilesFooter(h, { files, ...(options.loadMore === undefined ? null : { loadMore: options.loadMore }) }),
-      ),
+          ),
+          review === null
+            ? false
+            : DraftsOffTheDiff(h, new Set(files.files.map(file => file.path)), review.context, {
+                threads: review.threads,
+                filesTruncated: files.truncated,
+                filesAtLimit: review.context.facts.filesAtLimit,
+              }),
+          LoadMoreFilesFooter(h, { files, ...(options.loadMore === undefined ? null : { loadMore: options.loadMore }) }),
+        ),
       treePane,
     ),
   ]
@@ -1046,6 +1185,7 @@ export interface FilesChangedOptions {
   readonly failedRetry?: { readonly label: string; readonly message: PullRequestDetailPanelMessage }
   readonly totalFiles?: number | null
   readonly loadMore?: FilesLoadMore
+  readonly layoutNarrow?: boolean
 }
 
 const ONE_COMMIT_NEW_COMMITS_MESSAGE =
@@ -1054,6 +1194,7 @@ const ONE_COMMIT_NEW_COMMITS_MESSAGE =
 export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
   const { display, activity, context } = options
   const diffSettings = options.diffSettings ?? defaultDiffSettings
+  const layoutNarrow = options.layoutNarrow ?? false
   const review: FilesReview | null = !options.showReview
     ? null
     : activity._tag === 'Found'
@@ -1135,6 +1276,7 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
               toggleAllFiles: options.toggleAllFiles,
               ...(options.totalFiles === undefined ? null : { totalFiles: options.totalFiles }),
               ...(options.loadMore === undefined ? null : { loadMore: options.loadMore }),
+              layoutNarrow,
             })),
     )
 }

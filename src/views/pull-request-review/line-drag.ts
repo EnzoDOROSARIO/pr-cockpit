@@ -36,18 +36,20 @@ const pressedButtonNear = (doc: Document, key: string, y: number): Element | nul
   return nearest
 }
 
-let pendingStart: { readonly key: string; readonly held: Element | null; readonly y: number } | null = null
+let pendingStart: { readonly key: string; readonly held: Element | null; readonly x: number; readonly y: number } | null = null
 
 export const rememberLineDragStart = (key: string, x: number, y: number): void => {
   const doc = globalThis.document
   const held = doc === undefined || typeof doc.elementFromPoint !== 'function' ? null : pressedButtonAt(doc, key, x, y)
-  pendingStart = { key, held, y }
+  pendingStart = { key, held, x, y }
 }
 
 export interface PointerRowBox {
   readonly ref: DiffLineRef
   readonly top: number
   readonly bottom: number
+  readonly left?: number
+  readonly right?: number
 }
 
 export const lineAtPointerY = (rows: ReadonlyArray<PointerRowBox>, y: number): DiffLineRef | null => {
@@ -70,6 +72,70 @@ export const lineAtPointerY = (rows: ReadonlyArray<PointerRowBox>, y: number): D
   return (rows[found === -1 ? 0 : found] ?? rows[0])?.ref ?? null
 }
 
+export const lineAtPointer = (rows: ReadonlyArray<PointerRowBox>, x: number | undefined, y: number): DiffLineRef | null => {
+  if (rows.length === 0) {
+    return null
+  }
+  if (x === undefined) {
+    return lineAtPointerY(rows, y)
+  }
+  const bounded = rows.filter(
+    (row): row is PointerRowBox & { readonly left: number; readonly right: number } => row.left !== undefined && row.right !== undefined,
+  )
+  if (bounded.length === 0) {
+    return lineAtPointerY(rows, y)
+  }
+  let leftEdge = Number.POSITIVE_INFINITY
+  let rightEdge = Number.NEGATIVE_INFINITY
+  let hasNarrow = false
+  for (const row of bounded) {
+    if (row.left < leftEdge) {
+      leftEdge = row.left
+    }
+    if (row.right > rightEdge) {
+      rightEdge = row.right
+    }
+  }
+  const span = rightEdge - leftEdge
+  if (span <= 0) {
+    return lineAtPointerY(rows, y)
+  }
+  for (const row of bounded) {
+    if (row.right - row.left <= span * 0.75) {
+      hasNarrow = true
+      break
+    }
+  }
+  if (!hasNarrow) {
+    return lineAtPointerY(rows, y)
+  }
+  const split = leftEdge + span / 2
+  const rightColumn = x >= split
+  let aboveRef: DiffLineRef | null = null
+  let aboveBottom = Number.NEGATIVE_INFINITY
+  let belowRef: DiffLineRef | null = null
+  let belowTop = Number.POSITIVE_INFINITY
+  for (const row of bounded) {
+    const center = (row.left + row.right) / 2
+    if (rightColumn ? center < split : center >= split) {
+      continue
+    }
+    if (row.top <= y && y < row.bottom) {
+      return row.ref
+    }
+    if (row.bottom <= y) {
+      if (row.bottom > aboveBottom) {
+        aboveBottom = row.bottom
+        aboveRef = row.ref
+      }
+    } else if (row.top < belowTop) {
+      belowTop = row.top
+      belowRef = row.ref
+    }
+  }
+  return aboveRef ?? belowRef
+}
+
 const readRef = (element: Element): DiffLineRef | null => {
   const side = element.getAttribute('data-diff-row-side')
   const line = Number(element.getAttribute('data-diff-row-line'))
@@ -86,7 +152,7 @@ const rowBoxesOf = (hunk: Element): ReadonlyArray<PointerRowBox> =>
       return []
     }
     const box = element.getBoundingClientRect()
-    return [{ ref, top: box.top, bottom: box.bottom }]
+    return [{ ref, top: box.top, bottom: box.bottom, left: box.left, right: box.right }]
   })
 
 const keyOf = (ref: DiffLineRef): string => diffLineKey('', ref)
@@ -155,8 +221,16 @@ const targetIsButton = (target: EventTarget | null, key: string, button: Element
   return hit !== null && (hit === button || hit.getAttribute('data-pr-line-button') === key)
 }
 
-const pointerOf = (event: Event): { readonly pointerType: string | undefined; readonly clientY: number | undefined; readonly buttons: number | undefined } => ({
+const pointerOf = (
+  event: Event,
+): {
+  readonly pointerType: string | undefined
+  readonly clientX: number | undefined
+  readonly clientY: number | undefined
+  readonly buttons: number | undefined
+} => ({
   pointerType: 'pointerType' in event && typeof event.pointerType === 'string' ? event.pointerType : undefined,
+  clientX: 'clientX' in event && typeof event.clientX === 'number' ? event.clientX : undefined,
   clientY: 'clientY' in event && typeof event.clientY === 'number' ? event.clientY : undefined,
   buttons: 'buttons' in event && typeof event.buttons === 'number' ? event.buttons : undefined,
 })
@@ -177,6 +251,7 @@ export const lineDragStream = (options: { readonly path: string; readonly from: 
         let lastKey = keyOf(options.from)
         const start = pendingStart?.key === key ? pendingStart : null
         pendingStart = null
+        let lastX = start?.x ?? 0
         let lastY = start?.y ?? 0
         let held: Element | null = start?.held ?? null
         if (held !== null && held.isConnected === false) {
@@ -196,20 +271,21 @@ export const lineDragStream = (options: { readonly path: string; readonly from: 
           listeners.length = 0
         }
 
-        const current = (y: number): DiffLineRef | null => {
+        const current = (x: number, y: number): DiffLineRef | null => {
           if (hunk === null) {
             return null
           }
           const rows = rowBoxesOf(hunk)
-          return rows.length === 0 ? null : lineAtPointerY(rows, y)
+          return rows.length === 0 ? null : lineAtPointer(rows, x, y)
         }
 
-        const moveTo = (y: number) => {
+        const moveTo = (x: number, y: number) => {
           if (!active) {
             return
           }
+          lastX = x
           lastY = y
-          const ref = current(y)
+          const ref = current(x, y)
           if (ref === null) {
             return
           }
@@ -247,7 +323,7 @@ export const lineDragStream = (options: { readonly path: string; readonly from: 
             return
           }
           if (pointer.clientY !== undefined) {
-            moveTo(pointer.clientY)
+            moveTo(pointer.clientX ?? lastX, pointer.clientY)
           }
         }
         const onUp = (event: Event) => {
@@ -255,8 +331,9 @@ export const lineDragStream = (options: { readonly path: string; readonly from: 
           if (pointer.pointerType === 'touch' || pointer.pointerType === 'pen') {
             return
           }
+          const x = pointer.clientX ?? lastX
           const y = pointer.clientY ?? lastY
-          const ref = current(y) ?? options.from
+          const ref = current(x, y) ?? options.from
           finish(
             ReviewMessage.ReleasedLineDrag({
               to: ref,
@@ -270,7 +347,7 @@ export const lineDragStream = (options: { readonly path: string; readonly from: 
             cancel()
           }
         }
-        const onScroll = () => moveTo(lastY)
+        const onScroll = () => moveTo(lastX, lastY)
         const onBlur = () => cancel()
         const onContextMenu = () => cancel()
 

@@ -30,18 +30,19 @@ describe('diff settings storage', () => {
     Effect.gen(function* () {
       useBrowserPage()
       expect(yield* readDiffSettings).toEqual(defaultDiffSettings)
-      expect(defaultDiffSettings).toEqual({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false })
+      expect(defaultDiffSettings).toEqual({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false, sideBySide: false })
     }),
   )
 
   it.effect('keeps a choice and reads it back', () =>
     Effect.gen(function* () {
       const held = useBrowserPage()
-      yield* tryToKeepDiffSettings({ wrapLines: false, hideTestFiles: true, hideWhitespaceChanges: true, showFileTree: false })
-      expect(held.get(key)).toBe('{"wrapLines":false,"hideTestFiles":true,"hideWhitespaceChanges":true,"showFileTree":false}')
-      expect(yield* readDiffSettings).toEqual({ wrapLines: false, hideTestFiles: true, hideWhitespaceChanges: true, showFileTree: false })
-      yield* tryToKeepDiffSettings({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false })
-      expect(yield* readDiffSettings).toEqual({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false })
+      yield* tryToKeepDiffSettings({ wrapLines: false, hideTestFiles: true, hideWhitespaceChanges: true, showFileTree: false, sideBySide: false })
+      expect(held.get(key)).toBe('{"wrapLines":false,"hideTestFiles":true,"hideWhitespaceChanges":true,"showFileTree":false,"sideBySide":false}')
+      expect(yield* readDiffSettings).toEqual({ wrapLines: false, hideTestFiles: true, hideWhitespaceChanges: true, showFileTree: false, sideBySide: false })
+      yield* tryToKeepDiffSettings({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false, sideBySide: true })
+      expect(held.get(key)).toBe('{"wrapLines":true,"hideTestFiles":false,"hideWhitespaceChanges":false,"showFileTree":false,"sideBySide":true}')
+      expect(yield* readDiffSettings).toEqual({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false, sideBySide: true })
     }),
   )
 
@@ -49,20 +50,48 @@ describe('diff settings storage', () => {
     for (const stored of ['{', '[]', '"x"', 'null', '{}', '{"wrapLines":"no"}', '{"wrapLines":null,"hideTestFiles":3}', '{"hideWhitespaceChanges":"yes"}']) {
       expect(readDiffSettingsFrom(stored)).toEqual(defaultDiffSettings)
     }
-    expect(readDiffSettingsFrom('{"wrapLines":false}')).toEqual({ wrapLines: false, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false })
-    expect(readDiffSettingsFrom('{"hideTestFiles":true}')).toEqual({ wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false, showFileTree: false })
+    expect(readDiffSettingsFrom('{"wrapLines":false}')).toEqual({
+      wrapLines: false,
+      hideTestFiles: false,
+      hideWhitespaceChanges: false,
+      showFileTree: false,
+      sideBySide: false,
+    })
+    expect(readDiffSettingsFrom('{"hideTestFiles":true}')).toEqual({
+      wrapLines: true,
+      hideTestFiles: true,
+      hideWhitespaceChanges: false,
+      showFileTree: false,
+      sideBySide: false,
+    })
     expect(readDiffSettingsFrom('{"hideWhitespaceChanges":true}')).toEqual({
       wrapLines: true,
       hideTestFiles: false,
       hideWhitespaceChanges: true,
       showFileTree: false,
+      sideBySide: false,
     })
-    expect(readDiffSettingsFrom('{"showFileTree":true}')).toEqual({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: true })
+    expect(readDiffSettingsFrom('{"showFileTree":true}')).toEqual({
+      wrapLines: true,
+      hideTestFiles: false,
+      hideWhitespaceChanges: false,
+      showFileTree: true,
+      sideBySide: false,
+    })
+    expect(readDiffSettingsFrom('{"sideBySide":true}')).toEqual({
+      wrapLines: true,
+      hideTestFiles: false,
+      hideWhitespaceChanges: false,
+      showFileTree: false,
+      sideBySide: true,
+    })
+    expect(readDiffSettingsFrom('{"sideBySide":"yes"}')).toEqual(defaultDiffSettings)
     expect(readDiffSettingsFrom('{"wrapLines":false,"hideTestFiles":"no","hideWhitespaceChanges":true}')).toEqual({
       wrapLines: false,
       hideTestFiles: false,
       hideWhitespaceChanges: true,
       showFileTree: false,
+      sideBySide: false,
     })
   })
 
@@ -77,27 +106,29 @@ describe('diff settings storage', () => {
         },
       })
       expect(yield* readDiffSettings).toEqual(defaultDiffSettings)
-      yield* tryToKeepDiffSettings({ wrapLines: false, hideTestFiles: true, hideWhitespaceChanges: true, showFileTree: false })
+      yield* tryToKeepDiffSettings({ wrapLines: false, hideTestFiles: true, hideWhitespaceChanges: true, showFileTree: false, sideBySide: false })
     }),
   )
 
   it.effect('tells the other panels of the page and hears another window, reading unreadable values as defaults', () =>
     Effect.gen(function* () {
       const held = useBrowserPage()
-      expect(yield* heardDuring(tryToKeepDiffSettings({ wrapLines: false, hideTestFiles: true, hideWhitespaceChanges: true, showFileTree: false }))).toEqual([
-        { wrapLines: false, hideTestFiles: true, hideWhitespaceChanges: true, showFileTree: false },
-      ])
+      expect(
+        yield* heardDuring(
+          tryToKeepDiffSettings({ wrapLines: false, hideTestFiles: true, hideWhitespaceChanges: true, showFileTree: false, sideBySide: false }),
+        ),
+      ).toEqual([{ wrapLines: false, hideTestFiles: true, hideWhitespaceChanges: true, showFileTree: false, sideBySide: false }])
       held.set(key, '{"wrapLines":true,"hideTestFiles":false,"hideWhitespaceChanges":true}')
       expect(yield* heardDuring(Effect.sync(() => globalThis.window.dispatchEvent(storageEvent(key))))).toEqual([
-        { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true, showFileTree: false },
+        { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true, showFileTree: false, sideBySide: false },
       ])
       held.set(key, 'not json')
       expect(yield* heardDuring(Effect.sync(() => globalThis.window.dispatchEvent(storageEvent(key))))).toEqual([
-        { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false },
+        { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false, sideBySide: false },
       ])
       held.clear()
       expect(yield* heardDuring(Effect.sync(() => globalThis.window.dispatchEvent(storageEvent(null))))).toEqual([
-        { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false },
+        { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false, sideBySide: false },
       ])
     }),
   )
