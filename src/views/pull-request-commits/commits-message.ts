@@ -12,7 +12,7 @@ export const CommitsMessage = UiSchema.TaggedEnum({
   RetriedList: {},
   RetriedCommit: {},
   ToggledCommitFile: { path: Schema.String, open: Schema.Boolean },
-  ToggledAllCommitFiles: { open: Schema.Boolean },
+  ToggledAllCommitFiles: { open: Schema.Boolean, paths: Schema.optionalKey(Schema.Array(Schema.String)) },
   LoadedCommits: { pullRequest: PullRequestTarget, output: PullRequestCommitsOutput },
   FailedReadCommits: { pullRequest: PullRequestTarget, message: Schema.String },
   LoadedCommitFiles: { pullRequest: PullRequestTarget, sha: Schema.String, output: PullRequestCommitFilesOutput },

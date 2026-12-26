@@ -47,7 +47,7 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   GotChangedImageMessage: { message: ChangedImageMessage },
   CompletedHighlightPullRequestFiles: { tones: PullRequestFileTones },
   ToggledFile: { path: Schema.String, open: Schema.Boolean },
-  ToggledAllFiles: { open: Schema.Boolean },
+  ToggledAllFiles: { open: Schema.Boolean, paths: Schema.optionalKey(Schema.Array(Schema.String)) },
   OpenedDiffOptions: {},
   ClosedDiffOptions: {},
   ChangedDiffSettings: { settings: DiffSettings },

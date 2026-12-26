@@ -53,6 +53,7 @@ export const DiffOptionsMenu = (
   options: {
     readonly open: boolean
     readonly settings: DiffSettings
+    readonly showHideTestFiles: boolean
   },
 ) => {
   const { settings } = options
@@ -88,6 +89,15 @@ export const DiffOptionsMenu = (
                         settings: { ...settings, wrapLines: !settings.wrapLines },
                       }),
                   }),
+                  options.showHideTestFiles &&
+                    OptionRow(h, {
+                      label: 'Hide test files',
+                      checked: settings.hideTestFiles,
+                      onChange: () =>
+                        PullRequestDetailPanelMessage.ChangedDiffSettings({
+                          settings: { ...settings, hideTestFiles: !settings.hideTestFiles },
+                        }),
+                    }),
                 ),
             ),
           ),

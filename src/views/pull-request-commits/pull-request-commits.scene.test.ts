@@ -1,7 +1,7 @@
 import { HtmlCommand } from '@effect/ui/html'
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Dialog, DialogEvents } from '@effect/ui-kit'
-import { Subscription } from '@effect/ui'
+import { Component, Subscription } from '@effect/ui'
 import { Locator } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
 import { DateTime, Effect } from 'effect'
@@ -39,6 +39,8 @@ import { HighlightPullRequestCommitFiles, ReadPullRequestCommitFiles, ReadPullRe
 import { gotViewedFilesMessage, PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { ReadPullRequestViewedFiles } from '../pull-request-viewed-files/viewed-files-commands.ts'
 import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
+import { KeepDiffSettings } from '../pull-request-detail/diff-settings-commands.ts'
+import type { DiffSettings } from '../pull-request-detail/diff-settings-storage.ts'
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
 import { highlightToneSources, toneSourcesOf } from '../pull-request-detail/pull-request-file-tones.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
@@ -123,6 +125,7 @@ interface SceneOptions {
   readonly filesHead?: string
   readonly truncatedFiles?: boolean
   readonly drafts?: ReviewDrafts
+  readonly diffSettings?: DiffSettings
 }
 
 const sceneOf = (options: SceneOptions = {}) =>
@@ -130,7 +133,13 @@ const sceneOf = (options: SceneOptions = {}) =>
     const shown = options.detail ?? detail
     const activity = options.activity ?? makePullRequestActivity({ headSha: shown.headSha })
     const s = yield* HtmlScene.make(PullRequestDetailPanel, {})
-    s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
+    s.resolve(
+      ReadPullRequestPanelParams,
+      PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({
+        params: writePullRequestPanelParams(target),
+        ...(options.diffSettings === undefined ? null : { diffSettings: options.diffSettings }),
+      }),
+    )
     return settleDetailReads(s, {
       detail: makeFoundDetailPage(shown),
       activity,
@@ -1224,6 +1233,66 @@ describe('Pull request panel: commits of a pull request', () => {
       s.expect(chooserButton).toHaveText('2222222 Second commit')
       s.expect(Locator.attr('data-diff-file', 'src/commit-change.ts')).toExist()
       expect(s.current.pending.some(entry => entry.command.name === 'pr-cockpit/ReadPullRequestCommitFiles')).toBe(false)
+    }),
+  )
+
+  it.effect('applies the hiding and wrap settings to one commit and keeps them when going back to all changes', () =>
+    Effect.gen(function* () {
+      const normal = makePullRequestFile({ path: 'src/commit-change.ts' })
+      const testFile = makePullRequestFile({ path: 'src/commit-change.test.ts' })
+      const s = yield* filesScene({
+        diffSettings: { wrapLines: false, hideTestFiles: true },
+        files: [makePullRequestFile(), makePullRequestFile({ path: 'src/queue.test.ts' })],
+      })
+      s.expect(Locator.attr('data-diff-file', 'src/queue.ts'))
+        .toExist()
+        .expect(Locator.attr('data-diff-file', 'src/queue.test.ts'))
+        .toBeAbsent()
+        .expect(Locator.attr('data-diff-patch'))
+        .toHaveAttribute('data-diff-wrap', 'off')
+        .expect(Locator.attr('data-pr-test-files-hidden'))
+        .toHaveText(', 1 test file hidden')
+      openWithList(s)
+      yield* pickCommit(s, sha2, commitFilesFound(sha2, { files: [normal, testFile] }))
+      s.expect(Locator.attr('data-diff-file', 'src/commit-change.ts'))
+        .toExist()
+        .expect(Locator.attr('data-diff-file', 'src/commit-change.test.ts'))
+        .toBeAbsent()
+        .expect(Locator.attr('data-pr-files-listed'))
+        .toHaveText('2 files')
+        .expect(Locator.attr('data-pr-test-files-hidden'))
+        .toHaveText(', 1 test file hidden')
+        .expect(Locator.attr('data-diff-patch'))
+        .toHaveAttribute('data-diff-wrap', 'off')
+      s.click(Locator.attr('data-pr-test-files-show')).expect(Locator.attr('data-diff-file', 'src/commit-change.test.ts')).toExist()
+      s.resolve(KeepDiffSettings, Component.noop)
+      s.click(button('All changes'))
+        .expectHas(ReadPullRequestViewedFiles.make({ pullRequest: target, readSeq: 2, afterWrite: 0 }))
+        .expect(Locator.attr('data-diff-file', 'src/queue.test.ts'))
+        .toExist()
+      settleViewedRead(s)
+    }),
+  )
+
+  it.effect('hides and counts a chosen test file on all changes once its choice is no longer visible', () =>
+    Effect.gen(function* () {
+      const testFile = makePullRequestFile({ path: 'src/queue.test.ts' })
+      const s = yield* filesScene({
+        diffSettings: { wrapLines: true, hideTestFiles: false },
+        files: [makePullRequestFile(), testFile],
+      })
+      openWithList(s)
+      yield* pickCommit(s, sha2, commitFilesFound(sha2, { files: [makePullRequestFile(), testFile] }))
+      s.expect(Locator.attr('data-diff-file', 'src/queue.test.ts')).toExist()
+      s.click(Locator.inside(Locator.attr('data-diff-file', 'src/queue.test.ts'), button('Choose line 2'))).resolve(...focused)
+      s.subscription('diff-settings-changes', PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings: { wrapLines: true, hideTestFiles: true } }))
+      s.expect(Locator.attr('data-diff-file', 'src/queue.test.ts')).toExist()
+      s.click(button('All changes')).expectHas(ReadPullRequestViewedFiles.make({ pullRequest: target, readSeq: 2, afterWrite: 0 }))
+      settleViewedRead(s)
+      s.expect(Locator.attr('data-diff-file', 'src/queue.test.ts'))
+        .toBeAbsent()
+        .expect(Locator.attr('data-pr-test-files-hidden'))
+        .toHaveText(', 1 test file hidden')
     }),
   )
 })

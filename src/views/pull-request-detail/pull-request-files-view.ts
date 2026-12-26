@@ -13,9 +13,11 @@ import { DraftsOffTheDiff, FileReviewLeftovers, fileReviewOf, hasFileReview, Und
 import type { FileReview } from '../pull-request-review/file-review-view.ts'
 import { LineCommentButton } from '../pull-request-review/line-comment-button.ts'
 import { phoneTargets } from '@notrecode/web-plugin/design'
+import { isTestFilePath } from '../../domain/test-file.ts'
 import { DiffOptionsMenu } from './diff-options-menu.ts'
 import { defaultDiffSettings } from './diff-settings-storage.ts'
 import type { DiffSettings } from './diff-settings-storage.ts'
+import { drawnDiffFiles, hiddenTestFilesOf, keptTestFilePathsOf, missingDraftPathsOf } from './diff-visibility.ts'
 import { headerOffersLoadNewCommits, quickApprovalShowsLoadFailure } from '../pull-request-review/quick-approval.ts'
 import { NewCommitsNotice } from '../pull-request-review/review-notices.ts'
 import { ChosenLinesBar, ChooseLineButton } from '../pull-request-handoff/chosen-lines-view.ts'
@@ -35,7 +37,7 @@ import { DiffRow } from './diff-row.ts'
 import { ChangedImageArea } from './changed-image-view.ts'
 import { changedImageEntryOf, changedImagesKeyOf } from './changed-images-state.ts'
 import type { ChangedImagesState } from './changed-images-state.ts'
-import type { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
+import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { parsedHunksOf } from './parsed-patch-hunks.ts'
 import { tokensOfLine } from './pull-request-file-tones.ts'
 import type { FileTones, PullRequestFileTones } from './pull-request-file-tones.ts'
@@ -65,6 +67,7 @@ const styles = {
     fontSize: 'sm',
   }),
   toolbarInfo: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, minWidth: 0 }),
+  countAndHidden: css.class({ display: 'inline-flex', alignItems: 'baseline', flexWrap: 'wrap', minWidth: 0 }),
   toolbarActions: css.class({ display: 'flex', alignItems: 'center', gap: 1, flex: 'none', marginInlineStart: 'auto' }),
   file: css.class({
     minWidth: 0,
@@ -214,6 +217,22 @@ const styles = {
   hunkHeader: css.class({ paddingBlock: 0.25, paddingInline: 1, backgroundColor: 'accent-subtle', color: 'fg-muted', overflowWrap: 'anywhere' }),
   note: css.class({ margin: 0, paddingBlock: 1, paddingInline: 1.25, color: 'fg-muted', fontSize: 'sm' }),
   chooseHint: css.class({ margin: 0, color: 'fg-muted', fontSize: 'sm' }),
+  allHidden: css.class({
+    display: 'flex',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 1,
+    paddingBlock: 1,
+    paddingInline: 1.25,
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'border',
+    borderRadius: 'md',
+    backgroundColor: 'bg-muted',
+    color: 'fg-muted',
+    fontSize: 'sm',
+  }),
+  allHiddenNote: css.class({ margin: 0, minWidth: 0, overflowWrap: 'anywhere' }),
 }
 
 const missingPatchTexts = {
@@ -428,6 +447,19 @@ const ReviewBar = (h: ReviewH, context: ReviewContext) => {
   )
 }
 
+const ShowTestFilesButton = (h: ReviewH, settings: DiffSettings) =>
+  h.button
+    .attr('type', 'button')
+    .class(`${buttonClasses.ghostSm} ${phoneTargets}`)
+    .attr('data-pr-test-files-show', '')
+    .on('click', PullRequestDetailPanelMessage.ChangedDiffSettings({ settings: { ...settings, hideTestFiles: false } }))
+    .children('Show')
+
+const hiddenFilesSentence = (hidden: { readonly count: number; readonly withDiscussionOrComments: number }): string =>
+  `${hidden.count} test ${hidden.count === 1 ? 'file' : 'files'} hidden${
+    hidden.withDiscussionOrComments === 0 ? '' : `, ${hidden.withDiscussionOrComments} with discussions or comments not sent`
+  }`
+
 const FilesList = (
   h: ReviewH,
   options: {
@@ -440,43 +472,82 @@ const FilesList = (
     readonly chooseLines: boolean
     readonly diffSettings: DiffSettings
     readonly diffOptionsOpen: boolean
+    readonly revealedFiles: ReadonlyArray<string>
     readonly viewed?: ViewedFilesHere
     readonly changedImages: ChangedImagesState
     readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
-    readonly toggleAllFiles: (open: boolean) => PullRequestDetailPanelMessage
+    readonly toggleAllFiles: (open: boolean, paths: ReadonlyArray<string>) => PullRequestDetailPanelMessage
     readonly truncatedText?: string
   },
 ) => {
   const { files, folds, tones, review, context, commentable, chooseLines, diffSettings, viewed, changedImages } = options
   const changedImageDiffKey = changedImagesKeyOf(context.pullRequest, context.shownDiff, context.baseBranch ?? null)
+  const threads = review?.threads ?? []
+  const keptTestFilePaths = keptTestFilePathsOf({
+    allChanges: review !== null,
+    revealedFiles: options.revealedFiles,
+    context,
+    threads,
+    missingDraftPaths: missingDraftPathsOf(files.files, context),
+  })
+  const drawnFiles = drawnDiffFiles(files.files, diffSettings, keptTestFilePaths)
+  const hidden = hiddenTestFilesOf({ files: files.files, drawnPaths: new Set(drawnFiles.map(file => file.path)), threads, context })
+  const allHidden = files.files.length > 0 && drawnFiles.length === 0 && hidden.count > 0
+  const hasTestFile = files.files.some(file => isTestFilePath(file.path))
   const initiallyOpen = initiallyOpenPaths(files.files)
   const isOpen = (path: string) => folds[path] ?? initiallyOpen.has(path)
-  const anyOpen = files.files.some(file => isOpen(file.path))
+  const anyOpen = drawnFiles.some(file => isOpen(file.path))
+  const hiddenSentence = hiddenFilesSentence(hidden)
+  const allHiddenSentence = `${
+    files.files.length === 1 ? 'The only changed file is a test file' : `All ${files.files.length} changed files are test files`
+  }, hidden${hidden.withDiscussionOrComments === 0 ? '' : `, ${hidden.withDiscussionOrComments} with discussions or comments not sent`}.`
   return [
     h.div.class(styles.toolbar).children(
       h.div
         .class(styles.toolbarInfo)
         .children(
           h.span
-            .attr('data-pr-files-listed', String(files.files.length))
+            .class(styles.countAndHidden)
             .children(
-              files.truncated
-                ? (options.truncatedText ?? `The first ${files.files.length} files. Open the pull request on its forge to see the rest.`)
-                : `${files.files.length} ${files.files.length === 1 ? 'file' : 'files'}`,
+              h.span
+                .attr('data-pr-files-listed', String(files.files.length))
+                .children(
+                  files.truncated
+                    ? (options.truncatedText ?? `The first ${files.files.length} files. Open the pull request on its forge to see the rest.`)
+                    : `${files.files.length} ${files.files.length === 1 ? 'file' : 'files'}`,
+                ),
+              hidden.count > 0 && !allHidden && h.span.attr('data-pr-test-files-hidden', '').children(`, ${hiddenSentence}`),
             ),
+          hidden.count > 0 && !allHidden && ShowTestFilesButton(h, diffSettings),
           viewed !== undefined && ViewedFilesCount(h, { files: files.files, viewed }),
         ),
       h.div.class(styles.toolbarActions).children(
-        DiffOptionsMenu(h, { open: options.diffOptionsOpen, settings: diffSettings }),
-        h.button
-          .attr('type', 'button')
-          .class(`${buttonClasses.ghostSm} ${phoneTargets}`)
-          .on('click', options.toggleAllFiles(!anyOpen))
-          .children(anyOpen ? 'Collapse all' : 'Expand all'),
+        DiffOptionsMenu(h, {
+          open: options.diffOptionsOpen,
+          settings: diffSettings,
+          showHideTestFiles: hasTestFile || diffSettings.hideTestFiles,
+        }),
+        drawnFiles.length > 0 &&
+          h.button
+            .attr('type', 'button')
+            .class(`${buttonClasses.ghostSm} ${phoneTargets}`)
+            .on(
+              'click',
+              options.toggleAllFiles(
+                !anyOpen,
+                drawnFiles.map(file => file.path),
+              ),
+            )
+            .children(anyOpen ? 'Collapse all' : 'Expand all'),
       ),
     ),
     viewed !== undefined && ViewedFilesTruncatedNote(h, { viewed }),
-    ...files.files.map(file =>
+    allHidden &&
+      h.div
+        .class(styles.allHidden)
+        .attr('data-pr-test-files-all-hidden', '')
+        .children(h.p.class(styles.allHiddenNote).children(allHiddenSentence), ShowTestFilesButton(h, diffSettings)),
+    ...drawnFiles.map(file =>
       ChangedFile(h, {
         file,
         open: isOpen(file.path),
@@ -502,12 +573,13 @@ export interface FilesChangedOptions {
   readonly tones: PullRequestFileTones
   readonly diffSettings?: DiffSettings
   readonly diffOptionsOpen?: boolean
+  readonly revealedFiles?: ReadonlyArray<string>
   readonly activity: ActivityDisplay
   readonly context: ReviewContext
   readonly viewed?: ViewedFilesHere
   readonly changedImages?: ChangedImagesState
   readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
-  readonly toggleAllFiles: (open: boolean) => PullRequestDetailPanelMessage
+  readonly toggleAllFiles: (open: boolean, paths: ReadonlyArray<string>) => PullRequestDetailPanelMessage
   readonly header?: View.Input<PullRequestDetailPanelMessage>
   readonly showReview: boolean
   readonly emptyText?: string
@@ -586,6 +658,7 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
               tones: options.tones,
               diffSettings,
               diffOptionsOpen: options.diffOptionsOpen ?? false,
+              revealedFiles: options.revealedFiles ?? [],
               review,
               context,
               commentable,

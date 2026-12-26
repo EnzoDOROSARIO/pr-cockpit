@@ -30,25 +30,28 @@ describe('diff settings storage', () => {
     Effect.gen(function* () {
       useBrowserPage()
       expect(yield* readDiffSettings).toEqual(defaultDiffSettings)
-      expect(defaultDiffSettings).toEqual({ wrapLines: true })
+      expect(defaultDiffSettings).toEqual({ wrapLines: true, hideTestFiles: false })
     }),
   )
 
   it.effect('keeps a choice and reads it back', () =>
     Effect.gen(function* () {
       const held = useBrowserPage()
-      yield* tryToKeepDiffSettings({ wrapLines: false })
-      expect(held.get(key)).toBe('{"wrapLines":false}')
-      expect(yield* readDiffSettings).toEqual({ wrapLines: false })
-      yield* tryToKeepDiffSettings({ wrapLines: true })
-      expect(yield* readDiffSettings).toEqual({ wrapLines: true })
+      yield* tryToKeepDiffSettings({ wrapLines: false, hideTestFiles: true })
+      expect(held.get(key)).toBe('{"wrapLines":false,"hideTestFiles":true}')
+      expect(yield* readDiffSettings).toEqual({ wrapLines: false, hideTestFiles: true })
+      yield* tryToKeepDiffSettings({ wrapLines: true, hideTestFiles: false })
+      expect(yield* readDiffSettings).toEqual({ wrapLines: true, hideTestFiles: false })
     }),
   )
 
   it('gives the defaults for unreadable storage and each missing or bad field', () => {
-    for (const stored of ['{', '[]', '"x"', 'null', '{}', '{"wrapLines":"no"}', '{"wrapLines":null}']) {
+    for (const stored of ['{', '[]', '"x"', 'null', '{}', '{"wrapLines":"no"}', '{"wrapLines":null,"hideTestFiles":3}']) {
       expect(readDiffSettingsFrom(stored)).toEqual(defaultDiffSettings)
     }
+    expect(readDiffSettingsFrom('{"wrapLines":false}')).toEqual({ wrapLines: false, hideTestFiles: false })
+    expect(readDiffSettingsFrom('{"hideTestFiles":true}')).toEqual({ wrapLines: true, hideTestFiles: true })
+    expect(readDiffSettingsFrom('{"wrapLines":false,"hideTestFiles":"no"}')).toEqual({ wrapLines: false, hideTestFiles: false })
   })
 
   it.effect('gives the defaults when the browser refuses to read its storage and ignores a failed write', () =>
@@ -62,20 +65,20 @@ describe('diff settings storage', () => {
         },
       })
       expect(yield* readDiffSettings).toEqual(defaultDiffSettings)
-      yield* tryToKeepDiffSettings({ wrapLines: false })
+      yield* tryToKeepDiffSettings({ wrapLines: false, hideTestFiles: true })
     }),
   )
 
   it.effect('tells the other panels of the page and hears another window, reading unreadable values as defaults', () =>
     Effect.gen(function* () {
       const held = useBrowserPage()
-      expect(yield* heardDuring(tryToKeepDiffSettings({ wrapLines: false }))).toEqual([{ wrapLines: false }])
-      held.set(key, '{"wrapLines":true}')
-      expect(yield* heardDuring(Effect.sync(() => globalThis.window.dispatchEvent(storageEvent(key))))).toEqual([{ wrapLines: true }])
+      expect(yield* heardDuring(tryToKeepDiffSettings({ wrapLines: false, hideTestFiles: true }))).toEqual([{ wrapLines: false, hideTestFiles: true }])
+      held.set(key, '{"wrapLines":true,"hideTestFiles":false}')
+      expect(yield* heardDuring(Effect.sync(() => globalThis.window.dispatchEvent(storageEvent(key))))).toEqual([{ wrapLines: true, hideTestFiles: false }])
       held.set(key, 'not json')
-      expect(yield* heardDuring(Effect.sync(() => globalThis.window.dispatchEvent(storageEvent(key))))).toEqual([{ wrapLines: true }])
+      expect(yield* heardDuring(Effect.sync(() => globalThis.window.dispatchEvent(storageEvent(key))))).toEqual([{ wrapLines: true, hideTestFiles: false }])
       held.clear()
-      expect(yield* heardDuring(Effect.sync(() => globalThis.window.dispatchEvent(storageEvent(null))))).toEqual([{ wrapLines: true }])
+      expect(yield* heardDuring(Effect.sync(() => globalThis.window.dispatchEvent(storageEvent(null))))).toEqual([{ wrapLines: true, hideTestFiles: false }])
     }),
   )
 })

@@ -509,6 +509,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   fileTones: PullRequestFileTones,
   diffSettings: DiffSettings,
   diffOptionsOpen: Schema.Boolean,
+  revealedFiles: Schema.Array(Schema.String),
   viewedFiles: ViewedFilesState,
   changedImages: ChangedImagesState,
   refreshing: Schema.Boolean,
@@ -603,6 +604,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     fileFolds: {},
     diffSettings: $.model.restored ? $.model.diffSettings : (diffSettings ?? defaultDiffSettings),
     diffOptionsOpen: false,
+    revealedFiles: [],
     viewedFiles: forgottenViewedFilesState($.model.viewedFiles),
     changedImages: forgetChangedImages($.model.changedImages),
     loadFailure: null,
@@ -992,9 +994,20 @@ const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFile
   return after.read ? startPendingViewedRead(evolved, target) : evolved
 })
 
-const toggledAllFiles = PullRequestDetailPanelDef.update('ToggledAllFiles', ($, { open }) => {
+const toggledAllFiles = PullRequestDetailPanelDef.update('ToggledAllFiles', ($, { open, paths }) => {
   const answer = latestValueOf($.model.files)
-  return answer?._tag === 'Found' ? $.evolve({ fileFolds: Object.fromEntries(answer.files.files.map(file => [file.path, open])) }) : $.model
+  if (answer?._tag !== 'Found') {
+    return $.model
+  }
+  const chosen = paths ?? answer.files.files.map(file => file.path)
+  if (chosen.length === 0) {
+    return $.model
+  }
+  const folds = { ...$.model.fileFolds }
+  for (const path of chosen) {
+    folds[path] = open
+  }
+  return $.evolve({ fileFolds: folds })
 })
 
 const openedDiffOptions = PullRequestDetailPanelDef.update('OpenedDiffOptions', $ => ($.model.diffOptionsOpen ? $.model : $.evolve({ diffOptionsOpen: true })))
@@ -1002,17 +1015,25 @@ const openedDiffOptions = PullRequestDetailPanelDef.update('OpenedDiffOptions', 
 const closedDiffOptions = PullRequestDetailPanelDef.update('ClosedDiffOptions', $ => ($.model.diffOptionsOpen ? $.evolve({ diffOptionsOpen: false }) : $.model))
 
 const changedDiffSettings = PullRequestDetailPanelDef.update('ChangedDiffSettings', ($, { settings }) => {
-  if ($.model.diffSettings.wrapLines === settings.wrapLines) {
+  const previous = $.model.diffSettings
+  if (previous.wrapLines === settings.wrapLines && previous.hideTestFiles === settings.hideTestFiles) {
     return $.model
   }
-  return $.evolve({ diffSettings: settings }).run(KeepDiffSettings.make({ settings }))
+  return $.evolve({
+    diffSettings: settings,
+    ...(previous.hideTestFiles === settings.hideTestFiles ? null : { revealedFiles: [] }),
+  }).run(KeepDiffSettings.make({ settings }))
 })
 
 const receivedDiffSettings = PullRequestDetailPanelDef.update('ReceivedDiffSettings', ($, { settings }) => {
-  if ($.model.diffSettings.wrapLines === settings.wrapLines) {
+  const previous = $.model.diffSettings
+  if (previous.wrapLines === settings.wrapLines && previous.hideTestFiles === settings.hideTestFiles) {
     return $.model
   }
-  return $.evolve({ diffSettings: settings })
+  return $.evolve({
+    diffSettings: settings,
+    ...(previous.hideTestFiles === settings.hideTestFiles ? null : { revealedFiles: [] }),
+  })
 })
 
 const actionFactsOf = (model: PullRequestDetailPanelModel) => {
@@ -1547,6 +1568,8 @@ const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullReque
         view: 'files',
         commits: commits => showAllChanges(commits),
         fileFolds: folds => ({ ...folds, [ask.path]: true }),
+        revealedFiles: paths => (paths.includes(ask.path) ? paths : [...paths, ask.path]),
+        diffOptionsOpen: false,
       })
       const settled = allChangesOnScreen(shown.model) ? shown.evolve({ review: review => settleReviewShownShas(review, true) }) : shown
       return seedViewedFolds(entered ? startViewedReadWhenShown(settled, pullRequest) : settled)
@@ -1779,6 +1802,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       fileTones: {},
       diffSettings: defaultDiffSettings,
       diffOptionsOpen: false,
+      revealedFiles: [],
       viewedFiles: initialViewedFilesState,
       changedImages: initialChangedImagesState,
       refreshing: false,
@@ -1999,6 +2023,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           fileTones: model.fileTones,
           diffSettings: model.diffSettings,
           diffOptionsOpen: model.diffOptionsOpen,
+          revealedFiles: model.revealedFiles,
           viewedFiles: model.viewedFiles,
           changedImages: model.changedImages,
           activity: displayPullRequestActivity(model.activity),

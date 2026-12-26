@@ -2931,14 +2931,24 @@
     {
       "id": "pull-request-diff-options",
       "title": "Choose how the files of a pull request show",
-      "summary": "In Files changed, Diff options opens a menu with Wrap long lines; the choice is kept in this browser, applies to every pull request and to one-commit diffs, and other open panels follow a change made in one of them. With wrapping off a long line stays on one row and its file scrolls sideways inside its own frame, while its line numbers, signs and comment buttons stay in view and threads, drafts and comment boxes keep the visible width.",
+      "summary": "In Files changed, Diff options opens a menu with Wrap long lines and, when the diff has a test file or hiding is on, Hide test files; each choice is kept in this browser, applies to every pull request and to one-commit diffs, and other open panels follow a change made in one of them. With wrapping off a long line stays on one row and its file scrolls sideways inside its own frame, while its line numbers, signs and comment buttons stay in view and threads, drafts and comment boxes keep the visible width. Test and mock paths from common conventions are hidden from the drawn list only, at the last moment: the count, viewed count, drafts, review submission and hand-off keep every file. Beside the count the hidden test files are named, with how many hold discussions or comments not sent, and a Show button turns hiding off; when every file is a test file the list says so with the same button. A draft on a hidden file is never announced as missing and is sent as usual; a comment box open on a test file keeps it shown, and asking for a hidden file opens, reveals and reaches it while the setting stays on and other tests stay hidden. Collapse and Expand all act on the files drawn and changing either setting keeps the folds.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.files"],
       "proof": [
         {
           "kind": "unit",
+          "file": "src/domain/test-file.test.ts",
+          "test": "tells test and mock paths from product paths"
+        },
+        {
+          "kind": "unit",
           "file": "src/views/pull-request-detail/diff-settings-storage.test.ts",
           "test": "keeps a choice and reads it back"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/diff-settings-storage.test.ts",
+          "test": "gives the defaults for unreadable storage and each missing or bad field"
         },
         {
           "kind": "unit",
@@ -2948,7 +2958,7 @@
         {
           "kind": "scene",
           "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
-          "test": "follows a wrap change from another panel without writing it back"
+          "test": "follows every wrap and hiding change from another panel without writing it back"
         },
         {
           "kind": "scene",
@@ -2959,6 +2969,46 @@
           "kind": "scene",
           "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
           "test": "starts with the wrap choice it was opened with"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "hides test files, counts the hidden ones with discussions, keeps counts full and Show turns the setting off"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "offers Hide test files only when the diff has a test file or the setting is on"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "keeps a hidden test file out of the off-diff notice and sends its draft as usual"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "keeps a test file whose comment box is open shown while hiding is on"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "reveals the hidden test file a comment asks for, open and reached, keeping the setting on and the other tests hidden"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "folds only the files drawn, and keeps every fold when hiding changes"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "says when every changed file is a test file, with a Show button and never an empty list"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-commits/pull-request-commits.scene.test.ts",
+          "test": "applies the hiding and wrap settings to one commit and keeps them when going back to all changes"
         },
         {
           "kind": "story",

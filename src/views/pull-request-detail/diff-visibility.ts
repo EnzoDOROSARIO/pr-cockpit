@@ -1,0 +1,138 @@
+import { draftStandingIn } from '../../domain/diff-placement.ts'
+import type { ReviewThread } from '../../domain/pull-request-activity.ts'
+import type { PullRequestFile } from '../../domain/pull-request-files.ts'
+import { isTestFilePath } from '../../domain/test-file.ts'
+import { visibleChosenLinesOf } from '../pull-request-handoff/chosen-lines-state.ts'
+import type { ReviewField } from '../pull-request-review/pull-request-review-message.ts'
+import type { ReviewContext } from '../pull-request-review/review-context.ts'
+import type { DiffSettings } from './diff-settings-storage.ts'
+
+const threadPathOfId = (threads: ReadonlyArray<ReviewThread>, threadId: string): string | null => threads.find(thread => thread.id === threadId)?.path ?? null
+
+const threadPathOfComment = (context: ReviewContext, threads: ReadonlyArray<ReviewThread>, commentId: string): string | null => {
+  for (const thread of threads) {
+    const comments = [...thread.comments, ...(context.review.laterComments[thread.id]?.comments ?? [])]
+    if (comments.some(comment => comment.id === commentId)) {
+      return thread.path
+    }
+  }
+  return null
+}
+
+const unhandledField = (field: never): never => {
+  throw new Error(`Unhandled review field: ${JSON.stringify(field)}`)
+}
+
+export const fieldPathOf = (field: ReviewField, context: ReviewContext, threads: ReadonlyArray<ReviewThread>): string | null => {
+  switch (field._tag) {
+    case 'Line':
+      return field.anchor.path
+    case 'Reply':
+      return threadPathOfId(threads, field.threadId)
+    case 'Edit':
+      return field.place === 'thread' ? threadPathOfComment(context, threads, field.commentId) : null
+    case 'Comment':
+    case 'Summary':
+      return null
+  }
+  return unhandledField(field)
+}
+
+export const openCommentPathsOf = (context: ReviewContext, threads: ReadonlyArray<ReviewThread>): ReadonlySet<string> => {
+  const paths = new Set<string>()
+  for (const { field } of context.review.drafts.texts) {
+    const path = fieldPathOf(field, context, threads)
+    if (path !== null) {
+      paths.add(path)
+    }
+  }
+  if (context.review.choosing !== null) {
+    paths.add(context.review.choosing.path)
+  }
+  if (context.review.choosingLines !== null) {
+    paths.add(context.review.choosingLines.path)
+  }
+  return paths
+}
+
+export const missingDraftPathsOf = (files: ReadonlyArray<PullRequestFile>, context: ReviewContext): ReadonlySet<string> => {
+  const paths = new Set<string>()
+  const shown = new Set(files.map(file => file.path))
+  for (const comment of context.review.drafts.comments) {
+    if (shown.has(comment.anchor.path) && draftStandingIn(files, comment) === 'missing') {
+      paths.add(comment.anchor.path)
+    }
+  }
+  return paths
+}
+
+export const keptTestFilePathsOf = (options: {
+  readonly allChanges: boolean
+  readonly revealedFiles: ReadonlyArray<string>
+  readonly context: ReviewContext
+  readonly threads: ReadonlyArray<ReviewThread>
+  readonly missingDraftPaths: ReadonlySet<string>
+}): ReadonlySet<string> => {
+  const paths = new Set<string>()
+  const visibleChoice = visibleChosenLinesOf(options.context.chosenLines, options.context.shownDiff)
+  if (visibleChoice !== null) {
+    paths.add(visibleChoice.anchor.path)
+  }
+  if (options.allChanges) {
+    for (const path of options.revealedFiles) {
+      paths.add(path)
+    }
+    for (const path of openCommentPathsOf(options.context, options.threads)) {
+      paths.add(path)
+    }
+    for (const path of options.missingDraftPaths) {
+      paths.add(path)
+    }
+  }
+  return paths
+}
+
+export const drawnDiffFiles = (
+  files: ReadonlyArray<PullRequestFile>,
+  settings: DiffSettings,
+  keptTestFilePaths: ReadonlySet<string>,
+): ReadonlyArray<PullRequestFile> => (settings.hideTestFiles ? files.filter(file => !isTestFilePath(file.path) || keptTestFilePaths.has(file.path)) : files)
+
+const hasDiscussionOrUnsentComment = (path: string, threads: ReadonlyArray<ReviewThread>, context: ReviewContext): boolean => {
+  if (threads.some(thread => thread.path === path)) {
+    return true
+  }
+  const threadPathsOnFile = new Set(threads.flatMap(thread => (thread.path === path ? [thread.id] : [])))
+  const { drafts } = context.review
+  return (
+    drafts.comments.some(comment => comment.anchor.path === path) ||
+    drafts.texts.some(({ field }) => fieldPathOf(field, context, threads) === path) ||
+    drafts.unanswered.some(write => {
+      if (write._tag === 'SubmitReview') {
+        return write.comments.some(comment => comment.anchor.path === path)
+      }
+      if (write._tag === 'Reply') {
+        return threadPathsOnFile.has(write.threadId)
+      }
+      return write._tag === 'EditComment' && write.place === 'thread' && threadPathOfComment(context, threads, write.commentId) === path
+    })
+  )
+}
+
+export interface HiddenTestFiles {
+  readonly count: number
+  readonly withDiscussionOrComments: number
+}
+
+export const hiddenTestFilesOf = (options: {
+  readonly files: ReadonlyArray<PullRequestFile>
+  readonly drawnPaths: ReadonlySet<string>
+  readonly threads: ReadonlyArray<ReviewThread>
+  readonly context: ReviewContext
+}): HiddenTestFiles => {
+  const hidden = options.files.filter(file => isTestFilePath(file.path) && !options.drawnPaths.has(file.path))
+  return {
+    count: hidden.length,
+    withDiscussionOrComments: hidden.filter(file => hasDiscussionOrUnsentComment(file.path, options.threads, options.context)).length,
+  }
+}

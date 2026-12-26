@@ -461,6 +461,7 @@ export interface FoundPullRequestOptions {
   readonly fileTones: PullRequestFileTones
   readonly diffSettings: DiffSettings
   readonly diffOptionsOpen: boolean
+  readonly revealedFiles: ReadonlyArray<string>
   readonly viewedFiles: ViewedFilesState
   readonly changedImages: ChangedImagesState
   readonly activity: ActivityDisplay
@@ -532,6 +533,7 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
           tones: options.fileTones,
           diffSettings: options.diffSettings,
           diffOptionsOpen: options.diffOptionsOpen,
+          revealedFiles: options.revealedFiles,
           activity: options.activity,
           context,
           commits: options.commits,

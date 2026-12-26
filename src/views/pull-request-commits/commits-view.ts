@@ -172,6 +172,7 @@ export interface FilesChangedWithCommitsOptions {
   readonly tones: PullRequestFileTones
   readonly diffSettings: DiffSettings
   readonly diffOptionsOpen: boolean
+  readonly revealedFiles: ReadonlyArray<string>
   readonly activity: ActivityDisplay
   readonly context: ReviewContext
   readonly viewedFiles: ViewedFilesState
@@ -231,6 +232,7 @@ export const FilesChangedWithCommits = (h: ReviewH, options: FilesChangedWithCom
     tones: allChanges ? options.tones : chosen._tag === 'Found' ? chosen.tones : {},
     diffSettings: options.diffSettings,
     diffOptionsOpen: options.diffOptionsOpen,
+    revealedFiles: options.revealedFiles,
     activity: options.activity,
     context,
     changedImages: options.changedImages,
@@ -239,8 +241,8 @@ export const FilesChangedWithCommits = (h: ReviewH, options: FilesChangedWithCom
       ? (path, open) => PullRequestDetailPanelMessage.ToggledFile({ path, open })
       : (path, open) => commitsMessage(CommitsMessage.ToggledCommitFile({ path, open })),
     toggleAllFiles: allChanges
-      ? open => PullRequestDetailPanelMessage.ToggledAllFiles({ open })
-      : open => commitsMessage(CommitsMessage.ToggledAllCommitFiles({ open })),
+      ? (open, paths) => PullRequestDetailPanelMessage.ToggledAllFiles({ open, ...(paths === undefined ? null : { paths }) })
+      : (open, paths) => commitsMessage(CommitsMessage.ToggledAllCommitFiles({ open, ...(paths === undefined ? null : { paths }) })),
     header,
     showReview: allChanges,
     ...(allChanges

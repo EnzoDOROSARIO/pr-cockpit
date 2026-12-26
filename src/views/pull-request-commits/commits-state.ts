@@ -192,12 +192,16 @@ export const commitsTransition = (state: PullRequestCommitsState, message: Commi
       if (chosen._tag !== 'Found') {
         return unchanged(state)
       }
+      const paths = message.paths ?? chosen.files.files.map(file => file.path)
+      if (paths.length === 0) {
+        return unchanged(state)
+      }
       return {
         state: {
           ...state,
           chosen: {
             ...chosen,
-            folds: Object.fromEntries(chosen.files.files.map(file => [file.path, message.open])),
+            folds: { ...chosen.folds, ...Object.fromEntries(paths.map(path => [path, message.open])) },
           },
         },
         effects: [],

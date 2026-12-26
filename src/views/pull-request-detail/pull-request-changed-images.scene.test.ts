@@ -1,4 +1,5 @@
 import { HtmlCommand } from '@effect/ui/html'
+import { Component } from '@effect/ui'
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Locator } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
@@ -30,6 +31,8 @@ import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import { ChangedImageMessage } from './changed-image-message.ts'
 import { ReadPullRequestChangedImage } from './changed-image-commands.ts'
 import { DrawChangedImage } from './changed-image-view.ts'
+import { KeepDiffSettings } from './diff-settings-commands.ts'
+import type { DiffSettings } from './diff-settings-storage.ts'
 import {
   HighlightPullRequestFiles,
   PullRequestDetailPanel,
@@ -83,13 +86,20 @@ const button = (name: string | RegExp) => HtmlLocator.role('button', { name })
 const inFile = (path: string, locator: Locator.Locator) => Locator.inside(Locator.attr('data-diff-file', path), locator)
 const focused = [HtmlCommand.Focus, { found: true }] as const
 
-const summaryScene = Effect.gen(function* () {
-  const s = yield* HtmlScene.make(PullRequestDetailPanel, {})
-  s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
-  return settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: activityAt() })
-})
+const summaryScene = (diffSettings?: DiffSettings) =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(PullRequestDetailPanel, {})
+    s.resolve(
+      ReadPullRequestPanelParams,
+      PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({
+        params: writePullRequestPanelParams(target),
+        ...(diffSettings === undefined ? null : { diffSettings }),
+      }),
+    )
+    return settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: activityAt() })
+  })
 
-const settleViewedRead = (s: Effect.Success<typeof summaryScene>, headSha = head) =>
+const settleViewedRead = (s: Effect.Success<ReturnType<typeof summaryScene>>, headSha = head) =>
   s.resolve(
     ReadPullRequestViewedFiles,
     PullRequestDetailPanelMessage.GotViewedFilesMessage({
@@ -102,9 +112,9 @@ const settleViewedRead = (s: Effect.Success<typeof summaryScene>, headSha = head
     }),
   )
 
-const filesScene = (files: ReadonlyArray<PullRequestFile>, headSha = head) =>
+const filesScene = (files: ReadonlyArray<PullRequestFile>, headSha = head, diffSettings?: DiffSettings) =>
   Effect.gen(function* () {
-    const s = yield* summaryScene
+    const s = yield* summaryScene(diffSettings)
     s.click(button(/^Files changed/u))
     settleActivityRead(s, activityAt(headSha))
     s.resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output: filesOutput(files, headSha) }))
@@ -161,6 +171,25 @@ const commitsOutput = (commits: ReadonlyArray<PullRequestCommit>): PullRequestCo
 })
 
 describe('Pull request panel: changed images', () => {
+  it.effect('hides a test image and shows it again with its image still read', () =>
+    Effect.gen(function* () {
+      const file = imageFile({ path: 'tests/__snapshots__/a.png', status: 'added' })
+      const s = yield* filesScene([makePullRequestFile(), file], head, { wrapLines: true, hideTestFiles: true })
+      s.expect(Locator.attr('data-diff-file', file.path)).toBeAbsent().expect(Locator.attr('data-pr-test-files-hidden')).toHaveText(', 1 test file hidden')
+      expect(hasPending(s, 'pr-cockpit/ReadPullRequestChangedImage')).toBe(false)
+
+      s.click(Locator.attr('data-pr-test-files-show'))
+      s.resolve(KeepDiffSettings, Component.noop)
+      s.expect(Locator.attr('data-diff-file', file.path)).toExist().expect(Locator.attr('data-pr-test-files-hidden')).toBeAbsent()
+      s.expect(inFile(file.path, Locator.attr('data-show-image'))).toExist()
+      pressShowImage(s, file.path)
+      answerImage(s, file.path, foundImage(absent, imageSide(2)))
+      s.expect(inFile(file.path, Locator.attr('data-changed-image-frame', 'after'))).toExist()
+      s.mounted(DrawChangedImage({ mediaType: 'image/png', bytes: imageBytes(2) }), { url: 'blob:test-after', width: 32, height: 20 })
+      s.expect(inFile(file.path, Locator.tag('img'))).toHaveCount(1)
+    }),
+  )
+
   it.effect('asks for no image before the press, shows Show image where a binary has no diff, and keeps the diff of an SVG below it', () =>
     Effect.gen(function* () {
       const svg = makePullRequestFile({
