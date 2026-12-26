@@ -827,6 +827,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
   const target = Option.getOrNull(readPullRequestPanelParams(params))
   const remark = readPullRequestPanelRemark(params)
   const arrival: RemarkArrival = remark === null ? initialRemarkArrival : { _tag: 'Searching', anchor: remark, tried: [] }
+  const sameTarget = $.model.target !== null && target !== null && samePullRequestTarget($.model.target, target)
   const restored = $.evolve({
     restored: true,
     target,
@@ -856,7 +857,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     detailReadAsked: false,
     timeline: initialTimelineState,
     reactors: initialReactorsState,
-    review: resetQuickApproval($.model.review),
+    review: resetQuickApproval(sameTarget ? $.model.review : { ...$.model.review, discardQuestion: null }),
   })
   const step = target === null ? restored : seedViewedFolds(startViewedReadWhenShown(readPullRequestAgain(restored, target), target))
   return target === null || remark === null ? step : step.emit(IslandEvents.PanelMoved({ params: { remark: '' } }))

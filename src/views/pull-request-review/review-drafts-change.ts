@@ -7,6 +7,34 @@ import { writeTaskKey } from './review-task-keys.ts'
 
 export const noReviewDrafts: ReviewDrafts = { comments: [], texts: [], unanswered: [] }
 
+const sameKeptComment = Schema.toEquivalence(KeptComment)
+
+export const askedCommentsStillUnchanged = (asked: ReadonlyArray<KeptComment>, current: ReadonlyArray<KeptComment>): ReadonlyArray<KeptComment> =>
+  current.filter(comment => asked.some(kept => sameKeptComment(kept, comment)))
+
+export const isUnfinishedEditOf = (comment: KeptComment, text: string): boolean => text.trim() !== '' && text !== comment.body
+
+export const draftsAfterDiscardingComments = (drafts: ReviewDrafts, discarded: ReadonlyArray<KeptComment>): ReviewDrafts => {
+  if (discarded.length === 0) {
+    return drafts
+  }
+  const comments = drafts.comments.filter(comment => !discarded.some(kept => sameKeptComment(kept, comment)))
+  const remainingAnchors = new Set(comments.map(comment => reviewAnchorKey(comment.anchor)))
+  const removed = new Map(discarded.map(comment => [reviewAnchorKey(comment.anchor), comment]))
+  const texts = drafts.texts.filter(({ field, text }) => {
+    if (field._tag !== 'Line') {
+      return true
+    }
+    const anchor = reviewAnchorKey(field.anchor)
+    const comment = removed.get(anchor)
+    if (comment === undefined || remainingAnchors.has(anchor)) {
+      return true
+    }
+    return isUnfinishedEditOf(comment, text)
+  })
+  return { ...drafts, comments, texts }
+}
+
 const DraftEntry = Schema.TaggedUnion({ Comment: { comment: KeptComment }, Text: { text: FieldText }, Unanswered: { write: PullRequestReviewWrite } })
 type DraftEntry = typeof DraftEntry.Type
 

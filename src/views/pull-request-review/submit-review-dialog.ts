@@ -15,6 +15,8 @@ import {
   loadedHeadShaOf,
   newCommitsOfReview,
   refusalNamesLoadedCommit,
+  reviewBeingSent,
+  reviewSendNotConfirmed,
   submissionStandingOf,
   taskOf,
   verdictInForce,
@@ -22,9 +24,11 @@ import {
 import { FILE_NOT_LISTED_SENTENCE } from './pull-request-review-state.ts'
 import type { ReviewFacts, ShownDraftStanding, SubmissionBlock, SubmissionStanding } from './pull-request-review-state.ts'
 import { reviewing } from './review-context.ts'
+import type { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
 import { ReviewTextArea, SUBMIT_REVIEW_DIALOG_ID, TaskProblem } from './review-field-view.ts'
 import { DraftStorageNotices, MaybeSentNotice, NewCommitsNotice } from './review-notices.ts'
+import { askedCommentsStillUnchanged, isUnfinishedEditOf } from './review-drafts-change.ts'
 import { APPROVAL_DOES_NOT_COUNT_TEXT } from './quick-approval.ts'
 
 const styles = {
@@ -79,6 +83,7 @@ const styles = {
   }),
   verdictLabel: css.class({ display: 'inline-flex', alignItems: 'center', gap: 0.5, fontSize: 'sm', fontWeight: 'medium', lineHeight: 'snug' }),
   commentsBlock: css.class({ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }),
+  commentsHeadingRow: css.class({ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 0.75, minWidth: 0 }),
   commentsHeading: css.class({ margin: 0, color: 'fg-muted', fontSize: 'xs', fontWeight: 'medium' }),
   comments: css.class({
     display: 'flex',
@@ -116,6 +121,8 @@ const styles = {
   statusBlocked: css.class({ margin: 0, minWidth: 0, color: 'fg', fontSize: 'xs', overflowWrap: 'anywhere' }),
   note: css.class({ margin: 0, color: 'fg-muted', fontSize: 'sm' }),
   submit: css.class({ phone: { width: '100%' } }),
+  discardSheet: css.class({ maxWidth: '400px', phone: { maxWidth: '100%' } }),
+  discardBackdrop: css.class({ position: 'fixed', phone: { position: 'absolute' } }),
 }
 
 const verdictTexts: Readonly<Record<ReviewVerdict, { readonly label: string; readonly hint: string }>> = {
@@ -249,6 +256,85 @@ const KeptCommentRow = (h: ReviewH, comment: KeptComment, standing: ShownDraftSt
     )
 }
 
+const DISCARD_COMMENTS_DIALOG_ID = 'pull-request-discard-comments'
+
+export const discardQuestionText = (hasSummary: boolean, unfinished: number): string => {
+  const base = 'They have not been sent and cannot be brought back.'
+  const unfinishedText = unfinished === 1 ? 'unfinished comment' : 'unfinished comments'
+  if (hasSummary && unfinished > 0) {
+    return `${base} Your review summary and ${unfinishedText} stay.`
+  }
+  if (hasSummary) {
+    return `${base} Your review summary stays.`
+  }
+  if (unfinished > 0) {
+    return `${base} Your ${unfinishedText} ${unfinished === 1 ? 'stays' : 'stay'}.`
+  }
+  return base
+}
+
+const DiscardCommentsQuestion = (
+  h: ReviewH,
+  options: {
+    readonly open: boolean
+    readonly count: number
+    readonly text: string
+    readonly blocked: boolean
+    readonly onCancel: PullRequestDetailPanelMessage
+    readonly onConfirm: PullRequestDetailPanelMessage
+  },
+) => {
+  const { count, text, blocked } = options
+  const countLabel = `${count} ${count === 1 ? 'comment' : 'comments'}`
+  return Dialog(h, {
+    key: DISCARD_COMMENTS_DIALOG_ID,
+    props: { open: options.open, id: DISCARD_COMMENTS_DIALOG_ID, modal: true, disablePointerDismissal: true, forceRenderBackdrop: true },
+    onEmit: {
+      RequestedOpen: () => undefined,
+      RequestedClose: () => options.onCancel,
+      Settled: ({ open }) => (open ? undefined : reviewing(ReviewMessage.DiscardQuestionSettled())),
+    },
+    view: confirmDialog =>
+      h.div.children(
+        confirmDialog
+          .portal(h.dialog)
+          ?.attr('role', 'alertdialog')
+          .children(
+            confirmDialog.backdrop(h.div.class(`${dialogClasses.backdrop} ${styles.discardBackdrop}`)),
+            confirmDialog
+              .viewport(h.div.class(dialogClasses.layer))
+              .children(
+                confirmDialog
+                  .popup(h.div.class(`${dialogClasses.sheet} ${styles.discardSheet} ${phoneTargets}`).attr('data-pr-discard-comments', ''))
+                  .children(
+                    confirmDialog.title(h.h2.class(dialogClasses.title)).children(`Discard ${countLabel}?`),
+                    confirmDialog.description(h.p.class(styles.note)).children(text),
+                    h.div
+                      .class(dialogClasses.actions)
+                      .children(
+                        confirmDialog.initialFocus(
+                          h.button
+                            .attr('type', 'button')
+                            .class(buttonClasses.secondarySm)
+                            .attr('data-pr-discard-cancel', '')
+                            .on('click', options.onCancel)
+                            .children('Cancel'),
+                        ),
+                        h.button
+                          .attr('type', 'button')
+                          .class(buttonClasses.danger)
+                          .attr('data-pr-discard-confirm', '')
+                          .disabled(blocked)
+                          .on('click', options.onConfirm)
+                          .children(`Discard ${countLabel}`),
+                      ),
+                  ),
+              ),
+          ),
+      ),
+  })
+}
+
 export const SubmitReviewDialog = (h: ReviewH, options: { readonly context: ReviewContext; readonly facts: ReviewFacts }) => {
   const { facts } = options
   const { review, permissions } = options.context
@@ -256,10 +342,22 @@ export const SubmitReviewDialog = (h: ReviewH, options: { readonly context: Revi
   const task = taskOf(review, 'summary')
   const running = isTaskRunning(task)
   const { comments } = review.drafts
-  const keptKeys = new Set(comments.map(({ anchor }) => reviewAnchorKey(anchor)))
+  const keptByAnchor = new Map(comments.map(comment => [reviewAnchorKey(comment.anchor), comment]))
   const unfinished = review.drafts.texts.filter(
-    ({ field, text }) => field._tag === 'Line' && text.trim() !== '' && !keptKeys.has(reviewAnchorKey(field.anchor)),
+    ({ field, text }) => field._tag === 'Line' && text.trim() !== '' && !keptByAnchor.has(reviewAnchorKey(field.anchor)),
   ).length
+  const unfinishedInQuestion = review.drafts.texts.filter(({ field, text }) => {
+    if (field._tag !== 'Line' || text.trim() === '') {
+      return false
+    }
+    const kept = keptByAnchor.get(reviewAnchorKey(field.anchor))
+    return kept === undefined || isUnfinishedEditOf(kept, text)
+  }).length
+  const hasSummary = (fieldTextOf(review, summary) ?? '').trim() !== ''
+  const discardState = review.discardQuestion
+  const discardPlan = discardState === null ? [] : askedCommentsStillUnchanged(discardState.asked, comments)
+  const discardBlocked = reviewBeingSent(review) || reviewSendNotConfirmed(review)
+  const discardOpen = discardState !== null
   const standing = submissionStandingOf(review, facts)
   const { diff } = facts
   const { newCommits } = newCommitsOfReview(review, facts)
@@ -322,10 +420,23 @@ export const SubmitReviewDialog = (h: ReviewH, options: { readonly context: Revi
                     placeholder: verdict === 'approve' || (verdict === 'comment' && comments.length > 0) ? 'Summary (optional)' : 'Summarize your review',
                     closes: false,
                     context: options.context,
+                    finalFocusOnClose: discardState !== null && !discardState.open && comments.length < 2 ? DISCARD_COMMENTS_DIALOG_ID : null,
                   }),
                   comments.length > 0 &&
                     h.div.class(styles.commentsBlock).children(
-                      h.h3.class(styles.commentsHeading).children(commentsHeading),
+                      h.div
+                        .class(styles.commentsHeadingRow)
+                        .children(
+                          h.h3.class(styles.commentsHeading).children(commentsHeading),
+                          comments.length >= 2 &&
+                            h.button
+                              .attr('type', 'button')
+                              .class(buttonClasses.ghostXs)
+                              .attr('data-pr-discard-all', '')
+                              .disabled(discardBlocked)
+                              .on('click', reviewing(ReviewMessage.ClickedDiscardKeptComments()))
+                              .children('Discard all'),
+                        ),
                       h.ul
                         .class(styles.comments)
                         .attr('aria-label', commentsHeading)
@@ -383,6 +494,15 @@ export const SubmitReviewDialog = (h: ReviewH, options: { readonly context: Revi
                       .children(running ? 'Submitting…' : 'Submit review'),
                   ),
                 ),
+              discardOpen &&
+                DiscardCommentsQuestion(h, {
+                  open: discardState?.open === true,
+                  count: discardState?.open === true ? discardPlan.length : (discardState?.asked.length ?? 0),
+                  text: discardQuestionText(hasSummary, unfinishedInQuestion),
+                  blocked: discardBlocked,
+                  onCancel: reviewing(ReviewMessage.CancelledDiscardKeptComments()),
+                  onConfirm: reviewing(ReviewMessage.ConfirmedDiscardKeptComments()),
+                }),
             ),
           ),
         ),

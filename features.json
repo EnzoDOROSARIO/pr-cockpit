@@ -5522,6 +5522,50 @@
           "test": "does nothing when a mutation finds the column it already watches"
         }
       ]
+    },
+    {
+      "id": "discard-review-comments",
+      "title": "Discard every pending review comment at once after asking",
+      "summary": "In the Submit review window, beside the count of comments, a quiet Discard all button shows from two comments up. Pressing it asks with this plugin’s own alert question, Cancel first and Escape closing only the question, and the question counts and removes exactly the comments the person was told about: a comment another window adds or changes is kept, and one being edited with different text keeps that text open as unfinished. The verdict, summary, unfinished texts, unanswered writes and the window stay. It is not possible while the review is being sent or an earlier send is unanswered, a panel that moves to another pull request clears the question, and the removal reaches storage and every open window at once.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.writeReview"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/discard-kept-comments.test.ts",
+          "test": "removes exactly the comments counted, keeping the verdict, summary, unfinished texts and unanswered writes"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/discard-kept-comments.test.ts",
+          "test": "keeps a comment another window adds or changes while the question is open"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/discard-kept-comments.test.ts",
+          "test": "does not open or confirm while the review is being sent or an earlier send is unanswered"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/discard-question-move.story.test.ts",
+          "test": "clears the question on another pull request and a late confirm discards nothing"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/discard-kept-comments.scene.test.ts",
+          "test": "asks from the submit review window with the count, offering Cancel first and the count on Discard"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/discard-kept-comments.scene.test.ts",
+          "test": "keeps the submit review window open on Cancel and Escape, with every comment still there"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/discard-kept-comments.scene.test.ts",
+          "test": "removes the counted comments on confirm and keeps the summary, unfinished text and edited kept comment text"
+        }
+      ]
     }
   ]
 }

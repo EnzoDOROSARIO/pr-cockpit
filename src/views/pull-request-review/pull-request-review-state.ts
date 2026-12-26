@@ -19,10 +19,18 @@ import { PullRequestWriteFailure, writeFailureOf } from '../pull-request-actions
 import { HandoffSubject } from '../pull-request-handoff/handoff-state.ts'
 import { readFailureMessage } from '../queries/read-failure-message.ts'
 import { parsedHunksOf } from '../pull-request-detail/parsed-patch-hunks.ts'
-import { ReviewDialog, ReviewDrafts, reviewFieldKey } from './pull-request-review-message.ts'
-import { addedUnansweredKeys, matchesWrite, noReviewDrafts, shownDraftsAfterKeeping, storedDraftsAfter } from './review-drafts-change.ts'
+import { KeptComment, ReviewDialog, ReviewDrafts, reviewFieldKey } from './pull-request-review-message.ts'
+import {
+  addedUnansweredKeys,
+  askedCommentsStillUnchanged,
+  draftsAfterDiscardingComments,
+  matchesWrite,
+  noReviewDrafts,
+  shownDraftsAfterKeeping,
+  storedDraftsAfter,
+} from './review-drafts-change.ts'
 import { reactionTaskKey, threadCommentsTaskKey, writeTaskKey } from './review-task-keys.ts'
-import type { KeptComment, ReviewField, ReviewMessage } from './pull-request-review-message.ts'
+import type { ReviewField, ReviewMessage } from './pull-request-review-message.ts'
 import { acceptedReviewAfterWrite, cancelQuickApprovalArmed, quickApprovalClickOf, quickApprovalWriteAccepted, settleQuickApproval } from './quick-approval.ts'
 
 const AcceptedReview = Schema.Struct({
@@ -79,6 +87,7 @@ export const PullRequestReviewState = Schema.Struct({
   choosing: Schema.NullOr(Schema.Struct({ path: Schema.NonEmptyString, from: DiffLineRef, to: DiffLineRef })),
   choosingLines: Schema.NullOr(Schema.Struct({ fieldKey: Schema.String, path: Schema.NonEmptyString })),
   allReviewersShown: Schema.Boolean,
+  discardQuestion: Schema.NullOr(Schema.Struct({ asked: Schema.Array(KeptComment), open: Schema.Boolean })),
 })
 export type PullRequestReviewState = typeof PullRequestReviewState.Type
 
@@ -112,6 +121,7 @@ export const initialReviewState: PullRequestReviewState = {
   choosing: null,
   choosingLines: null,
   allReviewersShown: false,
+  discardQuestion: null,
 }
 
 export interface ReviewFacts {
@@ -178,7 +188,7 @@ const isAt = (anchor: ReviewAnchor) => {
   return (comment: { readonly anchor: ReviewAnchor }) => reviewAnchorKey(comment.anchor) === key
 }
 
-export const taskOf = (review: PullRequestReviewState, key: string): ReviewTask | null => review.tasks.find(task => task.key === key) ?? null
+export const taskOf = (review: Pick<PullRequestReviewState, 'tasks'>, key: string): ReviewTask | null => review.tasks.find(task => task.key === key) ?? null
 
 export const isTaskRunning = (task: ReviewTask | null): boolean => task !== null && task.failure === null
 
@@ -218,8 +228,27 @@ export const unsavedEditsOf = (review: PullRequestReviewState): ReadonlyArray<Re
     return text === null || text === body ? [] : [anchor]
   })
 
-export const unansweredWriteOf = (review: PullRequestReviewState, taskKey: string): PullRequestReviewWrite | null =>
+export const unansweredWriteOf = (review: Pick<PullRequestReviewState, 'tasks' | 'drafts'>, taskKey: string): PullRequestReviewWrite | null =>
   isTaskRunning(taskOf(review, taskKey)) ? null : (review.drafts.unanswered.find(write => writeTaskKey(write) === taskKey) ?? null)
+
+export const reviewBeingSent = (review: Pick<PullRequestReviewState, 'tasks'>): boolean => isTaskRunning(taskOf(review, 'summary'))
+
+export const reviewSendNotConfirmed = (review: Pick<PullRequestReviewState, 'tasks' | 'drafts'>): boolean => unansweredWriteOf(review, 'summary') !== null
+
+const discardCommentsBlocked = (review: Pick<PullRequestReviewState, 'tasks' | 'drafts'>): boolean => reviewBeingSent(review) || reviewSendNotConfirmed(review)
+
+const discardPlanIn = (review: PullRequestReviewState): ReadonlyArray<KeptComment> =>
+  review.discardQuestion === null ? [] : askedCommentsStillUnchanged(review.discardQuestion.asked, review.drafts.comments)
+
+const discardQuestionSettled = (review: PullRequestReviewState): PullRequestReviewState => {
+  if (review.discardQuestion === null || !review.discardQuestion.open) {
+    return review
+  }
+  if (discardCommentsBlocked(review) || discardPlanIn(review).length === 0) {
+    return { ...review, discardQuestion: { ...review.discardQuestion, open: false } }
+  }
+  return review
+}
 
 export type SubmissionBlock =
   | { readonly _tag: 'NoVerdict' }
@@ -721,8 +750,33 @@ const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessa
       return review.choosingLines === null ? step(review) : step({ ...review, choosingLines: null })
     case 'RemovedKeptComment': {
       const stays = review.drafts.comments.filter(comment => !isAt(message.anchor)(comment))
-      return step({ ...review, drafts: { ...review.drafts, comments: stays } })
+      return step(discardQuestionSettled({ ...review, drafts: { ...review.drafts, comments: stays } }))
     }
+    case 'ClickedDiscardKeptComments': {
+      if (review.discardQuestion?.open === true || review.drafts.comments.length < 2 || discardCommentsBlocked(review)) {
+        return step(review)
+      }
+      return step({ ...review, discardQuestion: { asked: [...review.drafts.comments], open: true } })
+    }
+    case 'CancelledDiscardKeptComments':
+      return review.discardQuestion?.open === true ? step({ ...review, discardQuestion: { ...review.discardQuestion, open: false } }) : step(review)
+    case 'ConfirmedDiscardKeptComments': {
+      const question = review.discardQuestion
+      if (question === null || !question.open || discardCommentsBlocked(review)) {
+        return step(review)
+      }
+      const discarded = discardPlanIn(review)
+      if (discarded.length === 0) {
+        return step({ ...review, discardQuestion: { ...question, open: false } })
+      }
+      return step({
+        ...review,
+        drafts: draftsAfterDiscardingComments(review.drafts, discarded),
+        discardQuestion: { ...question, open: false },
+      })
+    }
+    case 'DiscardQuestionSettled':
+      return step(review.discardQuestion === null || review.discardQuestion.open ? review : { ...review, discardQuestion: null })
     case 'ToggledThread':
       return step({ ...review, threadFolds: { ...review.threadFolds, [message.threadId]: message.open } })
     case 'ToggledReactionPicker':
@@ -745,7 +799,7 @@ const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessa
           )
     }
     case 'OpenedDialog': {
-      const opened = cancelQuickApprovalArmed(review)
+      const opened = { ...cancelQuickApprovalArmed(review), discardQuestion: null }
       if (message.dialog === 'reviewers') {
         return searchedReviewers({ ...opened, dialog: 'reviewers', reviewerSearch: idleReviewerSearch }, '')
       }
@@ -756,9 +810,9 @@ const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessa
     }
     case 'ClosedDialog': {
       if (review.dialog === 'reviewers') {
-        return step({ ...review, dialog: null })
+        return step({ ...review, dialog: null, discardQuestion: null })
       }
-      return step({ ...review, dialog: null, shownShas: shownShasWhenClosed(review, facts) })
+      return step({ ...review, dialog: null, discardQuestion: null, shownShas: shownShasWhenClosed(review, facts) })
     }
     case 'ToggledAllReviewersShown':
       return step({ ...review, allReviewersShown: !review.allReviewersShown })
@@ -830,7 +884,7 @@ const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessa
         change.before.unanswered.some(
           write => write._tag === 'SubmitReview' && !change.after.unanswered.some(kept => writeTaskKey(kept) === writeTaskKey(write)),
         )
-      const next = {
+      const next = discardQuestionSettled({
         ...review,
         kept: storedDraftsAfter(review.kept, change),
         drafts,
@@ -840,7 +894,7 @@ const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessa
         verdictToPick: pickedAway ? true : review.verdictToPick,
         ...(removedSubmitReview ? { approvalArmedOn: null, approvalConfirmable: false } : null),
         approvalSettledElsewhere: review.approvalSettledElsewhere || removedApproval,
-      }
+      })
       return removedApproval ? step(next, { _tag: 'ReadAgain' }) : step(next)
     }
     case 'SucceededWriteReview':

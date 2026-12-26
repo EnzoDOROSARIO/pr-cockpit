@@ -112,6 +112,7 @@ export const ReviewTextArea = (
     readonly closes: boolean
     readonly context: ReviewContext
     readonly framed?: boolean
+    readonly finalFocusOnClose?: string | null
   },
 ) => {
   const { field, text } = options
@@ -120,7 +121,10 @@ export const ReviewTextArea = (
     .ref(ReviewFieldRef.at(reviewFieldKey(field)))
     .attr('aria-label', options.label)
     // The dialog's own way to name what takes the focus once it is gone: without it, its trigger would.
-    .attr('data-final-focus', options.context.review.fieldToFocusOnClose === reviewFieldKey(field) ? SUBMIT_REVIEW_DIALOG_ID : undefined)
+    .attr(
+      'data-final-focus',
+      options.finalFocusOnClose ?? (options.context.review.fieldToFocusOnClose === reviewFieldKey(field) ? SUBMIT_REVIEW_DIALOG_ID : undefined),
+    )
     .attr('placeholder', options.placeholder)
     .attr('rows', '3')
     .attr('maxlength', String(COMMENT_MAX_LENGTH))
