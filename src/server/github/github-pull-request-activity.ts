@@ -16,7 +16,7 @@ import type { ReviewerCandidate, ReviewerCandidates } from '../../domain/pull-re
 export const GITHUB_ACTIVITY_PAGE_LIMIT = 5
 
 const REMARK_FIELDS =
-  'id body createdAt lastEditedAt url isMinimized author { login avatarUrl } reactionGroups { content viewerHasReacted reactors { totalCount } }'
+  'id body createdAt lastEditedAt url isMinimized author { __typename login avatarUrl } reactionGroups { content viewerHasReacted reactors { totalCount } }'
 const COMMENT_FIELDS = `${REMARK_FIELDS} viewerDidAuthor viewerCanUpdate`
 const THREAD_COMMENT_FIELDS = `pageInfo { hasNextPage endCursor } nodes { ${COMMENT_FIELDS} state }`
 
@@ -106,7 +106,7 @@ const GitHubRemark = Schema.Struct({
   lastEditedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   url: Schema.String,
   isMinimized: Schema.Boolean,
-  author: Schema.NullOr(Schema.Struct({ login: Schema.String, avatarUrl: Schema.String })),
+  author: Schema.NullOr(Schema.Struct({ __typename: Schema.optionalKey(Schema.String), login: Schema.String, avatarUrl: Schema.String })),
   reactionGroups: GitHubReactionGroups,
 })
 
@@ -249,9 +249,12 @@ const reactionsOf = (groups: typeof GitHubReactionGroups.Type): ReadonlyArray<Re
       : [{ content: reactionContents[group.content], count: group.reactors.totalCount, viewerHasReacted: group.viewerHasReacted }],
   )
 
+const authorOf = (author: (typeof GitHubRemark.Type)['author']) =>
+  author === null ? null : { login: author.login, avatarUrl: author.avatarUrl, ...(author.__typename === 'Bot' ? { isApp: true } : null) }
+
 const remarkOf = (remark: typeof GitHubRemark.Type) => ({
   id: remark.id,
-  author: remark.author,
+  author: authorOf(remark.author),
   body: remark.body,
   createdAt: remark.createdAt,
   editedAt: remark.lastEditedAt,

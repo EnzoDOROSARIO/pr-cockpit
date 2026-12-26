@@ -858,7 +858,7 @@
     {
       "id": "pull-request-conversation",
       "title": "Read and answer a pull request's conversation",
-      "summary": "The Conversation view of the Pull request panel shows the comments, the submitted reviews with their verdict, marked when it was given before the latest commits, and the review threads, oldest first, each thread with the diff lines it is on and whether it is resolved or outdated; a long thread loads its next comments on demand. You can comment, reply to a thread, resolve or reopen it, edit your own comments and react, each only where the forge lets you. A refused write keeps what you typed and says why; one that got no answer is marked as maybe sent, and goes again only once you say it is not there. The conversation is read again when the pull request changed, without folding what you opened. A reply the forge holds in a review you have not submitted there, and one written to a thread that is gone, are pointed out.",
+      "summary": "The Conversation view of the Pull request panel shows the comments, the submitted reviews with their verdict, marked when it was given before the latest commits, and the review threads, oldest first, each thread with the diff lines it is on and whether it is resolved or outdated; a long thread loads its next comments on demand. A toolbar above the conversation hides comments, bot reviews except approvals and change requests, discussions whose loaded comments are all by bots, resolved discussions and dismissed reviews, and chooses oldest or newest first, remembered in this browser for every pull request, each change written alone so another open panel keeps its setting; hidden remarks are counted with why, shown here with Show them without changing the choice, and never include something being written, waiting, held in a pending review, touched here (resolved, replied, edited, reacted or further comments loaded). You can comment, reply to a thread, resolve or reopen it, edit your own comments and react, each only where the forge lets you. A refused write keeps what you typed and says why; one that got no answer is marked as maybe sent, and goes again only once you say it is not there. The conversation is read again when the pull request changed, without folding what you opened. A reply the forge holds in a review you have not submitted there, and one written to a thread that is gone, are pointed out.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.activity", "prCockpit.pullRequests.threadComments", "prCockpit.pullRequests.writeReview"],
       "proof": [
@@ -961,6 +961,171 @@
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
           "test": "says why the conversation could not be read on its first read"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-review.test.ts",
+          "test": "asks GitHub for the author type and gives isApp to a Bot author only"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-filter.test.ts",
+          "test": "shows everything oldest first by default"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-filter.test.ts",
+          "test": "hides comments by bots and bot reviews except approvals and change requests"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-filter.test.ts",
+          "test": "keeps a bot discussion while it has comments left to load, hides it once all loaded comments are bots, and keeps it when its further comments were loaded here"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-filter.test.ts",
+          "test": "hides resolved discussions and dismissed reviews"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-filter.test.ts",
+          "test": "counts a remark hidden by both reasons once and says how many are hidden"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-filter.test.ts",
+          "test": "never hides a remark where a reply or edit is being written"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-filter.test.ts",
+          "test": "never hides a remark with a write that has no answer or failed, or with a running or failed task"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-filter.test.ts",
+          "test": "never hides a remark where a handoff message is displayed, or a discussion whose reply is held in a pending review"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-filter.test.ts",
+          "test": "never hides remarks or discussions touched here, including a thread comment id"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-filter.test.ts",
+          "test": "shows hidden remarks when Show them is pressed or a remark id is revealed, and does not count a revealed remark as hidden"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-filter.test.ts",
+          "test": "reverses entries newest first and leaves the comments inside a discussion oldest first"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-state.test.ts",
+          "test": "restores the stored choice and opens and closes the filter menu"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-state.test.ts",
+          "test": "switches filters and order, clears touched reminders only when a filter changes, and keeps revealed ids"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-state.test.ts",
+          "test": "shows hidden remarks here and hides them again without changing the choice"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-choice-storage.test.ts",
+          "test": "gives the defaults when nothing is stored"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-choice-storage.test.ts",
+          "test": "reads a missing filter key or missing filters, keeps unknown filter keys, and reads a missing order as oldest first"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-choice-storage.test.ts",
+          "test": "uses the defaults when the stored value cannot be read"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-choice-storage.test.ts",
+          "test": "keeps the choice for every pull request and reads it back"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-choice-storage.test.ts",
+          "test": "changes only one setting, keeps the other panel’s setting and every unknown key"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-choice-storage.test.ts",
+          "test": "writes two panels’ different settings to the stored value one after the other"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-choice-storage.test.ts",
+          "test": "falls back to the defaults when the browser refuses its storage"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/pull-request-conversation.scene.test.ts",
+          "test": "shows no toolbar without a remark, hides bots and resolved remarks with a count, counts a both-reason remark once, and shows them again without changing the choice"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/pull-request-conversation.scene.test.ts",
+          "test": "keeps the menu open while checking, closes it on Escape, and switches order keeping half-written text and the truncation note"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/pull-request-conversation.scene.test.ts",
+          "test": "writes nothing on opening, sends only the changed setting, and two open panels do not overwrite each other"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/pull-request-conversation.scene.test.ts",
+          "test": "keeps a discussion whose reply is held in a pending review after a filter change"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/pull-request-conversation.scene.test.ts",
+          "test": "keeps a resolved discussion after a reply succeeds, then hides it when the filter choice changes"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/pull-request-conversation.scene.test.ts",
+          "test": "keeps a bot discussion after its last comments are loaded here"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/pull-request-conversation.scene.test.ts",
+          "test": "keeps a bot discussion hidden after the conversation is read again and the thread comments are read again"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/pull-request-conversation.scene.test.ts",
+          "test": "keeps a resolved discussion whose unanswered reply the person confirms as sent, then hides it after a filter toggle"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/pull-request-conversation.scene.test.ts",
+          "test": "does not touch a resolved discussion when an unanswered reply is confirmed not sent"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/pull-request-conversation.scene.test.ts",
+          "test": "keeps a discussion just resolved here visible while resolved remarks are hidden, until the filter choice changes"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/pull-request-conversation.scene.test.ts",
+          "test": "leaves Fix all open remarks and its prompt unchanged under a filter"
         }
       ]
     },

@@ -63,6 +63,10 @@ import {
 } from '../pull-request-handoff/chosen-lines-view.ts'
 import { HighlightPullRequestCommitFiles, ReadPullRequestCommitFiles, ReadPullRequestCommits } from '../pull-request-commits/commits-commands.ts'
 import type { CommitsMessage } from '../pull-request-commits/commits-message.ts'
+import { changeConversationChoice, readConversationChoice } from '../pull-request-conversation/conversation-choice-storage.ts'
+import { ConversationMessage } from '../pull-request-conversation/conversation-message.ts'
+import { ConversationChoiceChange } from '../pull-request-conversation/conversation-choice.ts'
+import { ConversationState, conversationTransition, initialConversationState } from '../pull-request-conversation/conversation-state.ts'
 import {
   beginCommitFilesRead,
   closeCommitsChooser,
@@ -84,6 +88,7 @@ import {
   refusalNamesLoadedCommit,
   reviewAfter,
   shownShasWithDiffOnScreen,
+  unansweredWriteOf,
 } from '../pull-request-review/pull-request-review-state.ts'
 import type { ReviewAsk, ReviewFacts, ReviewStep } from '../pull-request-review/pull-request-review-state.ts'
 import { displayPullRequestActivity, reviewing } from '../pull-request-review/review-context.ts'
@@ -133,7 +138,7 @@ import {
   ViewedFilesState,
 } from '../pull-request-viewed-files/viewed-files-state.ts'
 import { ViewedFileToggleRef } from '../pull-request-viewed-files/viewed-files-view.ts'
-import { gotViewedFilesMessage, PullRequestDetailPanelMessage, PullRequestPanelView } from './pull-request-detail-panel-message.ts'
+import { gotConversationMessage, gotViewedFilesMessage, PullRequestDetailPanelMessage, PullRequestPanelView } from './pull-request-detail-panel-message.ts'
 import { highlightToneSources, PullRequestFileTones, ToneSource, toneSourcesOf } from './pull-request-file-tones.ts'
 import {
   detailActionFactsOf,
@@ -268,6 +273,16 @@ export class RestoreReviewDrafts extends Command.Service<RestoreReviewDrafts>()(
       Effect.orElseSucceed(() => ({ drafts: noReviewDrafts, setAsideAs: null })),
       Effect.map(({ drafts, setAsideAs }) => reviewing(ReviewMessage.RestoredDrafts({ drafts, setAsideAs }))),
     ),
+  )
+}
+
+export class ChangeConversationChoice extends Command.Service<ChangeConversationChoice>()('pr-cockpit/ChangeConversationChoice', {
+  args: { change: ConversationChoiceChange },
+  success: PullRequestDetailPanelMessage,
+  mode: 'queue',
+}) {
+  static readonly layer = this.toLayer(({ change }) =>
+    changeConversationChoice(change).pipe(Effect.as(gotConversationMessage(ConversationMessage.KeptConversationChoice()))),
   )
 }
 
@@ -467,6 +482,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   tabTitle: Schema.NullOr(Schema.String),
   view: PullRequestPanelView,
   commits: PullRequestCommitsState,
+  conversation: ConversationState,
   chosenLines: ChosenLinesState,
   fileFolds: Schema.Record(Schema.String, Schema.Boolean),
   fileTones: PullRequestFileTones,
@@ -516,6 +532,7 @@ type PullRequestPanelCommands =
   | ReadPullRequestCommitFiles
   | ReadPullRequestActivity
   | RestoreReviewDrafts
+  | ChangeConversationChoice
   | WritePullRequestReview
   | ReadReviewThreadComments
   | FindPullRequestReviewers
@@ -558,6 +575,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     restored: true,
     target,
     commits: initialCommitsState,
+    conversation: initialConversationState,
     chosenLines: initialChosenLinesState,
     fileFolds: {},
     diffSettings: $.model.restored ? $.model.diffSettings : (diffSettings ?? defaultDiffSettings),
@@ -1532,6 +1550,40 @@ const reviewStepped = (step: PullRequestDetailPanelStep, { review, asks }: Revie
   return next
 }
 
+const touchedRemarkIdsOfWrite = (write: PullRequestReviewWrite): ReadonlyArray<string> => {
+  switch (write._tag) {
+    case 'SetThreadResolved':
+      return [write.threadId]
+    case 'Reply':
+      return [write.threadId]
+    case 'EditComment':
+      return [write.commentId]
+    case 'SetReaction':
+      return write.subjectId === null ? [] : [write.subjectId]
+    case 'Comment':
+    case 'SetReviewerRequested':
+    case 'SubmitReview':
+      return []
+  }
+}
+
+const touchedRemarkIdsOf = (message: ReviewMessage, review: PullRequestReviewState): ReadonlyArray<string> => {
+  if (message._tag === 'ClickedMoreThreadComments') {
+    return [message.threadId]
+  }
+  if (message._tag === 'ToldWhetherSent') {
+    if (!message.sent) {
+      return []
+    }
+    const write = unansweredWriteOf(review, message.taskKey)
+    return write === null ? [] : touchedRemarkIdsOfWrite(write)
+  }
+  if (message._tag !== 'SucceededWriteReview' || (message.output._tag !== 'Done' && message.output._tag !== 'HeldInPendingReview')) {
+    return []
+  }
+  return touchedRemarkIdsOfWrite(message.write)
+}
+
 const gotReviewMessage = PullRequestDetailPanelDef.update('GotReviewMessage', ($, { message }) => {
   const { target } = $.model
   if (target === null) {
@@ -1543,7 +1595,12 @@ const gotReviewMessage = PullRequestDetailPanelDef.update('GotReviewMessage', ($
   const moved = refusal !== null && !refusalNamesLoadedCommit(refusal, loadedHeadShaOf(facts)) ? refusal.headSha : null
   const newestHead = moved !== null ? movedHeadOf(known, moved) : known
   const heldHead = moved ?? $.model.heldHead
-  return settleQuickApprovalIn(reviewStepped($.evolve({ newestHead, heldHead }), reviewAfter($.model.review, message, facts), target))
+  const touched = touchedRemarkIdsOf(message, $.model.review)
+  const settled = settleQuickApprovalIn(reviewStepped($.evolve({ newestHead, heldHead }), reviewAfter($.model.review, message, facts), target))
+  return touched.reduce(
+    (step, remarkId) => step.evolve({ conversation: conversationTransition(step.model.conversation, ConversationMessage.TouchedRemark({ remarkId })) }),
+    settled,
+  )
 })
 
 const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestActivity', ($, { page }) => {
@@ -1653,6 +1710,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       tabTitle: null,
       view: 'summary',
       commits: initialCommitsState,
+      conversation: initialConversationState,
       chosenLines: initialChosenLinesState,
       fileFolds: {},
       fileTones: {},
@@ -1723,6 +1781,11 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       HtmlSubscription.onWindow('focus', () => PullRequestDetailPanelMessage.FocusedWindow()),
       readAgainEvery('pull-request-detail-timer', key, DETAIL_READ_AGAIN_EVERY_MILLIS, () => PullRequestDetailPanelMessage.TickedDetailTimer()),
       readAgainEvery('pull-request-checks-timer', [key, checksEveryMillis], checksEveryMillis, () => PullRequestDetailPanelMessage.TickedChecksTimer()),
+      Subscription.make('conversation-choice', key, () =>
+        Stream.unwrap(
+          readConversationChoice.pipe(Effect.map(choice => Stream.make(gotConversationMessage(ConversationMessage.LoadedConversationChoice({ choice }))))),
+        ),
+      ),
       ...escapeSubscriptions,
       ...quickApprovalSubscriptions,
       ...(review.choosing === null ? [] : [lineDragSubscription(review.choosing)]),
@@ -1778,6 +1841,17 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     GotHandoffMessage: ($, { message }) => gotHandoffMessage($, message),
     GotChosenLinesMessage: ($, { message }) => chosenLinesStepped($, message),
     GotCommitsMessage: ($, { message }) => gotCommitsMessage($, message),
+    GotConversationMessage: ($, { message }) => {
+      const next = conversationTransition($.model.conversation, message)
+      const updated = $.evolve({ conversation: next })
+      if (message._tag === 'ToggledConversationFilter') {
+        return updated.run(ChangeConversationChoice.make({ change: { _tag: 'Filter', filter: message.filter, checked: message.checked } }))
+      }
+      if (message._tag === 'SwitchedConversationOrder') {
+        return updated.run(ChangeConversationChoice.make({ change: { _tag: 'Order', order: next.choice.order } }))
+      }
+      return updated
+    },
     GotViewedFilesMessage: ($, { message }) => viewedFilesMessageReceived($, message),
     CompletedHighlightPullRequestFiles: ($, { tones }) => $.evolve({ fileTones: tones }),
     FailedReadPullRequestFiles: ($, { failure }) =>
@@ -1851,6 +1925,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           display: displayPullRequestDetail({ restored: model.restored, openedPullRequest: model.target, result: model.detail }),
           view: model.view,
           commits: model.commits,
+          conversation: model.conversation,
           chosenLines: model.chosenLines,
           checks: displayPullRequestChecks(model.checks),
           files: displayPullRequestFiles(model.files),
@@ -1891,6 +1966,7 @@ export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
       ReadPullRequestCommitFiles.layer,
       ReadPullRequestActivity.layer,
       RestoreReviewDrafts.layer,
+      ChangeConversationChoice.layer,
       WritePullRequestReview.layer,
       ReadReviewThreadComments.layer,
       FindPullRequestReviewers.layer,

@@ -147,6 +147,55 @@ describe('GitHubStrategy.pullRequestActivity', () => {
     }),
   )
 
+  it.effect('asks GitHub for the author type and gives isApp to a Bot author only', () =>
+    Effect.gen(function* () {
+      expect(GITHUB_PULL_REQUEST_ACTIVITY_QUERY).toContain('author { __typename login avatarUrl }')
+      const { strategy } = yield* replaying([
+        activityAnswer({
+          comments: {
+            pageInfo: lastPage,
+            nodes: [
+              comment('bot-note', { author: { __typename: 'Bot', login: 'dependabot', avatarUrl: 'https://avatars.example/dependabot' } }),
+              comment('person-note', { author: { __typename: 'User', login: 'grace', avatarUrl: 'https://avatars.example/grace' } }),
+              comment('old-answer', { author: { login: 'ada', avatarUrl: 'https://avatars.example/ada' } }),
+            ],
+          },
+          reviews: {
+            pageInfo: lastPage,
+            nodes: [
+              {
+                ...remark('bot-review', { author: { __typename: 'Bot', login: 'review-bot', avatarUrl: '' } }),
+                state: 'APPROVED',
+                submittedAt: '2026-12-13T12:00:00Z',
+                commit: { oid: head },
+                viewerDidAuthor: false,
+              },
+            ],
+          },
+          reviewThreads: {
+            pageInfo: lastPage,
+            nodes: [
+              thread('t1', {
+                comments: {
+                  pageInfo: lastPage,
+                  nodes: [threadComment('bot-thread-note', { author: { __typename: 'Bot', login: 'style-bot', avatarUrl: '' } })],
+                },
+              }),
+            ],
+          },
+        }),
+      ])
+      const activity = yield* strategy.pullRequestActivity(target)
+      expect(activity.comments.map(({ id, author }) => [id, author?.isApp ?? null])).toEqual([
+        ['bot-note', true],
+        ['person-note', null],
+        ['old-answer', null],
+      ])
+      expect(activity.reviews[0]?.author?.isApp).toBe(true)
+      expect(activity.threads[0]?.comments[0]?.author?.isApp).toBe(true)
+    }),
+  )
+
   it.effect('asks GitHub for viewerDidAuthor on reviews and maps it into the activity', () =>
     Effect.gen(function* () {
       const reviews = GITHUB_PULL_REQUEST_ACTIVITY_QUERY.slice(

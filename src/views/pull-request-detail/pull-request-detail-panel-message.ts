@@ -10,6 +10,7 @@ import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { ChosenLinesMessage } from '../pull-request-handoff/chosen-lines-message.ts'
 import { HandoffMessage } from '../pull-request-handoff/handoff-message.ts'
 import { CommitsMessage } from '../pull-request-commits/commits-message.ts'
+import { ConversationMessage } from '../pull-request-conversation/conversation-message.ts'
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
 import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
 import { PullRequestActivityPage, PullRequestActivityUnreadable } from '../queries/get-pull-request-activity.ts'
@@ -40,6 +41,7 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   GotHandoffMessage: { message: HandoffMessage },
   GotChosenLinesMessage: { message: ChosenLinesMessage },
   GotCommitsMessage: { message: CommitsMessage },
+  GotConversationMessage: { message: ConversationMessage },
   GotViewedFilesMessage: { message: ViewedFilesMessage },
   CompletedHighlightPullRequestFiles: { tones: PullRequestFileTones },
   ToggledFile: { path: Schema.String, open: Schema.Boolean },
@@ -78,3 +80,5 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
 export type PullRequestDetailPanelMessage = typeof PullRequestDetailPanelMessage.Type
 
 export const gotViewedFilesMessage = (message: ViewedFilesMessage) => PullRequestDetailPanelMessage.GotViewedFilesMessage({ message })
+
+export const gotConversationMessage = (message: ConversationMessage) => PullRequestDetailPanelMessage.GotConversationMessage({ message })

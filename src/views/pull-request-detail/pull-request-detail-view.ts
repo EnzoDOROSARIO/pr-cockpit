@@ -57,6 +57,7 @@ import type { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-re
 import { readFailureMessage } from '../queries/read-failure-message.ts'
 import type { RemoteAnswer } from '../queries/remote-answer.ts'
 import { Conversation } from '../pull-request-review/conversation-view.ts'
+import type { ConversationState } from '../pull-request-conversation/conversation-state.ts'
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
 import type { PullRequestReviewState, ReviewFacts } from '../pull-request-review/pull-request-review-state.ts'
 import { loadedHeadShaOf, refusalNamesLoadedCommit, taskOf } from '../pull-request-review/pull-request-review-state.ts'
@@ -492,6 +493,7 @@ export interface FoundPullRequestOptions {
   readonly handoffState: PullRequestHandoffState
   readonly view: PullRequestPanelView
   readonly commits: PullRequestCommitsState
+  readonly conversation: ConversationState
   readonly chosenLines: ChosenLinesState
   readonly checks: ChecksDisplay
   readonly files: FilesDisplay
@@ -554,7 +556,10 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
         CommentsSection(h, detail),
       ]
     case 'conversation':
-      return [ReviewersSection(h, detail.reviewers, context.newestHeadSha, context.permissions.requestReviewers), Conversation(h, options.activity, context)]
+      return [
+        ReviewersSection(h, detail.reviewers, context.newestHeadSha, context.permissions.requestReviewers),
+        Conversation(h, options.activity, context, options.conversation),
+      ]
     case 'files':
       return [
         FilesChangedWithCommits(h, {

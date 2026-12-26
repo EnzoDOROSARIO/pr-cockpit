@@ -6,7 +6,12 @@ import type { ConversationEntry, PullRequestActivity, SubmittedReviewState } fro
 import { verdictFreshnessOf } from '../../domain/verdict-freshness.ts'
 import { BEFORE_LATEST_COMMITS } from '../components/pull-request-status-icons.ts'
 import { css } from '../design/css.ts'
-import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
+import { ConversationMessage } from '../pull-request-conversation/conversation-message.ts'
+import { filterConversationEntries, hiddenRemarksSentence, orderConversationEntries } from '../pull-request-conversation/conversation-filter.ts'
+import type { ConversationHiddenCounts } from '../pull-request-conversation/conversation-filter.ts'
+import type { ConversationState } from '../pull-request-conversation/conversation-state.ts'
+import { ConversationToolbar } from '../pull-request-conversation/conversation-toolbar.ts'
+import { gotConversationMessage, PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
 import type { ReviewField } from './pull-request-review-message.ts'
 import { fieldTextOf } from './pull-request-review-state.ts'
@@ -37,6 +42,16 @@ const styles = {
   line: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75, minWidth: 0 }),
   waitingText: css.class({ color: 'fg-muted', fontSize: 'xs' }),
   toDiffButton: css.class({ marginInlineStart: 'auto' }),
+  hiddenLine: css.class({
+    display: 'flex',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 0.75,
+    minWidth: 0,
+    paddingInline: 1.5,
+    color: 'fg-muted',
+    fontSize: 'sm',
+  }),
 }
 
 const reviewTexts: Readonly<Record<SubmittedReviewState, string>> = {
@@ -148,7 +163,23 @@ const ToTheDiff = (h: ReviewH, keptComments: number) =>
       .children('Review the changes'),
   )
 
-export const Conversation = (h: ReviewH, display: ActivityDisplay, context: ReviewContext) => {
+const HiddenRemarks = (h: ReviewH, hidden: ConversationHiddenCounts, showAll: boolean) =>
+  hidden.total === 0
+    ? null
+    : h.div
+        .class(styles.hiddenLine)
+        .attr('data-pr-conversation-hidden', '')
+        .children(
+          h.span.attr('data-pr-hidden-sentence', '').children(hiddenRemarksSentence(hidden, showAll)),
+          h.button
+            .attr('type', 'button')
+            .class(buttonClasses.ghostSm)
+            .attr('data-pr-show-hidden', '')
+            .on('click', gotConversationMessage(ConversationMessage.ToggledShownHiddenRemarks()))
+            .children(showAll ? 'Hide them again' : 'Show them'),
+        )
+
+export const Conversation = (h: ReviewH, display: ActivityDisplay, context: ReviewContext, conversation: ConversationState) => {
   const section = h.section.class(styles.conversation).attr('aria-label', 'Conversation')
   if (display._tag === 'Loading') {
     return section.children(PanelParts.loading(h, { label: 'Loading the conversation', rows: 6, marker: 'data-pr-conversation-loading' }))
@@ -158,14 +189,27 @@ export const Conversation = (h: ReviewH, display: ActivityDisplay, context: Revi
   }
   const { activity } = display
   const entries = conversationEntriesOf(activity)
+  const filtered = filterConversationEntries(entries, {
+    filters: conversation.choice.filters,
+    showAll: conversation.showAll,
+    revealed: conversation.revealed,
+    touchedHere: conversation.touchedHere,
+    review: context.review,
+    handoffView: context.handoffView,
+  })
+  const shown = orderConversationEntries(filtered.entries, conversation.choice.order)
+  const newestFirst = conversation.choice.order === 'newest'
   return section.children(
     display.refetchFailure !== null && PanelParts.error(h, { message: `The conversation could not be read again: ${display.refetchFailure}` }),
+    entries.length > 0 && ConversationToolbar(h, { state: conversation }),
     ReactionBar(h, { subjectId: null, reactions: activity.reactions, context }),
     activity.truncated &&
       h.p.class(panelClasses.note).children('This conversation is longer than PR Cockpit reads. Open the pull request on its forge to see the rest.'),
-    entries.length === 0 ? h.p.class(panelClasses.note).children('Nobody has commented yet.') : entries.map(entry => Entry(h, entry, context)),
+    newestFirst && Composer(h, context),
+    HiddenRemarks(h, filtered.hidden, conversation.showAll),
+    entries.length === 0 ? h.p.class(panelClasses.note).children('Nobody has commented yet.') : shown.map(entry => Entry(h, entry, context)),
     LostReplies(h, activity, context),
-    Composer(h, context),
+    !newestFirst && Composer(h, context),
     activity.permissions.verdicts.length > 0 && ToTheDiff(h, context.review.drafts.comments.length),
   )
 }

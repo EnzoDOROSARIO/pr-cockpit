@@ -55,6 +55,7 @@ const subscriptionsOn = (checksEveryMillis: number) => [
   '@effect/ui/html/window:"focus"',
   'pull-request-detail-timer:"github.com/octo-org/octo-repo#7"',
   `pull-request-checks-timer:"github.com/octo-org/octo-repo#7",${checksEveryMillis}`,
+  'conversation-choice:"github.com/octo-org/octo-repo#7"',
 ]
 
 const restoredSubscriptionsOn = (checksEveryMillis: number) => [
