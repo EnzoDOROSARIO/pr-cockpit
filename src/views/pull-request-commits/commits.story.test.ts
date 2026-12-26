@@ -150,7 +150,7 @@ const commitFiles = (sha: string, files: ReadonlyArray<ReturnType<typeof makePul
 
 const pairPatch = '@@ -1 +1 @@\n-  const open = false\n+const open = false'
 const pairFile = () => makePullRequestFile({ path: 'src/queue.ts', patch: pairPatch })
-const hideWhitespaceSettings: DiffSettings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true }
+const hideWhitespaceSettings: DiffSettings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true, showFileTree: false }
 const settleFocusIfPending = <
   S extends {
     readonly pending: ReadonlyArray<{ readonly command: { readonly name: string } }>

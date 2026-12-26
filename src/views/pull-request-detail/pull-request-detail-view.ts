@@ -77,6 +77,7 @@ import type { ChangedImagesState } from './changed-images-state.ts'
 import type { PatchExpansionState } from './patch-expansion-state.ts'
 import type { LoadedDiffsState } from './loaded-diffs-state.ts'
 import type { FileFolds, FilesDisplay, FilesLoadMore } from './pull-request-files-view.ts'
+import type { FileTreeState } from '../pull-request-file-tree/file-tree-state.ts'
 
 type H = Html.H<PullRequestDetailPanelMessage>
 
@@ -232,7 +233,13 @@ export const newestChecksRollupOf = (detail: PullRequestDetail, checks: ChecksDi
   checks._tag === 'Found' ? checks.checks.rollup : detail.checksState
 
 const styles = {
-  content: css.class({ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0, isolation: 'isolate' }),
+  content: css.class({
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 2.5,
+    minWidth: 0,
+    isolation: 'isolate',
+  }),
   facts: css.class({
     display: 'flex',
     alignItems: 'center',
@@ -478,6 +485,7 @@ export interface FoundPullRequestOptions {
   readonly checks: ChecksDisplay
   readonly files: FilesDisplay
   readonly fileFolds: FileFolds
+  readonly fileTree: FileTreeState
   readonly fileTones: PullRequestFileTones
   readonly diffSettings: DiffSettings
   readonly diffOptionsOpen: boolean
@@ -569,6 +577,7 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
         FilesChangedWithCommits(h, {
           display: options.files,
           folds: options.fileFolds,
+          fileTree: options.fileTree,
           tones: options.fileTones,
           diffSettings: options.diffSettings,
           diffOptionsOpen: options.diffOptionsOpen,

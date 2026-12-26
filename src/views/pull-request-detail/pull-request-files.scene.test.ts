@@ -164,7 +164,7 @@ const elementOrder = (s: Scene, matches: (node: Parameters<typeof Locator.textOf
 const receivedDiffSettings = (s: Scene) => (hideWhitespaceChanges: boolean) =>
   s.subscription(
     'diff-settings-changes',
-    PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges } }),
+    PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges, showFileTree: false } }),
   )
 
 describe('Pull request panel: files changed', () => {
@@ -350,7 +350,7 @@ describe('Pull request panel: files changed', () => {
       s.click(wrapBox).expect(patch).toHaveAttribute('data-diff-wrap', 'off')
       expect(s.pending.map(entry => [entry.command.name, entry.command.args])).toContainEqual([
         'pr-cockpit/KeepDiffSettings',
-        { settings: { wrapLines: false, hideTestFiles: false, hideWhitespaceChanges: false } },
+        { settings: { wrapLines: false, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false } },
       ])
       s.resolve(KeepDiffSettings, Component.noop).expect(wrapBox).toBeChecked(false)
       s.click(wrapBox).expect(patch).toHaveAttribute('data-diff-wrap', 'on')
@@ -364,7 +364,7 @@ describe('Pull request panel: files changed', () => {
 
   it.effect('starts with the wrap choice it was opened with', () =>
     Effect.gen(function* () {
-      const s = yield* filesSceneWith({ wrapLines: false, hideTestFiles: false, hideWhitespaceChanges: false }, [makePullRequestFile()])
+      const s = yield* filesSceneWith({ wrapLines: false, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false }, [makePullRequestFile()])
       s.expect(inFile('src/queue.ts', Locator.attr('data-diff-patch'))).toHaveAttribute('data-diff-wrap', 'off')
     }),
   )
@@ -372,13 +372,15 @@ describe('Pull request panel: files changed', () => {
     Effect.gen(function* () {
       const s = yield* filesScene([makePullRequestFile(), makePullRequestFile({ path: 'src/queue.test.ts' })])
       const received = (settings: DiffSettings) => s.subscription('diff-settings-changes', PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings }))
-      received({ wrapLines: false, hideTestFiles: false, hideWhitespaceChanges: false })
+      received({ wrapLines: false, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false })
         .expect(inFile('src/queue.ts', Locator.attr('data-diff-patch')))
         .toHaveAttribute('data-diff-wrap', 'off')
       expect(s.pending.some(entry => entry.command.name === 'pr-cockpit/KeepDiffSettings')).toBe(false)
-      received({ wrapLines: false, hideTestFiles: true, hideWhitespaceChanges: false }).expect(Locator.attr('data-diff-file', 'src/queue.test.ts')).toBeAbsent()
+      received({ wrapLines: false, hideTestFiles: true, hideWhitespaceChanges: false, showFileTree: false })
+        .expect(Locator.attr('data-diff-file', 'src/queue.test.ts'))
+        .toBeAbsent()
       expect(s.pending.some(entry => entry.command.name === 'pr-cockpit/KeepDiffSettings')).toBe(false)
-      received({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false })
+      received({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false })
         .expect(Locator.attr('data-diff-file', 'src/queue.test.ts'))
         .toExist()
         .expect(inFile('src/queue.ts', Locator.attr('data-diff-patch')))
@@ -389,11 +391,13 @@ describe('Pull request panel: files changed', () => {
   it.effect('follows a whitespace hiding change from another panel, clears Show and never writes back', () =>
     Effect.gen(function* () {
       const file = makePullRequestFile({ path: 'src/queue.ts', patch: pairOnlyPatch })
-      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file])
+      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false }, [file])
       const received = (hideWhitespaceChanges: boolean) =>
         s.subscription(
           'diff-settings-changes',
-          PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges } }),
+          PullRequestDetailPanelMessage.ReceivedDiffSettings({
+            settings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges, showFileTree: false },
+          }),
         )
       received(true).expect(quietBox('file')).toExist()
       expect(s.pending.some(entry => entry.command.name === 'pr-cockpit/KeepDiffSettings')).toBe(false)
@@ -420,7 +424,7 @@ describe('Pull request panel: files changed', () => {
     Effect.gen(function* () {
       const files = [makePullRequestFile(), makePullRequestFile({ path: 'src/queue.test.ts' }), makePullRequestFile({ path: 'src/__mocks__/queue.ts' })]
       const thread = makeReviewThread({ id: 'thread-test', path: 'src/queue.test.ts' })
-      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false }, files, false, {
+      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false, showFileTree: false }, files, false, {
         activity: makePullRequestActivity({ threads: [thread] }),
       })
       const hidden = Locator.attr('data-pr-test-files-hidden')
@@ -447,7 +451,7 @@ describe('Pull request panel: files changed', () => {
         .toBeAbsent()
       expect(s.pending.map(entry => [entry.command.name, entry.command.args])).toContainEqual([
         'pr-cockpit/KeepDiffSettings',
-        { settings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false } },
+        { settings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false } },
       ])
       s.resolve(KeepDiffSettings, Component.noop)
     }),
@@ -459,7 +463,9 @@ describe('Pull request panel: files changed', () => {
       openDiffOptionsMenu(plain)
       expect(hideTestFilesBox().all(plain.root)).toHaveLength(0)
 
-      const plainKept = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false }, [makePullRequestFile()])
+      const plainKept = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false, showFileTree: false }, [
+        makePullRequestFile(),
+      ])
       openDiffOptionsMenu(plainKept)
       plainKept.expect(hideTestFilesBox()).toBeChecked()
 
@@ -492,7 +498,7 @@ describe('Pull request panel: files changed', () => {
       } as const
       const submittedWith = (hideTestFiles: boolean) =>
         Effect.gen(function* () {
-          const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles, hideWhitespaceChanges: false }, files, false, { drafts })
+          const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles, hideWhitespaceChanges: false, showFileTree: false }, files, false, { drafts })
           if (hideTestFiles) {
             s.expect(Locator.attr('data-diff-file', 'src/queue.test.ts'))
               .toBeAbsent()
@@ -525,9 +531,14 @@ describe('Pull request panel: files changed', () => {
       const quote = quotedLinesAt(parseUnifiedPatch(testFile.patch ?? ''), anchor) ?? ''
       const field = { _tag: 'Line' as const, anchor, quote }
       const drafts: ReviewDrafts = { comments: [], texts: [{ field, text: 'A comment being typed.' }], unanswered: [] }
-      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false }, [makePullRequestFile(), testFile], false, {
-        drafts,
-      })
+      const s = yield* filesSceneWith(
+        { wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false, showFileTree: false },
+        [makePullRequestFile(), testFile],
+        false,
+        {
+          drafts,
+        },
+      )
       s.expect(Locator.attr('data-diff-file', 'src/queue.test.ts')).toExist().expect(Locator.attr('data-pr-test-files-hidden')).toBeAbsent()
       s.click(
         Locator.inside(
@@ -551,9 +562,14 @@ describe('Pull request panel: files changed', () => {
         comments: [makePullRequestComment({ id: 'first' })],
         nextCommentsCursor: 'c1',
       })
-      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [makePullRequestFile(), testFile], false, {
-        activity: makePullRequestActivity({ threads: [thread] }),
-      })
+      const s = yield* filesSceneWith(
+        { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false },
+        [makePullRequestFile(), testFile],
+        false,
+        {
+          activity: makePullRequestActivity({ threads: [thread] }),
+        },
+      )
       const later = makePullRequestComment({ id: 'later', body: 'It drains hourly.', viewerCanEdit: true })
       s.click(Locator.inside(Locator.attr('data-pr-thread', 'thread-test'), HtmlLocator.role('button', { name: 'Load more comments' })))
         .expectExact(ReadReviewThreadComments.make({ pullRequest: target, threadId: 'thread-test', cursor: 'c1' }))
@@ -572,7 +588,9 @@ describe('Pull request panel: files changed', () => {
       s.expect(editBox).toHaveValue('It drains hourly.')
       s.subscription(
         'diff-settings-changes',
-        PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings: { wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false } }),
+        PullRequestDetailPanelMessage.ReceivedDiffSettings({
+          settings: { wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false, showFileTree: false },
+        }),
       )
       s.expect(Locator.attr('data-diff-file', testFile.path)).toExist().expect(editBox).toHaveValue('It drains hourly.')
       s.expect(Locator.attr('data-pr-test-files-hidden')).toBeAbsent()
@@ -593,10 +611,15 @@ describe('Pull request panel: files changed', () => {
         texts: [],
         unanswered: [{ _tag: 'EditComment', commentId: 'later', place: 'thread', body: 'Edited' }],
       }
-      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [makePullRequestFile(), testFile], false, {
-        activity: makePullRequestActivity({ threads: [thread] }),
-        drafts,
-      })
+      const s = yield* filesSceneWith(
+        { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false },
+        [makePullRequestFile(), testFile],
+        false,
+        {
+          activity: makePullRequestActivity({ threads: [thread] }),
+          drafts,
+        },
+      )
       const later = makePullRequestComment({ id: 'later', body: 'It drains hourly.', viewerCanEdit: true })
       s.click(Locator.inside(Locator.attr('data-pr-thread', 'thread-test'), HtmlLocator.role('button', { name: 'Load more comments' })))
         .expectExact(ReadReviewThreadComments.make({ pullRequest: target, threadId: 'thread-test', cursor: 'c1' }))
@@ -612,7 +635,9 @@ describe('Pull request panel: files changed', () => {
         )
       s.subscription(
         'diff-settings-changes',
-        PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings: { wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false } }),
+        PullRequestDetailPanelMessage.ReceivedDiffSettings({
+          settings: { wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false, showFileTree: false },
+        }),
       )
       s.expect(Locator.attr('data-diff-file', testFile.path))
         .toBeAbsent()
@@ -632,9 +657,14 @@ describe('Pull request panel: files changed', () => {
         texts: [],
         unanswered: [],
       }
-      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false }, [makePullRequestFile(), testFile], false, {
-        drafts,
-      })
+      const s = yield* filesSceneWith(
+        { wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false, showFileTree: false },
+        [makePullRequestFile(), testFile],
+        false,
+        {
+          drafts,
+        },
+      )
       const card = Locator.inside(Locator.attr('data-diff-file', testFile.path), Locator.attr('data-pr-kept-comment', 'missing'))
       const remove = Locator.inside(card, HtmlLocator.role('button', { name: 'Remove' }))
       const submit = Locator.inside(Locator.attr('data-pr-submit-review'), HtmlLocator.role('button', { name: 'Submit review', hidden: true }))
@@ -686,9 +716,14 @@ describe('Pull request panel: files changed', () => {
         texts: [{ field, text: 'Why open by default?' }],
         unanswered: [],
       }
-      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false }, [makePullRequestFile(), first, second], false, {
-        drafts,
-      })
+      const s = yield* filesSceneWith(
+        { wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false, showFileTree: false },
+        [makePullRequestFile(), first, second],
+        false,
+        {
+          drafts,
+        },
+      )
       const focused = [HtmlCommand.Focus, { found: true }] as const
       s.expect(Locator.attr('data-diff-file', first.path)).toExist().expect(Locator.attr('data-diff-file', second.path)).toBeAbsent()
       s.click(HtmlLocator.role('button', { name: 'Submit review (1)' }))
@@ -743,7 +778,7 @@ describe('Pull request panel: files changed', () => {
   it.effect('says when every changed file is a test file, with a Show button and never an empty list', () =>
     Effect.gen(function* () {
       const files = [makePullRequestFile({ path: 'src/a.test.ts' }), makePullRequestFile({ path: 'tests/b.spec.ts' })]
-      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false }, files)
+      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false, showFileTree: false }, files)
       s.expect(Locator.attr('data-pr-test-files-all-hidden'))
         .toHaveText('All 2 changed files are test files, hidden.Show')
         .expect(Locator.attr('data-pr-files-empty'))
@@ -776,7 +811,7 @@ describe('Pull request panel: files changed', () => {
       s.expect(inFile(file.path, Locator.attr('data-diff-line', 'removed'))).toBeAbsent()
       expect(s.pending.map(entry => [entry.command.name, entry.command.args])).toContainEqual([
         'pr-cockpit/KeepDiffSettings',
-        { settings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true } },
+        { settings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true, showFileTree: false } },
       ])
       s.resolve(KeepDiffSettings, Component.noop).expect(box).toBeChecked(true)
       s.click(Locator.inside(quietBox('file'), HtmlLocator.role('button', { name: 'Show' })))
@@ -816,7 +851,7 @@ describe('Pull request panel: files changed', () => {
         path: 'src/mixed.ts',
         patch: `${pairOnlyPatch}\n@@ -10 +10 @@\n-const old = 1\n+const next = 2`,
       })
-      const mixedScene = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true }, [mixed])
+      const mixedScene = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true, showFileTree: false }, [mixed])
       const quietHunk = quietBox('hunk')
       mixedScene.expect(Locator.attr('data-diff-hunk-block')).toExist()
       mixedScene.expect(quietHunk).toHaveText(/Only whitespace changes here/)
@@ -842,7 +877,7 @@ describe('Pull request panel: files changed', () => {
         path: 'src/whole.ts',
         patch: '@@ -1 +1 @@\n-  a\n+a\n@@ -10 +10 @@\n-\tb\n+b',
       })
-      const wholeScene = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true }, [whole])
+      const wholeScene = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true, showFileTree: false }, [whole])
       const quietFile = quietBox('file')
       wholeScene.expect(quietFile).toHaveText(/Only whitespace changes here/)
       wholeScene.expect(Locator.attr('data-diff-hunk-block')).toBeAbsent()
@@ -859,7 +894,7 @@ describe('Pull request panel: files changed', () => {
   it.effect('keeps an open comment box and chosen lines when whitespace hiding turns on', () =>
     Effect.gen(function* () {
       const file = makePullRequestFile({ path: 'src/pair.ts', patch: pairOnlyPatch })
-      const boxed = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file])
+      const boxed = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false }, [file])
       boxed.click(HtmlLocator.role('button', { name: 'Comment on removed line 1' })).resolve(...focused)
       boxed.type(textbox('Comment on removed line 1'), 'Why old?')
       receivedDiffSettings(boxed)(true)
@@ -873,7 +908,7 @@ describe('Pull request panel: files changed', () => {
       const noReview = makePullRequestActivity({
         permissions: { comment: false, verdicts: [], requestReviewers: false, approvalCounts: false },
       })
-      const chosen = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file], false, {
+      const chosen = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false }, [file], false, {
         activity: noReview,
       })
       chosen.click(HtmlLocator.role('button', { name: 'Choose line 1' })).resolve(...focused)
@@ -893,7 +928,7 @@ describe('Pull request panel: files changed', () => {
       const file = makePullRequestFile({ path: 'src/pair.ts', patch: pairOnlyPatch })
       const thread = (id: string, side: 'old' | 'new', body: string) =>
         makeReviewThread({ id, path: file.path, side, line: 1, comments: [makePullRequestComment({ id: `${id}-comment`, body })] })
-      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true }, [file], false, {
+      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true, showFileTree: false }, [file], false, {
         activity: makePullRequestActivity({ threads: [thread('thread-old', 'old', 'The old side?'), thread('thread-new', 'new', 'The new side?')] }),
       })
       s.expect(quietBox('file')).toBeAbsent()
@@ -911,7 +946,7 @@ describe('Pull request panel: files changed', () => {
       const anchor = { path: file.path, start: null, end: { side: 'old' as const, line: 1 } }
       const quote = quotedLinesAt(parseUnifiedPatch(pairOnlyPatch), anchor) ?? ''
       const drafts: ReviewDrafts = { comments: [{ anchor, quote, body: 'Why was this removed?' }], texts: [], unanswered: [] }
-      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true }, [file], false, { drafts })
+      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true, showFileTree: false }, [file], false, { drafts })
       s.expect(quietBox('file')).toBeAbsent()
       s.expect(inFile(file.path, Locator.attr('data-diff-line', 'removed'))).toHaveText(/const open = false/)
       s.expect(inFile(file.path, Locator.attr('data-pr-kept-comment', 'placed'))).toHaveText(/Why was this removed\?/)
@@ -923,7 +958,7 @@ describe('Pull request panel: files changed', () => {
       const file = makePullRequestFile({ path: 'src/queue.ts', patch: mixedPairPatch })
       const submitted = (hideWhitespaceChanges: boolean, several: boolean) =>
         Effect.gen(function* () {
-          const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges }, [file])
+          const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges, showFileTree: false }, [file])
           s.click(HtmlLocator.role('button', { name: 'Comment on line 1' })).resolve(...focused)
           s.type(textbox('Comment on line 1'), 'Why open?')
           if (several) {
@@ -965,7 +1000,7 @@ describe('Pull request panel: files changed', () => {
   it.effect('shows the real removed and added lines on Show and focuses the first line button, or the file heading when there is none', () =>
     Effect.gen(function* () {
       const file = makePullRequestFile({ path: 'src/queue.ts', patch: pairOnlyPatch })
-      const settings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true }
+      const settings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true, showFileTree: false }
       const s = yield* filesSceneWith(settings, [file])
       s.expect(quietBox('file')).toExist()
       s.click(Locator.inside(quietBox('file'), HtmlLocator.role('button', { name: 'Show' })))
@@ -994,7 +1029,7 @@ describe('Pull request panel: files changed', () => {
   it.effect('marks only the pairs a range covers by their new side, or by their old side when the range ends there', () =>
     Effect.gen(function* () {
       const file = makePullRequestFile({ path: 'src/mixed.ts', patch: twoPairsPatch })
-      const settings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true }
+      const settings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true, showFileTree: false }
       const boxed = yield* filesSceneWith(settings, [file])
       boxed.click(HtmlLocator.role('button', { name: 'Comment on line 1' })).resolve(...focused)
       boxed.fire(HtmlLocator.role('button', { name: 'Comment on line 2' }), 'click', shiftClick).resolve(...focused)
@@ -1041,7 +1076,7 @@ describe('Pull request panel: files changed', () => {
   it.effect('puts the chosen bar, the comment box and the kept comment under the last marked row as drawn', () =>
     Effect.gen(function* () {
       const file = makePullRequestFile({ path: 'src/order.ts', patch: reorderedPatch })
-      const settings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true }
+      const settings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true, showFileTree: false }
       const chosen = yield* filesSceneWith(settings, [file], false, { activity: noReviewRights })
       chosen.click(HtmlLocator.role('button', { name: 'Choose line 1' })).resolve(...focused)
       chosen.fire(HtmlLocator.role('button', { name: 'Choose line 3' }), 'click', shiftClick).resolve(...focused)
@@ -1066,7 +1101,7 @@ describe('Pull request panel: files changed', () => {
   it.effect('steps Line above and Line below over drawn rows while hiding whitespace, never over the hidden half of a pair', () =>
     Effect.gen(function* () {
       const file = makePullRequestFile({ path: 'src/step.ts', patch: stepPatch })
-      const settings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true }
+      const settings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true, showFileTree: false }
       const below = yield* filesSceneWith(settings, [file])
       below.click(HtmlLocator.role('button', { name: 'Comment on line 1' })).resolve(...focused)
       below.click(HtmlLocator.role('button', { name: 'Line below' })).resolve(...focused)
@@ -1087,7 +1122,7 @@ describe('Pull request panel: files changed', () => {
   it.effect('keeps a whitespace-only hunk shown after closing the box or clearing the choice that held it', () =>
     Effect.gen(function* () {
       const file = makePullRequestFile({ path: 'src/pair.ts', patch: pairOnlyPatch })
-      const boxed = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file])
+      const boxed = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false }, [file])
       boxed.click(HtmlLocator.role('button', { name: 'Comment on removed line 1' })).resolve(...focused)
       boxed.type(textbox('Comment on removed line 1'), 'Why old?')
       receivedDiffSettings(boxed)(true)
@@ -1098,7 +1133,7 @@ describe('Pull request panel: files changed', () => {
       boxed.expect(inFile(file.path, Locator.attr('data-diff-line', 'removed'))).toHaveText(/const open = false/)
       boxed.expect(inFile(file.path, Locator.attr('data-diff-line', 'added'))).toHaveText(/const open = false/)
 
-      const chosen = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file], false, {
+      const chosen = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false }, [file], false, {
         activity: noReviewRights,
       })
       chosen.click(HtmlLocator.role('button', { name: 'Choose line 1' })).resolve(...focused)
@@ -1115,7 +1150,7 @@ describe('Pull request panel: files changed', () => {
   it.effect('reaches the removed line of the next matched pair from an old-side box or choice, above and below', () =>
     Effect.gen(function* () {
       const file = makePullRequestFile({ path: 'src/pairs.ts', patch: oldPairPatch })
-      const boxedBelow = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file])
+      const boxedBelow = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false }, [file])
       boxedBelow.click(HtmlLocator.role('button', { name: 'Comment on removed line 2' })).resolve(...focused)
       receivedDiffSettings(boxedBelow)(true)
       boxedBelow.click(HtmlLocator.role('button', { name: 'Line below' })).resolve(...focused)
@@ -1126,7 +1161,7 @@ describe('Pull request panel: files changed', () => {
       expect(pair2At).toBeGreaterThanOrEqual(0)
       expect(formAt).toBeGreaterThan(pair2At)
 
-      const boxedAbove = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file])
+      const boxedAbove = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false }, [file])
       boxedAbove.click(HtmlLocator.role('button', { name: 'Comment on removed line 3' })).resolve(...focused)
       receivedDiffSettings(boxedAbove)(true)
       boxedAbove.click(HtmlLocator.role('button', { name: 'Line above' })).resolve(...focused)
@@ -1136,7 +1171,7 @@ describe('Pull request panel: files changed', () => {
         aboveOrder.findIndex(node => node.attrs?.['data-diff-row-line'] === '3' && node.attrs?.['data-diff-line'] === 'context'),
       )
 
-      const chosenBelow = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file], false, {
+      const chosenBelow = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false }, [file], false, {
         activity: noReviewRights,
       })
       chosenBelow.click(HtmlLocator.role('button', { name: 'Choose removed line 2' })).resolve(...focused)
@@ -1146,7 +1181,7 @@ describe('Pull request panel: files changed', () => {
         .expect(Locator.inside(Locator.attr('data-pr-chosen-lines-bar'), Locator.attr('data-pr-chosen-lines-label')))
         .toHaveText('Removed lines 2 to 3')
 
-      const chosenAbove = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file], false, {
+      const chosenAbove = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false }, [file], false, {
         activity: noReviewRights,
       })
       chosenAbove.click(HtmlLocator.role('button', { name: 'Choose removed line 3' })).resolve(...focused)
@@ -1156,7 +1191,7 @@ describe('Pull request panel: files changed', () => {
         .expect(Locator.inside(Locator.attr('data-pr-chosen-lines-bar'), Locator.attr('data-pr-chosen-lines-label')))
         .toHaveText('Removed lines 2 to 3')
 
-      const cleared = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file], false, {
+      const cleared = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false }, [file], false, {
         activity: noReviewRights,
       })
       cleared.click(HtmlLocator.role('button', { name: 'Choose removed line 2' })).resolve(...focused)

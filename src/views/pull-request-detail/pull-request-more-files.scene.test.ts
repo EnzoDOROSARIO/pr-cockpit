@@ -1,4 +1,5 @@
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
+import { HtmlCommand } from '@effect/ui/html'
 import { Locator } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
 import { DateTime, Effect, Schema } from 'effect'
@@ -53,6 +54,9 @@ const pushedHead = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567'
 const fetchedAt = DateTime.makeUnsafe(PAGE_RECEIVED_AT)
 const button = (name: string | RegExp) => HtmlLocator.role('button', { name })
 const inFile = (path: string, locator: Locator.Locator) => Locator.inside(Locator.attr('data-diff-file', path), locator)
+const treeFile = (path: string) => Locator.attr('data-pr-tree-file', path)
+const treeFolder = (path: string) => Locator.attr('data-pr-tree-folder', path)
+const treeIncomplete = Locator.attr('data-pr-tree-incomplete')
 
 const fileOf = (path: string, overrides: Partial<Parameters<typeof makePullRequestFile>[0]> = {}) =>
   makePullRequestFile({ path, patch: null, additions: 1, deletions: 1, ...overrides })
@@ -151,12 +155,21 @@ const openFilesScene = (options: {
   readonly drafts?: ReviewDrafts
   readonly files: PullRequestFilesOutput
   readonly viewed?: ViewedAnswer
+  readonly showFileTree?: boolean
 }) =>
   Effect.gen(function* () {
     const detail = options.detail ?? detailWith()
     const activity = options.activity ?? makePullRequestActivity({ headSha: detail.headSha })
     const s = yield* HtmlScene.make(PullRequestDetailPanel, {})
-    s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
+    s.resolve(
+      ReadPullRequestPanelParams,
+      PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({
+        params: writePullRequestPanelParams(target),
+        ...(options.showFileTree === true
+          ? { diffSettings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: true } }
+          : null),
+      }),
+    )
     let current = settleDetailReads(s, {
       detail: makeFoundDetailPage(detail),
       activity,
@@ -186,11 +199,21 @@ const pendingMoreCommitFiles = (s: Scene) => {
   return entry === undefined ? null : Schema.decodeUnknownSync(ReadMoreCommitArgs)(entry.command.args)
 }
 
-const openCommitFilesScene = (options: { readonly files: ReadonlyArray<PullRequestFile>; readonly detail?: PullRequestDetail; readonly truncated?: boolean }) =>
+const openCommitFilesScene = (options: {
+  readonly files: ReadonlyArray<PullRequestFile>
+  readonly detail?: PullRequestDetail
+  readonly truncated?: boolean
+  readonly showFileTree?: boolean
+}) =>
   Effect.gen(function* () {
     const detail = options.detail ?? detailWith({ changeSize: { additions: 10, deletions: 2, changedFiles: 9 } })
     const activity = makePullRequestActivity({ headSha: head })
-    let s = yield* openFilesScene({ detail, activity, files: found([makePullRequestFile()]) })
+    let s = yield* openFilesScene({
+      detail,
+      activity,
+      files: found([makePullRequestFile()]),
+      ...(options.showFileTree === true ? { showFileTree: true } : null),
+    })
     s.click(Locator.attr('data-pr-commit-chooser'))
     s.resolve(
       ReadPullRequestCommits,
@@ -1148,6 +1171,112 @@ describe('Pull request panel: files past the first 300', () => {
       s.expect(Locator.attr('data-diff-file', 'src/f0.ts')).toBeAbsent()
       s.expect(Locator.attr('data-diff-file', 'src/n0.ts')).toExist()
       s.expect(Locator.attr('data-load-more-files')).toBeAbsent()
+    }),
+  )
+
+  it.effect('adds later files to the tree, keeping closed folders and the current row', () =>
+    Effect.gen(function* () {
+      const initial = [fileOf('src/alpha/one.ts'), fileOf('src/beta/two.ts')]
+      const later = [fileOf('src/alpha/three.ts'), fileOf('src/beta/four.ts')]
+      let s = yield* openFilesScene({ detail: detailWith(), files: found(initial, { truncated: true }), showFileTree: true })
+      s.expect(treeFile('src/beta/two.ts')).toExist()
+      s.expect(treeFile('src/alpha/three.ts')).toBeAbsent()
+      s.click(treeFolder('src/alpha'))
+      s.expect(treeFolder('src/alpha')).toHaveAttribute('aria-expanded', 'false')
+      s.focus(treeFile('src/beta/two.ts'))
+      s.expect(treeFile('src/beta/two.ts')).toHaveAttribute('tabindex', '0')
+
+      s.click(Locator.attr('data-load-more-files'))
+      expect(pendingMoreFiles(s)).toEqual({ pullRequest: target, page: 4, expectedHeadSha: head })
+      s.resolve(
+        ReadMorePullRequestFiles,
+        PullRequestDetailPanelMessage.SucceededReadMorePullRequestFiles({
+          pullRequest: target,
+          page: 4,
+          expectedHeadSha: head,
+          output: found(later, { truncated: false }),
+        }),
+      )
+      s = settleHighlights(s)
+      s.expect(treeFile('src/beta/four.ts')).toExist()
+      s.expect(treeFolder('src/alpha')).toHaveAttribute('aria-expanded', 'false')
+      s.expect(treeFile('src/alpha/three.ts')).toBeAbsent()
+      s.expect(treeFile('src/beta/two.ts')).toHaveAttribute('tabindex', '0')
+    }),
+  )
+
+  it.effect('adds later commit files to the one-commit tree, keeping closed folders and the current row', () =>
+    Effect.gen(function* () {
+      const initial = [fileOf('src/alpha/one.ts'), fileOf('src/beta/two.ts')]
+      const later = [fileOf('src/alpha/three.ts'), fileOf('src/beta/four.ts')]
+      let s = yield* openCommitFilesScene({ files: initial, truncated: true, showFileTree: true })
+      s.expect(treeFile('src/beta/two.ts')).toExist()
+      s.click(treeFolder('src/alpha'))
+      s.expect(treeFolder('src/alpha')).toHaveAttribute('aria-expanded', 'false')
+      s.focus(treeFile('src/beta/two.ts'))
+      s.expect(treeFile('src/beta/two.ts')).toHaveAttribute('tabindex', '0')
+
+      s.click(Locator.attr('data-load-more-files'))
+      expect(pendingMoreCommitFiles(s)).toEqual({ pullRequest: target, sha: commitSha, page: 4 })
+      s = loadedMoreCommitPage(s, 4, later, false)
+      s.expect(treeFile('src/beta/four.ts')).toExist()
+      s.expect(treeFolder('src/alpha')).toHaveAttribute('aria-expanded', 'false')
+      s.expect(treeFile('src/alpha/three.ts')).toBeAbsent()
+      s.expect(treeFile('src/beta/two.ts')).toHaveAttribute('tabindex', '0')
+    }),
+  )
+
+  it.effect('says at the end of the tree that only loaded files are listed when the list is truncated', () =>
+    Effect.gen(function* () {
+      const laterFile = makePullRequestFile({
+        path: 'src/later.ts',
+        patch: '@@ -1,3 +1,3 @@\n const a = 1\n-const b = 2\n+const b = 3\n const c = 4',
+        additions: 1,
+        deletions: 1,
+      })
+      const anchor = { path: laterFile.path, start: null, end: { side: 'new' as const, line: 1 } }
+      const quote = quotedLinesAt(parseUnifiedPatch(laterFile.patch ?? ''), anchor) ?? ''
+      const drafts: ReviewDrafts = { comments: [{ anchor, quote, body: 'Later draft' }], texts: [], unanswered: [] }
+      const thread = makeReviewThread({
+        id: 'thread-later',
+        path: laterFile.path,
+        line: 2,
+        side: 'new',
+        comments: [makePullRequestComment({ id: 'comment-later', body: 'Later remark' })],
+      })
+      const activity = makePullRequestActivity({ headSha: head, threads: [thread] })
+      const initial = [fileOf('src/a.ts'), fileOf('src/b.ts'), fileOf('src/c.ts')]
+      const s = yield* openFilesScene({ detail: detailWith(), activity, drafts, files: found(initial, { truncated: true }), showFileTree: true })
+      s.expect(treeIncomplete).toHaveText('3 of 7 files; the tree lists only the files loaded so far.')
+      s.expect(treeFile(laterFile.path)).toBeAbsent()
+      s.expect(Locator.attr('aria-label', 'Comments and discussions on files not loaded yet')).toExist()
+    }),
+  )
+
+  it.effect('moves the current tree row to the nearest remaining row when a base change shortens the files list', () =>
+    Effect.gen(function* () {
+      const detail = detailWith()
+      const activity = makePullRequestActivity({ headSha: head })
+      const initial = [fileOf('src/a.ts'), fileOf('src/b.ts'), fileOf('src/c.ts')]
+      const s = yield* openFilesScene({ detail, activity, files: found(initial), showFileTree: true })
+      s.focus(treeFile('src/b.ts'))
+      s.expect(treeFile('src/b.ts')).toHaveAttribute('tabindex', '0')
+
+      const nextDetail = detailWith({ baseBranch: 'develop' })
+      s.subscription('pull-request-detail-timer:"github.com/octo-org/octo-repo#7"', PullRequestDetailPanelMessage.TickedDetailTimer())
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(nextDetail, PAGE_RECEIVED_AT + 1000) }),
+      )
+      if (s.current.pending.some(entry => entry.command.name === 'pr-cockpit/ReadPullRequestActivity')) {
+        settleActivityRead(s, activity)
+      }
+      s.resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output: found([fileOf('src/a.ts'), fileOf('src/c.ts')]) }))
+      const after = settleHighlights(s)
+      after.expect(treeFile('src/b.ts')).toBeAbsent()
+      after.expect(treeFile('src/c.ts')).toHaveAttribute('tabindex', '0')
+      expect(after.current.pending.some(entry => entry.command.name === 'HtmlCommand.focus')).toBe(true)
+      after.resolve(HtmlCommand.Focus, { found: true })
     }),
   )
 })

@@ -9,10 +9,11 @@ export const DiffSettings = Schema.Struct({
   wrapLines: Schema.Boolean,
   hideTestFiles: Schema.Boolean,
   hideWhitespaceChanges: Schema.Boolean,
+  showFileTree: Schema.Boolean,
 })
 export type DiffSettings = typeof DiffSettings.Type
 
-export const defaultDiffSettings: DiffSettings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }
+export const defaultDiffSettings: DiffSettings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false }
 
 const DecodedSettings = Schema.Record(Schema.String, Schema.Unknown)
 const decodeStoredSettings = Schema.decodeUnknownOption(Schema.fromJsonString(DecodedSettings))
@@ -29,6 +30,7 @@ export const readDiffSettingsFrom = (stored: string | null): DiffSettings => {
       wrapLines: booleanOrDefault(values.wrapLines, defaultDiffSettings.wrapLines),
       hideTestFiles: booleanOrDefault(values.hideTestFiles, defaultDiffSettings.hideTestFiles),
       hideWhitespaceChanges: booleanOrDefault(values.hideWhitespaceChanges, defaultDiffSettings.hideWhitespaceChanges),
+      showFileTree: booleanOrDefault(values.showFileTree, defaultDiffSettings.showFileTree),
     }),
   })
 }

@@ -51,7 +51,7 @@ const contextOf = (
   },
   shownDiff: options.shownDiff ?? { _tag: 'AllChanges', headSha: FIXTURE_HEAD_SHA },
   chosenLines: options.chosenLines ?? initialChosenLinesState,
-  diffSettings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false },
+  diffSettings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false },
   revealedWhitespace: [],
   pullRequest: target,
   pullRequestUrl: 'https://github.com/octo-org/octo-repo/pull/7',

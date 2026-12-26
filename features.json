@@ -4893,6 +4893,236 @@
           "test": "ignores later one-commit highlight results for another diff key"
         }
       ]
+    },
+    {
+      "id": "pull-request-file-tree",
+      "title": "Move between the changed files with a file tree",
+      "summary": "In Files changed, the File tree button at the end of the toolbar opens a tree of the drawn files beside the diffs; its choice is remembered as showFileTree, off at first, and aria-pressed and its tooltip show whether the tree is open, while Enter and Space act once through the button’s native click. The tree lists the files in diff order, with each folder where its first file comes, single-child folder chains joined, and a file and folder of the same path both shown; folders are open at first, one button folds or opens them all, their folds last while the panel shows the pull request and survive reading the files again, and another pull request forgets them. The layout probe measures the workbench pane’s content box against the paneCompact query, so its model agrees with the CSS even when a scrollbar takes room: on a wide pane (42rem container width or more) the pane sticks at the right under the sticky panel header, 16rem wide and at most 40% of the files area, scrolls on its own, and the files area keeps its left edge while growing right to the panel padding by its own calc so the title, actions and tabs above do not move. Below 42rem the same button opens a modal dialog sheet at the right edge with native dialog, backdrop, popup, initial focus on the current row, brought into view with nearest, instant scrolling, or with no row on the close button, focus kept inside, and Escape, a backdrop press or the close button closing it and returning focus to the tree button, while choosing a file closes it and moves to the file; if the pane becomes wide while the sheet is open focus goes to the tree button, and nothing moves when it was closed; a remembered wide setting does not open it by itself. Hidden test files use the same keptTestFilePathsOf computation as the diff, so thread, kept-comment and revealed files stay in both and the tree foot says how many are hidden with Show. Rows are compact (28px, 44px on a phone), indented by depth, show a chevron for folders and the host’s file icon on the name’s optical line, cut names with the full path (and old path for a renamed file) in the title, and keep fixed columns at the right for the shared per-file comment count (including the same more mark as the file heading, and no count in a one-commit view) with screen-reader words, the viewed tick, and the status letter with its colour and word, each a direct cell of the row’s meta line. Choosing a file opens its folded diff, brings its heading to the top under the sticky header, focuses it, marks it aria-current and choosing it again goes again, without reading the forge; one commit keeps that commit’s files and choosing there stays in the commit. The tree is the ARIA tree with one tab stop, Up/Down/Home/End and Left/Right folding and moving to parent/child, Enter and Space choosing, focus kept on a visible row when folders fold or the list changes: folding a folder moves to that folder, and a removed file moves to the closest surviving row by its place in the previous list (the next one, else the previous one); every message that can change the drawn files runs the same normalization, skipping entirely when the tree is hidden or the list is unchanged so typing a comment does not rebuild it; later pages from Load more files join the tree, in all changes and in one commit, while closed folders stay closed and the current row stays put; a re-read that shortens the list after a base change moves a removed current row to the nearest surviving row by its previous place; while the list is truncated a quiet line at the tree’s end reuses the files view’s numbers and words to say the tree lists only the files loaded so far, and at the 3,000 limit says GitHub lists at most 3,000 files so the rest are not shown, while comments and discussions on files not loaded yet stay in the files view’s section and the tree’s line does not contradict it; opening Files changed on a file from a remark’s Go to the comment makes that file the current tree row too, as when a file is opened another way; browser keys and modified combinations stay with the browser, and a lazy draw keeps typing or dragging from redrawing the tree and opening it from redrawing the diffs.",
+      "surfaces": ["web"],
+      "operations": [
+        "prCockpit.pullRequests.files",
+        "prCockpit.pullRequests.commits",
+        "prCockpit.pullRequests.commitFiles",
+        "prCockpit.pullRequests.activity",
+        "prCockpit.pullRequests.viewedFiles"
+      ],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree.test.ts",
+          "test": "joins folders whose only child is another folder"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree.test.ts",
+          "test": "keeps folders and files in the order of the diff, a folder where its first file comes"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree.test.ts",
+          "test": "shows one file at the root"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree.test.ts",
+          "test": "shows both a file and a folder with the same path and folds only the folder children"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree.test.ts",
+          "test": "keeps a renamed file’s old path in its title and its status letter and words"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree.test.ts",
+          "test": "indents deep paths, joining only the chains with a single folder child"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree.test.ts",
+          "test": "folds and opens folders by path, defaulting open"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree-state.test.ts",
+          "test": "folds by path, opens by default, and folds or opens every folder"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree-state.test.ts",
+          "test": "finds the nearest visible folder when a row is hidden under a closed folder"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree-state.test.ts",
+          "test": "moves a removed file to the next surviving row before the previous one in the old list"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree-state.test.ts",
+          "test": "moves the active key to a visible row and keeps a focused row in sight after the list changes"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree-state.test.ts",
+          "test": "forgets folds, choice and drawer on another pull request while keeping the layout width"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree-state.test.ts",
+          "test": "uses the remembered setting on a wide pane and the drawer only on a compact one"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-file-tree/file-tree.scene.test.ts",
+          "test": "opens from the File tree button closed by default, remembers the setting, and closes again"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-file-tree/file-tree.scene.test.ts",
+          "test": "shows status letters with words for screen readers, keeps a renamed file’s old path in its title, and shows a file and folder of the same path"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-file-tree/file-tree.scene.test.ts",
+          "test": "chooses a folded file, opens it, scrolls its head to the top and focuses it, choosing it again goes again, and marks it current"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-file-tree/file-tree.scene.test.ts",
+          "test": "folds folders, folds and opens all, keeps a fold when files are read again, and moves the active row when the list changes"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-file-tree/file-tree.scene.test.ts",
+          "test": "walks the whole tree with the keyboard, folds with Left and opens with Right, and chooses with Enter and Space"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-file-tree/file-tree.scene.test.ts",
+          "test": "hides test files from the tree, says how many in its foot, and shows them with its Show button"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-file-tree/file-tree.scene.test.ts",
+          "test": "follows the discussion count and the viewed tick in the tree as they change"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-file-tree/file-tree.scene.test.ts",
+          "test": "keeps one commit’s files in the tree and choosing a file there stays in the commit and opens its folded diff"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree-layout-probe.test.ts",
+          "test": "measures the workbench pane container that paneCompact asks, not the page lane"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-file-tree/file-tree-layout-probe.test.ts",
+          "test": "measures the content box without the scrollbar and the inline padding"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-file-tree/file-tree.scene.test.ts",
+          "test": "hides the same test files in the tree and the diff, keeping thread, kept and shown files together"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-file-tree/file-tree.scene.test.ts",
+          "test": "draws the compact tree as a modal dialog sheet, focuses its current row or close button, and closes on RequestedClose"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-file-tree/file-tree.scene.test.ts",
+          "test": "shows no comment count in a one-commit tree, matching the diff"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-file-tree/file-tree.scene.test.ts",
+          "test": "counts every comment of a thread in both the tree and the file heading, with the same more mark"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-file-tree/file-tree.scene.test.ts",
+          "test": "puts the comment count and status directly on the row’s meta line"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-file-tree/file-tree.scene.test.ts",
+          "test": "makes the file the current tree row when Go to the comment opens Files changed"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-file-tree/file-tree.scene.test.ts",
+          "test": "keeps the focused row as the active key, and moves to the nearest remaining row when the list changes"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-file-tree/file-tree.scene.test.ts",
+          "test": "drops a test row on an activity re-read and focuses the closest surviving row"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-file-tree/file-tree.scene.test.ts",
+          "test": "leaves browser keys and modified tree keys to the browser, while preventing the tree’s own keys"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-file-tree/file-tree.story.test.ts",
+          "test": "does not open a remembered wide tree in a compact pane, opens the drawer without changing the setting, and closes it on choose"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-file-tree/file-tree.story.test.ts",
+          "test": "closes an open drawer when the pane becomes wide, focuses the tree button and leaves the setting as it was"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-file-tree/file-tree.story.test.ts",
+          "test": "leaves focus alone when the pane becomes wide while the drawer is closed"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-file-tree/file-tree.story.test.ts",
+          "test": "scrolls the current row into view with no animation when the compact sheet opens"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-file-tree/file-tree.story.test.ts",
+          "test": "drops a test file on an activity re-read while hidden, then catches up when the sheet opens"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/files-listing-text.test.ts",
+          "test": "uses the files view numbers and wording for a complete, truncated or capped list"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/files-listing-text.test.ts",
+          "test": "says the tree lists only loaded files, and at the limit that the rest are not shown"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "adds later files to the tree, keeping closed folders and the current row"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "adds later commit files to the one-commit tree, keeping closed folders and the current row"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "says at the end of the tree that only loaded files are listed when the list is truncated"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-more-files.scene.test.ts",
+          "test": "moves the current tree row to the nearest remaining row when a base change shortens the files list"
+        }
+      ]
     }
   ]
 }

@@ -23,7 +23,7 @@ import { chosenLinesInFilesOf, chosenLinesLabelOf, neighbourAnchorOf, stretchedA
 import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
 import type { KeptComment, LineField } from './pull-request-review-message.ts'
 import { FILE_NOT_LISTED_SENTENCE, threadCommentsOf } from './pull-request-review-state.ts'
-import type { ShownDraftStanding } from './pull-request-review-state.ts'
+import type { PullRequestReviewState, ShownDraftStanding } from './pull-request-review-state.ts'
 import { reviewCardClasses } from './review-card-style.ts'
 import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
@@ -225,6 +225,25 @@ const linesOf = (hunks: ReadonlyArray<PatchHunk>, anchor: ReviewAnchor): Readonl
   return found === null ? [] : found.lines.slice(found.first, found.last + 1)
 }
 
+export interface FileCommentCount {
+  readonly commentCount: number
+  readonly hasMoreComments: boolean
+}
+
+export const fileCommentCountOf = (options: {
+  readonly path: string
+  readonly threads: ReadonlyArray<ReviewThread>
+  readonly allThreadsRead: boolean
+  readonly review: PullRequestReviewState
+}): FileCommentCount => {
+  const kept = options.review.drafts.comments.filter(comment => comment.anchor.path === options.path)
+  const read = options.threads.filter(thread => thread.path === options.path).map(thread => threadCommentsOf(thread, options.review))
+  return {
+    commentCount: kept.length + read.reduce((count, { comments }) => count + comments.length, 0),
+    hasMoreComments: !options.allThreadsRead || read.some(({ nextCommentsCursor }) => nextCommentsCursor !== null),
+  }
+}
+
 export const fileReviewOf = (options: {
   readonly path: string
   readonly hunks: ReadonlyArray<PatchHunk>
@@ -272,16 +291,21 @@ export const fileReviewOf = (options: {
       }
     }
   }
-  const read = threads.map(thread => threadCommentsOf(thread, context.review))
   const keptKeys = new Set(kept.map(({ anchor }) => reviewAnchorKey(anchor)))
+  const comments = fileCommentCountOf({
+    path,
+    threads: options.threads,
+    allThreadsRead: options.allThreadsRead,
+    review: context.review,
+  })
   return {
     context,
     byLine,
     leftovers,
     commented,
     writing: writing.flatMap(({ field }) => (keptKeys.has(reviewAnchorKey(field.anchor)) ? [] : [field])),
-    commentCount: kept.length + read.reduce((count, { comments }) => count + comments.length, 0),
-    hasMoreComments: !options.allThreadsRead || read.some(({ nextCommentsCursor }) => nextCommentsCursor !== null),
+    commentCount: comments.commentCount,
+    hasMoreComments: comments.hasMoreComments,
     threads,
   }
 }

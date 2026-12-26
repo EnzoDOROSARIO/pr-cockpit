@@ -9,7 +9,7 @@ import type { DiffSettings } from './diff-settings-storage.ts'
 
 const threadPathOfId = (threads: ReadonlyArray<ReviewThread>, threadId: string): string | null => threads.find(thread => thread.id === threadId)?.path ?? null
 
-const threadPathOfComment = (context: ReviewContext, threads: ReadonlyArray<ReviewThread>, commentId: string): string | null => {
+const threadPathOfComment = (context: Pick<ReviewContext, 'review'>, threads: ReadonlyArray<ReviewThread>, commentId: string): string | null => {
   for (const thread of threads) {
     const comments = [...thread.comments, ...(context.review.laterComments[thread.id]?.comments ?? [])]
     if (comments.some(comment => comment.id === commentId)) {
@@ -23,7 +23,7 @@ const unhandledField = (field: never): never => {
   throw new Error(`Unhandled review field: ${JSON.stringify(field)}`)
 }
 
-export const fieldPathOf = (field: ReviewField, context: ReviewContext, threads: ReadonlyArray<ReviewThread>): string | null => {
+export const fieldPathOf = (field: ReviewField, context: Pick<ReviewContext, 'review'>, threads: ReadonlyArray<ReviewThread>): string | null => {
   switch (field._tag) {
     case 'Line':
       return field.anchor.path
@@ -38,7 +38,13 @@ export const fieldPathOf = (field: ReviewField, context: ReviewContext, threads:
   return unhandledField(field)
 }
 
-export const openCommentPathsOf = (context: ReviewContext, threads: ReadonlyArray<ReviewThread>): ReadonlySet<string> => {
+export interface DiffVisibilityContext {
+  readonly review: ReviewContext['review']
+  readonly chosenLines: ReviewContext['chosenLines']
+  readonly shownDiff: ReviewContext['shownDiff']
+}
+
+export const openCommentPathsOf = (context: DiffVisibilityContext, threads: ReadonlyArray<ReviewThread>): ReadonlySet<string> => {
   const paths = new Set<string>()
   for (const { field } of context.review.drafts.texts) {
     const path = fieldPathOf(field, context, threads)
@@ -55,7 +61,7 @@ export const openCommentPathsOf = (context: ReviewContext, threads: ReadonlyArra
   return paths
 }
 
-export const missingDraftPathsOf = (files: ReadonlyArray<PullRequestFile>, context: ReviewContext): ReadonlySet<string> => {
+export const missingDraftPathsOf = (files: ReadonlyArray<PullRequestFile>, context: Pick<ReviewContext, 'review'>): ReadonlySet<string> => {
   const paths = new Set<string>()
   const shown = new Set(files.map(file => file.path))
   for (const comment of context.review.drafts.comments) {
@@ -69,7 +75,7 @@ export const missingDraftPathsOf = (files: ReadonlyArray<PullRequestFile>, conte
 export const keptTestFilePathsOf = (options: {
   readonly allChanges: boolean
   readonly revealedFiles: ReadonlyArray<string>
-  readonly context: ReviewContext
+  readonly context: DiffVisibilityContext
   readonly threads: ReadonlyArray<ReviewThread>
   readonly missingDraftPaths: ReadonlySet<string>
 }): ReadonlySet<string> => {
@@ -97,6 +103,28 @@ export const drawnDiffFiles = (
   settings: DiffSettings,
   keptTestFilePaths: ReadonlySet<string>,
 ): ReadonlyArray<PullRequestFile> => (settings.hideTestFiles ? files.filter(file => !isTestFilePath(file.path) || keptTestFilePaths.has(file.path)) : files)
+
+export const visibleDiffFilesOf = (options: {
+  readonly files: ReadonlyArray<PullRequestFile>
+  readonly settings: DiffSettings
+  readonly allChanges: boolean
+  readonly revealedFiles: ReadonlyArray<string>
+  readonly context: DiffVisibilityContext
+  readonly threads: ReadonlyArray<ReviewThread>
+}): ReadonlyArray<PullRequestFile> =>
+  options.settings.hideTestFiles
+    ? drawnDiffFiles(
+        options.files,
+        options.settings,
+        keptTestFilePathsOf({
+          allChanges: options.allChanges,
+          revealedFiles: options.revealedFiles,
+          context: options.context,
+          threads: options.threads,
+          missingDraftPaths: missingDraftPathsOf(options.files, options.context),
+        }),
+      )
+    : options.files
 
 const hasDiscussionOrUnsentComment = (path: string, threads: ReadonlyArray<ReviewThread>, context: ReviewContext): boolean => {
   if (threads.some(thread => thread.path === path)) {

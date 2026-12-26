@@ -600,6 +600,8 @@ declare module '@notrecode/web-plugin/icons' {
       | 'panel'
       | 'settings'
       | 'folder'
+      | 'chat'
+      | 'file'
       | 'filter'
       | 'arrowDown'
       | 'link'

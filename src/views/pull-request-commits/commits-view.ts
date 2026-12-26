@@ -16,6 +16,7 @@ import type { LoadedDiffsState } from '../pull-request-detail/loaded-diffs-state
 import { FilesChanged } from '../pull-request-detail/pull-request-files-view.ts'
 import type { FileFolds, FilesDisplay, FilesLoadMore } from '../pull-request-detail/pull-request-files-view.ts'
 import type { DiffSettings } from '../pull-request-detail/diff-settings-storage.ts'
+import type { FileTreeState } from '../pull-request-file-tree/file-tree-state.ts'
 import type { PullRequestFileTones } from '../pull-request-detail/pull-request-file-tones.ts'
 import { choiceListClasses } from '../pull-requests/choice-list.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
@@ -171,6 +172,7 @@ export interface FilesChangedWithCommitsOptions {
   readonly commits: PullRequestCommitsState
   readonly display: FilesDisplay
   readonly folds: FileFolds
+  readonly fileTree: FileTreeState
   readonly tones: PullRequestFileTones
   readonly diffSettings: DiffSettings
   readonly diffOptionsOpen: boolean
@@ -238,6 +240,7 @@ export const FilesChangedWithCommits = (h: ReviewH, options: FilesChangedWithCom
   return FilesChanged(h, {
     display,
     folds: allChanges ? options.folds : chosen._tag === 'Found' ? chosen.folds : {},
+    fileTree: options.fileTree,
     tones: allChanges ? options.tones : chosen._tag === 'Found' ? chosen.tones : {},
     diffSettings: options.diffSettings,
     diffOptionsOpen: options.diffOptionsOpen,

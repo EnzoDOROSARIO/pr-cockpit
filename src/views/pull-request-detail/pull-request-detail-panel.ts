@@ -1,4 +1,4 @@
-import { Command, Component, Subscription } from '@effect/ui'
+import { Command, Component, Mount, Subscription } from '@effect/ui'
 import { Html, HtmlCommand, HtmlSubscription } from '@effect/ui/html'
 import { IslandEvents, IslandParams } from '@notrecode/web-plugin'
 import type { IslandModule } from '@notrecode/web-plugin'
@@ -158,6 +158,21 @@ import {
 } from './file-pages-state.ts'
 import type { FilePageIdentity, FilePageRelation } from './file-pages-state.ts'
 import type { FilesLoadMore } from './pull-request-files-view.ts'
+import { FileTreeLayoutProbe } from '../pull-request-file-tree/file-tree-layout-probe.ts'
+import { FileTreeRowRef, FileTreeToggleRef } from '../pull-request-file-tree/file-tree-refs.ts'
+import { fileTreeFileKeyOf } from '../pull-request-file-tree/file-tree.ts'
+import { visibleDiffFilesOf } from './diff-visibility.ts'
+import {
+  FileTreeState,
+  fileTreeRowsFor,
+  fileTreeShownIn,
+  foldedAllFileTreeFolders,
+  forgottenFileTreeState,
+  initialFileTreeState,
+  normalizedFileTree,
+  sameFileTreeFiles,
+  toggledFileTreeFolder,
+} from '../pull-request-file-tree/file-tree-state.ts'
 import { defaultDiffSettings, DiffSettings, diffSettingsChanges, readDiffSettings } from './diff-settings-storage.ts'
 import { heldWhitespaceKeysOf, whitespaceShownFileKey, whitespaceShownHunkKey } from './whitespace-hunks.ts'
 import { reviewFieldKey, ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
@@ -686,6 +701,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   activityDepth: PullRequestActivityDepth,
   chosenLines: ChosenLinesState,
   fileFolds: Schema.Record(Schema.String, Schema.Boolean),
+  fileTree: FileTreeState,
   fileTones: PullRequestFileTones,
   diffSettings: DiffSettings,
   diffOptionsOpen: Schema.Boolean,
@@ -822,6 +838,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     activityDepth: 1,
     chosenLines: initialChosenLinesState,
     fileFolds: {},
+    fileTree: forgottenFileTreeState($.model.fileTree),
     diffSettings: $.model.restored ? $.model.diffSettings : (diffSettings ?? defaultDiffSettings),
     diffOptionsOpen: false,
     revealedFiles: [],
@@ -1606,12 +1623,13 @@ const openedDiffOptions = PullRequestDetailPanelDef.update('OpenedDiffOptions', 
 
 const closedDiffOptions = PullRequestDetailPanelDef.update('ClosedDiffOptions', $ => ($.model.diffOptionsOpen ? $.evolve({ diffOptionsOpen: false }) : $.model))
 
-const changedDiffSettings = PullRequestDetailPanelDef.update('ChangedDiffSettings', ($, { settings }) => {
+const applyChangedDiffSettings = ($: PullRequestDetailPanelUpdate, settings: DiffSettings) => {
   const previous = $.model.diffSettings
   if (
     previous.wrapLines === settings.wrapLines &&
     previous.hideTestFiles === settings.hideTestFiles &&
-    previous.hideWhitespaceChanges === settings.hideWhitespaceChanges
+    previous.hideWhitespaceChanges === settings.hideWhitespaceChanges &&
+    previous.showFileTree === settings.showFileTree
   ) {
     return $.evolve({})
   }
@@ -1620,14 +1638,17 @@ const changedDiffSettings = PullRequestDetailPanelDef.update('ChangedDiffSetting
     ...(previous.hideTestFiles === settings.hideTestFiles ? null : { revealedFiles: [] }),
     ...(previous.hideWhitespaceChanges === settings.hideWhitespaceChanges ? null : { revealedWhitespace: [] }),
   }).run(KeepDiffSettings.make({ settings }))
-})
+}
+
+const changedDiffSettings = PullRequestDetailPanelDef.update('ChangedDiffSettings', ($, { settings }) => applyChangedDiffSettings($, settings))
 
 const receivedDiffSettings = PullRequestDetailPanelDef.update('ReceivedDiffSettings', ($, { settings }) => {
   const previous = $.model.diffSettings
   if (
     previous.wrapLines === settings.wrapLines &&
     previous.hideTestFiles === settings.hideTestFiles &&
-    previous.hideWhitespaceChanges === settings.hideWhitespaceChanges
+    previous.hideWhitespaceChanges === settings.hideWhitespaceChanges &&
+    previous.showFileTree === settings.showFileTree
   ) {
     return $.evolve({})
   }
@@ -1637,6 +1658,204 @@ const receivedDiffSettings = PullRequestDetailPanelDef.update('ReceivedDiffSetti
     ...(previous.hideWhitespaceChanges === settings.hideWhitespaceChanges ? null : { revealedWhitespace: [] }),
   })
 })
+
+const fileTreeFilesOfModel = (
+  model: Pick<PullRequestDetailPanelModel, 'activity' | 'commits' | 'files' | 'diffSettings' | 'revealedFiles' | 'chosenLines' | 'review'>,
+): ReadonlyArray<PullRequestFile> | null => {
+  const allChanges = model.commits.chosen._tag === 'AllChanges'
+  const files = allChanges ? (shownFilesOf(model)?.files.files ?? null) : model.commits.chosen._tag === 'Found' ? model.commits.chosen.files.files : null
+  if (files === null) {
+    return null
+  }
+  const activity = displayPullRequestActivity(model.activity)
+  return visibleDiffFilesOf({
+    files,
+    settings: model.diffSettings,
+    allChanges,
+    revealedFiles: model.revealedFiles,
+    context: { review: model.review, chosenLines: model.chosenLines, shownDiff: shownDiffInModel(model) },
+    threads: allChanges && activity._tag === 'Found' ? activity.activity.threads : [],
+  })
+}
+
+const fileTreeOnScreenIn = (model: Pick<PullRequestDetailPanelModel, 'view' | 'fileTree' | 'diffSettings'>): boolean =>
+  model.view === 'files' && fileTreeShownIn(model.fileTree, model.diffSettings)
+
+const fileTreeCurrentRowKeyOf = (model: PullRequestDetailPanelModel): string | null => {
+  const files = fileTreeFilesOfModel(model)
+  if (files === null) {
+    return null
+  }
+  const rows = fileTreeRowsFor(files, model.fileTree.folds)
+  const activeKey = model.fileTree.activeKey
+  return activeKey !== null && rows.some(row => row.key === activeKey) ? activeKey : (rows[0]?.key ?? null)
+}
+
+const afterFileTreeFilesChanged = (
+  previous: PullRequestDetailPanelModel,
+  result: PullRequestDetailPanelModel | PullRequestDetailPanelStep,
+): PullRequestDetailPanelModel | PullRequestDetailPanelStep => {
+  if (!('evolve' in result)) {
+    return result
+  }
+  const step = result
+  const { model } = step
+  if (model.view !== 'files' || !fileTreeShownIn(model.fileTree, model.diffSettings)) {
+    return step
+  }
+  const files = fileTreeFilesOfModel(model)
+  if (files === null) {
+    return step
+  }
+  const wasShown = fileTreeOnScreenIn(previous)
+  const previousFiles = wasShown ? fileTreeFilesOfModel(previous) : null
+  if (wasShown && previousFiles !== null && sameFileTreeFiles(previousFiles, files) && previous.fileTree === model.fileTree) {
+    return step
+  }
+  const normalized = normalizedFileTree(
+    model.fileTree,
+    files,
+    wasShown && previousFiles !== null ? { files: previousFiles, folds: previous.fileTree.folds } : undefined,
+  )
+  if (normalized.state === model.fileTree) {
+    return step
+  }
+  const updated = step.evolve({ fileTree: normalized.state })
+  return normalized.focusKey === null || !fileTreeShownIn(normalized.state, model.diffSettings)
+    ? updated
+    : updated.run(HtmlCommand.focus(FileTreeRowRef.at(normalized.focusKey), () => PullRequestDetailPanelMessage.CompletedFocusFileTree()))
+}
+
+const toggledFileTree = ($: PullRequestDetailPanelUpdate): PullRequestDetailPanelStep => {
+  const { fileTree, diffSettings } = $.model
+  if (!fileTree.compact) {
+    const settings = { ...diffSettings, showFileTree: !diffSettings.showFileTree }
+    const step = $.evolve({
+      diffSettings: settings,
+      fileTree: { ...fileTree, drawerOpen: false, focused: false },
+    }).run(KeepDiffSettings.make({ settings }))
+    const updated = afterFileTreeFilesChanged($.model, step)
+    return 'run' in updated ? updated : step
+  }
+  const opening = !fileTree.drawerOpen
+  const step = $.evolve({
+    fileTree: {
+      ...fileTree,
+      drawerOpen: opening,
+      focused: false,
+    },
+  })
+  if (!opening) {
+    return step
+  }
+  const updated = afterFileTreeFilesChanged($.model, step)
+  const opened = 'run' in updated ? updated : step
+  const key = fileTreeCurrentRowKeyOf(opened.model)
+  return key === null
+    ? opened
+    : opened.run(
+        HtmlCommand.scrollIntoView(FileTreeRowRef.at(key), () => PullRequestDetailPanelMessage.CompletedFocusFileTree(), {
+          block: 'nearest',
+          behavior: 'instant',
+        }),
+      )
+}
+
+const toggledFileTreeFolderHandler = (
+  $: PullRequestDetailPanelUpdate,
+  message: { readonly path: string; readonly open: boolean; readonly activeKey: string },
+) => afterFileTreeFilesChanged($.model, $.evolve({ fileTree: toggledFileTreeFolder($.model.fileTree, message.path, message.open, message.activeKey) }))
+
+const foldedAllFileTreeFoldersHandler = (
+  $: PullRequestDetailPanelUpdate,
+  message: { readonly open: boolean; readonly folders: ReadonlyArray<string>; readonly activeKey: string | null },
+) =>
+  afterFileTreeFilesChanged(
+    $.model,
+    $.evolve({
+      fileTree: {
+        ...foldedAllFileTreeFolders($.model.fileTree, message.open, message.folders, message.activeKey),
+        focused: false,
+      },
+    }),
+  )
+
+const movedFileTreeFocus = ($: PullRequestDetailPanelUpdate, key: string): PullRequestDetailPanelStep => {
+  const files = fileTreeFilesOfModel($.model)
+  if (files === null || !fileTreeRowsFor(files, $.model.fileTree.folds).some(row => row.key === key)) {
+    return $.evolve({})
+  }
+  return $.evolve({ fileTree: { ...$.model.fileTree, activeKey: key, focused: true } }).run(
+    HtmlCommand.focus(FileTreeRowRef.at(key), () => PullRequestDetailPanelMessage.CompletedFocusFileTree()),
+  )
+}
+
+const focusedFileTreeRow = ($: PullRequestDetailPanelUpdate, { key }: { readonly key: string }) => {
+  const state = $.model.fileTree
+  return state.activeKey === key && state.focused ? $.evolve({}) : $.evolve({ fileTree: { ...state, activeKey: key, focused: true } })
+}
+
+const blurredFileTreeRow = ($: PullRequestDetailPanelUpdate) =>
+  $.model.fileTree.focused ? $.evolve({ fileTree: { ...$.model.fileTree, focused: false } }) : $.evolve({})
+
+const choseFileInTree = ($: PullRequestDetailPanelUpdate, message: { readonly path: string; readonly key: string }): PullRequestDetailPanelStep => {
+  const { model } = $
+  const files = fileTreeFilesOfModel(model)
+  if (files === null || !files.some(file => file.path === message.path)) {
+    return $.evolve({})
+  }
+  let step: PullRequestDetailPanelStep = $.evolve({
+    fileTree: {
+      ...model.fileTree,
+      activeKey: message.key,
+      chosenPath: message.path,
+      drawerOpen: false,
+      focused: false,
+    },
+    ...(model.commits.chosen._tag === 'AllChanges' ? { fileFolds: { ...model.fileFolds, [message.path]: true } } : null),
+  })
+  if (model.commits.chosen._tag !== 'AllChanges') {
+    step = applyCommitsMessage(step, CommitsMessage.ToggledCommitFile({ path: message.path, open: true }), model.target)
+  }
+  return step
+    .run(
+      HtmlCommand.scrollIntoView(FileHeadRef.at(message.path), () => PullRequestDetailPanelMessage.CompletedFocusFileTree(), {
+        block: 'start',
+      }),
+    )
+    .run(
+      HtmlCommand.focus(FileHeadRef.at(message.path), () => PullRequestDetailPanelMessage.CompletedFocusFileHead(), {
+        preventScroll: true,
+      }),
+    )
+}
+
+const closedFileTreeDrawer = ($: PullRequestDetailPanelUpdate, restoreFocus: boolean) => {
+  const state = $.model.fileTree
+  const step = state.drawerOpen || state.focused ? $.evolve({ fileTree: { ...state, drawerOpen: false, focused: false } }) : $.evolve({})
+  return restoreFocus ? step.run(HtmlCommand.focus(FileTreeToggleRef, () => PullRequestDetailPanelMessage.CompletedFocusFileTree())) : step
+}
+
+const measuredFileTreeLayout = ($: PullRequestDetailPanelUpdate, compact: boolean): PullRequestDetailPanelStep => {
+  const state = $.model.fileTree
+  if (state.compact === compact && (compact || !state.drawerOpen)) {
+    return $.evolve({})
+  }
+  const closingSheet = state.compact && state.drawerOpen && !compact
+  const step = $.evolve({
+    fileTree: {
+      ...state,
+      compact,
+      ...(compact ? null : { drawerOpen: false, focused: false }),
+    },
+  })
+  const updated = afterFileTreeFilesChanged($.model, step)
+  const next = 'run' in updated ? updated : step
+  return closingSheet ? next.run(HtmlCommand.focus(FileTreeToggleRef, () => PullRequestDetailPanelMessage.CompletedFocusFileTree())) : next
+}
+
+const showedFileTreeTestFiles = ($: PullRequestDetailPanelUpdate) =>
+  afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(applyChangedDiffSettings($, { ...$.model.diffSettings, hideTestFiles: false })))
 
 const firstLineRefOfHunks = (hunks: ReadonlyArray<PatchHunk>, hunkIndex: number | null): DiffLineRef | null => {
   const chosen = hunkIndex === null ? hunks : hunks.slice(hunkIndex, hunkIndex + 1)
@@ -2565,6 +2784,11 @@ const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullReque
         commits: commits => showAllChanges(commits),
         ...(fromCommit ? forgetShownDiff(step.model) : null),
         fileFolds: folds => ({ ...folds, [ask.path]: true }),
+        fileTree: {
+          ...step.model.fileTree,
+          activeKey: fileTreeFileKeyOf(ask.path),
+          chosenPath: ask.path,
+        },
         revealedFiles: paths => (paths.includes(ask.path) ? paths : [...paths, ask.path]),
         diffOptionsOpen: false,
       })
@@ -3344,6 +3568,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       activityDepth: 1,
       chosenLines: initialChosenLinesState,
       fileFolds: {},
+      fileTree: initialFileTreeState,
       fileTones: {},
       diffSettings: defaultDiffSettings,
       diffOptionsOpen: false,
@@ -3461,7 +3686,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
   },
   update: {
     CompletedReadPullRequestPanelParams: readParamsCompleted,
-    SucceededReadPullRequestDetail: detailRead,
+    SucceededReadPullRequestDetail: ($, message) => afterFileTreeFilesChanged($.model, detailRead($, message)),
     FailedReadPullRequestDetail: ($, { failure }) => {
       const loadedWithoutDiff = $.model.loadingNewCommits && !$.model.refreshing && shownFilesOf($.model) === null
       const normal = settleQuickApprovalIn(
@@ -3477,13 +3702,13 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     FailedReadPullRequestChecks: ($, { failure }) => settleQuickApprovalIn($.evolve({ checks: answer => failedWith(answer, failure) })),
     SucceededReadPullRequestLinkedThreads: ($, { output }) => settleQuickApprovalIn(linkedThreadsRead($, output)),
     FailedReadPullRequestLinkedThreads: ($, { failure }) => linkedThreadsReadFailed($, failure),
-    SelectedView: selectedView,
-    SucceededReadPullRequestFiles: ($, message) => withHeldWhitespaceShown(filesRead($, message)),
+    SelectedView: ($, message) => afterFileTreeFilesChanged($.model, selectedView($, message)),
+    SucceededReadPullRequestFiles: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(filesRead($, message))),
     ClickedLoadMoreFiles: clickedLoadMoreFiles,
-    SucceededReadMorePullRequestFiles: moreFilesRead,
+    SucceededReadMorePullRequestFiles: ($, message) => afterFileTreeFilesChanged($.model, moreFilesRead($, message)),
     FailedReadMorePullRequestFiles: moreFilesFailed,
     CompletedMorePullRequestFiles: moreFilesHighlighted,
-    SucceededReadPullRequestActivity: ($, message) => withHeldWhitespaceShown(activityRead($, message)),
+    SucceededReadPullRequestActivity: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(activityRead($, message))),
     FailedReadPullRequestActivity: ($, { failure, depth }) => {
       const wantedDepth = depth ?? 1
       if (wantedDepth < $.model.activityDepth) {
@@ -3495,11 +3720,11 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           : settleQuickApprovalIn($.evolve({ activity: answer => failedWith(answer, failure) }))
       return advanceRemarkArrival(normal, { _tag: 'ActivityFailed', message: failure.message })
     },
-    GotReviewMessage: ($, message) => withHeldWhitespaceShown(gotReviewMessage($, message)),
+    GotReviewMessage: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(gotReviewMessage($, message))),
     GotReactorMessage: reactorMessageReceived,
     GotHandoffMessage: ($, { message }) => gotHandoffMessage($, message),
-    GotChosenLinesMessage: ($, message) => withHeldWhitespaceShown(chosenLinesStepped($, message.message)),
-    GotCommitsMessage: ($, message) => withHeldWhitespaceShown(gotCommitsMessage($, message.message)),
+    GotChosenLinesMessage: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(chosenLinesStepped($, message.message))),
+    GotCommitsMessage: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(gotCommitsMessage($, message.message))),
     GotConversationMessage: ($, { message }) => receivedConversationMessage($, message),
     ClickedRemarkLink: ($, { address }) => clickedRemarkLink($, address),
     DismissedRemarkArrival: $ => {
@@ -3509,7 +3734,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     GotViewedFilesMessage: ($, { message }) => viewedFilesMessageReceived($, message),
     GotChangedImageMessage: ($, { message }) => changedImageMessageReceived($, message),
     GotPatchExpansionMessage: ($, { message }) => patchExpansionMessageReceived($, message),
-    GotLoadedDiffMessage: ($, { message }) => loadedDiffMessageReceived($, message),
+    GotLoadedDiffMessage: ($, { message }) => afterFileTreeFilesChanged($.model, loadedDiffMessageReceived($, message)),
     CompletedHighlightPullRequestFiles: ($, { tones, diffKey }) => {
       const shown = shownFilesOf($.model)
       const baseBranch = baseBranchOf($.model)
@@ -3537,11 +3762,22 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     ToggledAllFiles: toggledAllFiles,
     OpenedDiffOptions: openedDiffOptions,
     ClosedDiffOptions: closedDiffOptions,
-    ChangedDiffSettings: ($, message) => withHeldWhitespaceShown(changedDiffSettings($, message)),
-    ReceivedDiffSettings: ($, message) => withHeldWhitespaceShown(receivedDiffSettings($, message)),
+    ChangedDiffSettings: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(changedDiffSettings($, message))),
+    ReceivedDiffSettings: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(receivedDiffSettings($, message))),
     ShowedWhitespace: showedWhitespace,
     CompletedFocusDiffLine: completedFocusDiffLine,
     CompletedFocusFileHead: completedFocusFileHead,
+    ToggledFileTree: toggledFileTree,
+    ToggledFileTreeFolder: toggledFileTreeFolderHandler,
+    FoldedAllFileTreeFolders: foldedAllFileTreeFoldersHandler,
+    MovedFileTreeFocus: ($, { key }) => movedFileTreeFocus($, key),
+    FocusedFileTreeRow: focusedFileTreeRow,
+    BlurredFileTreeRow: blurredFileTreeRow,
+    ChoseFileInTree: ($, message) => choseFileInTree($, message),
+    ClosedFileTreeDrawer: ($, { restoreFocus }) => closedFileTreeDrawer($, restoreFocus),
+    MeasuredFileTreeLayout: ($, { compact }) => measuredFileTreeLayout($, compact),
+    ShowedFileTreeTestFiles: showedFileTreeTestFiles,
+    CompletedFocusFileTree: $ => $.evolve({}),
     TickedDetailTimer: detailTimerTicked,
     TickedChecksTimer: checksTimerTicked,
     ClickedRefresh: refreshRequested,
@@ -3591,7 +3827,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     FailedReadPullRequestTimeline: failedTimeline,
     ClickedLoadEarlierEvents: clickedLoadEarlierEvents,
     ClickedRetryTimeline: clickedRetryTimeline,
-    ClickedTimelineCommit: ($, { sha }) => clickedTimelineCommit($, sha),
+    ClickedTimelineCommit: ($, { sha }) => afterFileTreeFilesChanged($.model, clickedTimelineCommit($, sha)),
   },
   view: (h, model) => {
     const baseBranch = baseBranchOf(model)
@@ -3620,7 +3856,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
             onClick: PullRequestDetailPanelMessage.ClickedLoadMoreFiles({ commitSha: chosenCommit.files.sha }),
           }
         : null
-    return h.main
+    const root = h.main
       .class(panelClasses.pageLane)
       .attr('data-pr-cockpit', 'pull-request')
       .children(
@@ -3638,6 +3874,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           checks: displayPullRequestChecks(model.checks),
           files: displayPullRequestFiles(model.files),
           fileFolds: model.fileFolds,
+          fileTree: model.fileTree,
           fileTones: model.fileTones,
           diffSettings: model.diffSettings,
           diffOptionsOpen: model.diffOptionsOpen,
@@ -3666,6 +3903,9 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           handoffState: model.handoff,
         }),
       )
+    return typeof ResizeObserver !== 'undefined' && typeof document !== 'undefined'
+      ? root.onMount(FileTreeLayoutProbe().pipe(Mount.map(compact => PullRequestDetailPanelMessage.MeasuredFileTreeLayout({ compact }))))
+      : root
   },
 })
 

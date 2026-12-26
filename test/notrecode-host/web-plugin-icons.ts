@@ -18,6 +18,8 @@ export const iconMasks = {
   panel: 'icon-panel',
   settings: 'icon-settings',
   folder: 'icon-folder',
+  chat: 'icon-chat',
+  file: 'icon-file',
   filter: 'icon-filter',
   arrowDown: 'icon-arrow-down',
   link: 'icon-link',

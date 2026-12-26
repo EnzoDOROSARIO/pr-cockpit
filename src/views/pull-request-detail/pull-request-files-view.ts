@@ -2,7 +2,7 @@ import type { View } from '@effect/ui'
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { iconMasks } from '@notrecode/web-plugin/icons'
 import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
-import { initiallyOpenPaths, missingPatchReasonOf, PULL_REQUEST_FILES_LIMIT } from '../../domain/pull-request-files.ts'
+import { initiallyOpenPaths, missingPatchReasonOf } from '../../domain/pull-request-files.ts'
 import { DIFF_LINES_PER_REVEAL } from '../../domain/pull-request-file-diff.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import { isImagePath } from '../../domain/pull-request-image.ts'
@@ -11,7 +11,7 @@ import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
 import type { PatchLine } from '../../domain/unified-patch.ts'
 import { LineCounts } from '../components/pull-request-meta.ts'
 import { css } from '../design/css.ts'
-import { DraftsOffTheDiff, FileReviewLeftovers, fileReviewOf, hasFileReview } from '../pull-request-review/file-review-view.ts'
+import { DraftsOffTheDiff, FileReviewLeftovers, fileCommentCountOf, fileReviewOf, hasFileReview } from '../pull-request-review/file-review-view.ts'
 import type { FileReview } from '../pull-request-review/file-review-view.ts'
 import { drawDiffBlocks, diffBelowText, hunkLineCountOf, hunkLinePlacesOf, showMoreLinesLabel } from './diff-draw-blocks.ts'
 import type { DiffDrawAnnotation } from './diff-draw-blocks.ts'
@@ -20,7 +20,7 @@ import { isTestFilePath } from '../../domain/test-file.ts'
 import { DiffOptionsMenu } from './diff-options-menu.ts'
 import { defaultDiffSettings } from './diff-settings-storage.ts'
 import type { DiffSettings } from './diff-settings-storage.ts'
-import { drawnDiffFiles, hiddenTestFilesOf, keptTestFilePathsOf, missingDraftPathsOf } from './diff-visibility.ts'
+import { hiddenTestFilesOf, visibleDiffFilesOf } from './diff-visibility.ts'
 import { headerOffersLoadNewCommits, quickApprovalShowsLoadFailure } from '../pull-request-review/quick-approval.ts'
 import { NewCommitsNotice } from '../pull-request-review/review-notices.ts'
 import { chosenLinesInFileOf, shownCommitOf, visibleChosenLinesOf } from '../pull-request-handoff/chosen-lines-state.ts'
@@ -61,6 +61,13 @@ import { HunkBlock } from './whitespace-diff-view.ts'
 import { hunkHoldsOutline, isWhitespaceShown, whitespaceHunksOf, whitespaceRowsOf, whitespaceShownFor } from './whitespace-hunks.ts'
 import { WhitespaceOnlyRow } from './whitespace-quiet-row.ts'
 import { diffSpotUnderKeyOf, FileHeadRef } from './diff-focus-refs.ts'
+import { encodeFileTreeFiles } from '../pull-request-file-tree/file-tree.ts'
+import { FileTreeButton, FileTreePane } from '../pull-request-file-tree/file-tree-view.ts'
+import { growRightWithinPane } from '../design/panel-layout.ts'
+import { closedFoldersOf, fileTreeShownIn, initialFileTreeState } from '../pull-request-file-tree/file-tree-state.ts'
+import type { FileTreeState } from '../pull-request-file-tree/file-tree-state.ts'
+import { fileTreeIncompleteTextOf, filesLimitSentence, filesListedTextOf } from './files-listing-text.ts'
+import { viewedFileStateIn } from '../pull-request-viewed-files/viewed-files-state.ts'
 import type { FileTones, PullRequestFileTones } from './pull-request-file-tones.ts'
 
 export interface FilesListing {
@@ -86,6 +93,8 @@ export type FileFolds = Readonly<Record<string, boolean>>
 
 const styles = {
   files: css.class({ display: 'flex', flexDirection: 'column', gap: 1.5, minWidth: 0 }),
+  split: css.class({ display: 'flex', alignItems: 'flex-start', gap: 2, minWidth: 0 }),
+  diffColumn: css.class({ display: 'flex', flexDirection: 'column', gap: 1.5, flex: '1 1 auto', minWidth: 0 }),
   toolbar: css.class({
     display: 'flex',
     alignItems: 'center',
@@ -130,6 +139,7 @@ const styles = {
     fontSize: 'sm',
     textAlign: 'start',
     cursor: 'pointer',
+    scrollMarginTop: 'var(--pr-file-tree-top, 54px)',
     _hover: { backgroundColor: 'bg-hover' },
   }),
   filePath: css.class({ flex: '1 1 0', minWidth: 0, fontFamily: 'mono', fontSize: 'xs', overflowWrap: 'anywhere' }),
@@ -809,10 +819,7 @@ const LoadMoreFilesFooter = (
     return false
   }
   if (loadMore?.limitReached === true) {
-    return h.p
-      .class(styles.note)
-      .attr('data-pr-files-limit', '')
-      .children(`GitHub lists at most ${PULL_REQUEST_FILES_LIMIT.toLocaleString('en-US')} files, so the rest are not shown.`)
+    return h.p.class(styles.note).attr('data-pr-files-limit', '').children(filesLimitSentence)
   }
   if (loadMore === undefined) {
     return false
@@ -862,6 +869,7 @@ const FilesList = (
     readonly chooseLines: boolean
     readonly diffSettings: DiffSettings
     readonly diffOptionsOpen: boolean
+    readonly fileTree: FileTreeState
     readonly revealedFiles: ReadonlyArray<string>
     readonly revealedWhitespace: ReadonlyArray<string>
     readonly viewed?: ViewedFilesHere
@@ -874,17 +882,17 @@ const FilesList = (
     readonly loadMore?: FilesLoadMore
   },
 ) => {
-  const { files, folds, tones, review, context, commentable, chooseLines, diffSettings, viewed, changedImages, patchExpansion, loadedDiffs } = options
+  const { files, folds, tones, review, context, commentable, chooseLines, diffSettings, viewed, changedImages, patchExpansion, loadedDiffs, fileTree } = options
   const changedImageDiffKey = changedImagesKeyOf(context.pullRequest, context.shownDiff, context.baseBranch ?? null)
   const threads = review?.threads ?? []
-  const keptTestFilePaths = keptTestFilePathsOf({
+  const drawnFiles = visibleDiffFilesOf({
+    files: files.files,
+    settings: diffSettings,
     allChanges: review !== null,
     revealedFiles: options.revealedFiles,
     context,
     threads,
-    missingDraftPaths: missingDraftPathsOf(files.files, context),
   })
-  const drawnFiles = drawnDiffFiles(files.files, diffSettings, keptTestFilePaths)
   const hidden = hiddenTestFilesOf({ files: files.files, drawnPaths: new Set(drawnFiles.map(file => file.path)), threads, context })
   const allHidden = files.files.length > 0 && drawnFiles.length === 0 && hidden.count > 0
   const hasTestFile = files.files.some(file => isTestFilePath(file.path))
@@ -895,6 +903,43 @@ const FilesList = (
   const allHiddenSentence = `${
     files.files.length === 1 ? 'The only changed file is a test file' : `All ${files.files.length} changed files are test files`
   }, hidden${hidden.withDiscussionOrComments === 0 ? '' : `, ${hidden.withDiscussionOrComments} with discussions or comments not sent`}.`
+  const treePane = fileTreeShownIn(fileTree, diffSettings)
+    ? (() => {
+        const counts =
+          review === null
+            ? []
+            : drawnFiles.map(file => {
+                const comments = fileCommentCountOf({
+                  path: file.path,
+                  threads: review.threads,
+                  allThreadsRead: review.allThreadsRead,
+                  review: context.review,
+                })
+                return [file.path, comments.commentCount, comments.hasMoreComments] as const
+              })
+        return FileTreePane(h, {
+          filesKey: encodeFileTreeFiles(drawnFiles),
+          foldsKey: JSON.stringify([...closedFoldersOf(fileTree.folds)].sort()),
+          countsKey: JSON.stringify(counts),
+          viewedKey: JSON.stringify(
+            drawnFiles.flatMap(file =>
+              viewed?.answer !== null && viewed?.answer !== undefined && viewedFileStateIn(viewed.answer, file.path) === 'viewed' ? [file.path] : [],
+            ),
+          ),
+          activeKey: fileTree.activeKey ?? '',
+          chosenPath: fileTree.chosenPath ?? '',
+          drawer: fileTree.compact && fileTree.drawerOpen,
+          hiddenCount: hidden.count,
+          hiddenText: hiddenSentence,
+          incompleteText: fileTreeIncompleteTextOf({
+            filesCount: files.files.length,
+            totalFiles: options.totalFiles,
+            truncated: files.truncated,
+            limitReached: options.loadMore?.limitReached === true,
+          }),
+        })
+      })()
+    : null
   return [
     h.div.class(styles.toolbar).children(
       h.div
@@ -905,13 +950,7 @@ const FilesList = (
             .children(
               h.span
                 .attr('data-pr-files-listed', String(files.files.length))
-                .children(
-                  files.truncated && options.totalFiles !== undefined && options.totalFiles !== null
-                    ? `${files.files.length.toLocaleString('en-US')} of ${options.totalFiles.toLocaleString('en-US')} files`
-                    : files.truncated
-                      ? `The first ${files.files.length.toLocaleString('en-US')} ${files.files.length === 1 ? 'file' : 'files'}`
-                      : `${files.files.length.toLocaleString('en-US')} ${files.files.length === 1 ? 'file' : 'files'}`,
-                ),
+                .children(filesListedTextOf(files.files.length, options.totalFiles, files.truncated)),
               hidden.count > 0 && !allHidden && h.span.attr('data-pr-test-files-hidden', '').children(`, ${hiddenSentence}`),
             ),
           hidden.count > 0 && !allHidden && ShowTestFilesButton(h, diffSettings),
@@ -935,42 +974,51 @@ const FilesList = (
               ),
             )
             .children(anyOpen ? 'Collapse all' : 'Expand all'),
+        FileTreeButton(h, {
+          pressed: fileTree.compact ? fileTree.drawerOpen : diffSettings.showFileTree,
+          dialog: fileTree.compact,
+        }),
       ),
     ),
     viewed !== undefined && ViewedFilesTruncatedNote(h, { viewed }),
-    allHidden &&
-      h.div
-        .class(styles.allHidden)
-        .attr('data-pr-test-files-all-hidden', '')
-        .children(h.p.class(styles.allHiddenNote).children(allHiddenSentence), ShowTestFilesButton(h, diffSettings)),
-    ...drawnFiles.map(file =>
-      ChangedFile(h, {
-        file,
-        open: isOpen(file.path),
-        tones: tones[file.path],
-        review,
-        context,
-        commentable,
-        chooseLines,
-        wrapLines: diffSettings.wrapLines,
-        hideWhitespaceChanges: diffSettings.hideWhitespaceChanges,
-        revealedWhitespace: whitespaceShownFor(options.revealedWhitespace, file.path),
-        viewed,
-        changedImages,
-        changedImageDiffKey,
-        patchExpansion,
-        loadedDiffs,
-        toggleFile: options.toggleFile,
-      }),
+    h.div.class(styles.split).children(
+      h.div.class(styles.diffColumn).children(
+        allHidden &&
+          h.div
+            .class(styles.allHidden)
+            .attr('data-pr-test-files-all-hidden', '')
+            .children(h.p.class(styles.allHiddenNote).children(allHiddenSentence), ShowTestFilesButton(h, diffSettings)),
+        ...drawnFiles.map(file =>
+          ChangedFile(h, {
+            file,
+            open: isOpen(file.path),
+            tones: tones[file.path],
+            review,
+            context,
+            commentable,
+            chooseLines,
+            wrapLines: diffSettings.wrapLines,
+            hideWhitespaceChanges: diffSettings.hideWhitespaceChanges,
+            revealedWhitespace: whitespaceShownFor(options.revealedWhitespace, file.path),
+            viewed,
+            changedImages,
+            changedImageDiffKey,
+            patchExpansion,
+            loadedDiffs,
+            toggleFile: options.toggleFile,
+          }),
+        ),
+        review === null
+          ? false
+          : DraftsOffTheDiff(h, new Set(files.files.map(file => file.path)), review.context, {
+              threads: review.threads,
+              filesTruncated: files.truncated,
+              filesAtLimit: review.context.facts.filesAtLimit,
+            }),
+        LoadMoreFilesFooter(h, { files, ...(options.loadMore === undefined ? null : { loadMore: options.loadMore }) }),
+      ),
+      treePane,
     ),
-    review === null
-      ? false
-      : DraftsOffTheDiff(h, new Set(files.files.map(file => file.path)), review.context, {
-          threads: review.threads,
-          filesTruncated: files.truncated,
-          filesAtLimit: review.context.facts.filesAtLimit,
-        }),
-    LoadMoreFilesFooter(h, { files, ...(options.loadMore === undefined ? null : { loadMore: options.loadMore }) }),
   ]
 }
 
@@ -978,6 +1026,7 @@ export interface FilesChangedOptions {
   readonly display: FilesDisplay
   readonly folds: FileFolds
   readonly tones: PullRequestFileTones
+  readonly fileTree?: FileTreeState
   readonly diffSettings?: DiffSettings
   readonly diffOptionsOpen?: boolean
   readonly revealedFiles?: ReadonlyArray<string>
@@ -1021,8 +1070,10 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
     !quickApprovalShowsLoadFailure(context.review, context.facts, context.loadFailure)
       ? context.loadFailure
       : null
+  const fileTree = options.fileTree ?? initialFileTreeState
+  const treeShown = display._tag === 'Found' && display.files.files.length > 0 && fileTreeShownIn(fileTree, diffSettings)
   return h.section
-    .class(styles.files)
+    .class(treeShown && !fileTree.compact ? `${styles.files} ${growRightWithinPane}` : styles.files)
     .attr('aria-label', 'Files changed')
     .children(
       options.header,
@@ -1068,6 +1119,7 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
               folds: options.folds,
               tones: options.tones,
               diffSettings,
+              fileTree: options.fileTree ?? initialFileTreeState,
               diffOptionsOpen: options.diffOptionsOpen ?? false,
               revealedFiles: options.revealedFiles ?? [],
               revealedWhitespace: options.revealedWhitespace,
