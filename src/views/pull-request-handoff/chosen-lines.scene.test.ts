@@ -76,7 +76,7 @@ const button = (name: string | RegExp) => HtmlLocator.role('button', { name })
 const textbox = (name: string | RegExp) => HtmlLocator.role('textbox', { name })
 const bar = Locator.attr('data-pr-chosen-lines-bar')
 const inBar = (locator: Locator.Locator) => Locator.inside(bar, locator)
-const inFieldAction = (locator: Locator.Locator) => Locator.inside(Locator.attr('data-pr-chosen-lines-action', 'field'), locator)
+const inFieldAction = (locator: Locator.Locator) => Locator.inside(Locator.attr('data-pr-review-form', 'Line'), locator)
 const hint = Locator.attr('data-pr-choose-lines-hint')
 const focused = [HtmlCommand.Focus, { found: true }] as const
 const shiftClick = { button: 0, x: 0, y: 0, shift: true, ctrl: false, alt: false, meta: false, pointerType: 'mouse' }
@@ -363,8 +363,8 @@ describe('Pull request panel: chosen lines', () => {
       const action = inFieldAction(button('Add line to thread'))
       s.expect(action).toExist()
       s.expect(action).toHaveAttribute('data-tip', 'Puts this line in the message box of “Queue merges” as context, for you to ask your question')
-      s.expect(inFieldAction(button('Line above'))).toBeDisabled(false)
-      s.expect(inFieldAction(button('Line below'))).toBeDisabled()
+      s.expect(inFieldAction(button('Line above'))).toHaveAttribute('aria-disabled', 'false')
+      s.expect(inFieldAction(button('Line below'))).toHaveAttribute('aria-disabled', 'true')
 
       s.click(inFieldAction(button('Line above')))
         .resolve(...focused)
@@ -397,7 +397,7 @@ describe('Pull request panel: chosen lines', () => {
     }),
   )
 
-  it.effect('does not show a line button that would do nothing because a kept comment already holds its place', () =>
+  it.effect('draws Line below disabled when a kept comment already holds its place', () =>
     Effect.gen(function* () {
       const anchor = { path: 'src/queue.ts', start: { side: 'old' as const, line: 2 }, end: { side: 'new' as const, line: 2 } }
       const s = yield* filesScene({
@@ -405,8 +405,8 @@ describe('Pull request panel: chosen lines', () => {
         drafts: { ...noReviewDrafts, comments: [{ anchor, quote: '', body: 'Already here.' }] },
       })
       s.click(button('Comment on removed line 2')).resolve(...focused)
-      s.expect(inFieldAction(button('Line below'))).toBeAbsent()
-      s.expect(inFieldAction(button('Line above'))).toBeDisabled(false)
+      s.expect(inFieldAction(button('Line below'))).toHaveAttribute('aria-disabled', 'true')
+      s.expect(inFieldAction(button('Line above'))).toHaveAttribute('aria-disabled', 'false')
     }),
   )
 
@@ -655,8 +655,9 @@ describe('Pull request panel: chosen lines', () => {
       withRights.expect(hint).toBeAbsent()
       withRights.click(button('Comment on line 2')).resolve(...focused)
       withRights.expect(button(/^Add lines? to /u)).toBeAbsent()
-      withRights.expect(button('Line above')).toBeAbsent()
-      withRights.expect(button('Line below')).toBeAbsent()
+      withRights.expect(button('Line above')).toHaveAttribute('aria-disabled', 'false')
+      withRights.expect(button('Line below')).toHaveAttribute('aria-disabled', 'true')
+      withRights.expect(button('Choose lines')).toExist()
       withRights.expect(textbox('Comment on line 2')).toExist()
     }),
   )

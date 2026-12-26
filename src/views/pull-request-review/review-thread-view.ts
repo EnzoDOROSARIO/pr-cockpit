@@ -3,6 +3,7 @@ import { iconMasks } from '@notrecode/web-plugin/icons'
 import { panelClasses } from '@notrecode/web-plugin/panel'
 import type { ReviewThread } from '../../domain/pull-request-activity.ts'
 import { anchorLabel } from '../../domain/diff-placement.ts'
+import { chosenLinesLabelOf } from '../pull-request-handoff/chosen-lines-state.ts'
 import { parseUnifiedPatch } from '../../domain/unified-patch.ts'
 import { css } from '../design/css.ts'
 import { DiffRow } from '../pull-request-detail/diff-row.ts'
@@ -34,7 +35,7 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     flexWrap: 'wrap',
-    gap: 0.75,
+    gap: 1,
     width: '100%',
     minWidth: 0,
     paddingBlock: 0.75,
@@ -48,6 +49,7 @@ const styles = {
     _hover: { backgroundColor: 'bg-hover' },
   }),
   place: css.class({ minWidth: 0, fontFamily: 'mono', fontSize: 'xs', overflowWrap: 'anywhere' }),
+  range: css.class({ minWidth: 0, fontFamily: 'sans', fontSize: 'sm', overflowWrap: 'anywhere' }),
   excerpt: css.class({ fontFamily: 'mono', fontSize: 'xs', lineHeight: 'code' }),
   comments: css.class({ display: 'flex', flexDirection: 'column', gap: 1.5, minWidth: 0, padding: 1 }),
   actions: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75 }),
@@ -70,12 +72,28 @@ export const threadPlaceOf = (thread: ReviewThread): string => {
   if (thread.line === null) {
     return thread.path
   }
-  const ref = (line: number) => ({ side: thread.side, line })
-  const start = thread.startLine === null || thread.startLine === thread.line ? null : ref(thread.startLine)
-  return `${thread.path}, ${anchorLabel({ start, end: ref(thread.line) })}`
+  const startSide = thread.startSide ?? thread.side
+  const startLine = thread.startLine
+  const start = startLine === null || (startLine === thread.line && startSide === thread.side) ? null : { side: startSide, line: startLine }
+  return `${thread.path}, ${anchorLabel({ start, end: { side: thread.side, line: thread.line } })}`
 }
 
 export const commentCountLabel = (count: number, hasMore: boolean) => `${count}${hasMore ? '+' : ''} ${count === 1 && !hasMore ? 'comment' : 'comments'}`
+
+export const threadRangeLabelOf = (thread: ReviewThread): string | null => {
+  if (thread.line === null || thread.startLine === null) {
+    return null
+  }
+  const startSide = thread.startSide ?? thread.side
+  if (thread.startLine === thread.line && startSide === thread.side) {
+    return null
+  }
+  return chosenLinesLabelOf({
+    path: thread.path,
+    start: { side: startSide, line: thread.startLine },
+    end: { side: thread.side, line: thread.line },
+  })
+}
 
 export const ThreadCard = (h: ReviewH, options: { readonly thread: ReviewThread; readonly context: ReviewContext; readonly onItsLine: boolean }) => {
   const { thread, context, onItsLine } = options
@@ -87,6 +105,7 @@ export const ThreadCard = (h: ReviewH, options: { readonly thread: ReviewThread;
   const resolving = taskOf(review, resolveTaskKey(thread.id))
   const loading = taskOf(review, threadCommentsTaskKey(thread.id))
   const place = threadPlaceOf(thread)
+  const range = threadRangeLabelOf(thread)
   return h.section
     .key(`thread:${thread.id}`)
     .class(styles.thread)
@@ -101,6 +120,7 @@ export const ThreadCard = (h: ReviewH, options: { readonly thread: ReviewThread;
         .children(
           h.span.class(open ? iconMasks.chevronDown : iconMasks.chevron).attr('aria-hidden', 'true'),
           !onItsLine && h.span.class(styles.place).children(place),
+          onItsLine && range !== null && h.span.class(styles.range).attr('data-pr-thread-range', '').children(range),
           h.span.children(commentCountLabel(comments.length, nextCommentsCursor !== null)),
           thread.isResolved && h.span.class(`${panelClasses.chip} ${panelClasses.chipSuccess}`).attr('data-pr-thread-resolved', '').children('Resolved'),
           thread.isOutdated && h.span.class(panelClasses.chip).attr('data-pr-thread-outdated', '').children('Outdated'),

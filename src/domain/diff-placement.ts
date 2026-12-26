@@ -5,6 +5,8 @@ import type { DiffLineRef, ReviewAnchor } from './pull-request-review.ts'
 import { parseUnifiedPatch } from './unified-patch.ts'
 import type { PatchHunk, PatchLine } from './unified-patch.ts'
 
+export const diffLineKey = (path: string, ref: DiffLineRef): string => JSON.stringify([path, ref.side, ref.line])
+
 export const diffLineRefOf = (line: PatchLine): DiffLineRef | null => {
   if (line.newLine !== null) {
     return { side: 'new', line: line.newLine }
@@ -33,6 +35,111 @@ export const anchorReaching = (lines: ReadonlyArray<PatchLine>, anchor: ReviewAn
     return { ...anchor, start: null, end: ref }
   }
   return reached < span.first ? { ...anchor, start: ref } : { ...anchor, start, end: ref }
+}
+
+const anchorOfSpan = (lines: ReadonlyArray<PatchLine>, path: string, first: number, last: number): ReviewAnchor | null => {
+  const start = diffLineRefOf(lines[first] ?? { kind: 'note', text: '', oldLine: null, newLine: null })
+  const end = diffLineRefOf(lines[last] ?? { kind: 'note', text: '', oldLine: null, newLine: null })
+  if (start === null || end === null) {
+    return null
+  }
+  return first === last ? { path, start: null, end } : { path, start, end }
+}
+
+export const anchorBetween = (lines: ReadonlyArray<PatchLine>, path: string, from: DiffLineRef, to: DiffLineRef): ReviewAnchor | null => {
+  const left = indexOfRef(lines, from)
+  const right = indexOfRef(lines, to)
+  if (left === -1 || right === -1) {
+    return null
+  }
+  return anchorOfSpan(lines, path, Math.min(left, right), Math.max(left, right))
+}
+
+const firstLineIndex = (lines: ReadonlyArray<PatchLine>): number => lines.findIndex(line => diffLineRefOf(line) !== null)
+
+const lastLineIndex = (lines: ReadonlyArray<PatchLine>): number => {
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (diffLineRefOf(lines[index] ?? { kind: 'note', text: '', oldLine: null, newLine: null }) !== null) {
+      return index
+    }
+  }
+  return -1
+}
+
+export const anchorToHunkEdge = (lines: ReadonlyArray<PatchLine>, path: string, anchor: ReviewAnchor, edge: 'first' | 'last'): ReviewAnchor | null => {
+  const span = anchorSpanIn(lines, anchor)
+  if (span === null) {
+    return null
+  }
+  const reached = edge === 'first' ? firstLineIndex(lines) : lastLineIndex(lines)
+  if (reached === -1) {
+    return null
+  }
+  const target = edge === 'first' ? anchorOfSpan(lines, path, reached, span.last) : anchorOfSpan(lines, path, span.first, reached)
+  if (target === null) {
+    return null
+  }
+  return target
+}
+
+export interface AnchorInHunk {
+  readonly lines: ReadonlyArray<PatchLine>
+  readonly anchor: ReviewAnchor
+}
+
+export const anchorStretchedWithinHunk = (hunks: ReadonlyArray<PatchHunk>, path: string, anchor: ReviewAnchor, ref: DiffLineRef): AnchorInHunk | null => {
+  for (const [index, hunk] of hunks.entries()) {
+    const span = anchorSpanIn(hunk.lines, anchor)
+    if (span === null) {
+      continue
+    }
+    const sameHunk = indexOfRef(hunk.lines, ref) !== -1
+    const target = sameHunk ? anchorReaching(hunk.lines, anchor, ref) : null
+    if (target !== null) {
+      return { lines: hunk.lines, anchor: target }
+    }
+    if (sameHunk) {
+      return null
+    }
+    const toward = hunks.findIndex(other => indexOfRef(other.lines, ref) !== -1)
+    if (toward === -1) {
+      return null
+    }
+    const edge = toward < index ? 'first' : 'last'
+    const atEdge = anchorToHunkEdge(hunk.lines, path, anchor, edge)
+    return atEdge === null ? null : { lines: hunk.lines, anchor: atEdge }
+  }
+  return null
+}
+
+export const anchorBetweenWithinHunk = (hunks: ReadonlyArray<PatchHunk>, path: string, from: DiffLineRef, to: DiffLineRef): AnchorInHunk | null => {
+  const fromHunk = hunks.findIndex(hunk => indexOfRef(hunk.lines, from) !== -1)
+  const hunk = hunks[fromHunk]
+  const reached = clampedLineRefInHunks(hunks, from, to)
+  if (hunk === undefined || reached === null) {
+    return null
+  }
+  const anchor = anchorBetween(hunk.lines, path, from, reached)
+  return anchor === null ? null : { lines: hunk.lines, anchor }
+}
+
+export const refAtHunkEdge = (lines: ReadonlyArray<PatchLine>, edge: 'first' | 'last'): DiffLineRef | null => {
+  const index = edge === 'first' ? firstLineIndex(lines) : lastLineIndex(lines)
+  const line = index === -1 ? undefined : lines[index]
+  return line === undefined ? null : diffLineRefOf(line)
+}
+
+export const clampedLineRefInHunks = (hunks: ReadonlyArray<PatchHunk>, from: DiffLineRef, to: DiffLineRef): DiffLineRef | null => {
+  const fromHunk = hunks.findIndex(hunk => indexOfRef(hunk.lines, from) !== -1)
+  const hunk = hunks[fromHunk]
+  if (hunk === undefined) {
+    return null
+  }
+  if (indexOfRef(hunk.lines, to) !== -1) {
+    return to
+  }
+  const toHunk = hunks.findIndex(other => indexOfRef(other.lines, to) !== -1)
+  return toHunk === -1 ? null : refAtHunkEdge(hunk.lines, toHunk < fromHunk ? 'first' : 'last')
 }
 
 const LinesWithNeighbours = Schema.Struct({

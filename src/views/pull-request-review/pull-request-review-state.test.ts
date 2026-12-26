@@ -12,7 +12,7 @@ import {
 import { useBrowserPage } from '../testing/browser-page.ts'
 import { matchesWrite, missingDraftsFromKept, noReviewDrafts, unansweredMissingFromKept } from './review-drafts-change.ts'
 import { keepReviewDrafts, readReviewDrafts } from './review-drafts-storage.ts'
-import { ReviewMessage } from './pull-request-review-message.ts'
+import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
 import type { KeptComment, ReviewDrafts, ReviewField } from './pull-request-review-message.ts'
 import {
   afterActivityRead,
@@ -1364,5 +1364,144 @@ describe('the rule for the commits shown when the window opens, walked over ever
       )
     }
     expect(walked).toBe(101_365)
+  })
+})
+
+const dragNewRef = (line: number) => ({ side: 'new' as const, line })
+const dragOldRef = (line: number) => ({ side: 'old' as const, line })
+
+describe('reviewAfter: choosing several lines and choosing lines from the box', () => {
+  const manyPatch = [
+    '@@ -1,4 +1,4 @@',
+    ' line one',
+    '-line two',
+    '+line two b',
+    ' line three',
+    ' line four',
+    '@@ -20,3 +20,3 @@',
+    ' line twenty',
+    '-line twenty-one',
+    '+line twenty-one b',
+    ' line twenty-two',
+  ].join('\n')
+  const manyPath = 'src/many.ts'
+  const manyFacts: ReviewFacts = { ...facts, diff: { _tag: 'Read', files: [makePullRequestFile({ path: manyPath, patch: manyPatch })] } }
+  const afterMany = (review: PullRequestReviewState, ...messages: ReadonlyArray<ReviewMessage>) => {
+    let step: { readonly review: PullRequestReviewState; readonly asks: ReadonlyArray<ReviewAsk> } = { review, asks: [] }
+    for (const message of messages) {
+      step = reviewAfter(step.review, message, manyFacts)
+    }
+    return step
+  }
+  const start = (ref: ReturnType<typeof dragNewRef> | ReturnType<typeof dragOldRef>) => ReviewMessage.StartedLineDrag({ path: manyPath, ref })
+
+  it('remembers the pressed line, moves it only when the line changes, and opens the range in document order on release', () => {
+    const pressed = afterMany(initialReviewState, start(dragNewRef(2)))
+    expect(pressed.review.choosing).toEqual({ path: manyPath, from: dragNewRef(2), to: dragNewRef(2) })
+    expect(pressed.review.drafts).toEqual(noReviewDrafts)
+    expect(subscriptionKeyOf(pressed.review)).toBe(subscriptionKeyOf(initialReviewState))
+
+    const moved = afterMany(pressed.review, ReviewMessage.MovedLineDrag({ ref: dragNewRef(4) }))
+    expect(moved.review.choosing?.to).toEqual(dragNewRef(4))
+    expect(afterMany(moved.review, ReviewMessage.MovedLineDrag({ ref: dragNewRef(4) })).review).toBe(moved.review)
+
+    const down = afterMany(moved.review, ReviewMessage.ReleasedLineDrag({ to: dragNewRef(4), overPressedButton: false }))
+    expect(down.review.choosing).toBeNull()
+    const field = down.review.drafts.texts[0]?.field
+    expect(field).toMatchObject({ _tag: 'Line', anchor: { path: manyPath, start: dragNewRef(2), end: dragNewRef(4) } })
+    expect(down.asks).toEqual([{ _tag: 'FocusField', field }])
+    expect(JSON.stringify(down.review.drafts)).not.toContain('choosing')
+
+    const up = afterMany(
+      pressed.review,
+      ReviewMessage.MovedLineDrag({ ref: dragOldRef(2) }),
+      ReviewMessage.ReleasedLineDrag({ to: dragOldRef(2), overPressedButton: false }),
+    )
+    expect(up.review.drafts.texts[0]?.field).toMatchObject({ _tag: 'Line', anchor: { path: manyPath, start: dragOldRef(2), end: dragNewRef(2) } })
+    expect(up.review.choosing).toBeNull()
+  })
+
+  it('clamps a drag to the pressed line’s hunk at both edges when the pointer reaches another hunk', () => {
+    const down = afterMany(initialReviewState, start(dragNewRef(2)), ReviewMessage.MovedLineDrag({ ref: dragNewRef(21) }))
+    expect(down.review.choosing?.to).toEqual(dragNewRef(4))
+    const releasedDown = afterMany(down.review, ReviewMessage.ReleasedLineDrag({ to: dragNewRef(21), overPressedButton: false }))
+    expect(releasedDown.review.drafts.texts[0]?.field).toMatchObject({ anchor: { path: manyPath, start: dragNewRef(2), end: dragNewRef(4) } })
+
+    const up = afterMany(initialReviewState, start(dragNewRef(21)), ReviewMessage.MovedLineDrag({ ref: dragNewRef(2) }))
+    expect(up.review.choosing?.to).toEqual(dragNewRef(20))
+    const releasedUp = afterMany(up.review, ReviewMessage.ReleasedLineDrag({ to: dragNewRef(2), overPressedButton: false }))
+    expect(releasedUp.review.drafts.texts[0]?.field).toMatchObject({ anchor: { path: manyPath, start: dragNewRef(20), end: dragNewRef(21) } })
+  })
+
+  it('cancels without opening anything, and opens nothing when released over the pressed button', () => {
+    const pressed = afterMany(initialReviewState, start(dragNewRef(2)))
+    const cancelled = afterMany(pressed.review, ReviewMessage.CancelledLineDrag())
+    expect(cancelled.review.choosing).toBeNull()
+    expect(cancelled.review.drafts).toEqual(noReviewDrafts)
+    expect(cancelled.asks).toEqual([])
+    expect(afterMany(cancelled.review, ReviewMessage.MovedLineDrag({ ref: dragNewRef(4) })).review).toBe(cancelled.review)
+
+    const dropped = afterMany(pressed.review, ReviewMessage.ReleasedLineDrag({ to: dragNewRef(2), overPressedButton: true }))
+    expect(dropped.review.choosing).toBeNull()
+    expect(dropped.review.drafts).toEqual(noReviewDrafts)
+    expect(dropped.asks).toEqual([])
+  })
+
+  it('opens the text already typed on the same range, or the kept comment on it, without losing either', () => {
+    const range = { path: manyPath, start: dragNewRef(2), end: dragNewRef(4) }
+    const openField: ReviewField = { _tag: 'Line', anchor: range, quote: '' }
+    const open = afterMany(
+      initialReviewState,
+      ReviewMessage.OpenedField({ field: openField, text: '' }),
+      ReviewMessage.TypedText({ field: openField, text: 'Typed here' }),
+    )
+    const reopened = afterMany(
+      open.review,
+      start(dragNewRef(4)),
+      ReviewMessage.MovedLineDrag({ ref: dragNewRef(2) }),
+      ReviewMessage.ReleasedLineDrag({ to: dragNewRef(2), overPressedButton: false }),
+    )
+    expect(fieldTextOf(reopened.review, openField)).toBe('Typed here')
+    expect(reopened.review.drafts.texts.filter(entry => entry.field._tag === 'Line')).toHaveLength(1)
+    expect(reopened.asks).toEqual([{ _tag: 'FocusField', field: expect.objectContaining({ _tag: 'Line', anchor: range }) }])
+
+    const keptOnRange: KeptComment = { anchor: range, quote: '', body: 'Saved remark' }
+    const withKept = withDrafts({ comments: [keptOnRange] })
+    const openedFromKept = afterMany(withKept, start(dragNewRef(2)), ReviewMessage.ReleasedLineDrag({ to: dragNewRef(4), overPressedButton: false }))
+    expect(fieldTextOf(openedFromKept.review, openField)).toBe('Saved remark')
+    expect(openedFromKept.review.drafts.comments).toEqual([keptOnRange])
+  })
+
+  it('turns Choose lines on, off, cancels it, and clears it when the box stretches', () => {
+    const single: ReviewField = { _tag: 'Line', anchor: { path: manyPath, start: null, end: dragNewRef(2) }, quote: '' }
+    const range = { path: manyPath, start: dragNewRef(2), end: dragNewRef(4) }
+    const opened = afterMany(
+      initialReviewState,
+      ReviewMessage.OpenedField({ field: single, text: '' }),
+      ReviewMessage.TypedText({ field: single, text: 'Keep me' }),
+    )
+    const on = afterMany(opened.review, ReviewMessage.ToggledChooseLines({ field: single }))
+    expect(on.review.choosingLines).toEqual({ fieldKey: reviewFieldKey(single), path: manyPath })
+    expect(afterMany(on.review, ReviewMessage.ToggledChooseLines({ field: single })).review.choosingLines).toBeNull()
+    expect(afterMany(on.review, ReviewMessage.CancelledChooseLines()).review.choosingLines).toBeNull()
+
+    const stretched = afterMany(on.review, ReviewMessage.StretchedLines({ from: single.anchor, to: range, quote: '' }))
+    expect(stretched.review.choosingLines).toBeNull()
+    expect(fieldTextOf(stretched.review, { _tag: 'Line', anchor: range, quote: '' })).toBe('Keep me')
+    expect(stretched.asks).toEqual([{ _tag: 'FocusField', field: { _tag: 'Line', anchor: range, quote: '' } }])
+  })
+
+  it('clears Choose lines once its open field leaves the drafts through another panel', () => {
+    const single: ReviewField = { _tag: 'Line', anchor: { path: manyPath, start: null, end: dragNewRef(2) }, quote: '' }
+    const opened = afterMany(
+      initialReviewState,
+      ReviewMessage.OpenedField({ field: single, text: '' }),
+      ReviewMessage.TypedText({ field: single, text: 'Keep me' }),
+    )
+    const on = afterMany(opened.review, ReviewMessage.ToggledChooseLines({ field: single }))
+    expect(on.review.choosingLines).toEqual({ fieldKey: reviewFieldKey(single), path: manyPath })
+    const removed = afterMany(on.review, ReviewMessage.ChangedKeptDrafts({ change: { before: opened.review.drafts, after: noReviewDrafts } }))
+    expect(removed.review.choosingLines).toBeNull()
+    expect(removed.review.drafts.texts).toEqual([])
   })
 })

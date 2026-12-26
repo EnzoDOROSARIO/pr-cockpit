@@ -1,6 +1,19 @@
 import { describe, expect, it } from '@effect/vitest'
 import { makePullRequestFile } from '../testing/pull-request-fixtures.ts'
-import { anchorLabel, anchorReaching, anchorSpanIn, diffLineRefOf, draftStandingIn, quotedLinesAt } from './diff-placement.ts'
+import {
+  anchorBetween,
+  anchorBetweenWithinHunk,
+  anchorLabel,
+  anchorStretchedWithinHunk,
+  anchorReaching,
+  anchorSpanIn,
+  anchorToHunkEdge,
+  clampedLineRefInHunks,
+  diffLineRefOf,
+  draftStandingIn,
+  quotedLinesAt,
+  refAtHunkEdge,
+} from './diff-placement.ts'
 import type { DiffLineRef, ReviewAnchor } from './pull-request-review.ts'
 import { parseUnifiedPatch } from './unified-patch.ts'
 
@@ -93,5 +106,74 @@ describe('anchorLabel', () => {
       'removed lines 5 to 8',
       'lines removed 5 to 8',
     ])
+  })
+})
+
+describe('anchorBetween and the drag helpers', () => {
+  const twoHunks = parseUnifiedPatch(
+    [
+      '@@ -1,4 +1,4 @@',
+      ' const one = 1',
+      '-const two = 2',
+      '+const two = 20',
+      ' const three = 3',
+      ' const four = 4',
+      '@@ -20,3 +20,3 @@',
+      ' const twenty = 20',
+      '-const old = 0',
+      '+const fresh = 1',
+      ' const last = 2',
+    ].join('\n'),
+  )
+  const [firstHunk, secondHunk] = twoHunks
+  const first = firstHunk?.lines ?? []
+  const second = secondHunk?.lines ?? []
+  it('ranges two lines of one hunk in either order, across removed, added and unchanged ends', () => {
+    expect(anchorBetween(first, path, old(2), added(4))).toEqual({ path, start: old(2), end: added(4) })
+    expect(anchorBetween(first, path, added(4), old(2))).toEqual({ path, start: old(2), end: added(4) })
+    expect(anchorBetween(first, path, added(3), added(4))).toEqual({ path, start: added(3), end: added(4) })
+    expect(anchorBetween(first, path, old(2), old(2))).toEqual({ path, start: null, end: old(2) })
+    expect(anchorBetween(second, path, old(21), added(22))).toEqual({ path, start: old(21), end: added(22) })
+  })
+
+  it('keeps a note line out of the ends, at either edge', () => {
+    const noted = parseUnifiedPatch('@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file')[0]?.lines ?? []
+    expect(anchorBetween(noted, path, old(1), added(1))).toEqual({ path, start: old(1), end: added(1) })
+    expect(refAtHunkEdge(noted, 'first')).toEqual(old(1))
+    expect(refAtHunkEdge(noted, 'last')).toEqual(added(1))
+    expect(anchorToHunkEdge(noted, path, { path, start: null, end: added(1) }, 'last')).toEqual({ path, start: null, end: added(1) })
+  })
+
+  it('stretches to the first or last commentable line of a hunk', () => {
+    expect(anchorToHunkEdge(first, path, { path, start: null, end: added(4) }, 'first')).toEqual({ path, start: added(1), end: added(4) })
+    expect(anchorToHunkEdge(first, path, { path, start: null, end: added(1) }, 'last')).toEqual({ path, start: added(1), end: added(4) })
+    expect(anchorToHunkEdge(first, path, { path, start: null, end: added(1) }, 'first')).toEqual({ path, start: null, end: added(1) })
+  })
+
+  it('keeps a range that already sits at the hunk edge whole when stretched towards another hunk', () => {
+    const wholeFirst = { path, start: added(1), end: added(4) }
+    const wholeSecond = { path, start: added(20), end: added(22) }
+    expect(anchorStretchedWithinHunk(twoHunks, path, wholeFirst, added(22))).toEqual({ lines: first, anchor: wholeFirst })
+    expect(anchorStretchedWithinHunk(twoHunks, path, wholeSecond, added(2))).toEqual({ lines: second, anchor: wholeSecond })
+  })
+
+  it('clamps a drag and a stretch to the pressed hunk at both edges when the line is in another hunk', () => {
+    expect(clampedLineRefInHunks(twoHunks, added(2), old(21))).toEqual(added(4))
+    expect(clampedLineRefInHunks(twoHunks, added(22), added(1))).toEqual(added(20))
+    expect(clampedLineRefInHunks(twoHunks, added(22), added(4))).toEqual(added(20))
+    expect(anchorBetweenWithinHunk(twoHunks, path, added(2), added(22))).toEqual({ lines: first, anchor: { path, start: added(2), end: added(4) } })
+    expect(anchorBetweenWithinHunk(twoHunks, path, added(22), old(2))).toEqual({ lines: second, anchor: { path, start: added(20), end: added(22) } })
+    expect(anchorStretchedWithinHunk(twoHunks, path, { path, start: null, end: added(2) }, added(22))).toEqual({
+      lines: first,
+      anchor: { path, start: added(2), end: added(4) },
+    })
+    expect(anchorStretchedWithinHunk(twoHunks, path, { path, start: null, end: added(22) }, added(2))).toEqual({
+      lines: second,
+      anchor: { path, start: added(20), end: added(22) },
+    })
+    expect(anchorStretchedWithinHunk(twoHunks, path, { path, start: null, end: added(2) }, added(3))).toEqual({
+      lines: first,
+      anchor: { path, start: added(2), end: added(3) },
+    })
   })
 })

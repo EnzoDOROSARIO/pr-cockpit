@@ -48,6 +48,7 @@ export const ReviewThread = Schema.Struct({
   side: DiffSide,
   line: Schema.NullOr(Schema.Int),
   startLine: Schema.NullOr(Schema.Int),
+  startSide: Schema.optionalKey(Schema.NullOr(DiffSide)),
   diffHunk: Schema.String,
   isResolved: Schema.Boolean,
   isOutdated: Schema.Boolean,

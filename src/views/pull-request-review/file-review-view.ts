@@ -1,20 +1,30 @@
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
+import { phoneTargets } from '@notrecode/web-plugin/design'
+import { iconMasks } from '@notrecode/web-plugin/icons'
 import { panelClasses } from '@notrecode/web-plugin/panel'
-import { anchorInHunks, anchorLabel, draftStandingAmong, isDiffLineAt } from '../../domain/diff-placement.ts'
+import {
+  anchorBetweenWithinHunk,
+  anchorInHunks,
+  anchorLabel,
+  anchorSpanIn,
+  draftStandingAmong,
+  isDiffLineAt,
+  quotedLinesAt,
+} from '../../domain/diff-placement.ts'
 import type { DraftStanding } from '../../domain/diff-placement.ts'
 import type { ReviewThread } from '../../domain/pull-request-activity.ts'
 import { reviewAnchorKey } from '../../domain/pull-request-review.ts'
 import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
 import type { PatchHunk, PatchLine } from '../../domain/unified-patch.ts'
 import { css } from '../design/css.ts'
-import { ChosenLinesFieldAction } from '../pull-request-handoff/chosen-lines-view.ts'
-import { chosenLinesInFilesOf } from '../pull-request-handoff/chosen-lines-state.ts'
-import { ReviewMessage } from './pull-request-review-message.ts'
+import { ChosenLinesFieldButton, ChosenLinesFieldFeedback } from '../pull-request-handoff/chosen-lines-view.ts'
+import { chosenLinesInFilesOf, chosenLinesLabelOf, neighbourAnchorOf, stretchedAnchorTaken } from '../pull-request-handoff/chosen-lines-state.ts'
+import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
 import type { KeptComment, LineField } from './pull-request-review-message.ts'
 import { threadCommentsOf } from './pull-request-review-state.ts'
 import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
-import { ReviewFieldForm } from './review-field-view.ts'
+import { LineAboveRef, LineBelowRef, ReviewFieldForm } from './review-field-view.ts'
 import { ThreadCard } from './review-thread-view.ts'
 
 const styles = {
@@ -24,11 +34,12 @@ const styles = {
     gap: 1,
     minWidth: 0,
     paddingBlock: 1,
-    paddingInline: 1.25,
+    paddingInline: 1.5,
     borderBlockWidth: '1px',
     borderBlockStyle: 'solid',
     borderBlockColor: 'border',
     backgroundColor: 'bg-sidebar',
+    phone: { paddingInline: 1 },
     fontFamily: 'sans',
     fontSize: 'sm',
   }),
@@ -44,6 +55,27 @@ const styles = {
     borderRadius: 'md',
     backgroundColor: 'bg',
   }),
+  stretchButton: css.class({
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '24px',
+    height: '24px',
+    padding: 0,
+    borderWidth: '0',
+    borderRadius: 'md',
+    backgroundColor: 'transparent',
+    color: 'fg-muted',
+    cursor: 'pointer',
+    _hover: { backgroundColor: 'bg-hover' },
+    '&:is(:disabled, [aria-disabled="true"])': { color: 'fg-subtle', opacity: 0.5, cursor: 'default' },
+    transitionProperty: 'background-color, opacity',
+    transitionDuration: 'fast',
+    transitionTimingFunction: 'hover',
+    _motionReduce: { transitionProperty: 'none' },
+  }),
+  stretchGlyph: css.class({ width: '14px', height: '14px' }),
+  stretchUp: css.class({ width: '14px', height: '14px', transform: 'rotate(180deg)' }),
   row: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75, color: 'fg-muted' }),
   body: css.class({ margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }),
   warning: css.class({ margin: 0, color: 'warning-ink' }),
@@ -117,6 +149,16 @@ export const fileReviewOf = (options: {
     lines.forEach(line => commented.add(line))
     put(lines.at(-1), { ...nothing, writing: [entry] })
   }
+  const choosing = context.review.choosing
+  if (choosing !== null && choosing.path === path) {
+    const found = anchorBetweenWithinHunk(hunks, path, choosing.from, choosing.to)
+    const span = found === null ? null : anchorSpanIn(found.lines, found.anchor)
+    if (found !== null && span !== null) {
+      for (const line of found.lines.slice(span.first, span.last + 1)) {
+        commented.add(line)
+      }
+    }
+  }
   const read = threads.map(thread => threadCommentsOf(thread, context.review))
   const keptKeys = new Set(kept.map(({ anchor }) => reviewAnchorKey(anchor)))
   return {
@@ -170,21 +212,91 @@ const KeptCommentCard = (h: ReviewH, comment: KeptComment, standing: DraftStandi
     )
 }
 
+const StretchIconButton = (
+  h: ReviewH,
+  options: {
+    readonly direction: 'above' | 'below'
+    readonly field: LineField
+    readonly fieldKey: string
+    readonly target: ReviewAnchor | null
+    readonly quote: ReturnType<typeof quotedLinesAt> | null
+  },
+) => {
+  const { direction, field, fieldKey, target, quote } = options
+  const message =
+    target === null || quote === null
+      ? null
+      : reviewing(
+          ReviewMessage.StretchedLines({
+            from: field.anchor,
+            to: target,
+            quote,
+            focusButton: direction,
+          }),
+        )
+  return h.button
+    .attr('type', 'button')
+    .class(`${styles.stretchButton} ${phoneTargets}`)
+    .ref((direction === 'above' ? LineAboveRef : LineBelowRef).at(fieldKey))
+    .attr('aria-label', direction === 'above' ? 'Line above' : 'Line below')
+    .attr('aria-disabled', String(message === null))
+    .on('click', message === null ? () => undefined : message)
+    .children(h.span.class(`${iconMasks.chevronDown} ${direction === 'above' ? styles.stretchUp : styles.stretchGlyph}`).attr('aria-hidden', 'true'))
+}
+
 const LineCommentForm = (h: ReviewH, context: ReviewContext, field: LineField, text: string) => {
   const key = reviewAnchorKey(field.anchor)
+  const fieldKey = reviewFieldKey(field)
   const isKept = context.review.drafts.comments.some(({ anchor }) => reviewAnchorKey(anchor) === key)
   const chosen = context.facts.diff._tag === 'Read' ? chosenLinesInFilesOf(context.facts.diff.files, field.anchor) : null
-  const extra = chosen === null ? null : ChosenLinesFieldAction(h, { context, field, hunk: chosen.hunk, lines: chosen.lines })
+  const picking = context.review.choosingLines?.fieldKey === fieldKey
+  const stretchTarget = (direction: 'above' | 'below') => {
+    if (chosen === null) {
+      return null
+    }
+    const target = neighbourAnchorOf(chosen.hunk, field.anchor, direction)
+    if (target === null || stretchedAnchorTaken(context.review, target)) {
+      return null
+    }
+    const quote = quotedLinesAt([chosen.hunk], target)
+    return quote === null ? null : { target, quote }
+  }
+  const above = stretchTarget('above')
+  const below = stretchTarget('below')
+  const controls = isKept
+    ? null
+    : [
+        StretchIconButton(h, { direction: 'above', field, fieldKey, target: above?.target ?? null, quote: above?.quote ?? null }),
+        StretchIconButton(h, { direction: 'below', field, fieldKey, target: below?.target ?? null, quote: below?.quote ?? null }),
+      ]
+  const feedback = chosen === null ? null : ChosenLinesFieldFeedback(h, { context, field, hunk: chosen.hunk, lines: chosen.lines })
   return ReviewFieldForm(h, {
     field,
     context,
     text,
     label: `Comment on ${anchorLabel(field.anchor)}`,
-    placeholder: isKept ? '' : 'Write a comment. Shift-click another line number to cover several lines.',
+    placeholder: 'Write a comment',
     submit: isKept ? 'Update comment' : 'Add to review',
     submitting: 'Adding…',
-    ...(field.anchor.start !== null && { about: `On ${anchorLabel(field.anchor)}` }),
-    ...(extra === null ? null : { extra }),
+    header: {
+      label: picking ? 'Pick the other line' : chosenLinesLabelOf(field.anchor),
+      ...(picking ? { accent: true } : null),
+      ...(isKept
+        ? null
+        : {
+            chooseLines: {
+              pressed: picking,
+              onPress: reviewing(ReviewMessage.ToggledChooseLines({ field })),
+            },
+          }),
+      ...(controls === null ? null : { controls }),
+    },
+    ...(chosen === null
+      ? null
+      : {
+          footerStart: ChosenLinesFieldButton(h, { context, field, hunk: chosen.hunk, lines: chosen.lines }),
+        }),
+    ...(feedback === null ? null : { feedback }),
     closes: true,
   }).key(`writing:${key}`)
 }

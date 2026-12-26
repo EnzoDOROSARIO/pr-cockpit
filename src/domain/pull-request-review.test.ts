@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { describe, expect, it } from 'vitest'
 import { makePullRequestActivity, makePullRequestComment, makeReviewThread, makeSubmittedReview } from '../testing/pull-request-fixtures.ts'
-import { conversationEntriesOf } from './pull-request-activity.ts'
+import { conversationEntriesOf, ReviewThread } from './pull-request-activity.ts'
 import { isReviewWorthSending, PullRequestReviewWrite } from './pull-request-review.ts'
 
 describe('isReviewWorthSending', () => {
@@ -40,5 +40,27 @@ describe('conversationEntriesOf', () => {
       }),
     )
     expect(entries.map(entry => entry._tag)).toEqual(['Thread', 'Review', 'Comment'])
+  })
+})
+
+describe('ReviewThread', () => {
+  it('still decodes older data that has no start side, and takes one when there', () => {
+    const thread = {
+      id: 'thread-1',
+      path: 'src/queue.ts',
+      side: 'new',
+      line: 8,
+      startLine: 3,
+      diffHunk: '@@ -1 +1 @@',
+      isResolved: false,
+      isOutdated: false,
+      viewerCanReply: true,
+      viewerCanToggleResolved: true,
+      comments: [],
+      nextCommentsCursor: null,
+    }
+    expect(Schema.decodeUnknownSync(ReviewThread)(thread)).toMatchObject({ startLine: 3 })
+    expect(Schema.decodeUnknownSync(ReviewThread)({ ...thread, startSide: 'old' })).toMatchObject({ startSide: 'old' })
+    expect(Schema.decodeUnknownSync(ReviewThread)({ ...thread, startSide: null })).toMatchObject({ startSide: null })
   })
 })

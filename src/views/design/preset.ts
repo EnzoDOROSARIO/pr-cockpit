@@ -35,6 +35,7 @@ const tokens = /* @__PURE__ */ define.tokens({
   },
   spacing: {
     '-1.5': '-12px',
+    '-1.25': '-10px',
     '-1': '-8px',
     0: '0',
     px: '1px',
@@ -64,6 +65,7 @@ const tokens = /* @__PURE__ */ define.tokens({
     sm: '13px',
     md: '13px',
     base: '14px',
+    field: '16px',
     lg: '18px',
     xl: '22px',
     code: '0.9em',
@@ -107,6 +109,7 @@ export const prCockpitPreset = /* @__PURE__ */ define.preset(/* @__PURE__ */ def
     /** The page makes each dock panel's body an inline-size container. */
     paneNarrow: '@container (inline-size < 28rem)',
     paneCompact: '@container (inline-size < 42rem)',
+    noFieldSizing: '@supports not (field-sizing: content)',
   },
   tokenVariables,
   properties: {

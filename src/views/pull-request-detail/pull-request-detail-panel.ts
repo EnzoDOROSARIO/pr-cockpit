@@ -88,7 +88,8 @@ import { displayPullRequestActivity, reviewing } from '../pull-request-review/re
 import { missingDraftsFromKept, noReviewDrafts, unansweredMissingFromKept } from '../pull-request-review/review-drafts-change.ts'
 import { keepReviewDrafts, readReviewDrafts, reviewDraftsChanges } from '../pull-request-review/review-drafts-storage.ts'
 import { FocusQuickApprovalIfFree } from '../pull-request-review/focus-quick-approval.ts'
-import { ReviewFieldRef } from '../pull-request-review/review-field-view.ts'
+import { LineAboveRef, LineBelowRef, ReviewFieldRef } from '../pull-request-review/review-field-view.ts'
+import { lineDragSubscription } from '../pull-request-review/line-drag.ts'
 import { findingOf } from '../pull-request-review/review-finding.ts'
 import {
   QUICK_APPROVAL_CONFIRM_MILLIS,
@@ -1455,6 +1456,12 @@ const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullReque
       return step.run(FindPullRequestReviewers.make({ pullRequest, query: ask.query }))
     case 'FocusField':
       return step.run(HtmlCommand.focus(ReviewFieldRef.at(reviewFieldKey(ask.field)), () => reviewing(ReviewMessage.CompletedFocusField())))
+    case 'FocusLineButton':
+      return step.run(
+        HtmlCommand.focus((ask.direction === 'above' ? LineAboveRef : LineBelowRef).at(reviewFieldKey(ask.field)), () =>
+          reviewing(ReviewMessage.CompletedFocusField()),
+        ),
+      )
     case 'ShowFile': {
       const entered = step.model.view !== 'files' || step.model.commits.chosen._tag !== 'AllChanges'
       const shown = step.evolve({
@@ -1652,13 +1659,11 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     const key = pullRequestTargetKey(target)
     const checksEveryMillis = pullRequestChecksReadAgainMillis(latestValueOf($.model.checks))
     const armedOn = review.approvalArmedOn
+    const choosingLines = review.choosingLines
     const quickApprovalSubscriptions =
       armedOn === null
         ? []
         : [
-            HtmlSubscription.onDocument('keydown', ({ key: pressed }) =>
-              pressed === 'Escape' ? reviewing(ReviewMessage.CancelledQuickApproval()) : undefined,
-            ),
             ...(review.approvalConfirmable
               ? []
               : [
@@ -1670,12 +1675,26 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
               afterDelay(QUICK_APPROVAL_CONFIRM_MILLIS, reviewing(ReviewMessage.QuickApprovalExpired({ commit: armedOn }))),
             ),
           ]
+    const escapeSubscriptions =
+      armedOn === null && choosingLines === null
+        ? []
+        : [
+            HtmlSubscription.onDocument('keydown', ({ key: pressed }) =>
+              pressed !== 'Escape'
+                ? undefined
+                : armedOn !== null
+                  ? reviewing(ReviewMessage.CancelledQuickApproval())
+                  : reviewing(ReviewMessage.CancelledChooseLines()),
+            ),
+          ]
     return [
       Subscription.make('refetch-signals', refetchSignals),
       HtmlSubscription.onWindow('focus', () => PullRequestDetailPanelMessage.FocusedWindow()),
       readAgainEvery('pull-request-detail-timer', key, DETAIL_READ_AGAIN_EVERY_MILLIS, () => PullRequestDetailPanelMessage.TickedDetailTimer()),
       readAgainEvery('pull-request-checks-timer', [key, checksEveryMillis], checksEveryMillis, () => PullRequestDetailPanelMessage.TickedChecksTimer()),
+      ...escapeSubscriptions,
       ...quickApprovalSubscriptions,
+      ...(review.choosing === null ? [] : [lineDragSubscription(review.choosing)]),
       ...(review.restored
         ? [
             Subscription.make('review-drafts-changes', key, () =>

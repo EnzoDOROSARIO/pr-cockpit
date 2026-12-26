@@ -3,14 +3,22 @@ import type { ReviewThreadCommentsOutput } from '../../contracts/pull-request-ac
 import type { PullRequestReviewOutput } from '../../contracts/pull-request-review-contracts.ts'
 import { PullRequestComment, ReviewThreadCommentsPage, ReviewVerdict } from '../../domain/pull-request-activity.ts'
 import type { PullRequestActivity, ReviewThread } from '../../domain/pull-request-activity.ts'
-import { draftStandingIn } from '../../domain/diff-placement.ts'
+import { anchorBetweenWithinHunk, clampedLineRefInHunks, draftStandingIn, quotedLinesAt } from '../../domain/diff-placement.ts'
 import type { QuotedLines } from '../../domain/diff-placement.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
-import { isCommentBody, isReviewWorthSending, PullRequestReviewWrite, reviewAnchorKey, ReviewerCandidates } from '../../domain/pull-request-review.ts'
+import {
+  DiffLineRef,
+  isCommentBody,
+  isReviewWorthSending,
+  PullRequestReviewWrite,
+  reviewAnchorKey,
+  ReviewerCandidates,
+} from '../../domain/pull-request-review.ts'
 import type { ReviewAnchor, ReviewSubmission } from '../../domain/pull-request-review.ts'
 import { PullRequestWriteFailure, writeFailureOf } from '../pull-request-actions/pull-request-action-state.ts'
 import { HandoffSubject } from '../pull-request-handoff/handoff-state.ts'
 import { readFailureMessage } from '../queries/read-failure-message.ts'
+import { parsedHunksOf } from '../pull-request-detail/parsed-patch-hunks.ts'
 import { ReviewDialog, ReviewDrafts, reviewFieldKey } from './pull-request-review-message.ts'
 import { addedUnansweredKeys, matchesWrite, noReviewDrafts, shownDraftsAfterKeeping, storedDraftsAfter } from './review-drafts-change.ts'
 import { reactionTaskKey, threadCommentsTaskKey, writeTaskKey } from './review-task-keys.ts'
@@ -68,6 +76,8 @@ export const PullRequestReviewState = Schema.Struct({
   approvalSentOn: Schema.NullOr(Schema.String),
   acceptedReview: Schema.NullOr(AcceptedReview),
   approvalSettledElsewhere: Schema.Boolean,
+  choosing: Schema.NullOr(Schema.Struct({ path: Schema.NonEmptyString, from: DiffLineRef, to: DiffLineRef })),
+  choosingLines: Schema.NullOr(Schema.Struct({ fieldKey: Schema.String, path: Schema.NonEmptyString })),
 })
 export type PullRequestReviewState = typeof PullRequestReviewState.Type
 
@@ -98,6 +108,8 @@ export const initialReviewState: PullRequestReviewState = {
   approvalSentOn: null,
   acceptedReview: null,
   approvalSettledElsewhere: false,
+  choosing: null,
+  choosingLines: null,
 }
 
 export interface ReviewFacts {
@@ -121,6 +133,7 @@ export type ReviewAsk =
   | { readonly _tag: 'ReadThreadComments'; readonly threadId: string; readonly cursor: string }
   | { readonly _tag: 'FindReviewers'; readonly query: string }
   | { readonly _tag: 'FocusField'; readonly field: ReviewField }
+  | { readonly _tag: 'FocusLineButton'; readonly field: ReviewField; readonly direction: 'above' | 'below' }
   | { readonly _tag: 'ShowFile'; readonly path: string }
   | { readonly _tag: 'ReadAgain' }
   | { readonly _tag: 'LoadNewCommits' }
@@ -422,18 +435,36 @@ const submittedField = (review: PullRequestReviewState, field: ReviewField, fact
 const openedField = (review: PullRequestReviewState, field: ReviewField, text: string): ReviewStep => {
   const kept = field._tag === 'Line' ? review.drafts.comments.find(isAt(field.anchor)) : undefined
   const started = fieldTextOf(review, field) ?? kept?.body ?? text
-  return step({ ...review, drafts: withFieldText(review.drafts, field, started) }, { _tag: 'FocusField', field })
+  return step({ ...review, choosing: null, drafts: withFieldText(review.drafts, field, started) }, { _tag: 'FocusField', field })
 }
 
-const stretchedLines = (review: PullRequestReviewState, from: ReviewAnchor, to: ReviewAnchor, quote: QuotedLines): ReviewStep => {
+const stretchedLines = (
+  review: PullRequestReviewState,
+  from: ReviewAnchor,
+  to: ReviewAnchor,
+  quote: QuotedLines,
+  focusButton?: 'above' | 'below',
+): ReviewStep => {
   const field: ReviewField = { _tag: 'Line', anchor: to, quote }
   const text = fieldTextOf(review, { _tag: 'Line', anchor: from, quote: '' })
+  const same = reviewAnchorKey(from) === reviewAnchorKey(to)
+  if (same) {
+    if (text === null) {
+      return step(review)
+    }
+    const cleared = closedChoosingLines(review, reviewFieldKey({ _tag: 'Line', anchor: from, quote: '' }))
+    return step(cleared, focusButton === undefined ? { _tag: 'FocusField', field } : { _tag: 'FocusLineButton', field, direction: focusButton })
+  }
   const taken = review.drafts.comments.some(isAt(to)) || review.drafts.comments.some(isAt(from)) || fieldTextOf(review, field) !== null
   if (text === null || taken) {
     return step(review)
   }
   const left = withoutField(review.drafts, reviewFieldKey({ _tag: 'Line', anchor: from, quote: '' }))
-  return step({ ...review, drafts: withFieldText(left, field, text) }, { _tag: 'FocusField', field })
+  const cleared = closedChoosingLines(review, reviewFieldKey({ _tag: 'Line', anchor: from, quote: '' }))
+  return step(
+    { ...cleared, drafts: withFieldText(left, field, text) },
+    focusButton === undefined ? { _tag: 'FocusField', field } : { _tag: 'FocusLineButton', field, direction: focusButton },
+  )
 }
 
 const draftsAfter = (drafts: ReviewDrafts, write: PullRequestReviewWrite): ReviewDrafts => {
@@ -571,23 +602,104 @@ const clickedQuickApproval = (review: PullRequestReviewState, facts: ReviewFacts
   }
 }
 
+const hunksInDiff = (facts: ReviewFacts, path: string) => {
+  if (facts.diff._tag !== 'Read') {
+    return []
+  }
+  const file = facts.diff.files.find(each => each.path === path)
+  return file === undefined || file.patch === null ? [] : parsedHunksOf(file, file.patch)
+}
+
+const closedChoosingLines = (review: PullRequestReviewState, key: string): PullRequestReviewState =>
+  review.choosingLines?.fieldKey === key ? { ...review, choosingLines: null } : review
+
+const dragChoosing = (
+  review: PullRequestReviewState,
+  message: Extract<ReviewMessage, { _tag: 'MovedLineDrag' }>,
+  facts: ReviewFacts,
+): PullRequestReviewState => {
+  const { choosing } = review
+  if (choosing === null) {
+    return review
+  }
+  const to = clampedLineRefInHunks(hunksInDiff(facts, choosing.path), choosing.from, message.ref)
+  if (to === null || (to.side === choosing.to.side && to.line === choosing.to.line)) {
+    return review
+  }
+  return { ...review, choosing: { ...choosing, to } }
+}
+
+const startedLineDrag = (review: PullRequestReviewState, message: Extract<ReviewMessage, { _tag: 'StartedLineDrag' }>, facts: ReviewFacts): ReviewStep => {
+  if (review.choosingLines !== null) {
+    return step(review)
+  }
+  const hunks = hunksInDiff(facts, message.path)
+  const ref = clampedLineRefInHunks(hunks, message.ref, message.ref)
+  return ref === null ? step(review) : step({ ...review, choosing: { path: message.path, from: ref, to: ref } })
+}
+
+const releasedLineDrag = (review: PullRequestReviewState, message: Extract<ReviewMessage, { _tag: 'ReleasedLineDrag' }>, facts: ReviewFacts): ReviewStep => {
+  const { choosing } = review
+  if (choosing === null) {
+    return step(review)
+  }
+  const cleared = { ...review, choosing: null }
+  if (message.overPressedButton) {
+    return step(cleared)
+  }
+  const hunks = hunksInDiff(facts, choosing.path)
+  const found = anchorBetweenWithinHunk(hunks, choosing.path, choosing.from, message.to)
+  const quote = found === null ? null : quotedLinesAt([{ header: '', lines: found.lines }], found.anchor)
+  if (found === null || quote === null) {
+    return step(cleared)
+  }
+  const field: ReviewField = { _tag: 'Line', anchor: found.anchor, quote }
+  return openedField(cleared, field, '')
+}
+
+const toggledChooseLines = (review: PullRequestReviewState, field: ReviewField): ReviewStep => {
+  if (field._tag !== 'Line') {
+    return step(review)
+  }
+  const fieldKey = reviewFieldKey(field)
+  if (review.choosingLines?.fieldKey === fieldKey) {
+    return step({ ...review, choosingLines: null })
+  }
+  return step({ ...review, choosing: null, choosingLines: { fieldKey, path: field.anchor.path } })
+}
+
 const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessage, facts: ReviewFacts): ReviewStep => {
   switch (message._tag) {
     case 'TypedText':
       return step({ ...review, drafts: withFieldText(review.drafts, message.field, message.text) })
     case 'OpenedField':
-      return openedField(review, message.field, message.text)
+      return openedField(closedChoosingLines(review, reviewFieldKey(message.field)), message.field, message.text)
     case 'ClosedField': {
       const key = reviewFieldKey(message.field)
       const drafts = withoutField(review.drafts, key)
+      const cleared = closedChoosingLines(review, key)
       return isTaskRunning(taskOf(review, key))
-        ? step({ ...review, drafts })
-        : step({ ...review, drafts: withoutUnanswered(drafts, key), tasks: withoutTask(review, key) })
+        ? step({ ...cleared, drafts })
+        : step({ ...cleared, drafts: withoutUnanswered(drafts, key), tasks: withoutTask(review, key) })
     }
-    case 'SubmittedField':
-      return submittedField(review, message.field, facts)
+    case 'SubmittedField': {
+      const submitted = submittedField(review, message.field, facts)
+      return message.field._tag === 'Line' ? { ...submitted, review: closedChoosingLines(submitted.review, reviewFieldKey(message.field)) } : submitted
+    }
     case 'StretchedLines':
-      return stretchedLines(review, message.from, message.to, message.quote)
+      return stretchedLines(review, message.from, message.to, message.quote, message.focusButton)
+    case 'StartedLineDrag':
+      return startedLineDrag(review, message, facts)
+    case 'MovedLineDrag':
+      return step(dragChoosing(review, message, facts))
+    case 'ReleasedLineDrag':
+      return releasedLineDrag(review, message, facts)
+    case 'CancelledLineDrag':
+      return review.choosing === null ? step(review) : step({ ...review, choosing: null })
+    case 'ToggledChooseLines':
+      return toggledChooseLines(review, message.field)
+    case 'CancelledChooseLines':
+      return review.choosingLines === null ? step(review) : step({ ...review, choosingLines: null })
     case 'RemovedKeptComment': {
       const stays = review.drafts.comments.filter(comment => !isAt(message.anchor)(comment))
       return step({ ...review, drafts: { ...review.drafts, comments: stays } })
@@ -745,8 +857,17 @@ const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessa
   }
 }
 
+const withoutMissingChoosingLines = (review: PullRequestReviewState): PullRequestReviewState => {
+  const { choosingLines } = review
+  if (choosingLines === null) {
+    return review
+  }
+  const held = review.drafts.texts.some(({ field }) => field._tag === 'Line' && reviewFieldKey(field) === choosingLines.fieldKey)
+  return held ? review : { ...review, choosingLines: null }
+}
+
 export const reviewAfter = (review: PullRequestReviewState, message: ReviewMessage, facts: ReviewFacts): ReviewStep => {
   const current = message._tag === 'ClickedQuickApproval' ? review : settleQuickApproval(review, facts)
   const result = reviewMessageAfter(current, message, facts)
-  return { review: settleQuickApproval(result.review, facts), asks: result.asks }
+  return { review: withoutMissingChoosingLines(settleQuickApproval(result.review, facts)), asks: result.asks }
 }

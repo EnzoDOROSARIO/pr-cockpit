@@ -1,4 +1,4 @@
-import { HtmlCommand } from '@effect/ui/html'
+import { Html, HtmlCommand } from '@effect/ui/html'
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Dialog, DialogEvents } from '@effect/ui-kit'
 import { Locator } from '@effect/ui/testing'
@@ -67,11 +67,12 @@ import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
 import { useBrowserPage } from '../testing/browser-page.ts'
 import { noReviewDrafts } from './review-drafts-change.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
-import type { ReviewDrafts } from './pull-request-review-message.ts'
+import type { ReviewDrafts, ReviewField } from './pull-request-review-message.ts'
 import { reviewing } from './review-context.ts'
 import { keepReviewDrafts, readReviewDrafts } from './review-drafts-storage.ts'
 import { findingOf } from './review-finding.ts'
 import { initialReviewState } from './pull-request-review-state.ts'
+import { LineCommentButton } from './line-comment-button.ts'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -2616,7 +2617,9 @@ describe('Pull request panel: review of the diff', () => {
         .expect(textbox('Comment on lines removed 2 to 2'))
         .toHaveValue('Why open?')
         .expect(Locator.attr('data-pr-review-form', 'Line'))
-        .toHaveText(/On lines removed 2 to 2$/u)
+        .toExist()
+        .expect(Locator.attr('data-pr-review-label'))
+        .toHaveText('Lines removed 2 to 2')
         .click(button('Add to review'))
         .expectNone()
         .expect(Locator.attr('data-pr-kept-comment', 'placed'))
@@ -4853,6 +4856,202 @@ describe('Pull request panel: review actions', () => {
       fresh.expect(button('Conversation')).toBeAbsent()
       fresh.expect(Locator.inside(HtmlLocator.role('alert'), Locator.attr('data-panel-error-message'))).toHaveText('GitHub could not be read: answered 502')
       fresh.expect(HtmlLocator.role('button', { name: 'Retry' })).toExist()
+    }),
+  )
+})
+
+const dragNewRef = (line: number) => ({ side: 'new' as const, line })
+const dragOldRef = (line: number) => ({ side: 'old' as const, line })
+const dragKeyOf = (ref: { readonly side: 'old' | 'new'; readonly line: number }) => `line-drag:"src/queue.ts",${JSON.stringify(ref.side)},${ref.line}`
+const inQueueFile = (locator: Locator.Locator) => Locator.inside(Locator.attr('data-diff-file', 'src/queue.ts'), locator)
+
+describe('Pull request panel: commenting on several lines and the redrawn line box', () => {
+  const patch = ['@@ -1,4 +1,4 @@', ' line one', '-line two', '+line two b', ' line three', ' line four'].join('\n')
+  const file = makePullRequestFile({ path: 'src/queue.ts', patch })
+  const mouseDown = { ...shiftClick, shift: false }
+
+  it.effect('drags down and up through the messages, marks the chosen rows and opens the range with its label, one-line boxes unchanged', () =>
+    Effect.gen(function* () {
+      const down = yield* filesScene({ files: [file] })
+      down.fire(button('Comment on line 1'), 'pointerdown', mouseDown).expect(Locator.attr('data-diff-dragging')).toExist()
+      down.subscription(dragKeyOf(dragNewRef(1)), reviewing(ReviewMessage.MovedLineDrag({ ref: dragNewRef(4) })))
+      expect(down.all(Locator.attr('data-diff-commented'))).toHaveLength(5)
+      down.expect(inQueueFile(Locator.attr('data-drag-target'))).toExist()
+      down
+        .subscription(dragKeyOf(dragNewRef(1)), reviewing(ReviewMessage.ReleasedLineDrag({ to: dragNewRef(4), overPressedButton: false })))
+        .resolve(...focused)
+        .expect(Locator.attr('data-pr-review-label'))
+        .toHaveText('Lines 1 to 4')
+        .expect(textbox('Comment on lines 1 to 4'))
+        .toExist()
+        .expect(Locator.attr('data-diff-dragging'))
+        .toBeAbsent()
+      expect(down.all(Locator.attr('data-diff-commented'))).toHaveLength(5)
+
+      const up = yield* filesScene({ files: [file] })
+      up.fire(button('Comment on line 4'), 'pointerdown', mouseDown)
+      up.subscription(dragKeyOf(dragNewRef(4)), reviewing(ReviewMessage.MovedLineDrag({ ref: dragOldRef(2) })))
+      up.subscription(dragKeyOf(dragNewRef(4)), reviewing(ReviewMessage.ReleasedLineDrag({ to: dragOldRef(2), overPressedButton: false }))).resolve(...focused)
+      up.expect(Locator.attr('data-pr-review-label')).toHaveText('Lines removed 2 to 4')
+      up.expect(textbox('Comment on lines removed 2 to 4')).toExist()
+
+      const one = yield* filesScene({ files: [file] })
+      one
+        .click(button('Comment on line 4'))
+        .resolve(...focused)
+        .expect(Locator.attr('data-pr-review-label'))
+        .toHaveText('Line 4')
+        .expect(textbox('Comment on line 4'))
+        .toExist()
+        .expect(Locator.attr('data-drag-target'))
+        .toBeAbsent()
+      expect(one.all(Locator.attr('data-diff-commented'))).toHaveLength(1)
+    }),
+  )
+
+  it.effect('shows Line above and Line below without a hand-off view, adds one line at a time and disables them at the block edges', () =>
+    Effect.gen(function* () {
+      const merged = makePullRequestDetail({ number: 7, title: 'Add the merge queue', headSha: seenHead, state: 'merged', mergedAt: '2026-12-14T00:00:00Z' })
+      const s = yield* filesScene({ detail: merged })
+      s.click(button('Comment on line 2'))
+        .resolve(...focused)
+        .type(textbox('Comment on line 2'), 'Why open?')
+      s.expect(button('Line above')).toHaveAttribute('aria-disabled', 'false')
+      s.expect(button('Line below')).toHaveAttribute('aria-disabled', 'true')
+      s.expect(button('Line above')).toBeDisabled(false)
+      s.expect(button('Line below')).toBeDisabled(false)
+      s.expect(button('Choose lines')).toExist()
+      s.expect(button(/^Add lines? to /u)).toBeAbsent()
+      s.click(button('Line below')).expectIgnored()
+      s.expect(textbox('Comment on line 2')).toHaveValue('Why open?')
+      s.expect(button('Line below')).toHaveAttribute('aria-disabled', 'true')
+      s.click(button('Line above'))
+        .resolve(...focused)
+        .expect(textbox('Comment on lines removed 2 to 2'))
+        .toHaveValue('Why open?')
+        .expect(Locator.attr('data-pr-review-label'))
+        .toHaveText('Lines removed 2 to 2')
+      s.expect(button('Line below')).toHaveAttribute('aria-disabled', 'true')
+      s.expect(button('Line below')).toBeDisabled(false)
+    }),
+  )
+
+  it.effect(
+    'chooses lines from the box: the file’s rows take the full width and tint their numbers, the next line stretches the box and turns the choice off',
+    () =>
+      Effect.gen(function* () {
+        const s = yield* filesScene({ files: [file] })
+        s.click(button('Comment on line 4'))
+          .resolve(...focused)
+          .type(textbox('Comment on line 4'), 'Keep me')
+        s.click(button('Choose lines'))
+          .expect(button('Choose lines'))
+          .toHaveAttribute('aria-pressed', 'true')
+          .expect(Locator.attr('data-pr-review-label'))
+          .toHaveText('Pick the other line')
+          .expect(inQueueFile(Locator.attr('data-diff-picking')))
+          .toExist()
+          .expect(Locator.attr('data-line-button-wide'))
+          .toExist()
+        s.click(button('Comment on line 2'))
+          .resolve(...focused)
+          .expect(button('Choose lines'))
+          .toHaveAttribute('aria-pressed', 'false')
+          .expect(Locator.attr('data-pr-review-label'))
+          .toHaveText('Lines 2 to 4')
+          .expect(textbox('Comment on lines 2 to 4'))
+          .toHaveValue('Keep me')
+          .expect(Locator.attr('data-line-button-wide'))
+          .toBeAbsent()
+      }),
+  )
+
+  it.effect('turns Choose lines off and opens nothing else when a line of another file is pressed', () =>
+    Effect.gen(function* () {
+      const other = makePullRequestFile({ path: 'src/other.ts', patch: '@@ -1,2 +1,2 @@\n one\n-two\n+two b' })
+      const s = yield* filesScene({ files: [file, other] })
+      s.click(button('Comment on line 4'))
+        .resolve(...focused)
+        .click(button('Choose lines'))
+        .expect(button('Choose lines'))
+        .toHaveAttribute('aria-pressed', 'true')
+      s.click(Locator.inside(Locator.attr('data-diff-file', 'src/other.ts'), button('Comment on line 2')))
+      s.expect(button('Choose lines')).toHaveAttribute('aria-pressed', 'false')
+      s.expect(Locator.attr('data-pr-review-label')).toHaveText('Line 4')
+      expect(s.all(Locator.attr('data-pr-review-form', 'Line'))).toHaveLength(1)
+      s.expect(textbox('Comment on line 4')).toExist()
+      expect(s.all(Locator.inside(Locator.attr('data-diff-file', 'src/other.ts'), Locator.attr('data-diff-commented')))).toHaveLength(0)
+    }),
+  )
+
+  it.effect('ignores a Ctrl+press and opens one box from a plain press', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene({ files: [file] })
+      s.fire(button('Comment on line 4'), 'pointerdown', { ...mouseDown, ctrl: true })
+        .expectIgnored()
+        .expect(Locator.attr('data-diff-dragging'))
+        .toBeAbsent()
+      s.expect(button('Comment on lines 4 to 4')).toBeAbsent()
+      s.click(button('Comment on line 4'))
+        .resolve(...focused)
+        .expect(Locator.attr('data-pr-review-label'))
+        .toHaveText('Line 4')
+        .expect(Locator.attr('data-pr-review-form', 'Line'))
+        .toExist()
+    }),
+  )
+
+  it.effect('cancels Choose lines when its open field is missing instead of stretching another open box', () =>
+    Effect.gen(function* () {
+      const hunk = parseUnifiedPatch(file.patch ?? '')[0]
+      if (hunk === undefined) {
+        throw new Error('missing hunk')
+      }
+      const anchor2 = { path: 'src/queue.ts', start: null, end: dragNewRef(2) }
+      const field2: ReviewField = { _tag: 'Line', anchor: anchor2, quote: quotedLinesAt([hunk], anchor2) ?? '' }
+      const line3 = hunk.lines.find(each => each.newLine === 3) ?? hunk.lines.at(-1)
+      if (line3 === undefined) {
+        throw new Error('missing line')
+      }
+      const Harness = Html.component({
+        name: 'LineButtonHarness',
+        model: Schema.Struct({ tag: Schema.String }),
+        message: PullRequestDetailPanelMessage,
+      }).make({
+        init: () => ({ tag: '' }),
+        update: ($, message) => $.evolve({ tag: message._tag === 'GotReviewMessage' ? message.message._tag : message._tag }),
+        view: (h, model) => {
+          const rendered = LineCommentButton(h, {
+            path: 'src/queue.ts',
+            hunk,
+            hunks: [hunk],
+            line: line3,
+            writing: [field2],
+            picking: true,
+            pickingFieldKey: 'line:missing',
+            choosingLines: false,
+          })
+          return h.div.children(rendered === null ? h.span() : rendered, h.span.attr('data-harness-tag', '').children(model.tag))
+        },
+      })
+      const s = yield* HtmlScene.make(Harness, {})
+      s.click(button('Comment on line 3')).expect(Locator.attr('data-harness-tag')).toHaveText('CancelledChooseLines')
+    }),
+  )
+
+  it.effect('shows a several-line published thread’s range on its own line in the diff', () =>
+    Effect.gen(function* () {
+      const thread = makeReviewThread({
+        id: 'thread-range',
+        path: 'src/queue.ts',
+        side: 'new',
+        line: 4,
+        startLine: 2,
+        startSide: 'new',
+        diffHunk: patch,
+      })
+      const s = yield* filesScene({ files: [file], activity: makePullRequestActivity({ threads: [thread] }) })
+      s.expect(Locator.attr('data-pr-thread-range')).toHaveText('Lines 2 to 4')
     }),
   )
 })

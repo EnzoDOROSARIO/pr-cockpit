@@ -2,7 +2,7 @@ import type { View } from '@effect/ui'
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { iconMasks } from '@notrecode/web-plugin/icons'
 import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
-import { anchorInHunks } from '../../domain/diff-placement.ts'
+import { anchorInHunks, diffLineRefOf } from '../../domain/diff-placement.ts'
 import { initiallyOpenPaths, missingPatchReasonOf } from '../../domain/pull-request-files.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
@@ -84,7 +84,12 @@ const styles = {
   }),
   filePath: css.class({ flex: '1 1 0', minWidth: 0, fontFamily: 'mono', fontSize: 'xs', overflowWrap: 'anywhere' }),
   previousPath: css.class({ color: 'fg-muted' }),
-  patch: css.class({ fontFamily: 'mono', fontSize: 'xs', lineHeight: 'code' }),
+  patch: css.class({
+    fontFamily: 'mono',
+    fontSize: 'xs',
+    lineHeight: 'code',
+    '&[data-diff-dragging]': { userSelect: 'none' },
+  }),
   hunkHeader: css.class({ paddingBlock: 0.25, paddingInline: 1, backgroundColor: 'accent-subtle', color: 'fg-muted', overflowWrap: 'anywhere' }),
   note: css.class({ margin: 0, paddingBlock: 1, paddingInline: 1.25, color: 'fg-muted', fontSize: 'sm' }),
   chooseHint: css.class({ margin: 0, color: 'fg-muted', fontSize: 'sm' }),
@@ -96,8 +101,26 @@ const missingPatchTexts = {
   'no-text': 'No text changes to show: a binary file, an empty file or a mode change.',
 } as const satisfies Record<ReturnType<typeof missingPatchReasonOf>, string>
 
-const FilePatch = (h: ReviewH, file: PullRequestFile, tones: FileTones | undefined, commentable: boolean, chooseLines: boolean) =>
-  DrawnPatch(h, { file, tones, commentable, chooseLines, review: null, context: null, choiceAnchor: null })
+const FilePatch = (
+  h: ReviewH,
+  file: PullRequestFile,
+  tones: FileTones | undefined,
+  commentable: boolean,
+  chooseLines: boolean,
+  dragActive: boolean,
+  choosingLinesActive: boolean,
+) =>
+  DrawnPatch(h, {
+    file,
+    tones,
+    commentable,
+    chooseLines,
+    review: null,
+    context: null,
+    choiceAnchor: null,
+    dragActive,
+    choosingLinesActive,
+  })
 
 const DrawnPatch = (
   h: ReviewH,
@@ -109,50 +132,73 @@ const DrawnPatch = (
     readonly review: FileReview | null
     readonly context: ReviewContext | null
     readonly choiceAnchor: ReviewAnchor | null
+    readonly dragActive?: boolean
+    readonly choosingLinesActive?: boolean
   },
 ) => {
   const { file, tones, commentable, chooseLines, review, context, choiceAnchor } = options
-  return file.patch === null
-    ? h.p.class(styles.note).attr('data-diff-missing', missingPatchReasonOf(file)).children(missingPatchTexts[missingPatchReasonOf(file)])
-    : h.div
-        .class(styles.patch)
-        .attr('data-diff-patch', '')
-        .children(
-          parsedHunksOf(file, file.patch).map((hunk, index) => {
-            const span = choiceAnchor === null ? null : anchorInHunks([hunk], choiceAnchor)
-            return h.div.key(String(index)).children(
-              h.div.class(styles.hunkHeader).attr('data-diff-hunk', '').children(hunk.header),
-              hunk.lines.flatMap((line, lineIndex) => {
-                const chosen = span !== null && lineIndex >= span.first && lineIndex <= span.last
-                const bar =
-                  span !== null && lineIndex === span.last && context !== null && choiceAnchor !== null
-                    ? ChosenLinesBar(h, { context, hunk, anchor: choiceAnchor, lines: span.lines.slice(span.first, span.last + 1) })
-                    : null
-                const gutter = commentable
-                  ? LineCommentButton(h, {
-                      path: file.path,
-                      hunk,
-                      line,
-                      writing: review?.writing ?? [],
-                      kept: review?.context.review.drafts.comments.map(comment => comment.anchor) ?? [],
-                    })
-                  : chooseLines
-                    ? ChooseLineButton(h, { path: file.path, line, chosen })
-                    : null
-                return [
-                  DiffRow(h, {
+  if (file.patch === null) {
+    return h.p.class(styles.note).attr('data-diff-missing', missingPatchReasonOf(file)).children(missingPatchTexts[missingPatchReasonOf(file)])
+  }
+  const hunks = parsedHunksOf(file, file.patch)
+  const state = review?.context.review ?? context?.review ?? null
+  const choosing = state?.choosing ?? null
+  const picking = state?.choosingLines ?? null
+  const dragActive = options.dragActive === true || choosing !== null
+  const choosingLinesActive = options.choosingLinesActive === true || picking !== null
+  const pickingHere = picking !== null && picking.path === file.path
+  const dragging = choosing !== null && choosing.path === file.path
+  return h.div
+    .class(styles.patch)
+    .attr('data-diff-patch', '')
+    .attr('data-diff-dragging', dragActive ? '' : undefined)
+    .children(
+      hunks.map((hunk, index) => {
+        const span = choiceAnchor === null ? null : anchorInHunks([hunk], choiceAnchor)
+        return h.div
+          .key(String(index))
+          .attr('data-diff-hunk-block', '')
+          .children(
+            h.div.class(styles.hunkHeader).attr('data-diff-hunk', '').children(hunk.header),
+            hunk.lines.flatMap((line, lineIndex) => {
+              const ref = diffLineRefOf(line)
+              const chosen = span !== null && lineIndex >= span.first && lineIndex <= span.last
+              const bar =
+                span !== null && lineIndex === span.last && context !== null && choiceAnchor !== null
+                  ? ChosenLinesBar(h, { context, hunk, anchor: choiceAnchor, lines: span.lines.slice(span.first, span.last + 1) })
+                  : null
+              const gutter = commentable
+                ? LineCommentButton(h, {
+                    path: file.path,
+                    hunk,
+                    hunks,
                     line,
-                    tokens: tokensOfLine(tones, line),
-                    commented: (review?.commented.has(line) ?? false) || chosen,
-                    gutter,
-                  }).key(String(lineIndex)),
-                  ...(bar === null ? [] : [bar]),
-                  review !== null && UnderLine(h, review, line),
-                ]
-              }),
-            )
-          }),
-        )
+                    writing: review?.writing ?? [],
+                    kept: review?.context.review.drafts.comments.map(comment => comment.anchor) ?? [],
+                    dragTarget: dragging && ref !== null && choosing !== null && choosing.to.side === ref.side && choosing.to.line === ref.line,
+                    picking: pickingHere,
+                    pickingFieldKey: pickingHere && picking !== null ? picking.fieldKey : null,
+                    choosingLines: choosingLinesActive,
+                  })
+                : chooseLines
+                  ? ChooseLineButton(h, { path: file.path, line, chosen })
+                  : null
+              return [
+                DiffRow(h, {
+                  line,
+                  tokens: tokensOfLine(tones, line),
+                  commented: (review?.commented.has(line) ?? false) || chosen,
+                  gutter,
+                  dragging: dragActive,
+                  picking: pickingHere,
+                }).key(String(lineIndex)),
+                ...(bar === null ? [] : [bar]),
+                review !== null && UnderLine(h, review, line),
+              ]
+            }),
+          )
+      }),
+    )
 }
 
 const CommentCount = (h: ReviewH, { commentCount, hasMoreComments }: FileReview) =>
@@ -184,6 +230,9 @@ const ChangedFile = (
   const holdsChoice = visibleChoice !== null && visibleChoice.anchor.path === file.path && chosenLinesInFileOf(file, visibleChoice.anchor) !== null
   const choiceAnchor = holdsChoice && visibleChoice !== null ? visibleChoice.anchor : null
   const fileReview = review === null ? null : fileReviewOf({ path: file.path, hunks: file.patch === null ? [] : parsedHunksOf(file, file.patch), ...review })
+  const dragActive = context.review.choosing !== null
+  const choosingLinesActive = context.review.choosingLines !== null
+  const liveHere = (choosingLinesActive && context.review.choosingLines?.path === file.path) || (dragActive && context.review.choosing?.path === file.path)
   return h.section
     .key(file.path)
     .class(styles.file)
@@ -211,9 +260,9 @@ const ChangedFile = (
       open &&
         (holdsChoice
           ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor })
-          : fileReview !== null && hasFileReview(fileReview)
+          : fileReview !== null && (hasFileReview(fileReview) || liveHere)
             ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor: null })
-            : h.lazy(FilePatch, file, tones, commentable, chooseLines)),
+            : h.lazy(FilePatch, file, tones, commentable, chooseLines, dragActive, choosingLinesActive)),
       open && fileReview !== null && FileReviewLeftovers(h, fileReview),
     )
 }
@@ -228,7 +277,7 @@ const ReviewBar = (h: ReviewH, context: ReviewContext) => {
       .children(
         h.span.children(
           kept === 0
-            ? 'Comment on a line from its number, then submit your review.'
+            ? 'Comment on a line from its number, or drag over several. Then submit your review.'
             : `${kept} ${kept === 1 ? 'comment' : 'comments'} in your review, not sent yet.`,
         ),
       )

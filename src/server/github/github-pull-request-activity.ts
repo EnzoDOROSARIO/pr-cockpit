@@ -34,7 +34,7 @@ export const GITHUB_PULL_REQUEST_ACTIVITY_QUERY = `query PrCockpitPullRequestAct
       reviewThreads(first: 50, after: $threadsAfter) @include(if: $withThreads) {
         pageInfo { hasNextPage endCursor }
         nodes {
-          id path diffSide line startLine isResolved isOutdated viewerCanReply viewerCanResolve viewerCanUnresolve
+          id path diffSide line startLine startDiffSide isResolved isOutdated viewerCanReply viewerCanResolve viewerCanUnresolve
           firstComment: comments(first: 1) { nodes { diffHunk } }
           comments(first: 20) { ${THREAD_COMMENT_FIELDS} }
         }
@@ -128,6 +128,7 @@ const GitHubReviewThread = Schema.Struct({
   diffSide: Schema.Literals(['LEFT', 'RIGHT']),
   line: Schema.NullOr(Schema.Int),
   startLine: Schema.NullOr(Schema.Int),
+  startDiffSide: Schema.optionalKey(Schema.NullOr(Schema.Literals(['LEFT', 'RIGHT']))),
   isResolved: Schema.Boolean,
   isOutdated: Schema.Boolean,
   viewerCanReply: Schema.Boolean,
@@ -305,6 +306,7 @@ const reviewThreadsOf = (thread: typeof GitHubReviewThread.Type): ReadonlyArray<
           side: thread.diffSide === 'LEFT' ? 'old' : 'new',
           line: thread.line,
           startLine: thread.startLine,
+          ...(thread.startDiffSide === undefined || thread.startDiffSide === null ? null : { startSide: thread.startDiffSide === 'LEFT' ? 'old' : 'new' }),
           diffHunk: thread.firstComment.nodes[0]?.diffHunk ?? '',
           isResolved: thread.isResolved,
           isOutdated: thread.isOutdated,

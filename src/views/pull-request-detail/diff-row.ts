@@ -1,5 +1,6 @@
 import type { Html } from '@effect/ui/html'
 import { toneClasses } from '@notrecode/web-plugin/highlight-tones'
+import { diffLineRefOf } from '../../domain/diff-placement.ts'
 import type { PatchLine } from '../../domain/unified-patch.ts'
 import { css } from '../design/css.ts'
 import type { LineTokens } from './pull-request-file-tones.ts'
@@ -12,8 +13,33 @@ const styles = {
     '&[data-diff-line="added"]': { backgroundColor: 'success-subtle' },
     '&[data-diff-line="removed"]': { backgroundColor: 'danger-subtle' },
     '&[data-diff-line="note"]': { color: 'fg-subtle', fontStyle: 'italic' },
-    // Both attributes, to win over the line kind's own background.
-    '&[data-diff-line][data-diff-commented]': { backgroundColor: 'warning-subtle' },
+    '&[data-diff-commented]::before': {
+      content: '""',
+      position: 'absolute',
+      inset: 0,
+      backgroundColor: 'accent',
+      opacity: 0.1,
+      pointerEvents: 'none',
+    },
+    '&[data-diff-line="added"][data-diff-commented]::before': { insetInlineEnd: 'calc(100% - 10ch)' },
+    '&[data-diff-line="removed"][data-diff-commented]::before': { insetInlineEnd: 'calc(100% - 10ch)' },
+    '&[data-diff-commented]::after': {
+      content: '""',
+      position: 'absolute',
+      insetBlock: 0,
+      insetInlineStart: 0,
+      width: '3px',
+      backgroundColor: 'accent',
+      pointerEvents: 'none',
+    },
+    '&[data-diff-commented] [data-diff-number]': { color: 'fg' },
+    '&[data-diff-picking] [data-diff-number]': { backgroundColor: 'accent-subtle' },
+  }),
+  lineHover: css.class({
+    _hover: {
+      '& [data-diff-number]': { color: 'fg' },
+      '& [data-pr-line-button] > span': { opacity: 1 },
+    },
   }),
   lineNumber: css.class({ paddingInlineEnd: 0.5, color: 'fg-subtle', textAlign: 'end', fontVariantNumeric: 'tabular-nums', userSelect: 'none' }),
   sign: css.class({ textAlign: 'center', userSelect: 'none' }),
@@ -34,16 +60,29 @@ export const DiffRow = <M>(
     readonly tokens: LineTokens | null
     readonly commented: boolean
     readonly gutter: ReturnType<Html.H<M>['button']['children']> | null
+    readonly dragging?: boolean
+    readonly picking?: boolean
   },
 ) => {
   const { line } = options
+  const ref = diffLineRefOf(line)
   return h.div
-    .class(styles.line)
+    .class(options.dragging === true ? styles.line : `${styles.line} ${styles.lineHover}`)
     .attr('data-diff-line', line.kind)
     .attr('data-diff-commented', options.commented ? '' : undefined)
+    .attr('data-diff-row', ref === null ? undefined : '')
+    .attr('data-diff-row-side', ref?.side)
+    .attr('data-diff-row-line', ref === null ? undefined : String(ref.line))
+    .attr('data-diff-picking', options.picking === true ? '' : undefined)
     .children(
-      h.span.class(styles.lineNumber).children(line.oldLine === null ? '' : String(line.oldLine)),
-      h.span.class(styles.lineNumber).children(line.newLine === null ? '' : String(line.newLine)),
+      h.span
+        .class(styles.lineNumber)
+        .attr('data-diff-number', '')
+        .children(line.oldLine === null ? '' : String(line.oldLine)),
+      h.span
+        .class(styles.lineNumber)
+        .attr('data-diff-number', '')
+        .children(line.newLine === null ? '' : String(line.newLine)),
       h.span.class(styles.sign).children(signs[line.kind]),
       h.span
         .class(styles.text)

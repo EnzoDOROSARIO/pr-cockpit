@@ -116,6 +116,7 @@ describe('GitHubStrategy.pullRequestActivity', () => {
             pageInfo: lastPage,
             nodes: [
               thread('t1', { diffSide: 'LEFT', startLine: 10, isResolved: true }),
+              thread('t-range', { diffSide: 'RIGHT', line: 18, startLine: 12, startDiffSide: 'LEFT' }),
               thread('unsent', { comments: { pageInfo: lastPage, nodes: [threadComment('draft', { state: 'PENDING' })] } }),
             ],
           },
@@ -139,7 +140,10 @@ describe('GitHubStrategy.pullRequestActivity', () => {
       ])
       expect(activity.threads).toMatchObject([
         { id: 't1', path: 'src/queue.ts', side: 'old', line: 12, startLine: 10, isResolved: true, viewerCanToggleResolved: false },
+        { id: 't-range', side: 'new', line: 18, startLine: 12, startSide: 'old' },
       ])
+      expect(activity.threads[0]?.startSide).toBeUndefined()
+      expect(GITHUB_PULL_REQUEST_ACTIVITY_QUERY).toContain('startDiffSide')
     }),
   )
 
@@ -342,6 +346,59 @@ describe('GitHubStrategy.runReviewWrite', () => {
           threads: [
             { path: 'src/queue.ts', body: 'Why?', line: 12, side: 'RIGHT' },
             { path: 'src/queue.ts', body: 'Split this.', line: 5, side: 'RIGHT', startLine: 3, startSide: 'LEFT' },
+          ],
+        },
+      })
+    }),
+  )
+
+  it.effect('sends line, side, startLine and startSide for a review holding only that comment, and none of the start fields on a one-line comment', () =>
+    Effect.gen(function* () {
+      const range = {
+        _tag: 'SubmitReview',
+        verdict: 'comment',
+        body: '',
+        comments: [{ anchor: { path: 'src/queue.ts', start: { side: 'old', line: 3 }, end: { side: 'new', line: 5 } }, body: 'Split this.' }],
+        expectedHeadSha: head,
+      } satisfies PullRequestReviewWrite
+      const onlyRange = yield* runWrite(range, [repositoryAnswer(standing()), accepted('addPullRequestReview')])
+      expect(onlyRange.outcome).toEqual({ _tag: 'Done' })
+      expect(onlyRange.calls[1]).toEqual({
+        operationName: 'PrCockpitSubmitReview',
+        variables: {
+          pullRequestId: nodeId,
+          commitOID: head,
+          event: 'COMMENT',
+          body: null,
+          threads: [{ path: 'src/queue.ts', body: 'Split this.', line: 5, side: 'RIGHT', startLine: 3, startSide: 'LEFT' }],
+        },
+      })
+
+      const several = yield* runWrite(
+        {
+          ...range,
+          verdict: 'request-changes',
+          body: 'Two things.',
+          comments: [
+            { anchor: { path: 'src/queue.ts', start: null, end: { side: 'new', line: 12 } }, body: 'Why?' },
+            { anchor: { path: 'src/queue.ts', start: { side: 'old', line: 3 }, end: { side: 'new', line: 5 } }, body: 'Split this.' },
+            { anchor: { path: 'src/retry.ts', start: null, end: { side: 'old', line: 2 } }, body: 'Unused?' },
+          ],
+        },
+        [repositoryAnswer(standing()), accepted('addPullRequestReview')],
+      )
+      expect(several.outcome).toEqual({ _tag: 'Done' })
+      expect(several.calls[1]).toEqual({
+        operationName: 'PrCockpitSubmitReview',
+        variables: {
+          pullRequestId: nodeId,
+          commitOID: head,
+          event: 'REQUEST_CHANGES',
+          body: 'Two things.',
+          threads: [
+            { path: 'src/queue.ts', body: 'Why?', line: 12, side: 'RIGHT' },
+            { path: 'src/queue.ts', body: 'Split this.', line: 5, side: 'RIGHT', startLine: 3, startSide: 'LEFT' },
+            { path: 'src/retry.ts', body: 'Unused?', line: 2, side: 'LEFT' },
           ],
         },
       })

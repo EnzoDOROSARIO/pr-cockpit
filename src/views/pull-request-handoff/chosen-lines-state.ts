@@ -1,5 +1,5 @@
 import { Schema } from 'effect'
-import { anchorInHunks, anchorLabel, anchorReaching, diffLineRefOf, isDiffLineAt } from '../../domain/diff-placement.ts'
+import { anchorInHunks, anchorLabel, anchorReaching, diffLineKey, diffLineRefOf, isDiffLineAt } from '../../domain/diff-placement.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import { ReviewAnchor, reviewAnchorKey } from '../../domain/pull-request-review.ts'
 import type { DiffLineRef } from '../../domain/pull-request-review.ts'
@@ -28,7 +28,7 @@ export const initialChosenLinesState: ChosenLinesState = { selection: null }
 
 export type ChosenLinesDirection = 'above' | 'below'
 
-export const chosenLineButtonKey = (path: string, ref: DiffLineRef): string => JSON.stringify([path, ref.side, ref.line])
+export const chosenLineButtonKey = diffLineKey
 
 export const chooseLineLabelOf = (anchor: Pick<ReviewAnchor, 'end'>): string => `Choose ${anchorLabel({ start: null, end: anchor.end })}`
 

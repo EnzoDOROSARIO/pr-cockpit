@@ -3,6 +3,7 @@ import { Effect, Schema } from 'effect'
 import { ReviewThreadCommentsOutput } from '../../contracts/pull-request-activity-contract.ts'
 import { PullRequestReviewOutput, ReviewerCandidatesOutput } from '../../contracts/pull-request-review-contracts.ts'
 import { QuotedLines } from '../../domain/diff-placement.ts'
+import { DiffLineRef } from '../../domain/pull-request-review.ts'
 import { ReactionContent, ReviewVerdict } from '../../domain/pull-request-activity.ts'
 import { DraftReviewComment, PullRequestReviewWrite, ReviewAnchor, reviewAnchorKey, ReviewerRef } from '../../domain/pull-request-review.ts'
 
@@ -55,7 +56,13 @@ export const ReviewMessage = UiSchema.TaggedEnum({
   OpenedField: { field: ReviewField, text: Schema.String },
   ClosedField: { field: ReviewField },
   SubmittedField: { field: ReviewField },
-  StretchedLines: { from: ReviewAnchor, to: ReviewAnchor, quote: QuotedLines },
+  StretchedLines: { from: ReviewAnchor, to: ReviewAnchor, quote: QuotedLines, focusButton: Schema.optionalKey(Schema.Literals(['above', 'below'])) },
+  StartedLineDrag: { path: Schema.NonEmptyString, ref: DiffLineRef },
+  MovedLineDrag: { ref: DiffLineRef },
+  ReleasedLineDrag: { to: DiffLineRef, overPressedButton: Schema.Boolean },
+  CancelledLineDrag: {},
+  ToggledChooseLines: { field: ReviewField },
+  CancelledChooseLines: {},
   RemovedKeptComment: { anchor: ReviewAnchor },
   ToggledThread: { threadId: Schema.String, open: Schema.Boolean },
   ToggledReactionPicker: { subjectId: Schema.NullOr(Schema.String), open: Schema.Boolean },
