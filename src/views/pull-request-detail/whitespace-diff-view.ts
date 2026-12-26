@@ -86,6 +86,7 @@ export const HunkBlock = (
           line,
           writing: review?.writing ?? [],
           kept: review?.context.review.drafts.comments.map(comment => comment.anchor) ?? [],
+          closed: review?.context.review.drafts.closedTexts.flatMap(entry => (entry.field._tag === 'Line' ? [entry.field] : [])) ?? [],
           dragTarget: dragging && choosing !== null && entry.hunkLines.some(({ line: hunkLine }) => isDiffLineAt(hunkLine, choosing.to.side, choosing.to.line)),
           picking: pickingHere,
           pickingFieldKey: pickingHere && picking !== null ? picking.fieldKey : null,

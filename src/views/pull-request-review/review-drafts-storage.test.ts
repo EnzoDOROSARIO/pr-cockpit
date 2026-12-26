@@ -54,7 +54,11 @@ describe('review drafts storage', () => {
         before: noReviewDrafts,
         after: {
           ...drafts,
-          texts: [...drafts.texts, { field: { _tag: 'Edit', commentId: 'c', place: 'thread' }, text: 'mine' }, { field: { _tag: 'Comment' }, text: ' ' }],
+          texts: [
+            ...drafts.texts,
+            { field: { _tag: 'Edit', commentId: 'c', place: 'thread' }, text: 'mine', started: 'mine' },
+            { field: { _tag: 'Comment' }, text: ' ' },
+          ],
         },
       })
       expect(change.after).toEqual(drafts)

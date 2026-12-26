@@ -71,6 +71,7 @@ import { noReviewDrafts } from './review-drafts-change.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
 import type { ReviewDrafts, ReviewField } from './pull-request-review-message.ts'
 import { reviewing } from './review-context.ts'
+import { ViewButtonRef } from './closed-text-view.ts'
 import { keepReviewDrafts, readReviewDrafts } from './review-drafts-storage.ts'
 import { findingOf } from './review-finding.ts'
 import { initialReviewState } from './pull-request-review-state.ts'
@@ -129,6 +130,18 @@ const written = (write: PullRequestReviewWrite) => WritePullRequestReview.make({
 const searchFor = (query: string) => FindPullRequestReviewers.make({ pullRequest: target, query })
 const accepted = (write: PullRequestReviewWrite) => reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Done' } }))
 const focused = [HtmlCommand.Focus, { found: true }] as const
+const pendingFocusKeyOf = (s: PanelScene): string | undefined => {
+  const entry = s.current.pending.find(each => each.command.name === 'HtmlCommand.focus')
+  const args = entry?.command.args
+  if (typeof args !== 'object' || args === null || !('ref' in args)) {
+    return undefined
+  }
+  const ref = args.ref
+  if (typeof ref !== 'object' || ref === null || !('key' in ref)) {
+    return undefined
+  }
+  return typeof ref.key === 'string' ? ref.key : undefined
+}
 
 interface PanelSceneReads {
   readonly activity?: PullRequestActivity | undefined
@@ -604,7 +617,7 @@ describe('Pull request panel: conversation', () => {
   it.effect('says what was sent without an answer may be on the forge, and sends it again only once the person says it is not', () =>
     Effect.gen(function* () {
       const write = { _tag: 'Comment', body: 'Nice queue.' } as const
-      const unanswered: ReviewDrafts = { comments: [], texts: [{ field: { _tag: 'Comment' }, text: 'Nice queue.' }], unanswered: [write] }
+      const unanswered: ReviewDrafts = { comments: [], texts: [{ field: { _tag: 'Comment' }, text: 'Nice queue.' }], closedTexts: [], unanswered: [write] }
       const box = textbox('Comment on the pull request')
       const notice = Locator.attr('data-pr-maybe-sent', 'comment')
       const s = settleActivityRead((yield* panelSceneOf(detail, [], { drafts: unanswered })).click(button('Conversation')))
@@ -743,15 +756,23 @@ describe('Pull request panel: conversation', () => {
 
   it.effect('shows the reply written to a thread that is gone, for as long as it is not discarded', () =>
     Effect.gen(function* () {
-      const drafts: ReviewDrafts = { comments: [], texts: [{ field: { _tag: 'Reply', threadId: 'gone' }, text: 'So that it drains.' }], unanswered: [] }
+      const drafts: ReviewDrafts = {
+        comments: [],
+        texts: [{ field: { _tag: 'Reply', threadId: 'gone' }, text: 'So that it drains.' }],
+        closedTexts: [],
+        unanswered: [],
+      }
       const lost = Locator.attr('data-pr-lost-reply', 'gone')
-      settleActivityRead(
+      const s = settleActivityRead(
         (yield* panelSceneOf(detail, [], { drafts })).click(button('Conversation')),
         makePullRequestActivity({ threads: [makeReviewThread()] }),
       )
-        .expect(lost)
+      s.expect(lost)
         .toHaveText(/So that it drains\./u)
         .click(Locator.inside(lost, button('Discard')))
+        .resolve(HtmlCommand.Focus, { found: false })
+      expect(pendingFocusKeyOf(s)).toBe(ViewButtonRef.at('conversation').key)
+      s.resolve(...focused)
         .expect(lost)
         .toBeAbsent()
     }),
@@ -3042,6 +3063,7 @@ describe('Pull request panel: review actions', () => {
       { anchor: { path: 'src/third.ts', start: null, end: { side: 'new', line: 1 } }, quote: '', body: 'And this?' },
     ],
     texts: [],
+    closedTexts: [],
     unanswered: [],
   }
   const noVerdicts = makePullRequestActivity({
@@ -3443,6 +3465,7 @@ describe('Pull request panel: review actions', () => {
       const drafts: ReviewDrafts = {
         ...noReviewDrafts,
         texts: [{ field: { _tag: 'Summary' }, text: 'Old ship it.' }],
+        closedTexts: [],
         unanswered: [oldReview],
       }
       const s = yield* panelScene([], { drafts })
@@ -3717,6 +3740,7 @@ describe('Pull request panel: review actions', () => {
       const drafts: ReviewDrafts = {
         comments: [{ anchor: addedLine, quote: addedLineQuote, body: 'Why open?' }],
         texts: [{ field: { _tag: 'Line', anchor: addedLine, quote: addedLineQuote }, text: 'Why open by default?' }],
+        closedTexts: [],
         unanswered: [],
       }
       const s = yield* panelSceneOf(detail, [], { drafts })
@@ -3764,6 +3788,7 @@ describe('Pull request panel: review actions', () => {
       const drafts: ReviewDrafts = {
         ...noReviewDrafts,
         texts: [{ field: { _tag: 'Summary' }, text: 'Ship it.' }],
+        closedTexts: [],
         unanswered: [write],
       }
       const notice = Locator.attr('data-pr-maybe-sent', 'summary')
@@ -3982,7 +4007,7 @@ describe('Pull request panel: review actions', () => {
   it.effect('asks for a verdict in the window when another panel settles a picked review, keeping the summary', () =>
     Effect.gen(function* () {
       const write = { _tag: 'SubmitReview', verdict: 'approve', body: 'Ship it.', comments: [], expectedHeadSha: seenHead } as const
-      const drafts: ReviewDrafts = { ...noReviewDrafts, texts: [{ field: { _tag: 'Summary' }, text: 'Ship it.' }], unanswered: [write] }
+      const drafts: ReviewDrafts = { ...noReviewDrafts, texts: [{ field: { _tag: 'Summary' }, text: 'Ship it.' }], closedTexts: [], unanswered: [write] }
       const s = yield* filesScene({ drafts })
       s.click(button('Submit review')).change(Locator.attr('value', 'approve'), { checked: true })
       s.expect(Locator.attr('value', 'approve')).toBeChecked()
@@ -5566,6 +5591,285 @@ describe('Pull request panel: loaded activity reaches Fix all and Files changed'
         .click(linePreview)
         .keydown(linePreview, 'Escape')
       line.expect(button('Choose lines')).toHaveAttribute('aria-pressed', 'false')
+    }),
+  )
+})
+
+describe('Pull request panel: cancelled fields keep their text', () => {
+  it.effect('keeps a cancelled reply, reopens it with Reply and Continue, and discards it with focus back on Reply', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({ threads: [makeReviewThread()] })
+      const s = yield* conversationScene(activity)
+      const box = textbox('Reply to the thread on src/queue.ts, line 2')
+      const closed = inThread('thread-1', Locator.attr('data-pr-closed-text', 'reply'))
+      s.click(inThread('thread-1', button('Reply')))
+        .resolve(...focused)
+        .type(box, 'Because.')
+        .click(Locator.inside(Locator.attr('data-pr-review-form', 'Reply'), button('Cancel')))
+        .expect(box)
+        .toBeAbsent()
+        .expect(closed)
+        .toHaveText(/Unfinished reply.*Because\./u)
+        .expect(inThread('thread-1', button('Continue')))
+        .toExist()
+        .expect(inThread('thread-1', button('Discard')))
+        .toExist()
+        .click(inThread('thread-1', button('Reply')))
+        .resolve(...focused)
+        .expect(box)
+        .toHaveValue('Because.')
+        .click(Locator.inside(Locator.attr('data-pr-review-form', 'Reply'), button('Cancel')))
+        .expect(box)
+        .toBeAbsent()
+        .expect(closed)
+        .toExist()
+        .click(inThread('thread-1', button('Continue')))
+        .resolve(...focused)
+        .expect(box)
+        .toHaveValue('Because.')
+        .click(Locator.inside(Locator.attr('data-pr-review-form', 'Reply'), button('Cancel')))
+        .expect(closed)
+        .toExist()
+        .click(Locator.inside(closed, button('Discard')))
+        .resolve(...focused)
+        .expect(closed)
+        .toBeAbsent()
+        .expect(box)
+        .toBeAbsent()
+    }),
+  )
+
+  it.effect('keeps a cancelled edit, reopens it with Edit and Continue, and says when the comment changed on GitHub', () =>
+    Effect.gen(function* () {
+      const mine = makePullRequestComment({ id: 'mine', body: 'Frist', viewerCanEdit: true })
+      const s = yield* conversationScene(makePullRequestActivity({ comments: [mine] }))
+      const box = textbox('Edit your comment')
+      const closed = inRemark('mine', Locator.attr('data-pr-closed-text', 'edit'))
+      s.click(inRemark('mine', button('Edit')))
+        .resolve(...focused)
+        .type(box, 'First')
+        .click(Locator.inside(Locator.attr('data-pr-review-form', 'Edit'), button('Cancel')))
+        .expect(box)
+        .toBeAbsent()
+        .expect(closed)
+        .toHaveText(/Unfinished edit.*First/u)
+        .click(inRemark('mine', button('Edit')))
+        .resolve(...focused)
+        .expect(box)
+        .toHaveValue('First')
+        .click(Locator.inside(Locator.attr('data-pr-review-form', 'Edit'), button('Cancel')))
+        .expect(box)
+        .toBeAbsent()
+        .expect(closed)
+        .toHaveText(/Unfinished edit.*First/u)
+        .click(inRemark('mine', button('Continue')))
+        .resolve(...focused)
+        .expect(box)
+        .toHaveValue('First')
+        .click(Locator.inside(Locator.attr('data-pr-review-form', 'Edit'), button('Cancel')))
+        .expect(closed)
+        .toExist()
+      refreshConversation(s, { activity: makePullRequestActivity({ comments: [{ ...mine, body: 'Second on GitHub' }] }) })
+        .expect(inRemark('mine', Locator.attr('data-pr-edit-changed', '')))
+        .toHaveText('The comment changed on GitHub since this edit began.')
+        .expect(closed)
+        .toHaveText(/Unfinished edit.*First/u)
+    }),
+  )
+
+  it.effect('shows a closed reply and a closed edit whose thread or comment is gone as lost text with Discard', () =>
+    Effect.gen(function* () {
+      const drafts: ReviewDrafts = {
+        comments: [],
+        texts: [],
+        closedTexts: [
+          { field: { _tag: 'Reply', threadId: 'gone' }, text: 'So that it drains.', started: '' },
+          { field: { _tag: 'Edit', commentId: 'gone-comment', place: 'conversation' }, text: 'My kept edit', started: 'Old text' },
+        ],
+        unanswered: [],
+      }
+      const activity = makePullRequestActivity({ threads: [makeReviewThread()] })
+      const s = settleActivityRead((yield* panelSceneOf(detail, [], { drafts })).click(button('Conversation')), activity)
+      s.expect(Locator.attr('data-pr-lost-reply', 'gone'))
+        .toHaveText(/So that it drains\./u)
+        .expect(Locator.attr('data-pr-lost-edit', 'gone-comment'))
+        .toHaveText(/My kept edit/u)
+        .click(Locator.inside(Locator.attr('data-pr-lost-edit', 'gone-comment'), button('Discard')))
+        .resolve(HtmlCommand.Focus, { found: false })
+        .resolve(...focused)
+        .expect(Locator.attr('data-pr-lost-edit', 'gone-comment'))
+        .toBeAbsent()
+        .click(Locator.inside(Locator.attr('data-pr-lost-reply', 'gone'), button('Discard')))
+        .resolve(HtmlCommand.Focus, { found: false })
+        .resolve(...focused)
+        .expect(Locator.attr('data-pr-lost-reply', 'gone'))
+        .toBeAbsent()
+    }),
+  )
+
+  it.effect('keeps Escape as today: a field with text stays open, an empty field closes, and Cancel keeps the text', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({ threads: [makeReviewThread()] })
+      const reply = yield* conversationScene(activity)
+      const box = textbox('Reply to the thread on src/queue.ts, line 2')
+      const closedReply = inThread('thread-1', Locator.attr('data-pr-closed-text', 'reply'))
+      reply
+        .click(inThread('thread-1', button('Reply')))
+        .resolve(...focused)
+        .type(box, 'Keep me')
+        .keydown(box, 'Escape')
+        .expectIgnored()
+      reply.expect(box).toHaveValue('Keep me')
+      reply.expect(closedReply).toBeAbsent()
+      reply
+        .click(Locator.inside(Locator.attr('data-pr-review-form', 'Reply'), button('Cancel')))
+        .expect(box)
+        .toBeAbsent()
+        .expect(closedReply)
+        .toExist()
+
+      const empty = yield* conversationScene(activity)
+      const emptyBox = textbox('Reply to the thread on src/queue.ts, line 2')
+      empty
+        .click(inThread('thread-1', button('Reply')))
+        .resolve(...focused)
+        .keydown(emptyBox, 'Escape')
+      empty.expect(emptyBox).toBeAbsent()
+      empty.expect(inThread('thread-1', Locator.attr('data-pr-closed-text', 'reply'))).toBeAbsent()
+
+      const mine = makePullRequestComment({ id: 'mine', body: 'Original', viewerCanEdit: true })
+      const edit = yield* conversationScene(makePullRequestActivity({ comments: [mine] }))
+      const editBox = textbox('Edit your comment')
+      const closedEdit = inRemark('mine', Locator.attr('data-pr-closed-text', 'edit'))
+      edit
+        .click(inRemark('mine', button('Edit')))
+        .resolve(...focused)
+        .type(editBox, 'Changed')
+        .keydown(editBox, 'Escape')
+        .expectIgnored()
+      edit.expect(editBox).toHaveValue('Changed')
+      edit.expect(closedEdit).toBeAbsent()
+      edit
+        .click(Locator.inside(Locator.attr('data-pr-review-form', 'Edit'), button('Cancel')))
+        .expect(editBox)
+        .toBeAbsent()
+        .expect(closedEdit)
+        .toExist()
+    }),
+  )
+
+  it.effect('says an edit of a comment not among those read here when a thread has a next page', () =>
+    Effect.gen(function* () {
+      const drafts: ReviewDrafts = {
+        ...noReviewDrafts,
+        closedTexts: [
+          {
+            field: { _tag: 'Edit', commentId: 'later', place: 'conversation' },
+            text: 'My kept edit',
+            started: 'Old text',
+          },
+        ],
+      }
+      const activity = makePullRequestActivity({ threads: [makeReviewThread({ nextCommentsCursor: 'c1' })] })
+      const s = settleActivityRead((yield* panelSceneOf(detail, [], { drafts })).click(button('Conversation')), activity)
+      s.expect(Locator.attr('data-pr-lost-edit', 'later')).toHaveText(/You wrote this edit to a comment that is not among those read here:/u)
+    }),
+  )
+
+  it.effect('shows the maybe-sent notice where an edit field was left with an unanswered write', () =>
+    Effect.gen(function* () {
+      const mine = makePullRequestComment({ id: 'mine', body: 'Original', viewerCanEdit: true })
+      const write = { _tag: 'EditComment', commentId: 'mine', place: 'conversation', body: 'Changed' } as const
+      const drafts: ReviewDrafts = { ...noReviewDrafts, unanswered: [write] }
+      const activity = makePullRequestActivity({ comments: [mine] })
+      const s = settleActivityRead((yield* panelSceneOf(detail, [], { drafts })).click(button('Conversation')), activity)
+      s.expect(inRemark('mine', Locator.attr('data-pr-maybe-sent', 'edit:mine'))).toExist()
+    }),
+  )
+
+  it.effect('shows the unanswered bodies of a lost reply and a lost edit', () =>
+    Effect.gen(function* () {
+      const drafts: ReviewDrafts = {
+        ...noReviewDrafts,
+        unanswered: [
+          { _tag: 'Reply', threadId: 'gone', body: 'Sent reply body.' },
+          { _tag: 'EditComment', commentId: 'gone-comment', place: 'conversation', body: 'Sent edit body.' },
+        ],
+      }
+      const activity = makePullRequestActivity({ threads: [makeReviewThread()] })
+      const s = settleActivityRead((yield* panelSceneOf(detail, [], { drafts })).click(button('Conversation')), activity)
+      s.expect(Locator.attr('data-pr-lost-reply', 'gone')).toHaveText(/Sent reply body\./u)
+      s.expect(Locator.attr('data-pr-lost-edit', 'gone-comment')).toHaveText(/Sent edit body\./u)
+    }),
+  )
+
+  it.effect('warns in an open restored edit when the comment changed on GitHub since it started, and Save stays possible', () =>
+    Effect.gen(function* () {
+      const mine = makePullRequestComment({ id: 'mine', body: 'New on GitHub', viewerCanEdit: true })
+      const drafts: ReviewDrafts = {
+        ...noReviewDrafts,
+        texts: [{ field: { _tag: 'Edit', commentId: 'mine', place: 'conversation' }, text: 'My open edit', started: 'Old on GitHub' }],
+      }
+      const activity = makePullRequestActivity({ comments: [mine] })
+      const s = settleActivityRead((yield* panelSceneOf(detail, [], { drafts })).click(button('Conversation')), activity)
+      s.expect(inRemark('mine', Locator.attr('data-pr-edit-changed', ''))).toHaveText('The comment changed on GitHub since this edit began.')
+      s.expect(inRemark('mine', button('Save'))).toBeDisabled(false)
+    }),
+  )
+
+  it.effect('shows a refused reply beside its kept unfinished text and beside the thread after Discard', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({ threads: [makeReviewThread()] })
+      const reply = { _tag: 'Reply', threadId: 'thread-1', body: 'A' } as const
+      const box = textbox('Reply to the thread on src/queue.ts, line 2')
+      const form = Locator.attr('data-pr-review-form', 'Reply')
+      const closed = inThread('thread-1', Locator.attr('data-pr-closed-text', 'reply'))
+      const refused = reviewing(
+        ReviewMessage.SucceededWriteReview({
+          pullRequest: target,
+          write: reply,
+          output: { _tag: 'Blocked', message: 'The conversation is locked.' },
+        }),
+      )
+
+      const kept = yield* conversationScene(activity)
+      kept
+        .click(inThread('thread-1', button('Reply')))
+        .resolve(...focused)
+        .type(box, 'A')
+        .submit(form)
+        .expectExact(written(reply))
+        .type(box, 'A more')
+        .click(Locator.inside(form, button('Cancel')))
+        .expect(closed)
+        .toHaveText(/A more/u)
+        .resolve(WritePullRequestReview, refused)
+      kept
+        .expect(closed)
+        .toHaveText(/A more/u)
+        .expect(Locator.inside(closed, Locator.attr('data-pr-review-problem', 'reply:thread-1')))
+        .toHaveText('The conversation is locked.')
+
+      const discarded = yield* conversationScene(activity)
+      discarded
+        .click(inThread('thread-1', button('Reply')))
+        .resolve(...focused)
+        .type(box, 'A')
+        .submit(form)
+        .expectExact(written(reply))
+        .type(box, 'A more')
+        .click(Locator.inside(form, button('Cancel')))
+        .expect(closed)
+        .toExist()
+        .click(Locator.inside(closed, button('Discard')))
+        .resolve(...focused)
+        .expect(closed)
+        .toBeAbsent()
+        .resolve(WritePullRequestReview, refused)
+        .expect(inThread('thread-1', Locator.attr('data-pr-closed-text', 'reply')))
+        .toBeAbsent()
+        .expect(inThread('thread-1', Locator.attr('data-pr-review-problem', 'reply:thread-1')))
+        .toHaveText('The conversation is locked.')
     }),
   )
 })

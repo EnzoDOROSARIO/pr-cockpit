@@ -66,6 +66,7 @@ import { noReviewPermissions } from '../pull-request-review/review-context.ts'
 import type { ActivityDisplay, ReviewContext } from '../pull-request-review/review-context.ts'
 import { ReviewerPickerDialog } from '../pull-request-review/reviewer-picker-dialog.ts'
 import { ReviewActions } from '../pull-request-review/review-actions.ts'
+import { ViewButtonRef } from '../pull-request-review/closed-text-view.ts'
 import { MaybeSentNotice, DraftStorageNotices } from '../pull-request-review/review-notices.ts'
 import { SubmitReviewDialog } from '../pull-request-review/submit-review-dialog.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
@@ -532,17 +533,27 @@ const mergeDialogMessages = {
 }
 
 const ViewSwitch = (h: H, detail: PullRequestDetail, view: PullRequestPanelView) =>
-  PanelParts.segmented(h, {
-    label: 'Pull request view',
-    value: view,
-    options: [
-      { value: 'summary', label: 'Summary' },
-      { value: 'conversation', label: 'Conversation' },
-      { value: 'files', label: detail.changeSize === null ? 'Files changed' : `Files changed (${detail.changeSize.changedFiles})` },
-    ],
-    onPick: picked => PullRequestDetailPanelMessage.SelectedView({ view: picked === 'files' || picked === 'conversation' ? picked : 'summary' }),
-    marker: 'data-pr-view',
-  })
+  h.div
+    .attr('role', 'group')
+    .attr('aria-label', 'Pull request view')
+    .class(panelClasses.segmented)
+    .children(
+      [
+        { value: 'summary' as const, label: 'Summary' },
+        { value: 'conversation' as const, label: 'Conversation' },
+        { value: 'files' as const, label: detail.changeSize === null ? 'Files changed' : `Files changed (${detail.changeSize.changedFiles})` },
+      ].map(option =>
+        h.button
+          .key(option.value)
+          .attr('type', 'button')
+          .attr('aria-pressed', String(option.value === view))
+          .attr('data-pr-view', option.value)
+          .class(panelClasses.segment)
+          .ref(ViewButtonRef.at(option.value))
+          .on('click', PullRequestDetailPanelMessage.SelectedView({ view: option.value }))
+          .children(option.label),
+      ),
+    )
 
 const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContext) => {
   const { detail } = options.found

@@ -165,7 +165,8 @@ export const stretchedAnchorTaken = (review: Pick<PullRequestReviewState, 'draft
   const key = reviewAnchorKey(to)
   return (
     review.drafts.comments.some(comment => reviewAnchorKey(comment.anchor) === key) ||
-    review.drafts.texts.some(entry => entry.field._tag === 'Line' && reviewAnchorKey(entry.field.anchor) === key)
+    review.drafts.texts.some(entry => entry.field._tag === 'Line' && reviewAnchorKey(entry.field.anchor) === key) ||
+    review.drafts.closedTexts.some(entry => entry.field._tag === 'Line' && reviewAnchorKey(entry.field.anchor) === key)
   )
 }
 

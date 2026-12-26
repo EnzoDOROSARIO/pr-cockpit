@@ -532,6 +532,7 @@ describe('Pull request panel: file tree', () => {
       const drafts: ReviewDrafts = {
         comments: [{ anchor, quote, body: 'Why open?' }],
         texts: [],
+        closedTexts: [],
         unanswered: [],
       }
       const thread = (id: string) => makeReviewThread({ id, path: file.path, comments: [makePullRequestComment({ id: `${id}-comment` })] })
@@ -607,6 +608,7 @@ describe('Pull request panel: file tree', () => {
           { anchor: placedAnchor, quote: { before: null, lines: [], after: null }, body: 'Still on a hidden file.' },
         ],
         texts: [{ field: { _tag: 'Reply', threadId: thread.id }, text: 'Draft reply' }],
+        closedTexts: [],
         unanswered: [],
       }
       const files = [app, threadFile, keptFile, placedFile, hiddenFile]
@@ -670,6 +672,7 @@ describe('Pull request panel: file tree', () => {
       const drafts: ReviewDrafts = {
         comments: [{ anchor, quote, body: 'Not sent yet.' }],
         texts: [],
+        closedTexts: [],
         unanswered: [],
       }
       const s = yield* filesSceneWith(openSettings, [allFile], { drafts })
@@ -774,6 +777,7 @@ describe('Pull request panel: file tree', () => {
       const drafts: ReviewDrafts = {
         comments: [],
         texts: [{ field: { _tag: 'Edit', commentId: 'later', place: 'thread' }, text: 'Edited' }],
+        closedTexts: [],
         unanswered: [],
       }
       const s = yield* filesSceneWith({ ...openSettings, hideTestFiles: true }, [app, testFile], {

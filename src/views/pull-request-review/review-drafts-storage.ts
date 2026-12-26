@@ -46,7 +46,7 @@ export const keepReviewDrafts = (target: PullRequestTarget, change: ReviewDrafts
   return withStorage(storage => {
     const stored = storedDrafts(storage, key)
     const drafts = storedDraftsAfter(stored.value, kept)
-    if (drafts.comments.length === 0 && drafts.texts.length === 0 && drafts.unanswered.length === 0) {
+    if (drafts.comments.length === 0 && drafts.texts.length === 0 && drafts.closedTexts.length === 0 && drafts.unanswered.length === 0) {
       storage.removeItem(key)
     } else {
       storage.setItem(key, encodeStoredDrafts(drafts))

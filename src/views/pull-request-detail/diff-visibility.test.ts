@@ -71,7 +71,7 @@ describe('diff visibility', () => {
     const later = makePullRequestComment({ id: 'later' })
     const field: ReviewField = { _tag: 'Edit', commentId: 'later', place: 'thread' }
     const context = contextOf({
-      drafts: { comments: [], texts: [{ field, text: 'Edited' }], unanswered: [] },
+      drafts: { comments: [], texts: [{ field, text: 'Edited' }], closedTexts: [], unanswered: [] },
       laterComments: { [thread.id]: { comments: [later], nextCommentsCursor: null } },
     })
     expect([...openCommentPathsOf(context, [thread])]).toEqual([testFile.path])
@@ -82,7 +82,7 @@ describe('diff visibility', () => {
     const later = makePullRequestComment({ id: 'later' })
     const laterComments = { [thread.id]: { comments: [later], nextCommentsCursor: null } }
     const openField = contextOf({
-      drafts: { comments: [], texts: [{ field: { _tag: 'Edit', commentId: 'later', place: 'thread' }, text: 'Edited' }], unanswered: [] },
+      drafts: { comments: [], texts: [{ field: { _tag: 'Edit', commentId: 'later', place: 'thread' }, text: 'Edited' }], closedTexts: [], unanswered: [] },
       laterComments,
     })
     expect(hiddenTestFilesOf({ files: [testFile], drawnPaths: new Set(), threads: [thread], context: openField })).toEqual({
@@ -93,6 +93,7 @@ describe('diff visibility', () => {
       drafts: {
         comments: [],
         texts: [],
+        closedTexts: [],
         unanswered: [{ _tag: 'EditComment', commentId: 'later', place: 'thread', body: 'Edited' }],
       },
       laterComments,
@@ -108,6 +109,7 @@ describe('diff visibility', () => {
     const drafts: ReviewDrafts = {
       comments: [],
       texts: [{ field: { _tag: 'Line', anchor, quote }, text: 'Why open?' }],
+      closedTexts: [],
       unanswered: [],
     }
     const oneCommit = contextOf({ drafts, shownDiff: { _tag: 'OneCommit', sha: 'commit-sha', parentSha: 'parent-sha' } })

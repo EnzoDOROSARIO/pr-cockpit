@@ -16,6 +16,8 @@ import { reviewCardClasses } from './review-card-style.ts'
 import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
 import { ReviewFieldForm, TaskProblem } from './review-field-view.ts'
+import { ClosedTextLine, ThreadReplyButtonRef } from './closed-text-view.ts'
+import { closedTextOf } from './review-closed-texts.ts'
 import { HeldReplyNotice, MaybeSentNotice } from './review-notices.ts'
 import { resolveTaskKey, threadCommentsTaskKey } from './review-task-keys.ts'
 
@@ -152,6 +154,7 @@ export const ThreadCard = (
   const { comments, nextCommentsCursor } = threadCommentsOf(thread, review)
   const reply: ReviewField = { _tag: 'Reply', threadId: thread.id }
   const replying = fieldTextOf(review, reply)
+  const closedReply = closedTextOf(review.drafts, reply)
   const resolving = taskOf(review, resolveTaskKey(thread.id))
   const loading = taskOf(review, threadCommentsTaskKey(thread.id))
   const place = threadPlaceOf(thread)
@@ -232,7 +235,9 @@ export const ThreadCard = (
               submitting: 'Replying…',
               closes: true,
             }),
-          replying === null && MaybeSentNotice(h, context, reviewFieldKey(reply)),
+          replying === null && closedReply !== null && ClosedTextLine(h, { closed: closedReply, context }),
+          replying === null && closedReply === null && MaybeSentNotice(h, context, reviewFieldKey(reply)),
+          replying === null && closedReply === null && TaskProblem(h, taskOf(context.review, reviewFieldKey(reply))),
           HeldReplyNotice(h, context, thread.id),
           TaskProblem(h, resolving),
           HandoffNote(h, thread.id, context),
@@ -244,6 +249,7 @@ export const ThreadCard = (
             h.button
               .attr('type', 'button')
               .class(buttonClasses.secondarySm)
+              .ref(ThreadReplyButtonRef.at(thread.id))
               .on('click', reviewing(ReviewMessage.OpenedField({ field: reply, text: '' })))
               .children('Reply'),
           canResolve &&

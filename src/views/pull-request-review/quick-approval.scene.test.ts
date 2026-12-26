@@ -78,6 +78,7 @@ const approvalWithText = (body = 'Ship it.'): ReviewSubmission => ({ ...approval
 const draftsWithApproval = (write: ReviewSubmission): ReviewDrafts => ({
   comments: [],
   texts: [{ field: { _tag: 'Summary' }, text: write.body }],
+  closedTexts: [],
   unanswered: [write],
 })
 const anchor = { path: 'src/queue.ts', start: null, end: { side: 'new' as const, line: 2 } }
@@ -1244,6 +1245,7 @@ describe('Pull request panel: quick approval', () => {
       const drafts: ReviewDrafts = {
         comments: [keptComment],
         texts: [{ field: { _tag: 'Comment' }, text: 'Keep this note.' }],
+        closedTexts: [],
         unanswered: [write],
       }
       yield* keepReviewDrafts(target, { before: noReviewDrafts, after: drafts })

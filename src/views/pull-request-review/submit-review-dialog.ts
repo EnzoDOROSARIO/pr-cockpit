@@ -28,7 +28,8 @@ import type { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-
 import type { ReviewContext, ReviewH } from './review-context.ts'
 import { ReviewTextArea, SUBMIT_REVIEW_DIALOG_ID, TaskProblem } from './review-field-view.ts'
 import { DraftStorageNotices, MaybeSentNotice, NewCommitsNotice } from './review-notices.ts'
-import { askedCommentsStillUnchanged, isUnfinishedEditOf } from './review-drafts-change.ts'
+import { askedCommentsStillUnchanged } from './review-drafts-change.ts'
+import { unfinishedCommentCountForDiscardQuestion, unfinishedCommentCountForSubmit } from './review-closed-texts.ts'
 import { APPROVAL_DOES_NOT_COUNT_TEXT } from './quick-approval.ts'
 
 const styles = {
@@ -342,17 +343,8 @@ export const SubmitReviewDialog = (h: ReviewH, options: { readonly context: Revi
   const task = taskOf(review, 'summary')
   const running = isTaskRunning(task)
   const { comments } = review.drafts
-  const keptByAnchor = new Map(comments.map(comment => [reviewAnchorKey(comment.anchor), comment]))
-  const unfinished = review.drafts.texts.filter(
-    ({ field, text }) => field._tag === 'Line' && text.trim() !== '' && !keptByAnchor.has(reviewAnchorKey(field.anchor)),
-  ).length
-  const unfinishedInQuestion = review.drafts.texts.filter(({ field, text }) => {
-    if (field._tag !== 'Line' || text.trim() === '') {
-      return false
-    }
-    const kept = keptByAnchor.get(reviewAnchorKey(field.anchor))
-    return kept === undefined || isUnfinishedEditOf(kept, text)
-  }).length
+  const unfinished = unfinishedCommentCountForSubmit(review)
+  const unfinishedInQuestion = unfinishedCommentCountForDiscardQuestion(review)
   const hasSummary = (fieldTextOf(review, summary) ?? '').trim() !== ''
   const discardState = review.discardQuestion
   const discardPlan = discardState === null ? [] : askedCommentsStillUnchanged(discardState.asked, comments)
@@ -464,8 +456,8 @@ export const SubmitReviewDialog = (h: ReviewH, options: { readonly context: Revi
                       .attr('data-pr-unfinished-comments', String(unfinished))
                       .children(
                         unfinished === 1
-                          ? 'One comment is still being written in the diff: it stays there.'
-                          : `${unfinished} comments are still being written in the diff: they stay there.`,
+                          ? 'One comment is unfinished in the diff: it stays there.'
+                          : `${unfinished} comments are unfinished in the diff: they stay there.`,
                       ),
                   TaskProblem(h, task, refusalNamesLoadedCommit(task?.failure ?? null, loadedHeadShaOf(facts))),
                   newCommits !== 'none' && NewCommitsNotice(h, newCommits),

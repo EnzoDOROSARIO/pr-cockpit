@@ -514,7 +514,7 @@ describe('Pull request panel: loading a diff too large to show', () => {
       const basePatch = parseUnifiedPatch(patch)
       const anchor = { path: 'src/big.ts', start: null, end: { side: 'new' as const, line: 1 } }
       const quote = quotedLinesAt(basePatch, anchor) ?? ''
-      const drafts: ReviewDrafts = { comments: [{ anchor, quote, body: 'Keep this' }], texts: [], unanswered: [] }
+      const drafts: ReviewDrafts = { comments: [{ anchor, quote, body: 'Keep this' }], texts: [], closedTexts: [], unanswered: [] }
       const file = makePullRequestFile({ path: 'src/big.ts', patch: null, additions: 1, deletions: 1 })
       const s = yield* filesScene([file], { drafts })
       s.expect(inFile(file.path, Locator.attr('data-pr-kept-comment', 'missing'))).toExist()
@@ -672,6 +672,7 @@ describe('Pull request panel: loading a diff too large to show', () => {
       const drafts: ReviewDrafts = {
         comments: [{ anchor: anchorAt(2050), quote: quoteAt(2050), body: 'Far down' }],
         texts: [{ field: { _tag: 'Line', anchor: anchorAt(2060), quote: quoteAt(2060) }, text: 'Open box far down' }],
+        closedTexts: [],
         unanswered: [],
       }
       const thread = makeReviewThread({
@@ -930,6 +931,7 @@ describe('Pull request panel: loading a diff too large to show', () => {
       const drafts: ReviewDrafts = {
         comments: [{ anchor, quote, body: 'Written earlier' }],
         texts: [{ field: { _tag: 'Line', anchor, quote }, text: 'Changed text' }],
+        closedTexts: [],
         unanswered: [],
       }
       const file = makePullRequestFile({ path: 'src/big.ts', patch: null, additions: 1, deletions: 0 })
@@ -1072,6 +1074,7 @@ describe('Pull request panel: loading a diff too large to show', () => {
       const drafts: ReviewDrafts = {
         comments: [],
         texts: [{ field: { _tag: 'Line', anchor, quote }, text: 'Open box far down' }],
+        closedTexts: [],
         unanswered: [],
       }
       const file = makePullRequestFile({ path, patch: null, additions: 1, deletions: 0 })
@@ -1095,6 +1098,7 @@ describe('Pull request panel: loading a diff too large to show', () => {
       const drafts: ReviewDrafts = {
         comments: [{ anchor, quote, body: 'Written earlier' }],
         texts: [{ field: { _tag: 'Line', anchor, quote }, text: 'Changed text' }],
+        closedTexts: [],
         unanswered: [],
       }
       const file = makePullRequestFile({ path, patch: null, additions: 1, deletions: 0 })

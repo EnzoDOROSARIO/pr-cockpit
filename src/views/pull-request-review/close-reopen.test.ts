@@ -88,7 +88,7 @@ describe('reviewAfter: close or reopen with a comment', () => {
       failure: null,
       awaitingRead: false,
     })
-    expect(accepted.review.drafts).toEqual({ comments: [], texts: [], unanswered: [] })
+    expect(accepted.review.drafts).toEqual({ comments: [], texts: [], closedTexts: [], unanswered: [] })
 
     const settled = after(accepted.review, ReviewMessage.SettledCloseReopen({ action: 'close', failure: null }))
     expect(settled.review.closeReopen).toMatchObject({ _tag: 'Acting', action: 'close', awaitingRead: true })
@@ -163,7 +163,7 @@ describe('reviewAfter: close or reopen with a comment', () => {
       commentPosted: true,
       message: 'The pull request is locked.',
     })
-    expect(failed.drafts).toEqual({ comments: [], texts: [], unanswered: [] })
+    expect(failed.drafts).toEqual({ comments: [], texts: [], closedTexts: [], unanswered: [] })
     expect(closeReopenFailureText('close', true, 'The pull request is locked.')).toBe(
       'Your comment was posted, but the pull request could not be closed: The pull request is locked.',
     )

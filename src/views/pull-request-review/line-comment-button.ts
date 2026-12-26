@@ -28,6 +28,7 @@ export const LineCommentButton = (
     readonly line: PatchLine
     readonly writing: ReadonlyArray<LineField>
     readonly kept?: ReadonlyArray<ReviewAnchor>
+    readonly closed?: ReadonlyArray<LineField>
     readonly dragTarget?: boolean
     readonly picking?: boolean
     readonly pickingFieldKey?: string | null
@@ -49,6 +50,17 @@ export const LineCommentButton = (
     options.pickingFieldKey === null || options.pickingFieldKey === undefined
       ? undefined
       : openFields.find(field => reviewFieldKey(field) === options.pickingFieldKey)
+  const clicked = anchorSpanIn(hunk.lines, { path, start: null, end: ref })
+  const closedNear =
+    clicked === null
+      ? undefined
+      : (options.closed ?? []).findLast(field => {
+          if (field.anchor.path !== path) {
+            return false
+          }
+          const span = anchorSpanIn(hunk.lines, field.anchor)
+          return span !== null && span.first <= clicked.first && clicked.first <= span.last
+        })
   const messageOfClick = (shift: boolean) => {
     if (options.picking === true) {
       return pickingTarget === undefined
@@ -61,6 +73,9 @@ export const LineCommentButton = (
     const stretch = shift && openNear !== undefined ? stretchTo(hunks, path, openNear, ref) : null
     if (stretch !== null) {
       return stretch
+    }
+    if (closedNear !== undefined) {
+      return ReviewMessage.OpenedField({ field: closedNear, text: '' })
     }
     const quote = quotedLinesAt([hunk], anchor)
     return quote === null ? null : ReviewMessage.OpenedField({ field: { _tag: 'Line', anchor, quote }, text: '' })

@@ -24,12 +24,15 @@ import {
   sameHandoffSubject,
 } from '../pull-request-handoff/handoff-state.ts'
 import type { HandoffSubject } from '../pull-request-handoff/handoff-state.ts'
-import { ReviewMessage } from './pull-request-review-message.ts'
+import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
 import type { ReviewField } from './pull-request-review-message.ts'
-import { fieldTextOf, taskOf } from './pull-request-review-state.ts'
+import { fieldTextOf, taskOf, unansweredWriteOf } from './pull-request-review-state.ts'
 import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
-import { ReviewFieldForm } from './review-field-view.ts'
+import { ReviewFieldForm, TaskProblem } from './review-field-view.ts'
+import { ClosedTextLine, EditChangedWarning } from './closed-text-view.ts'
+import { EDIT_CHANGED_WARNING, closedTextOf, editChangedSinceStarted } from './review-closed-texts.ts'
+import { MaybeSentNotice } from './review-notices.ts'
 import { reactionTaskKey } from './review-task-keys.ts'
 import { ReactButton, ReactorRow } from '../pull-request-reactors/reactor-view.ts'
 
@@ -220,7 +223,14 @@ const toneOfVerdict = (verdict: RemarkVerdict | undefined): { readonly icon: str
 export const Remark = (h: ReviewH, options: RemarkOptions) => {
   const { remark, context } = options
   const edit: ReviewField = { _tag: 'Edit', commentId: remark.id, place: options.place }
+  const editKey = reviewFieldKey(edit)
   const editing = fieldTextOf(context.review, edit)
+  const closedEdit = closedTextOf(context.review.drafts, edit)
+  const openEntry = context.review.drafts.texts.find(entry => reviewFieldKey(entry.field) === editKey)
+  const openChanged = editing !== null && openEntry?.started !== undefined && openEntry.started !== '' && openEntry.started !== remark.body
+  const editTask = taskOf(context.review, editKey)
+  const editProblem = editing === null && closedEdit === null && editTask !== null && editTask.failure !== null
+  const maybeSentEdit = editing === null && closedEdit === null && unansweredWriteOf(context.review, editKey) !== null
   const canEdit = 'viewerCanEdit' in remark && remark.viewerCanEdit
   const written = remark.body.trim() !== ''
   const key = reactionTaskKey(remark.id)
@@ -238,7 +248,7 @@ export const Remark = (h: ReviewH, options: RemarkOptions) => {
       ? [h.details.children(h.summary.class(styles.hidden).children('Show the hidden comment'), text), reactionsRow]
       : [text, reactionsRow]
   const handoff = options.fixable ? HandoffNote(h, remark.id, context) : null
-  const hasContent = editing !== null || written || showReactions || handoff !== null
+  const hasContent = editing !== null || closedEdit !== null || maybeSentEdit || editProblem || written || showReactions || handoff !== null
   const marked = options.marked === true
   return h.article
     .key(remark.id)
@@ -291,8 +301,18 @@ export const Remark = (h: ReviewH, options: RemarkOptions) => {
                 submit: 'Save',
                 submitting: 'Saving…',
                 closes: true,
+                ...(openChanged ? { feedback: EditChangedWarning(h, EDIT_CHANGED_WARNING) } : null),
               })
             : shown,
+          editing === null &&
+            closedEdit !== null &&
+            ClosedTextLine(h, {
+              closed: closedEdit,
+              context,
+              warning: editChangedSinceStarted(closedEdit, remark.body) ? EDIT_CHANGED_WARNING : null,
+            }),
+          editing === null && closedEdit === null && MaybeSentNotice(h, context, editKey),
+          editing === null && closedEdit === null && TaskProblem(h, editTask),
           handoff,
         ),
     )

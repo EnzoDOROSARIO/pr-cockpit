@@ -124,6 +124,9 @@ const keptAnyway = (
   if (options.review.drafts.texts.some(({ field }) => fieldIsBeingWritten(field, entry, commentIds))) {
     return true
   }
+  if (options.review.drafts.closedTexts.some(({ field }) => fieldIsBeingWritten(field, entry, commentIds))) {
+    return true
+  }
   if (writeHasNoAnswer(options.review.drafts, entry, commentIds)) {
     return true
   }

@@ -37,7 +37,7 @@ import { ConversationToolbar } from '../pull-request-conversation/conversation-t
 import { gotConversationMessage, PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
 import type { ReviewField } from './pull-request-review-message.ts'
-import { fieldTextOf, isTaskRunning, taskOf, unansweredWriteOf } from './pull-request-review-state.ts'
+import { fieldTextOf, isTaskRunning, taskOf, threadCommentsOf, unansweredWriteOf } from './pull-request-review-state.ts'
 import { isCommentBody } from '../../domain/pull-request-review.ts'
 import {
   closeReopenBusyLabel,
@@ -51,8 +51,10 @@ import { ReactionBar, remarkHasHandoffFeedback, Remark } from './remark-view.ts'
 import { reviewCardClasses } from './review-card-style.ts'
 import { reviewing } from './review-context.ts'
 import type { ActivityDisplay, ReviewContext, ReviewH } from './review-context.ts'
-import { ReviewFieldForm } from './review-field-view.ts'
+import { ReviewFieldForm, TaskProblem } from './review-field-view.ts'
 import { MaybeSentNotice } from './review-notices.ts'
+import { LostClosedTextLine } from './closed-text-view.ts'
+import { closedTextOf } from './review-closed-texts.ts'
 import { ThreadCard } from './review-thread-view.ts'
 
 const styles = {
@@ -355,41 +357,136 @@ const Composer = (h: ReviewH, context: ReviewContext) => {
   ]
 }
 
+const LostOpenText = (
+  h: ReviewH,
+  options: {
+    readonly field: ReviewField
+    readonly text: string
+    readonly note: string
+    readonly context: ReviewContext
+    readonly replyId?: string
+    readonly editId?: string
+  },
+) => {
+  const { field, text, note, context } = options
+  const key = reviewFieldKey(field)
+  const card = h.div
+    .key(`lost-open:${key}`)
+    .class(`${reviewCardClasses.dashedCard} ${styles.lost} ${phoneTargets}`)
+    .attr('data-pr-lost-open', field._tag)
+    .children(
+      h.p.class(styles.lostNote).children(note),
+      h.p.class(styles.lostText).children(text),
+      TaskProblem(h, taskOf(context.review, key)),
+      MaybeSentNotice(h, context, key),
+      h.div.class(styles.lostActions).children(
+        h.button
+          .attr('type', 'button')
+          .class(buttonClasses.ghostSm)
+          .on('click', reviewing(ReviewMessage.DiscardedFieldText({ field })))
+          .children('Discard'),
+      ),
+    )
+  return options.replyId === undefined
+    ? options.editId === undefined
+      ? card
+      : h.div.key(`lost-edit-open:${options.editId}`).attr('data-pr-lost-edit', options.editId).children(card)
+    : h.div.key(`lost-reply-open:${options.replyId}`).attr('data-pr-lost-reply', options.replyId).children(card)
+}
+
 const LostReplies = (h: ReviewH, activity: PullRequestActivity, context: ReviewContext) => {
-  const { texts, unanswered } = context.review.drafts
+  const { texts, closedTexts, unanswered } = context.review.drafts
   const known = new Set(activity.threads.map(({ id }) => id))
   const threadIds = new Set([
     ...texts.flatMap(({ field }) => (field._tag === 'Reply' ? [field.threadId] : [])),
+    ...closedTexts.flatMap(({ field }) => (field._tag === 'Reply' ? [field.threadId] : [])),
     ...unanswered.flatMap(write => (write._tag === 'Reply' ? [write.threadId] : [])),
   ])
-  return [...threadIds].flatMap(threadId => {
+  const truncatedNote = activity.truncated
+  const lostReplies = [...threadIds].flatMap(threadId => {
     if (known.has(threadId)) {
       return []
     }
     const field: ReviewField = { _tag: 'Reply', threadId }
-    return h.div
-      .key(`lost-reply:${threadId}`)
-      .class(`${reviewCardClasses.dashedCard} ${styles.lost} ${phoneTargets}`)
-      .attr('data-pr-lost-reply', threadId)
-      .children(
-        h.p
-          .class(styles.lostNote)
-          .children(
-            activity.truncated
-              ? 'You wrote this reply to a thread that is not among those read here:'
-              : 'You wrote this reply to a thread that is no longer in the pull request:',
-          ),
-        h.p.class(styles.lostText).children(fieldTextOf(context.review, field) ?? ''),
-        MaybeSentNotice(h, context, reviewFieldKey(field)),
-        h.div.class(styles.lostActions).children(
-          h.button
-            .attr('type', 'button')
-            .class(buttonClasses.ghostSm)
-            .on('click', reviewing(ReviewMessage.ClosedField({ field })))
-            .children('Discard'),
-        ),
-      )
+    const replyNote = truncatedNote
+      ? 'You wrote this reply to a thread that is not among those read here:'
+      : 'You wrote this reply to a thread that is no longer in the pull request:'
+    const closed = closedTextOf(context.review.drafts, field)
+    if (closed !== null) {
+      return [
+        h.div
+          .key(`lost-reply:${threadId}`)
+          .attr('data-pr-lost-reply', threadId)
+          .children(LostClosedTextLine(h, { closed, context, note: replyNote, kind: 'reply' })),
+      ]
+    }
+    let replyBody = ''
+    for (const write of unanswered) {
+      if (write._tag === 'Reply' && write.threadId === threadId) {
+        replyBody = write.body
+      }
+    }
+    return [
+      LostOpenText(h, {
+        field,
+        text: fieldTextOf(context.review, field) ?? replyBody,
+        note: replyNote,
+        context,
+        replyId: threadId,
+      }),
+    ]
   })
+  const knownComments = new Set([
+    ...activity.comments.map(({ id }) => id),
+    ...activity.threads.flatMap(thread => threadCommentsOf(thread, context.review).comments.map(({ id }) => id)),
+  ])
+  const anyThreadMore = activity.threads.some(thread => threadCommentsOf(thread, context.review).nextCommentsCursor !== null)
+  const editFields = new Map<string, ReviewField>()
+  for (const { field } of [...texts, ...closedTexts]) {
+    if (field._tag === 'Edit') {
+      editFields.set(reviewFieldKey(field), field)
+    }
+  }
+  for (const write of unanswered) {
+    if (write._tag === 'EditComment') {
+      const field: ReviewField = { _tag: 'Edit', commentId: write.commentId, place: write.place }
+      editFields.set(reviewFieldKey(field), field)
+    }
+  }
+  const lostEdits = [...editFields.values()].flatMap(field => {
+    if (field._tag !== 'Edit' || knownComments.has(field.commentId)) {
+      return []
+    }
+    const editNote =
+      activity.truncated || activity.commentsTruncated || activity.threadsTruncated || anyThreadMore
+        ? 'You wrote this edit to a comment that is not among those read here:'
+        : 'You edited a comment that is no longer in the pull request:'
+    const closed = closedTextOf(context.review.drafts, field)
+    if (closed !== null) {
+      return [
+        h.div
+          .key(`lost-edit:${reviewFieldKey(field)}`)
+          .attr('data-pr-lost-edit', field.commentId)
+          .children(LostClosedTextLine(h, { closed, context, note: editNote, kind: 'edit' })),
+      ]
+    }
+    let editBody = ''
+    for (const write of unanswered) {
+      if (write._tag === 'EditComment' && write.commentId === field.commentId && write.place === field.place) {
+        editBody = write.body
+      }
+    }
+    return [
+      LostOpenText(h, {
+        field,
+        text: fieldTextOf(context.review, field) ?? editBody,
+        note: editNote,
+        context,
+        editId: field.commentId,
+      }),
+    ]
+  })
+  return [...lostReplies, ...lostEdits]
 }
 
 const ToTheDiff = (h: ReviewH, keptComments: number) =>

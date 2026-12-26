@@ -61,7 +61,7 @@ const subscriptionsOn = (checksEveryMillis: number) => [
 const restoredSubscriptionsOn = (checksEveryMillis: number) => [
   ...subscriptionsOn(checksEveryMillis),
   'review-drafts-changes:"github.com/octo-org/octo-repo#7"',
-  String.raw`keep-review-drafts:"github.com/octo-org/octo-repo#7","{\"comments\":[],\"texts\":[],\"unanswered\":[]}"`,
+  String.raw`keep-review-drafts:"github.com/octo-org/octo-repo#7","{\"comments\":[],\"texts\":[],\"closedTexts\":[],\"unanswered\":[]}"`,
 ]
 
 const restoredStory = (params: Readonly<Record<string, string>> = writePullRequestPanelParams(target)) =>

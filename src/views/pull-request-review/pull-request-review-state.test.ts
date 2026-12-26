@@ -96,6 +96,7 @@ describe('reviewAfter: comments on lines', () => {
     expect(after(edited.review, ReviewMessage.TypedText({ field: line, text: 'Why?' }), ReviewMessage.SubmittedField({ field: line })).review.drafts).toEqual({
       comments: [{ ...kept, body: 'Why?' }],
       texts: [],
+      closedTexts: [],
       unanswered: [],
     })
   })
@@ -123,7 +124,7 @@ describe('one draft per place in the diff', () => {
 
   it('replaces the comment kept there when another is saved at the same place', () => {
     const saved = after(withDrafts({ comments: [elsewhere] }), typed('Why open?'), said, typed('Why now?'), said).review
-    expect(saved.drafts).toEqual({ comments: [elsewhere, { ...kept, body: 'Why now?' }], texts: [], unanswered: [] })
+    expect(saved.drafts).toEqual({ comments: [elsewhere, { ...kept, body: 'Why now?' }], texts: [], closedTexts: [], unanswered: [] })
     expect(submissionStandingOf(saved, facts)).toMatchObject({ submission: { comments: [{ anchor: elsewhere.anchor }, { anchor, body: 'Why now?' }] } })
   })
 
@@ -200,7 +201,7 @@ describe('a write without an answer', () => {
   const reopened = after(initialReviewState, ReviewMessage.RestoredDrafts({ drafts: sent.drafts, setAsideAs: null })).review
 
   it('is marked before it leaves, and is not sent again by itself', () => {
-    expect(sent.drafts).toEqual({ comments: [], texts: [{ field: comment, text: 'Hello' }], unanswered: [write] })
+    expect(sent.drafts).toEqual({ comments: [], texts: [{ field: comment, text: 'Hello' }], closedTexts: [], unanswered: [write] })
     expect(unansweredWriteOf(sent, 'comment')).toBeNull()
     expect(unansweredWriteOf(reopened, 'comment')).toEqual(write)
     expect(after(reopened, ReviewMessage.SubmittedField({ field: comment })).asks).toEqual([])
@@ -249,7 +250,7 @@ describe('a write without an answer', () => {
     const failed = { _tag: 'Failed', message: 'No answer' } as const
     const review = {
       ...initialReviewState,
-      drafts: { comments: [], texts: [], unanswered: [reviewWrite, commentWrite, resolveWrite] },
+      drafts: { comments: [], texts: [], closedTexts: [], unanswered: [reviewWrite, commentWrite, resolveWrite] },
       tasks: [
         { key: 'summary', failure: failed },
         { key: 'comment', failure: null },
@@ -277,6 +278,7 @@ describe('a write without an answer', () => {
     const drafts: ReviewDrafts = {
       ...noReviewDrafts,
       texts: [{ field: summary, text: 'Ship it.' }],
+      closedTexts: [],
       unanswered: [reviewWrite],
     }
     const change = { before: drafts, after: { ...drafts, unanswered: [] } }
@@ -286,7 +288,7 @@ describe('a write without an answer', () => {
       verdict: null,
       verdictToPick: true,
       dialog: 'submit',
-      drafts: { comments: [], texts: [{ field: summary, text: 'Ship it.' }], unanswered: [] },
+      drafts: { comments: [], texts: [{ field: summary, text: 'Ship it.' }], closedTexts: [], unanswered: [] },
     })
     expect(verdictInForce(settled, facts.verdicts)).toBeNull()
     expect(submissionStandingOf(settled, facts)).toMatchObject({ _tag: 'Blocked', block: { _tag: 'VerdictToPick' } })
@@ -468,8 +470,8 @@ describe('a write without an answer', () => {
         comments: comments.map(({ anchor: at, body }) => ({ anchor: at, body })),
         expectedHeadSha: 'aaaa',
       } as const
-      const full: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], unanswered: [write] }
-      const withoutWrite: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], unanswered: [] }
+      const full: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], closedTexts: [], unanswered: [write] }
+      const withoutWrite: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], closedTexts: [], unanswered: [] }
       const cases: ReadonlyArray<{
         readonly name: string
         readonly answer: (review: PullRequestReviewState) => PullRequestReviewState
@@ -551,7 +553,7 @@ describe('a write without an answer', () => {
         comments: comments.map(({ anchor: at, body }) => ({ anchor: at, body })),
         expectedHeadSha: 'aaaa',
       } as const
-      const full: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], unanswered: [write] }
+      const full: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], closedTexts: [], unanswered: [write] }
       useBrowserPage()
       yield* keepReviewDrafts(target7, { before: noReviewDrafts, after: full })
       const sending: PullRequestReviewState = {
@@ -586,8 +588,8 @@ describe('a write without an answer', () => {
         comments: comments.map(({ anchor: at, body }) => ({ anchor: at, body })),
         expectedHeadSha: 'aaaa',
       } as const
-      const full: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], unanswered: [write] }
-      const withoutWrite: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], unanswered: [] }
+      const full: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], closedTexts: [], unanswered: [write] }
+      const withoutWrite: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], closedTexts: [], unanswered: [] }
       const refusals = [
         { name: 'Blocked', output: { _tag: 'Blocked', message: 'The review is locked.' } as const },
         { name: 'HeadMoved', output: { _tag: 'HeadMoved', headSha: 'bbbb' } as const },
@@ -635,8 +637,8 @@ describe('a write without an answer', () => {
       const target7 = makePullRequestTarget(7)
       const replyField: ReviewField = { _tag: 'Reply', threadId: 'thread-1' }
       const write = { _tag: 'Reply', threadId: 'thread-1', body: 'Because' } as const
-      const full: ReviewDrafts = { comments: [], texts: [{ field: replyField, text: 'Because' }], unanswered: [write] }
-      const withoutWrite: ReviewDrafts = { comments: [], texts: [{ field: replyField, text: 'Because' }], unanswered: [] }
+      const full: ReviewDrafts = { comments: [], texts: [{ field: replyField, text: 'Because' }], closedTexts: [], unanswered: [write] }
+      const withoutWrite: ReviewDrafts = { comments: [], texts: [{ field: replyField, text: 'Because' }], closedTexts: [], unanswered: [] }
       const refusals = [
         { name: 'Blocked', output: { _tag: 'Blocked', message: 'The conversation is locked.' } as const },
         { name: 'HeadMoved', output: { _tag: 'HeadMoved', headSha: 'bbbb' } as const },
@@ -687,8 +689,8 @@ describe('a write without an answer', () => {
         comments: [{ anchor: kept.anchor, body: kept.body }],
         expectedHeadSha: 'aaaa',
       } as const
-      const full: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], unanswered: [write] }
-      const withoutWrite: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], unanswered: [] }
+      const full: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], closedTexts: [], unanswered: [write] }
+      const withoutWrite: ReviewDrafts = { comments, texts: [{ field: summary, text: 'Ship it.' }], closedTexts: [], unanswered: [] }
       useBrowserPage()
       yield* keepReviewDrafts(target7, { before: noReviewDrafts, after: full })
       const other: PullRequestReviewState = { ...initialReviewState, restored: true, drafts: full, kept: full }
@@ -884,6 +886,7 @@ describe('restored drafts', () => {
         { field: comment, text: 'old' },
         { field: summary, text: 'Nearly' },
       ],
+      closedTexts: [],
       unanswered: [],
     }
     expect(after(typed, ReviewMessage.RestoredDrafts({ drafts, setAsideAs: null })).review).toEqual({
@@ -896,6 +899,7 @@ describe('restored drafts', () => {
           { field: summary, text: 'Nearly' },
           { field: comment, text: 'new' },
         ],
+        closedTexts: [],
         unanswered: [],
       },
     })
@@ -1128,6 +1132,7 @@ describe('the rule for the commits shown when the window opens, walked over ever
             after: {
               comments: review.drafts.comments.filter(comment => !match.comment(comment)),
               texts: review.drafts.texts.filter(text => !match.text(text)),
+              closedTexts: [],
               unanswered: withoutWrite,
             },
           },
@@ -1377,6 +1382,7 @@ describe('the rule for the commits shown when the window opens, walked over ever
     const pickedDrafts: ReviewDrafts = {
       ...noReviewDrafts,
       texts: [{ field: summary, text: 'Ship it.' }],
+      closedTexts: [],
       unanswered: [pickedWrite],
     }
     const pickedReview = { ...initialReviewState, drafts: pickedDrafts, kept: pickedDrafts, verdict: 'approve' as const }

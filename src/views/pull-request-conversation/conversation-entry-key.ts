@@ -95,6 +95,7 @@ const taskTouchesEntry = (key: string, entry: ConversationEntry, ids: ReadonlyAr
 export const conversationEntryDependencyKey = (entry: ConversationEntry, review: PullRequestReviewState, reactors: ReactorsState): string => {
   const ids = entryIdsOf(entry, review)
   const texts = review.drafts.texts.filter(({ field }) => fieldTouchesEntry(field, entry, ids))
+  const closedTexts = review.drafts.closedTexts.filter(({ field }) => fieldTouchesEntry(field, entry, ids))
   const unanswered = review.drafts.unanswered.filter(write => writeTouchesEntry(write, entry, ids))
   const tasks = review.tasks.filter(task => taskTouchesEntry(task.key, entry, ids))
   const thread =
@@ -106,7 +107,7 @@ export const conversationEntryDependencyKey = (entry: ConversationEntry, review:
           review.threadReadings[entry.thread.id] ?? null,
         ]
       : null
-  return JSON.stringify([texts, unanswered, tasks, thread, reactorsEntryKey(reactors, ids), writingOfEntry(entry, review, ids)])
+  return JSON.stringify([texts, closedTexts, unanswered, tasks, thread, reactorsEntryKey(reactors, ids), writingOfEntry(entry, review, ids)])
 }
 
 const writingOfEntry = (entry: ConversationEntry, review: PullRequestReviewState, ids: ReadonlyArray<string>): ReadonlyArray<readonly [string, unknown]> => {

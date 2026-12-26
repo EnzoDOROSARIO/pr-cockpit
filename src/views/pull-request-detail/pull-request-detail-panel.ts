@@ -200,6 +200,7 @@ import { FocusQuickApprovalIfFree } from '../pull-request-review/focus-quick-app
 import { LineAboveRef, LineBelowRef, ReviewFieldRef } from '../pull-request-review/review-field-view.ts'
 import { writingTabRefAt } from '../pull-request-review/writing-field.ts'
 import { noWritingState } from '../pull-request-review/writing-state.ts'
+import { ViewButtonRef, ThreadReplyButtonRef } from '../pull-request-review/closed-text-view.ts'
 import { LineCommentButtonRef } from '../pull-request-review/line-comment-button.ts'
 import { lineDragSubscription } from '../pull-request-review/line-drag.ts'
 import { findingOf } from '../pull-request-review/review-finding.ts'
@@ -1959,7 +1960,12 @@ const withHeldWhitespaceShown = (
   const selection = visibleChosenLinesOf(model.chosenLines, shownDiffInModel(model))
   const keys = heldWhitespaceKeysOf({
     files: chosenLinesFilesOf(model),
-    boxes: allChanges ? model.review.drafts.texts.flatMap(({ field }) => (field._tag === 'Line' ? [field.anchor] : [])) : [],
+    boxes: allChanges
+      ? [
+          ...model.review.drafts.texts.flatMap(({ field }) => (field._tag === 'Line' ? [field.anchor] : [])),
+          ...model.review.drafts.closedTexts.flatMap(({ field }) => (field._tag === 'Line' ? [field.anchor] : [])),
+        ]
+      : [],
     comments: allChanges ? model.review.drafts.comments.map(({ anchor }) => anchor) : [],
     threads,
     choosing: allChanges ? model.review.choosing : null,
@@ -2856,6 +2862,26 @@ const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullReque
         ),
       )
     }
+    case 'FocusAfterDiscard': {
+      if (ask.field._tag === 'Line') {
+        const revealed = revealAnchorLines(step, ask.field.anchor)
+        const ref = LineCommentButtonRef.at(diffLineKey(ask.field.anchor.path, ask.field.anchor.end))
+        return revealed.run(HtmlCommand.focus(ref, ({ found }) => reviewing(ReviewMessage.CompletedFocusAfterDiscard({ found }))))
+      }
+      if (ask.field._tag === 'Reply') {
+        return step.run(
+          HtmlCommand.focus(ThreadReplyButtonRef.at(ask.field.threadId), ({ found }) => reviewing(ReviewMessage.CompletedFocusAfterDiscard({ found }))),
+        )
+      }
+      if (ask.field._tag === 'Edit') {
+        return step.run(
+          HtmlCommand.focus(ConversationCommentRef.at(ask.field.commentId), ({ found }) => reviewing(ReviewMessage.CompletedFocusAfterDiscard({ found }))),
+        )
+      }
+      return step.run(HtmlCommand.focus(ViewButtonRef.at(step.model.view), () => reviewing(ReviewMessage.CompletedFocusField())))
+    }
+    case 'FocusViewButton':
+      return step.run(HtmlCommand.focus(ViewButtonRef.at(step.model.view), () => reviewing(ReviewMessage.CompletedFocusField())))
     case 'ShowFile': {
       const entered = step.model.view !== 'files' || step.model.commits.chosen._tag !== 'AllChanges'
       const fromCommit = step.model.commits.chosen._tag !== 'AllChanges'

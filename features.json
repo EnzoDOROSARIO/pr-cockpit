@@ -5695,6 +5695,165 @@
           "test": "offers no button without the right or on a merged pull request, and only the no-comment button when comment is not allowed"
         }
       ]
+    },
+    {
+      "id": "cancel-keeps-unfinished-text",
+      "title": "Cancel keeps unfinished text as an unfinished comment, reply or edit",
+      "summary": "Cancel on a line comment, reply or comment edit (including the edit of a pending comment) closes the field and keeps nonblank text that differs from what it started with as an unfinished text; blank or unchanged text leaves nothing, and the general comment and summary have no Cancel. Escape keeps its existing meaning: it closes an empty field, does nothing in a field with text, and cancels Choose lines. The unfinished line says Unfinished comment, Unfinished reply or Unfinished edit, aligns the label and first words of the text on one baseline, cuts the preview on one line and offers quiet Continue and Discard buttons with 44px phone targets; the usual Reply, Edit and line + buttons (only from a line their range covers), Continue and reopening the range reopen it in Write with the text, focus in the text and caret at the end. Closed texts live in a separate stored ReviewDrafts.closedTexts list (old stored drafts decode an empty list) and reopened changed edits stay stored until sent or cancelled unchanged, so unfinished text survives reload, closing the panel and other windows; Discard is the only way to remove one and reaches other windows, with focus going to the line button, thread Reply, comment or the current view button, never body. Closed edits are stored, warn when GitHub changed the comment since the edit began, an open restored edit shows the same warning with Save still possible, an unknown start never warns, and after an own save the unfinished edit's start moves to the saved body. Cancelling after an unconfirmed send keeps the text and its unanswered protection, cancelling while sending keeps text that differs from the body sent and leaves no second copy for the same body, Discard while a send runs keeps its task and unanswered protection without bringing text back on failure, reopening during a send shows the body being sent (or kept text) and success closes it when it is that body or keeps its own text, and two windows keep the latest state with a local differing edit winning rather than silently dropping text. Reopening an edit or reply shows the body of an unanswered or in-flight write even after a reload, unless Discarded during that send; an open edit without a known start is still stored; Discarding during a send leaves a normal new field whose text neither failure nor success of the older send removes; a refused send shows its sentence beside the kept unfinished text or, when no text is left, beside the thread or comment; and lost replies or edits with no open text show the unanswered body with their maybe-sent notice. Submit review notes say unfinished in the diff and count closed line comments, closed texts are never sent, cancelling a changed pending comment edit unblocks the review while keeping the edit, Discard all and Remove keep unfinished texts, closed lines follow open-field visibility (test files, whitespace, filters keep their entries visible), a lost edit still with a next page says not among those read here, and lost lines, replies, edits and comments show the full copyable text with Discard. Closed texts do not count as open fields for quick approval.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.writeReview"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/closed-texts.test.ts",
+          "test": "closes and reopens a line comment, reply and published edit, keeping the text and its start"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/closed-texts.test.ts",
+          "test": "keeps a reopened edit stored until sent or cancelled unchanged and in another window"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/closed-texts.test.ts",
+          "test": "keeps a local open edit that differs over a cancelled edit from another window"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/closed-texts.test.ts",
+          "test": "keeps text typed after pressing send as unfinished only when it differs from the body being sent"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/closed-texts.test.ts",
+          "test": "drops only the text when Discarding while a send runs and keeps protection without restoring text on failure"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/closed-texts.test.ts",
+          "test": "keeps the sent text when a reply or edit send is cancelled and reopened before its answer, then fails"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/closed-texts.test.ts",
+          "test": "closes a reopened reply or edit on success when its text is the sent body, and keeps its own text when it differs"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/closed-texts.test.ts",
+          "test": "keeps text and maybe-sent protection when cancelled after an unconfirmed send, reopening both, and only discard clears them"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/closed-texts.test.ts",
+          "test": "does not block the review when a changed pending comment edit is cancelled, sends the comment, and keeps the edit as an unfinished comment"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/closed-texts.test.ts",
+          "test": "counts closed line comments in the submit note and the discard question, and discarding comments keeps them"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/closed-texts.test.ts",
+          "test": "takes a closed text discarded in another window, and keeps a differing local closed text"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "keeps a cancelled line comment as unfinished, reopens it with Continue and the +, and discards it with focus back on the line button"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "reopens a cancelled range line comment on the same range with the + button"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "reopens each closed line comment only from its own line and starts a new comment on another line of the hunk"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "puts the unfinished label and preview in one baseline row apart from its actions"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "says unfinished comments in the submit review note for one and several"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "shows a closed line comment whose line is gone as full text with Discard and falls back to the Files changed button"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps a cancelled reply, reopens it with Reply and Continue, and discards it with focus back on Reply"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps a cancelled edit, reopens it with Edit and Continue, and says when the comment changed on GitHub"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "keeps Escape as today: a field with text stays open, an empty field closes, and Cancel keeps the text"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "says an edit of a comment not among those read here when a thread has a next page"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows a closed reply and a closed edit whose thread or comment is gone as lost text with Discard"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows the maybe-sent notice where an edit field was left with an unanswered write"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/closed-texts.test.ts",
+          "test": "restores an unanswered edit or reply body after reload when reopening and keeps it on It is not there"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/closed-texts.test.ts",
+          "test": "stores an open edit with unknown start after It is not there, reloads it, and never warns falsely after Cancel"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/closed-texts.test.ts",
+          "test": "keeps ordinary text typed after Discarding during a send through both failure and success of the older send"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/closed-texts.test.ts",
+          "test": "moves a closed edit start to the saved body after its own save"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows the unanswered bodies of a lost reply and a lost edit"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "warns in an open restored edit when the comment changed on GitHub since it started, and Save stays possible"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows a refused reply beside its kept unfinished text and beside the thread after Discard"
+        }
+      ]
     }
   ]
 }

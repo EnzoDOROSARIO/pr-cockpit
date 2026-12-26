@@ -576,7 +576,7 @@ const DrawnPatch = (
       rowsByHunk.set(hunkIndex, rowsOfHunk(hunkIndex, hunk))
     }
     for (const [line, spot] of review.byLine) {
-      if (spot.threads.length === 0 && spot.kept.length === 0 && spot.writing.length === 0) {
+      if (spot.threads.length === 0 && spot.kept.length === 0 && spot.closed.length === 0 && spot.writing.length === 0) {
         continue
       }
       const place = places.get(line)
@@ -592,7 +592,7 @@ const DrawnPatch = (
         line: place.ordinal,
         spotKey: diffSpotUnderKeyOf(file.path, place.hunkIndex, rowIndex),
         discussions: spot.threads.length,
-        keptComments: spot.kept.length,
+        keptComments: spot.kept.length + spot.closed.length,
         openBoxes: spot.writing.length,
       })
     }

@@ -34,6 +34,7 @@ import {
   storedDraftsAfter,
 } from './review-drafts-change.ts'
 import { reactionTaskKey, threadCommentsTaskKey, writeTaskKey } from './review-task-keys.ts'
+import { closedTextOf, keptCommentAt, withClosedText, withOpenFieldText, withoutClosedText, withoutFieldText } from './review-closed-texts.ts'
 import type { ReviewField, ReviewMessage } from './pull-request-review-message.ts'
 import { noWritingState, withWritingMode, withoutWritingField, writingAfterTexts, WritingState } from './writing-state.ts'
 import { acceptedReviewAfterWrite, cancelQuickApprovalArmed, quickApprovalClickOf, quickApprovalWriteAccepted, settleQuickApproval } from './quick-approval.ts'
@@ -43,7 +44,11 @@ const AcceptedReview = Schema.Struct({
   commitSha: Schema.NonEmptyString,
 })
 
-export const ReviewTask = Schema.Struct({ key: Schema.String, failure: Schema.NullOr(PullRequestWriteFailure) })
+export const ReviewTask = Schema.Struct({
+  key: Schema.String,
+  failure: Schema.NullOr(PullRequestWriteFailure),
+  textDiscarded: Schema.optionalKey(Schema.Boolean),
+})
 export type ReviewTask = typeof ReviewTask.Type
 
 export const ReviewerSearch = Schema.Struct({
@@ -60,6 +65,7 @@ export const PullRequestReviewState = Schema.Struct({
   restored: Schema.Boolean,
   drafts: ReviewDrafts,
   kept: ReviewDrafts,
+  fieldStarts: Schema.Record(Schema.String, Schema.String),
   refusedWrites: Schema.Array(PullRequestReviewWrite),
   keepingRefused: Schema.Boolean,
   setAsideAs: Schema.NullOr(Schema.String),
@@ -104,6 +110,7 @@ export const initialReviewState: PullRequestReviewState = {
   restored: false,
   drafts: noReviewDrafts,
   kept: noReviewDrafts,
+  fieldStarts: {},
   refusedWrites: [],
   keepingRefused: false,
   setAsideAs: null,
@@ -162,6 +169,8 @@ export type ReviewAsk =
   | { readonly _tag: 'FocusField'; readonly field: ReviewField }
   | { readonly _tag: 'FocusWritingTab'; readonly field: ReviewField; readonly mode: 'write' | 'preview' }
   | { readonly _tag: 'FocusLineButton'; readonly field: ReviewField; readonly direction: 'above' | 'below' }
+  | { readonly _tag: 'FocusAfterDiscard'; readonly field: ReviewField }
+  | { readonly _tag: 'FocusViewButton' }
   | { readonly _tag: 'ShowFile'; readonly path: string }
   | { readonly _tag: 'ReadAgain' }
   | { readonly _tag: 'LoadNewCommits' }
@@ -180,19 +189,9 @@ export const fieldTextOf = (review: PullRequestReviewState, field: ReviewField):
   return review.drafts.texts.find(held => reviewFieldKey(held.field) === key)?.text ?? null
 }
 
-const withFieldText = (drafts: ReviewDrafts, field: ReviewField, text: string): ReviewDrafts => {
-  const key = reviewFieldKey(field)
-  const held = drafts.texts.some(entry => reviewFieldKey(entry.field) === key)
-  return {
-    ...drafts,
-    texts: held ? drafts.texts.map(entry => (reviewFieldKey(entry.field) === key ? { field, text } : entry)) : [...drafts.texts, { field, text }],
-  }
-}
+const withFieldText = withOpenFieldText
 
-const withoutField = (drafts: ReviewDrafts, key: string): ReviewDrafts => ({
-  ...drafts,
-  texts: drafts.texts.filter(entry => reviewFieldKey(entry.field) !== key),
-})
+const withoutField = withoutFieldText
 
 const isAt = (anchor: ReviewAnchor) => {
   const key = reviewAnchorKey(anchor)
@@ -360,10 +359,13 @@ const startedTask = (review: PullRequestReviewState, key: string): PullRequestRe
   tasks: [...withoutTask(review, key), { key, failure: null }],
 })
 
-const failedTask = (review: PullRequestReviewState, key: string, failure: PullRequestWriteFailure): PullRequestReviewState => ({
-  ...review,
-  tasks: [...withoutTask(review, key), { key, failure }],
-})
+const failedTask = (review: PullRequestReviewState, key: string, failure: PullRequestWriteFailure): PullRequestReviewState => {
+  const held = taskOf(review, key)
+  return {
+    ...review,
+    tasks: [...withoutTask(review, key), { ...(held ?? {}), key, failure }],
+  }
+}
 
 const without = <A>(record: Readonly<Record<string, A>>, key: string): Readonly<Record<string, A>> => {
   const { [key]: _gone, ...rest } = record
@@ -427,20 +429,53 @@ const threadCommentsRead = (review: PullRequestReviewState, threadId: string, cu
       })
 }
 
-const showsTwiceWhenRepeated = (write: PullRequestReviewWrite): boolean => write._tag === 'Comment' || write._tag === 'Reply' || write._tag === 'SubmitReview'
+const showsTwiceWhenRepeated = (write: PullRequestReviewWrite): boolean =>
+  write._tag === 'Comment' || write._tag === 'Reply' || write._tag === 'SubmitReview' || write._tag === 'EditComment'
 
 const withoutUnanswered = (drafts: ReviewDrafts, taskKey: string): ReviewDrafts => ({
   ...drafts,
   unanswered: drafts.unanswered.filter(write => writeTaskKey(write) !== taskKey),
 })
 
-const withTextBack = (review: PullRequestReviewState, write: PullRequestReviewWrite): ReviewDrafts => {
-  const drafts = withoutUnanswered(review.drafts, writeTaskKey(write))
-  if (write._tag !== 'Comment' && write._tag !== 'Reply') {
-    return drafts
+const fieldOfWrite = (write: PullRequestReviewWrite): ReviewField | null => {
+  switch (write._tag) {
+    case 'Comment':
+      return { _tag: 'Comment' }
+    case 'Reply':
+      return { _tag: 'Reply', threadId: write.threadId }
+    case 'EditComment':
+      return { _tag: 'Edit', commentId: write.commentId, place: write.place }
+    default:
+      return null
   }
-  const field: ReviewField = write._tag === 'Reply' ? { _tag: 'Reply', threadId: write.threadId } : { _tag: 'Comment' }
-  return fieldTextOf(review, field) === null ? withFieldText(drafts, field, write.body) : drafts
+}
+
+const writeTextHeld = (drafts: ReviewDrafts, field: ReviewField): boolean =>
+  drafts.texts.some(entry => reviewFieldKey(entry.field) === reviewFieldKey(field)) ||
+  drafts.closedTexts.some(entry => reviewFieldKey(entry.field) === reviewFieldKey(field))
+
+const unansweredFor = (drafts: ReviewDrafts, taskKey: string): PullRequestReviewWrite | null =>
+  drafts.unanswered.find(write => writeTaskKey(write) === taskKey) ?? null
+
+const writeBodyOf = (write: PullRequestReviewWrite | null): string | null => (write !== null && 'body' in write ? write.body : null)
+
+const textDiscardedOf = (review: Pick<PullRequestReviewState, 'tasks'>, taskKey: string): boolean => taskOf(review, taskKey)?.textDiscarded === true
+
+const withTextBack = (review: PullRequestReviewState, write: PullRequestReviewWrite): ReviewDrafts => {
+  const key = writeTaskKey(write)
+  const drafts = withoutUnanswered(review.drafts, key)
+  const field = fieldOfWrite(write)
+  return field === null || !('body' in write) || textDiscardedOf(review, key) || writeTextHeld(drafts, field)
+    ? drafts
+    : withFieldText(drafts, field, write.body, review.fieldStarts[reviewFieldKey(field)])
+}
+
+const restoreWriteText = (review: PullRequestReviewState, write: PullRequestReviewWrite): ReviewDrafts => {
+  const key = writeTaskKey(write)
+  const field = fieldOfWrite(write)
+  return field === null || !('body' in write) || textDiscardedOf(review, key) || writeTextHeld(review.drafts, field)
+    ? review.drafts
+    : withFieldText(review.drafts, field, write.body, review.fieldStarts[reviewFieldKey(field)])
 }
 
 const withUnanswered = (drafts: ReviewDrafts, write: PullRequestReviewWrite): ReviewDrafts => ({
@@ -485,23 +520,33 @@ const submittedField = (review: PullRequestReviewState, field: ReviewField, fact
     return sent(review, writeOfField(field, text))
   }
   const comment: KeptComment = { anchor: field.anchor, quote: field.quote, body: text }
-  const { comments, ...others } = withoutField(review.drafts, reviewFieldKey(field))
+  const fieldKey = reviewFieldKey(field)
+  const { comments } = withoutField(review.drafts, fieldKey)
+  const others = withoutClosedText(withoutField(review.drafts, fieldKey), field)
   const held = comments.some(isAt(field.anchor))
+  const { [fieldKey]: _started, ...fieldStarts } = review.fieldStarts
   return step({
     ...review,
+    fieldStarts,
     drafts: { ...others, comments: held ? comments.map(kept => (isAt(field.anchor)(kept) ? comment : kept)) : [...comments, comment] },
   })
 }
 
 const openedField = (review: PullRequestReviewState, field: ReviewField, text: string): ReviewStep => {
-  const kept = field._tag === 'Line' ? review.drafts.comments.find(isAt(field.anchor)) : undefined
-  const started = fieldTextOf(review, field) ?? kept?.body ?? text
+  const key = reviewFieldKey(field)
+  const closed = closedTextOf(review.drafts, field)
+  const kept = field._tag === 'Line' ? keptCommentAt(review.drafts, field.anchor) : null
+  const inFlight = taskOf(review, key)?.textDiscarded === true ? null : writeBodyOf(unansweredFor(review.drafts, key))
+  const started = fieldTextOf(review, field) ?? closed?.text ?? inFlight ?? kept?.body ?? text
+  const freshStart = field._tag === 'Line' ? (kept?.body ?? text) : text
+  const baseline = review.fieldStarts[key] ?? closed?.started ?? freshStart
   return step(
     {
       ...review,
       choosing: null,
-      drafts: withFieldText(review.drafts, field, started),
-      writing: withWritingMode(review.writing, reviewFieldKey(field), 'write'),
+      fieldStarts: { ...review.fieldStarts, [key]: baseline },
+      drafts: withFieldText(review.drafts, field, started, baseline),
+      writing: withWritingMode(review.writing, key, 'write'),
     },
     { _tag: 'FocusField', field },
   )
@@ -524,7 +569,8 @@ const stretchedLines = (
     const cleared = closedChoosingLines(review, reviewFieldKey({ _tag: 'Line', anchor: from, quote: '' }))
     return step(cleared, focusButton === undefined ? { _tag: 'FocusField', field } : { _tag: 'FocusLineButton', field, direction: focusButton })
   }
-  const taken = review.drafts.comments.some(isAt(to)) || review.drafts.comments.some(isAt(from)) || fieldTextOf(review, field) !== null
+  const closedThere = review.drafts.closedTexts.some(entry => entry.field._tag === 'Line' && reviewAnchorKey(entry.field.anchor) === reviewAnchorKey(to))
+  const taken = review.drafts.comments.some(isAt(to)) || review.drafts.comments.some(isAt(from)) || fieldTextOf(review, field) !== null || closedThere
   if (text === null || taken) {
     return step(review)
   }
@@ -536,20 +582,45 @@ const stretchedLines = (
   )
 }
 
-const draftsAfter = (drafts: ReviewDrafts, write: PullRequestReviewWrite): ReviewDrafts => {
+const draftsAfter = (drafts: ReviewDrafts, write: PullRequestReviewWrite, preserveText: boolean = false): ReviewDrafts => {
   if (!('body' in write)) {
     return drafts
   }
   const match = matchesWrite(write)
+  const key = writeTaskKey(write)
+  const texts = preserveText
+    ? drafts.texts
+    : drafts.texts
+        .filter(entry => !match.text(entry))
+        .map(entry =>
+          write._tag === 'EditComment' && entry.field._tag === 'Edit' && reviewFieldKey(entry.field) === key ? { ...entry, started: write.body } : entry,
+        )
+  const closedTexts = preserveText
+    ? drafts.closedTexts
+    : write._tag === 'SubmitReview'
+      ? drafts.closedTexts
+      : drafts.closedTexts
+          .filter(entry => !match.text({ field: entry.field, text: entry.text }))
+          .map(entry =>
+            write._tag === 'EditComment' && entry.field._tag === 'Edit' && reviewFieldKey(entry.field) === key ? { ...entry, started: write.body } : entry,
+          )
   return {
-    ...withoutUnanswered(drafts, writeTaskKey(write)),
-    texts: drafts.texts.filter(entry => !match.text(entry)),
+    ...withoutUnanswered(drafts, key),
+    texts,
+    closedTexts,
     comments: drafts.comments.filter(entry => !match.comment(entry)),
   }
 }
 
 const writeTaken = (review: PullRequestReviewState, write: PullRequestReviewWrite, shownShas: ReadonlyArray<string> = []): ReviewStep => {
-  const taken = { ...review, tasks: withoutTask(review, writeTaskKey(write)), drafts: draftsAfter(review.drafts, write) }
+  const taskKey = writeTaskKey(write)
+  const { [taskKey]: _started, ...fieldStarts } = review.fieldStarts
+  const taken = {
+    ...review,
+    fieldStarts,
+    tasks: withoutTask(review, taskKey),
+    drafts: draftsAfter(review.drafts, write, textDiscardedOf(review, taskKey)),
+  }
   switch (write._tag) {
     case 'SubmitReview': {
       const quick = quickApprovalWriteAccepted(review, write)
@@ -624,7 +695,8 @@ const writeAnswered = (
       return write._tag === 'Reply' ? { ...settled, review: { ...settled.review, heldReplies: [...settled.review.heldReplies, write.threadId] } } : settled
     }
     case 'Unconfirmed': {
-      const failed = failedTask(review, key, { _tag: 'Failed', message: output.message })
+      const withText = { ...review, drafts: restoreWriteText(review, write) }
+      const failed = failedTask(withText, key, { _tag: 'Failed', message: output.message })
       return step(afterComment === null ? failed : { ...failed, closeReopen: null })
     }
     default: {
@@ -657,14 +729,21 @@ const toldWhetherSent = (review: PullRequestReviewState, taskKey: string, arrive
     : { ...cleared, asks }
 }
 
-const restoredDrafts = (review: PullRequestReviewState, kept: ReviewDrafts): ReviewDrafts => ({
-  comments: [...kept.comments.filter(comment => !review.drafts.comments.some(isAt(comment.anchor))), ...review.drafts.comments],
-  texts: [...kept.texts.filter(entry => fieldTextOf(review, entry.field) === null), ...review.drafts.texts],
-  unanswered: [
-    ...kept.unanswered.filter(write => !review.drafts.unanswered.some(own => writeTaskKey(own) === writeTaskKey(write))),
-    ...review.drafts.unanswered,
-  ],
-})
+const restoredDrafts = (review: PullRequestReviewState, kept: ReviewDrafts): ReviewDrafts => {
+  const localTextKeys = new Set([
+    ...review.drafts.texts.map(entry => reviewFieldKey(entry.field)),
+    ...review.drafts.closedTexts.map(entry => reviewFieldKey(entry.field)),
+  ])
+  return {
+    comments: [...kept.comments.filter(comment => !review.drafts.comments.some(isAt(comment.anchor))), ...review.drafts.comments],
+    texts: [...kept.texts.filter(entry => !localTextKeys.has(reviewFieldKey(entry.field))), ...review.drafts.texts],
+    closedTexts: [...kept.closedTexts.filter(entry => !localTextKeys.has(reviewFieldKey(entry.field))), ...review.drafts.closedTexts],
+    unanswered: [
+      ...kept.unanswered.filter(write => !review.drafts.unanswered.some(own => writeTaskKey(own) === writeTaskKey(write))),
+      ...review.drafts.unanswered,
+    ],
+  }
+}
 
 const searchedReviewers = (review: PullRequestReviewState, query: string): ReviewStep =>
   step({ ...review, reviewerSearch: { ...review.reviewerSearch, query, searching: true, problem: null } }, { _tag: 'FindReviewers', query })
@@ -799,12 +878,54 @@ const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessa
       return openedField(closedChoosingLines(review, reviewFieldKey(message.field)), message.field, message.text)
     case 'ClosedField': {
       const key = reviewFieldKey(message.field)
-      const drafts = withoutField(review.drafts, key)
-      const cleared = closedChoosingLines(review, key)
-      const written = { ...cleared, writing: withoutWritingField(cleared.writing, key) }
-      return isTaskRunning(taskOf(review, key))
-        ? step({ ...written, drafts })
-        : step({ ...written, drafts: withoutUnanswered(drafts, key), tasks: withoutTask(review, key) })
+      const closed = closedChoosingLines(review, key)
+      const cleared = { ...closed, writing: withoutWritingField(closed.writing, key) }
+      const text = fieldTextOf(review, message.field)
+      if (message.field._tag === 'Comment' || message.field._tag === 'Summary') {
+        const drafts = withoutField(review.drafts, key)
+        return isTaskRunning(taskOf(review, key))
+          ? step({ ...cleared, drafts })
+          : step({ ...cleared, drafts: withoutUnanswered(drafts, key), tasks: withoutTask(review, key) })
+      }
+      if (text === null) {
+        return step(cleared)
+      }
+      const task = taskOf(review, key)
+      const running = isTaskRunning(task)
+      const discarded = task?.textDiscarded === true
+      const unanswered = review.drafts.unanswered.some(write => writeTaskKey(write) === key)
+      const kept = message.field._tag === 'Line' ? keptCommentAt(review.drafts, message.field.anchor) : null
+      const openEntry = review.drafts.texts.find(entry => reviewFieldKey(entry.field) === key)
+      const closedBefore = closedTextOf(review.drafts, message.field)
+      const started = review.fieldStarts[key] ?? closedBefore?.started ?? openEntry?.started ?? (message.field._tag === 'Line' ? (kept?.body ?? '') : '')
+      const sentBody = running && !discarded ? writeBodyOf(unansweredFor(review.drafts, key)) : null
+      const worthKeeping =
+        text.trim() !== '' && (discarded ? text !== started : running ? sentBody !== null && text !== sentBody : text !== started || unanswered)
+      let drafts = withoutClosedText(withoutField(review.drafts, key), message.field)
+      if (worthKeeping) {
+        drafts = withClosedText(drafts, { field: message.field, text, started })
+      }
+      if (!running && !unanswered) {
+        drafts = withoutUnanswered(drafts, key)
+      }
+      const tasks = running || unanswered ? review.tasks : withoutTask(review, key)
+      const { [key]: _started, ...fieldStarts } = review.fieldStarts
+      return step({ ...cleared, drafts, tasks, fieldStarts: running ? review.fieldStarts : fieldStarts })
+    }
+    case 'DiscardedFieldText': {
+      const key = reviewFieldKey(message.field)
+      const task = taskOf(review, key)
+      const running = isTaskRunning(task)
+      const drafts = withoutClosedText(withoutField(review.drafts, key), message.field)
+      const { [key]: _started, ...fieldStarts } = review.fieldStarts
+      if (running) {
+        const tasks = review.tasks.map(each => (each.key === key ? { ...each, textDiscarded: true } : each))
+        return step({ ...review, drafts, tasks, fieldStarts }, { _tag: 'FocusAfterDiscard', field: message.field })
+      }
+      return step(
+        { ...review, drafts: withoutUnanswered(drafts, key), tasks: withoutTask(review, key), fieldStarts },
+        { _tag: 'FocusAfterDiscard', field: message.field },
+      )
     }
     case 'SubmittedField': {
       const key = reviewFieldKey(message.field)
@@ -983,8 +1104,26 @@ const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessa
       return review.closeReopen === null ? step(review) : step({ ...review, closeReopen: null })
     case 'ToldWhetherSent':
       return toldWhetherSent(review, message.taskKey, message.sent, facts)
-    case 'RestoredDrafts':
-      return step({ ...review, restored: true, drafts: restoredDrafts(review, message.drafts), kept: message.drafts, setAsideAs: message.setAsideAs })
+    case 'RestoredDrafts': {
+      const localTextKeys = new Set(review.drafts.texts.map(entry => reviewFieldKey(entry.field)))
+      const fieldStarts = { ...review.fieldStarts }
+      for (const entry of message.drafts.texts) {
+        if (entry.field._tag === 'Edit' && entry.started !== undefined) {
+          const key = reviewFieldKey(entry.field)
+          if (!localTextKeys.has(key)) {
+            Object.assign(fieldStarts, { [key]: entry.started })
+          }
+        }
+      }
+      return step({
+        ...review,
+        restored: true,
+        drafts: restoredDrafts(review, message.drafts),
+        kept: message.drafts,
+        fieldStarts,
+        setAsideAs: message.setAsideAs,
+      })
+    }
     case 'SucceededKeepDrafts':
       return step({
         ...review,
@@ -1032,7 +1171,8 @@ const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessa
     case 'SucceededWriteReview':
       return writeAnswered(review, message.pullRequest, message.write, message.output)
     case 'FailedWriteReview': {
-      const failed = failedTask(review, writeTaskKey(message.write), { _tag: 'Failed', message: message.message })
+      const withText = { ...review, drafts: restoreWriteText(review, message.write) }
+      const failed = failedTask(withText, writeTaskKey(message.write), { _tag: 'Failed', message: message.message })
       const clearsClose =
         message.write._tag === 'Comment' &&
         review.closeReopen?._tag === 'Commenting' &&
@@ -1067,6 +1207,8 @@ const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessa
       return step({ ...review, reviewerSearch: { ...review.reviewerSearch, searching: false, problem: message.message } })
     case 'CompletedFocusField':
       return step(review)
+    case 'CompletedFocusAfterDiscard':
+      return step(review, ...(message.found ? [] : [{ _tag: 'FocusViewButton' as const }]))
   }
 }
 

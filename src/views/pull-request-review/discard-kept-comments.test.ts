@@ -51,7 +51,7 @@ const withComments = (comments: ReadonlyArray<KeptComment>, drafts: Partial<Revi
   ...initialReviewState,
   dialog: 'submit',
   verdict: 'comment',
-  drafts: { comments: [...comments], texts: [], unanswered: [], ...drafts },
+  drafts: { comments: [...comments], texts: [], closedTexts: [], unanswered: [], ...drafts },
 })
 
 describe('discard all kept comments', () => {
@@ -86,6 +86,7 @@ describe('discard all kept comments', () => {
           { field: { _tag: 'Line' as const, anchor: anchor(9), quote }, text: 'New unfinished line' },
           { field: reply, text: 'A reply being written' },
         ],
+        closedTexts: [],
         unanswered: [unanswered],
       }),
       verdict: 'approve' as const,
@@ -102,6 +103,7 @@ describe('discard all kept comments', () => {
         { field: { _tag: 'Line', anchor: anchor(9), quote }, text: 'New unfinished line' },
         { field: reply, text: 'A reply being written' },
       ],
+      closedTexts: [],
       unanswered: [unanswered],
     })
     expect(done).toMatchObject({ verdict: 'approve', dialog: 'submit' })

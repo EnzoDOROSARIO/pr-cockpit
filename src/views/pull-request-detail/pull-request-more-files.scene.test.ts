@@ -447,7 +447,7 @@ describe('Pull request panel: files past the first 300', () => {
       })
       const anchor = { path: laterFile.path, start: null, end: { side: 'new' as const, line: 1 } }
       const quote = quotedLinesAt(parseUnifiedPatch(laterFile.patch ?? ''), anchor) ?? ''
-      const drafts: ReviewDrafts = { comments: [{ anchor, quote, body: 'Later draft' }], texts: [], unanswered: [] }
+      const drafts: ReviewDrafts = { comments: [{ anchor, quote, body: 'Later draft' }], texts: [], closedTexts: [], unanswered: [] }
       const thread = makeReviewThread({
         id: 'thread-later',
         path: laterFile.path,
@@ -991,7 +991,7 @@ describe('Pull request panel: files past the first 300', () => {
       const sentence = 'GitHub does not list this file: remove this comment before the review can be sent.'
       const laterFile = 'src/later.ts'
       const anchor = { path: laterFile, start: null, end: { side: 'new' as const, line: 1 } }
-      const drafts: ReviewDrafts = { comments: [{ anchor, quote: '', body: 'Beyond the limit' }], texts: [], unanswered: [] }
+      const drafts: ReviewDrafts = { comments: [{ anchor, quote: '', body: 'Beyond the limit' }], texts: [], closedTexts: [], unanswered: [] }
       const s = yield* openFilesScene({
         detail: detailWith({ changeSize: { additions: 10, deletions: 2, changedFiles: 3100 } }),
         drafts,
@@ -1236,7 +1236,7 @@ describe('Pull request panel: files past the first 300', () => {
       })
       const anchor = { path: laterFile.path, start: null, end: { side: 'new' as const, line: 1 } }
       const quote = quotedLinesAt(parseUnifiedPatch(laterFile.patch ?? ''), anchor) ?? ''
-      const drafts: ReviewDrafts = { comments: [{ anchor, quote, body: 'Later draft' }], texts: [], unanswered: [] }
+      const drafts: ReviewDrafts = { comments: [{ anchor, quote, body: 'Later draft' }], texts: [], closedTexts: [], unanswered: [] }
       const thread = makeReviewThread({
         id: 'thread-later',
         path: laterFile.path,

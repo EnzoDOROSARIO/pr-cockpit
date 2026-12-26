@@ -21,13 +21,15 @@ import { css } from '../design/css.ts'
 import { ChosenLinesFieldButton, ChosenLinesFieldFeedback } from '../pull-request-handoff/chosen-lines-view.ts'
 import { chosenLinesInFilesOf, chosenLinesLabelOf, neighbourAnchorOf, stretchedAnchorTaken } from '../pull-request-handoff/chosen-lines-state.ts'
 import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
-import type { KeptComment, LineField } from './pull-request-review-message.ts'
+import type { ClosedText, KeptComment, LineField } from './pull-request-review-message.ts'
 import { FILE_NOT_LISTED_SENTENCE, threadCommentsOf } from './pull-request-review-state.ts'
 import type { PullRequestReviewState, ShownDraftStanding } from './pull-request-review-state.ts'
 import { reviewCardClasses } from './review-card-style.ts'
 import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
 import { LineAboveRef, LineBelowRef, ReviewFieldForm } from './review-field-view.ts'
+import { ClosedTextLine, LostClosedTextLine } from './closed-text-view.ts'
+import { closedLineFieldsOf } from './review-closed-texts.ts'
 import { ThreadCard } from './review-thread-view.ts'
 import { DiffSpotUnderRef } from '../pull-request-detail/diff-focus-refs.ts'
 import { rowsOfFileHunk } from '../pull-request-detail/whitespace-hunks.ts'
@@ -121,14 +123,16 @@ const styles = {
 export interface ReviewSpot {
   readonly threads: ReadonlyArray<ReviewThread>
   readonly kept: ReadonlyArray<{ readonly comment: KeptComment; readonly standing: ShownDraftStanding }>
+  readonly closed: ReadonlyArray<ClosedText>
   readonly writing: ReadonlyArray<{ readonly field: LineField; readonly text: string }>
 }
 
-const nothing: ReviewSpot = { threads: [], kept: [], writing: [] }
+const nothing: ReviewSpot = { threads: [], kept: [], closed: [], writing: [] }
 
 const mergedSpots = (left: ReviewSpot, right: ReviewSpot): ReviewSpot => ({
   threads: [...left.threads, ...right.threads],
   kept: [...left.kept, ...right.kept],
+  closed: [...left.closed, ...right.closed],
   writing: [...left.writing, ...right.writing],
 })
 
@@ -190,6 +194,7 @@ export const hunkRowsReviewOf = (options: {
     }
   }
   const writing = lineFieldsOf(context).filter(({ field }) => field.anchor.path === path)
+  const closed = closedLineFieldsOf(context.review.drafts).filter(({ field }) => field.anchor.path === path)
   const openKeys = new Set(writing.map(({ field }) => reviewAnchorKey(field.anchor)))
   const kept = context.review.drafts.comments.filter(comment => comment.anchor.path === path)
   for (const comment of kept) {
@@ -200,6 +205,13 @@ export const hunkRowsReviewOf = (options: {
     if (rowIndex !== null) {
       put(rowIndex, { ...nothing, kept: [{ comment, standing: draftStandingAmong(hunks, comment) }] })
     }
+  }
+  for (const entry of closed) {
+    const rowIndex = lastRowFor(entry.field.anchor)
+    if (rowIndex !== null) {
+      put(rowIndex, { ...nothing, closed: [entry.closed] })
+    }
+    markRows(entry.field.anchor, commented)
   }
   for (const entry of writing) {
     const rowIndex = lastRowFor(entry.field.anchor)
@@ -269,12 +281,18 @@ export const fileReviewOf = (options: {
     put(line, { ...nothing, threads: [thread] })
   }
   const writing = lineFieldsOf(context).filter(({ field }) => field.anchor.path === path)
+  const closed = closedLineFieldsOf(context.review.drafts).filter(({ field }) => field.anchor.path === path)
   const openKeys = new Set(writing.map(({ field }) => reviewAnchorKey(field.anchor)))
   const kept = context.review.drafts.comments.filter(comment => comment.anchor.path === path)
   for (const comment of kept) {
     if (!openKeys.has(reviewAnchorKey(comment.anchor))) {
       put(linesOf(hunks, comment.anchor).at(-1), { ...nothing, kept: [{ comment, standing: draftStandingAmong(hunks, comment) }] })
     }
+  }
+  for (const entry of closed) {
+    const lines = linesOf(hunks, entry.field.anchor)
+    lines.forEach(line => commented.add(line))
+    put(lines.at(-1), { ...nothing, closed: [entry.closed] })
   }
   for (const entry of writing) {
     const lines = linesOf(hunks, entry.field.anchor)
@@ -312,7 +330,7 @@ export const fileReviewOf = (options: {
 
 export const hasFileReview = (review: FileReview): boolean => review.byLine.size > 0
 
-const isEmptySpot = (spot: ReviewSpot) => spot.threads.length === 0 && spot.kept.length === 0 && spot.writing.length === 0
+const isEmptySpot = (spot: ReviewSpot) => spot.threads.length === 0 && spot.kept.length === 0 && spot.closed.length === 0 && spot.writing.length === 0
 
 const standingNotes: Readonly<Record<ShownDraftStanding, string | null>> = {
   placed: null,
@@ -452,11 +470,21 @@ const LineCommentForm = (h: ReviewH, context: ReviewContext, field: LineField, t
   }).key(`writing:${key}`)
 }
 
-const Spot = (h: ReviewH, context: ReviewContext, options: { readonly spot: ReviewSpot; readonly onItsLine: boolean }) => {
+const Spot = (h: ReviewH, context: ReviewContext, options: { readonly spot: ReviewSpot; readonly onItsLine: boolean; readonly lostClosedNote?: string }) => {
   const { spot, onItsLine } = options
   return [
     ...spot.threads.map(thread => ThreadCard(h, { thread, context, onItsLine })),
     ...spot.kept.map(({ comment, standing }) => KeptCommentCard(h, comment, standing)),
+    ...spot.closed.map(closed =>
+      onItsLine
+        ? ClosedTextLine(h, { closed, context })
+        : LostClosedTextLine(h, {
+            closed,
+            context,
+            kind: 'comment',
+            note: options.lostClosedNote ?? 'The diff no longer shows these lines: copy what you need, then discard it.',
+          }),
+    ),
     ...spot.writing.map(({ field, text }) => LineCommentForm(h, context, field, text)),
   ]
 }
@@ -486,11 +514,14 @@ export const DraftsOffTheDiff = (
 ) => {
   const kept = context.review.drafts.comments.filter(({ anchor }) => !paths.has(anchor.path))
   const writing = lineFieldsOf(context).filter(({ field }) => !paths.has(field.anchor.path))
+  const closed = closedLineFieldsOf(context.review.drafts)
+    .filter(({ field }) => !paths.has(field.anchor.path))
+    .map(({ closed }) => closed)
   if (options.filesTruncated === true) {
     const threads = (options.threads ?? []).filter(thread => !paths.has(thread.path))
     const atLimit = options.filesAtLimit === true
     const standing = atLimit ? ('not-listed' as const) : ('not-loaded' as const)
-    const spot: ReviewSpot = { threads, kept: kept.map(comment => ({ comment, standing })), writing }
+    const spot: ReviewSpot = { threads, kept: kept.map(comment => ({ comment, standing })), closed, writing }
     return (
       !isEmptySpot(spot) &&
       h.section
@@ -505,11 +536,17 @@ export const DraftsOffTheDiff = (
                 ? 'These are on files past the 3,000 that GitHub lists for a pull request.'
                 : 'These are on files not among the files loaded so far: load more files to check whether they are in this diff.',
             ),
-          ...Spot(h, context, { spot, onItsLine: false }),
+          ...Spot(h, context, {
+            spot,
+            onItsLine: false,
+            lostClosedNote: atLimit
+              ? 'This unfinished comment is on a file past the 3,000 that GitHub lists: copy what you need, then discard it.'
+              : 'This unfinished comment is on a file not loaded yet: copy what you need, then discard it.',
+          }),
         )
     )
   }
-  const spot: ReviewSpot = { threads: [], kept: kept.map(comment => ({ comment, standing: 'missing' as const })), writing }
+  const spot: ReviewSpot = { threads: [], kept: kept.map(comment => ({ comment, standing: 'missing' as const })), closed, writing }
   return (
     !isEmptySpot(spot) &&
     h.section

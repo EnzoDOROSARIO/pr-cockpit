@@ -52,6 +52,12 @@ export const openCommentPathsOf = (context: DiffVisibilityContext, threads: Read
       paths.add(path)
     }
   }
+  for (const { field } of context.review.drafts.closedTexts) {
+    const path = fieldPathOf(field, context, threads)
+    if (path !== null) {
+      paths.add(path)
+    }
+  }
   if (context.review.choosing !== null) {
     paths.add(context.review.choosing.path)
   }
@@ -135,6 +141,7 @@ const hasDiscussionOrUnsentComment = (path: string, threads: ReadonlyArray<Revie
   return (
     drafts.comments.some(comment => comment.anchor.path === path) ||
     drafts.texts.some(({ field }) => fieldPathOf(field, context, threads) === path) ||
+    drafts.closedTexts.some(({ field }) => fieldPathOf(field, context, threads) === path) ||
     drafts.unanswered.some(write => {
       if (write._tag === 'SubmitReview') {
         return write.comments.some(comment => comment.anchor.path === path)

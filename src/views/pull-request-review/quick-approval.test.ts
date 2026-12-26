@@ -86,6 +86,7 @@ const question = (writeOverrides: Partial<ReviewSubmission> = {}, reviewOverride
       { field: { _tag: 'Comment' }, text: 'Keep this note.' },
       { field: { _tag: 'Summary' }, text: 'Keep this summary.' },
     ],
+    closedTexts: [],
     unanswered: [unanswered],
   }
   return {
@@ -106,6 +107,7 @@ const asked = (writeOverrides: Partial<ReviewSubmission> = {}, overrides: Partia
   const drafts: ReviewDrafts = {
     ...noReviewDrafts,
     texts: [{ field: { _tag: 'Summary' }, text: unanswered.body }],
+    closedTexts: [],
     unanswered: [unanswered],
   }
   return {
@@ -145,6 +147,12 @@ describe('quick approval rules', () => {
     expect(finishReviewRequired({ ...base, drafts: { ...noReviewDrafts, texts: [{ field: { _tag: 'Line', anchor, quote }, text: 'Why?' }] } }, facts())).toBe(
       true,
     )
+    expect(
+      finishReviewRequired(
+        { ...base, drafts: { ...noReviewDrafts, closedTexts: [{ field: { _tag: 'Line', anchor, quote }, text: 'Why?', started: '' }] } },
+        facts(),
+      ),
+    ).toBe(false)
     expect(finishReviewRequired({ ...base, shownShas: [older] }, facts())).toBe(true)
     expect(finishReviewRequired({ ...base, shownShas: [head] }, facts())).toBe(false)
   })
@@ -309,6 +317,7 @@ describe('quick approval rules', () => {
         { field: { _tag: 'Summary' }, text: 'Keep this.' },
         { field: { _tag: 'Line', anchor, quote }, text: 'And this.' },
       ],
+      closedTexts: [],
       unanswered: [write],
     }
     const sending: PullRequestReviewState = {

@@ -35,8 +35,11 @@ export const reviewFieldKey = (field: ReviewField): string => {
   }
 }
 
-export const FieldText = Schema.Struct({ field: ReviewField, text: Schema.String })
+export const FieldText = Schema.Struct({ field: ReviewField, text: Schema.String, started: Schema.optionalKey(Schema.String) })
 export type FieldText = typeof FieldText.Type
+
+export const ClosedText = Schema.Struct({ field: ReviewField, text: Schema.String, started: Schema.String })
+export type ClosedText = typeof ClosedText.Type
 
 export const KeptComment = Schema.Struct({ ...DraftReviewComment.fields, quote: QuotedLines })
 export type KeptComment = typeof KeptComment.Type
@@ -44,6 +47,7 @@ export type KeptComment = typeof KeptComment.Type
 export const ReviewDrafts = Schema.Struct({
   comments: Schema.Array(KeptComment),
   texts: Schema.Array(FieldText),
+  closedTexts: Schema.Array(ClosedText).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   unanswered: Schema.Array(PullRequestReviewWrite).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 })
 export type ReviewDrafts = typeof ReviewDrafts.Type
@@ -61,6 +65,7 @@ export const ReviewMessage = UiSchema.TaggedEnum({
   WritingFocused: { field: ReviewField },
   OpenedField: { field: ReviewField, text: Schema.String },
   ClosedField: { field: ReviewField },
+  DiscardedFieldText: { field: ReviewField },
   SubmittedField: { field: ReviewField },
   StretchedLines: { from: ReviewAnchor, to: ReviewAnchor, quote: QuotedLines, focusButton: Schema.optionalKey(Schema.Literals(['above', 'below'])) },
   StartedLineDrag: { path: Schema.NonEmptyString, ref: DiffLineRef },
@@ -108,5 +113,6 @@ export const ReviewMessage = UiSchema.TaggedEnum({
   SucceededFindReviewers: { output: ReviewerCandidatesOutput },
   FailedFindReviewers: { message: Schema.String },
   CompletedFocusField: {},
+  CompletedFocusAfterDiscard: { found: Schema.Boolean },
 })
 export type ReviewMessage = typeof ReviewMessage.Type

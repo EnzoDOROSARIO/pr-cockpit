@@ -764,6 +764,7 @@ describe('Pull request panel: side by side diffs', () => {
         const drafts: ReviewDrafts = {
           comments: [],
           texts: [{ field: { _tag: 'Line', anchor: each, quote }, text: 'Edited remark' }],
+          closedTexts: [],
           unanswered: [],
         }
         for (const settings of [unifiedSettings(), sideBySideSettings()]) {
@@ -811,7 +812,7 @@ describe('Pull request panel: side by side diffs', () => {
     Effect.gen(function* () {
       const anchor = { path: mixedPath, start: null, end: { side: 'old' as const, line: 2 } }
       const quote = quotedLinesAt(parseUnifiedPatch(mixedPatch), anchor) ?? ''
-      const drafts: ReviewDrafts = { comments: [{ anchor, quote, body: 'Kept remark' }], texts: [], unanswered: [] }
+      const drafts: ReviewDrafts = { comments: [{ anchor, quote, body: 'Kept remark' }], texts: [], closedTexts: [], unanswered: [] }
       const s = yield* filesSceneWith(unifiedSettings(), [mixedFile], { drafts })
       s.expect(inFile(mixedPath, Locator.attr('data-pr-kept-comment', 'placed'))).toHaveText(/Kept remark/u)
       s.click(button('Side by side'))
@@ -1031,6 +1032,7 @@ describe('Pull request panel: side by side diffs', () => {
       const drafts: ReviewDrafts = {
         comments: [{ anchor: anchorAt(2050), quote: quotedLinesAt(hunks, anchorAt(2050)) ?? '', body: 'Far down' }],
         texts: [{ field: { _tag: 'Line', anchor: anchorAt(2060), quote: quotedLinesAt(hunks, anchorAt(2060)) ?? '' }, text: 'Open box far down' }],
+        closedTexts: [],
         unanswered: [],
       }
       const thread = makeReviewThread({

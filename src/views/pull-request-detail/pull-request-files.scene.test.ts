@@ -30,9 +30,11 @@ import { KeepDiffSettings } from './diff-settings-commands.ts'
 import type { DiffSettings } from './diff-settings-storage.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import { LineCommentButtonRef } from '../pull-request-review/line-comment-button.ts'
+import { ViewButtonRef } from '../pull-request-review/closed-text-view.ts'
 import { FileHeadRef } from './diff-focus-refs.ts'
 import { ChosenLineButtonRef } from '../pull-request-handoff/chosen-lines-view.ts'
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
+import { noReviewDrafts } from '../pull-request-review/review-drafts-change.ts'
 import { reviewing } from '../pull-request-review/review-context.ts'
 import type { ReviewDrafts } from '../pull-request-review/pull-request-review-message.ts'
 import {
@@ -496,7 +498,7 @@ describe('Pull request panel: files changed', () => {
       const testFile = makePullRequestFile({ path: 'src/queue.test.ts' })
       const anchor = { path: testFile.path, start: null, end: { side: 'new' as const, line: 2 } }
       const quote = quotedLinesAt(parseUnifiedPatch(testFile.patch ?? ''), anchor) ?? ''
-      const drafts: ReviewDrafts = { comments: [{ anchor, quote, body: 'Why open?' }], texts: [], unanswered: [] }
+      const drafts: ReviewDrafts = { comments: [{ anchor, quote, body: 'Why open?' }], texts: [], closedTexts: [], unanswered: [] }
       const files = [makePullRequestFile(), testFile]
       const expectedWrite = {
         _tag: 'SubmitReview',
@@ -548,7 +550,7 @@ describe('Pull request panel: files changed', () => {
       const anchor = { path: testFile.path, start: null, end: { side: 'new' as const, line: 2 } }
       const quote = quotedLinesAt(parseUnifiedPatch(testFile.patch ?? ''), anchor) ?? ''
       const field = { _tag: 'Line' as const, anchor, quote }
-      const drafts: ReviewDrafts = { comments: [], texts: [{ field, text: 'A comment being typed.' }], unanswered: [] }
+      const drafts: ReviewDrafts = { comments: [], texts: [{ field, text: 'A comment being typed.' }], closedTexts: [], unanswered: [] }
       const s = yield* filesSceneWith(
         { wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false, showFileTree: false, sideBySide: false },
         [makePullRequestFile(), testFile],
@@ -564,6 +566,16 @@ describe('Pull request panel: files changed', () => {
           HtmlLocator.role('button', { name: 'Cancel' }),
         ),
       )
+        .expect(Locator.attr('data-pr-review-form', 'Line'))
+        .toBeAbsent()
+        .expect(Locator.attr('data-pr-test-files-hidden'))
+        .toBeAbsent()
+        .expect(Locator.inside(Locator.attr('data-diff-file', 'src/queue.test.ts'), Locator.attr('data-pr-closed-text', 'comment')))
+        .toExist()
+        .expect(Locator.inside(Locator.attr('data-diff-file', 'src/queue.test.ts'), Locator.attr('data-pr-closed-text', 'comment')))
+        .toHaveText(/A comment being typed\./u)
+      s.click(Locator.attr('data-pr-discard-closed'))
+        .resolve(...focused)
         .expect(Locator.attr('data-diff-file', 'src/queue.test.ts'))
         .toBeAbsent()
         .expect(Locator.attr('data-pr-test-files-hidden'))
@@ -627,6 +639,7 @@ describe('Pull request panel: files changed', () => {
       const drafts: ReviewDrafts = {
         comments: [],
         texts: [],
+        closedTexts: [],
         unanswered: [{ _tag: 'EditComment', commentId: 'later', place: 'thread', body: 'Edited' }],
       }
       const s = yield* filesSceneWith(
@@ -673,6 +686,7 @@ describe('Pull request panel: files changed', () => {
       const drafts: ReviewDrafts = {
         comments: [{ anchor, quote, body: 'This old line is gone.' }],
         texts: [],
+        closedTexts: [],
         unanswered: [],
       }
       const s = yield* filesSceneWith(
@@ -732,6 +746,7 @@ describe('Pull request panel: files changed', () => {
       const drafts: ReviewDrafts = {
         comments: [{ anchor, quote, body: 'Why open?' }],
         texts: [{ field, text: 'Why open by default?' }],
+        closedTexts: [],
         unanswered: [],
       }
       const s = yield* filesSceneWith(
@@ -979,7 +994,7 @@ describe('Pull request panel: files changed', () => {
       const file = makePullRequestFile({ path: 'src/pair.ts', patch: pairOnlyPatch })
       const anchor = { path: file.path, start: null, end: { side: 'old' as const, line: 1 } }
       const quote = quotedLinesAt(parseUnifiedPatch(pairOnlyPatch), anchor) ?? ''
-      const drafts: ReviewDrafts = { comments: [{ anchor, quote, body: 'Why was this removed?' }], texts: [], unanswered: [] }
+      const drafts: ReviewDrafts = { comments: [{ anchor, quote, body: 'Why was this removed?' }], texts: [], closedTexts: [], unanswered: [] }
       const s = yield* filesSceneWith(
         { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true, showFileTree: false, sideBySide: false },
         [file],
@@ -1131,7 +1146,7 @@ describe('Pull request panel: files changed', () => {
 
       const anchor = { path: file.path, start: { side: 'new' as const, line: 1 }, end: { side: 'new' as const, line: 3 } }
       const quote = quotedLinesAt(parseUnifiedPatch(reorderedPatch), anchor) ?? ''
-      const drafts: ReviewDrafts = { comments: [{ anchor, quote, body: 'Why reorder?' }], texts: [], unanswered: [] }
+      const drafts: ReviewDrafts = { comments: [{ anchor, quote, body: 'Why reorder?' }], texts: [], closedTexts: [], unanswered: [] }
       const kept = yield* filesSceneWith(settings, [file], false, { drafts })
       expect(elementOrder(kept, node => node.attrs?.['data-pr-kept-comment'] !== undefined)).toBeGreaterThan(elementOrder(kept, isBetaRow))
     }),
@@ -1268,6 +1283,191 @@ describe('Pull request panel: files changed', () => {
       cleared.click(Locator.inside(Locator.attr('data-pr-chosen-lines-bar'), HtmlLocator.role('button', { name: 'Clear' })))
       expect(focusKeyOf(cleared)).toBe(ChosenLineButtonRef.at(diffLineKey(file.path, { side: 'new', line: 3 })).key)
       cleared.resolve(...focused)
+    }),
+  )
+
+  it.effect('keeps a cancelled line comment as unfinished, reopens it with Continue and the +, and discards it with focus back on the line button', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene([makePullRequestFile()])
+      const line2 = HtmlLocator.role('button', { name: 'Comment on line 2' })
+      const box = textbox('Comment on line 2')
+      const closed = Locator.attr('data-pr-closed-text', 'comment')
+      const discard = Locator.inside(closed, HtmlLocator.role('button', { name: 'Discard' }))
+      s.click(line2)
+        .resolve(...focused)
+        .type(box, 'Why open?')
+        .click(Locator.inside(Locator.attr('data-pr-review-form', 'Line'), HtmlLocator.role('button', { name: 'Cancel' })))
+        .expect(box)
+        .toBeAbsent()
+        .expect(closed)
+        .toHaveText(/Unfinished comment.*Why open\?/u)
+        .expect(Locator.inside(closed, HtmlLocator.role('button', { name: 'Continue' })))
+        .toExist()
+        .expect(discard)
+        .toExist()
+        .click(Locator.inside(closed, HtmlLocator.role('button', { name: 'Continue' })))
+        .resolve(...focused)
+        .expect(box)
+        .toHaveValue('Why open?')
+        .click(Locator.inside(Locator.attr('data-pr-review-form', 'Line'), HtmlLocator.role('button', { name: 'Cancel' })))
+        .expect(box)
+        .toBeAbsent()
+        .expect(closed)
+        .toHaveText(/Why open\?/u)
+      s.click(line2)
+        .resolve(...focused)
+        .expect(box)
+        .toHaveValue('Why open?')
+      s.click(Locator.inside(Locator.attr('data-pr-review-form', 'Line'), HtmlLocator.role('button', { name: 'Cancel' })))
+      s.expect(closed).toExist()
+      s.click(discard)
+      expect(focusKeyOf(s)).toBe(LineCommentButtonRef.at(diffLineKey('src/queue.ts', { side: 'new', line: 2 })).key)
+      s.resolve(...focused)
+        .expect(closed)
+        .toBeAbsent()
+        .expect(box)
+        .toBeAbsent()
+    }),
+  )
+
+  it.effect('reopens a cancelled range line comment on the same range with the + button', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene([makePullRequestFile()])
+      const line1 = HtmlLocator.role('button', { name: 'Comment on line 1' })
+      const line2 = HtmlLocator.role('button', { name: 'Comment on line 2' })
+      s.click(line1)
+        .resolve(...focused)
+        .type(textbox('Comment on line 1'), 'Both lines')
+        .fire(line2, 'click', shiftClick)
+        .resolve(...focused)
+        .expect(textbox('Comment on lines 1 to 2'))
+        .toHaveValue('Both lines')
+        .click(Locator.inside(Locator.attr('data-pr-review-form', 'Line'), HtmlLocator.role('button', { name: 'Cancel' })))
+        .expect(textbox('Comment on lines 1 to 2'))
+        .toBeAbsent()
+        .expect(Locator.attr('data-pr-closed-text', 'comment'))
+        .toHaveText(/Unfinished comment.*Both lines/u)
+      s.click(line2)
+        .resolve(...focused)
+        .expect(textbox('Comment on lines 1 to 2'))
+        .toHaveValue('Both lines')
+    }),
+  )
+
+  it.effect('shows a closed line comment whose line is gone as full text with Discard and falls back to the Files changed button', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile()
+      const anchor = { path: file.path, start: null, end: { side: 'new' as const, line: 40 } }
+      const quote = quotedLinesAt(parseUnifiedPatch(file.patch ?? ''), { path: file.path, start: null, end: { side: 'new' as const, line: 2 } }) ?? ''
+      const drafts: ReviewDrafts = {
+        comments: [],
+        texts: [],
+        closedTexts: [{ field: { _tag: 'Line', anchor, quote }, text: 'Copy this unfinished line.', started: '' }],
+        unanswered: [],
+      }
+      const s = yield* filesSceneWith(
+        { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false, showFileTree: false, sideBySide: false },
+        [file],
+        false,
+        { drafts },
+      )
+      expect(s.all(Locator.tag('main')).map(node => node.attrs?.['tabindex'] ?? null)).toEqual([null])
+      const lost = Locator.inside(Locator.attr('data-diff-leftovers'), Locator.attr('data-pr-lost-text', 'comment'))
+      s.expect(lost)
+        .toExist()
+        .expect(lost)
+        .toHaveText(/Copy this unfinished line\./u)
+      s.click(Locator.inside(lost, HtmlLocator.role('button', { name: 'Discard' })))
+      expect(focusKeyOf(s)).toBe(LineCommentButtonRef.at(diffLineKey(file.path, { side: 'new', line: 40 })).key)
+      s.resolve(HtmlCommand.Focus, { found: false }).expect(lost).toBeAbsent()
+      expect(focusKeyOf(s)).toBe(ViewButtonRef.at('files').key)
+      s.resolve(...focused)
+    }),
+  )
+
+  it.effect('reopens each closed line comment only from its own line and starts a new comment on another line of the hunk', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile()
+      const parsed = parseUnifiedPatch(file.patch ?? '')
+      const oneAnchor = { path: file.path, start: null, end: { side: 'new' as const, line: 1 } }
+      const twoAnchor = { path: file.path, start: null, end: { side: 'new' as const, line: 2 } }
+      const oneQuote = quotedLinesAt(parsed, oneAnchor) ?? ''
+      const twoQuote = quotedLinesAt(parsed, twoAnchor) ?? ''
+      const drafts: ReviewDrafts = {
+        comments: [],
+        texts: [],
+        closedTexts: [
+          { field: { _tag: 'Line', anchor: oneAnchor, quote: oneQuote }, text: 'On one', started: '' },
+          { field: { _tag: 'Line', anchor: twoAnchor, quote: twoQuote }, text: 'On two', started: '' },
+        ],
+        unanswered: [],
+      }
+      const s = yield* filesSceneWith(undefined, [file], false, { drafts })
+      s.click(HtmlLocator.role('button', { name: 'Comment on removed line 2' }))
+        .resolve(...focused)
+        .expect(textbox('Comment on removed line 2'))
+        .toHaveValue('')
+      s.click(Locator.inside(Locator.attr('data-pr-review-form', 'Line'), HtmlLocator.role('button', { name: 'Cancel' })))
+        .expect(textbox('Comment on removed line 2'))
+        .toBeAbsent()
+      s.click(HtmlLocator.role('button', { name: 'Comment on line 2' }))
+        .resolve(...focused)
+        .expect(textbox('Comment on line 2'))
+        .toHaveValue('On two')
+      s.click(Locator.inside(Locator.attr('data-pr-review-form', 'Line'), HtmlLocator.role('button', { name: 'Cancel' })))
+        .expect(textbox('Comment on line 2'))
+        .toBeAbsent()
+      s.click(HtmlLocator.role('button', { name: 'Comment on line 1' }))
+        .resolve(...focused)
+        .expect(textbox('Comment on line 1'))
+        .toHaveValue('On one')
+    }),
+  )
+
+  it.effect('puts the unfinished label and preview in one baseline row apart from its actions', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile()
+      const anchor = { path: file.path, start: null, end: { side: 'new' as const, line: 2 } }
+      const quote = quotedLinesAt(parseUnifiedPatch(file.patch ?? ''), anchor) ?? ''
+      const drafts: ReviewDrafts = {
+        comments: [],
+        texts: [],
+        closedTexts: [{ field: { _tag: 'Line', anchor, quote }, text: 'Wait for this.', started: '' }],
+        unanswered: [],
+      }
+      const s = yield* filesSceneWith(undefined, [file], false, { drafts })
+      s.expect(Locator.inside(Locator.attr('data-pr-closed-text', 'comment'), Locator.attr('data-pr-closed-text-row'))).toExist()
+      s.expect(Locator.inside(Locator.attr('data-pr-closed-text-row'), Locator.attr('data-pr-closed-text-label'))).toHaveText('Unfinished comment')
+      s.expect(Locator.inside(Locator.attr('data-pr-closed-text-row'), Locator.attr('data-pr-closed-text-preview'))).toHaveText('Wait for this.')
+      s.expect(Locator.inside(Locator.attr('data-pr-closed-text-row'), HtmlLocator.role('button', { name: 'Continue' }))).toBeAbsent()
+    }),
+  )
+
+  it.effect('says unfinished comments in the submit review note for one and several', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile()
+      const parsed = parseUnifiedPatch(file.patch ?? '')
+      const oneAnchor = { path: file.path, start: null, end: { side: 'new' as const, line: 1 } }
+      const twoAnchor = { path: file.path, start: null, end: { side: 'new' as const, line: 2 } }
+      const oneQuote = quotedLinesAt(parsed, oneAnchor) ?? ''
+      const twoQuote = quotedLinesAt(parsed, twoAnchor) ?? ''
+      const one: ReviewDrafts = {
+        ...noReviewDrafts,
+        closedTexts: [{ field: { _tag: 'Line', anchor: oneAnchor, quote: oneQuote }, text: 'One unfinished.', started: '' }],
+      }
+      const single = yield* filesSceneWith(undefined, [file], false, { drafts: one })
+      single.click(HtmlLocator.role('button', { name: 'Submit review' }))
+      single.expect(Locator.text('One comment is unfinished in the diff: it stays there.', { exact: true })).toExist()
+      const two: ReviewDrafts = {
+        ...noReviewDrafts,
+        closedTexts: [
+          { field: { _tag: 'Line', anchor: oneAnchor, quote: oneQuote }, text: 'One unfinished.', started: '' },
+          { field: { _tag: 'Line', anchor: twoAnchor, quote: twoQuote }, text: 'Two unfinished.', started: '' },
+        ],
+      }
+      const several = yield* filesSceneWith(undefined, [file], false, { drafts: two })
+      several.click(HtmlLocator.role('button', { name: 'Submit review' }))
+      several.expect(Locator.text('2 comments are unfinished in the diff: they stay there.', { exact: true })).toExist()
     }),
   )
 })

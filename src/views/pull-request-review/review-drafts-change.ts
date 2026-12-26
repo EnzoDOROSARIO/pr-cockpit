@@ -1,11 +1,11 @@
 import { Schema } from 'effect'
 import { PullRequestReviewWrite, reviewAnchorKey } from '../../domain/pull-request-review.ts'
 import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
-import { FieldText, KeptComment, reviewFieldKey } from './pull-request-review-message.ts'
+import { ClosedText, FieldText, KeptComment, reviewFieldKey } from './pull-request-review-message.ts'
 import type { ReviewDrafts, ReviewDraftsChange } from './pull-request-review-message.ts'
 import { writeTaskKey } from './review-task-keys.ts'
 
-export const noReviewDrafts: ReviewDrafts = { comments: [], texts: [], unanswered: [] }
+export const noReviewDrafts: ReviewDrafts = { comments: [], texts: [], closedTexts: [], unanswered: [] }
 
 const sameKeptComment = Schema.toEquivalence(KeptComment)
 
@@ -35,7 +35,12 @@ export const draftsAfterDiscardingComments = (drafts: ReviewDrafts, discarded: R
   return { ...drafts, comments, texts }
 }
 
-const DraftEntry = Schema.TaggedUnion({ Comment: { comment: KeptComment }, Text: { text: FieldText }, Unanswered: { write: PullRequestReviewWrite } })
+const DraftEntry = Schema.TaggedUnion({
+  Comment: { comment: KeptComment },
+  Text: { text: FieldText },
+  Closed: { closed: ClosedText },
+  Unanswered: { write: PullRequestReviewWrite },
+})
 type DraftEntry = typeof DraftEntry.Type
 
 const sameEntry = Schema.toEquivalence(DraftEntry)
@@ -49,6 +54,7 @@ const entriesOf = (drafts: ReviewDrafts): DraftEntries =>
   new Map<string, DraftEntry>([
     ...drafts.comments.map((comment): [string, DraftEntry] => [`comment:${reviewAnchorKey(comment.anchor)}`, { _tag: 'Comment', comment }]),
     ...drafts.texts.map((text): [string, DraftEntry] => [`text:${reviewFieldKey(text.field)}`, { _tag: 'Text', text }]),
+    ...drafts.closedTexts.map((closed): [string, DraftEntry] => [`text:${reviewFieldKey(closed.field)}`, { _tag: 'Closed', closed }]),
     ...drafts.unanswered.map((write): [string, DraftEntry] => [`unanswered:${writeTaskKey(write)}`, { _tag: 'Unanswered', write }]),
   ])
 
@@ -57,13 +63,20 @@ const draftsOf = (entries: DraftEntries): ReviewDrafts => {
   return {
     comments: all.flatMap(entry => (entry._tag === 'Comment' ? [entry.comment] : [])),
     texts: all.flatMap(entry => (entry._tag === 'Text' ? [entry.text] : [])),
+    closedTexts: all.flatMap(entry => (entry._tag === 'Closed' ? [entry.closed] : [])),
     unanswered: all.flatMap(entry => (entry._tag === 'Unanswered' ? [entry.write] : [])),
   }
 }
 
-const isTextWorthKeeping = ({ field, text }: ReviewDrafts['texts'][number]): boolean => field._tag !== 'Edit' && text.trim() !== ''
+const isTextWorthKeeping = ({ field, text, started }: ReviewDrafts['texts'][number]): boolean =>
+  text.trim() !== '' && (field._tag !== 'Edit' || started === undefined || text !== started)
+const isClosedTextWorthKeeping = ({ text }: ClosedText): boolean => text.trim() !== ''
 
-export const draftsWorthKeeping = (drafts: ReviewDrafts): ReviewDrafts => ({ ...drafts, texts: drafts.texts.filter(isTextWorthKeeping) })
+export const draftsWorthKeeping = (drafts: ReviewDrafts): ReviewDrafts => ({
+  ...drafts,
+  texts: drafts.texts.filter(isTextWorthKeeping),
+  closedTexts: drafts.closedTexts.filter(isClosedTextWorthKeeping),
+})
 
 const changedKeys = (change: ReviewDraftsChange) => {
   const before = entriesOf(change.before)
@@ -121,6 +134,21 @@ export const addedUnansweredKeys = (change: ReviewDraftsChange): ReadonlyArray<s
   })
 }
 
+const fieldTextOfEntry = (entry: DraftEntry | undefined): FieldText | null =>
+  entry === undefined ? null : entry._tag === 'Text' ? entry.text : entry._tag === 'Closed' ? { field: entry.closed.field, text: entry.closed.text } : null
+
+const sameFieldTextOrEntry = (left: DraftEntry | undefined, right: DraftEntry | undefined): boolean => {
+  if (left === undefined || right === undefined) {
+    return left === right
+  }
+  const leftText = fieldTextOfEntry(left)
+  const rightText = fieldTextOfEntry(right)
+  if (leftText === null || rightText === null) {
+    return isSame(left, right)
+  }
+  return reviewFieldKey(leftText.field) === reviewFieldKey(rightText.field) && leftText.text === rightText.text
+}
+
 export const shownDraftsAfterKeeping = (
   shown: ReviewDrafts,
   change: ReviewDraftsChange,
@@ -145,10 +173,12 @@ export const shownDraftsAfterKeeping = (
   const heldByKeptWrite = (entry: DraftEntry): boolean =>
     entry._tag === 'Text'
       ? keptMatchers.some(matcher => matcher.text(entry.text))
-      : entry._tag === 'Comment' && keptMatchers.some(matcher => matcher.comment(entry.comment))
+      : entry._tag === 'Closed'
+        ? keptMatchers.some(matcher => matcher.text({ field: entry.closed.field, text: entry.closed.text }))
+        : entry._tag === 'Comment' && keptMatchers.some(matcher => matcher.comment(entry.comment))
   for (const key of keys) {
     const now = after.get(key)
-    if (isSame(comparable.get(key), before.get(key))) {
+    if (sameFieldTextOrEntry(comparable.get(key), before.get(key))) {
       if (now === undefined) {
         const held = entries.get(key)
         if (held === undefined || !heldByKeptWrite(held)) {
