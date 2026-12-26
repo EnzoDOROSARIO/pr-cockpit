@@ -45,14 +45,18 @@ import {
   toBranchPullRequests,
 } from './github-branch-pull-request.ts'
 import {
+  GITHUB_CLOSE_PULL_REQUEST_MUTATION,
   GITHUB_MARK_PULL_REQUEST_READY_MUTATION,
   GITHUB_MERGE_PULL_REQUEST_MUTATION,
   GITHUB_PULL_REQUEST_ACTION_TARGET_QUERY,
+  GITHUB_REOPEN_PULL_REQUEST_MUTATION,
   GitHubActionTargetData,
+  GitHubClosePullRequestData,
   gitHubActionRefusalOf,
   GitHubMarkReadyData,
   gitHubMergeMethods,
   GitHubMergeData,
+  GitHubReopenPullRequestData,
   resultOfGitHubRefusal,
 } from './github-pull-request-actions.ts'
 import {
@@ -132,6 +136,11 @@ import type { GitHubViewedFilesContext } from './github-viewed-files.ts'
 
 const GITHUB_FORGE_NAME = 'GitHub'
 
+const mergedBlocked = (pullRequest: PullRequestTarget): PullRequestActionResult => ({
+  _tag: 'Blocked',
+  message: `${pullRequest.repository}#${pullRequest.number} is already merged.`,
+})
+
 const gitHubCapabilities: ForgeCapabilities = { actions: ['merge', 'ready', 'close', 'reopen'], mergeMethods: ['merge', 'squash', 'rebase'] }
 
 /**
@@ -199,6 +208,8 @@ const decodeBranchData = Schema.decodeUnknownEffect(GitHubBranchPullRequestsData
 const decodeActionTargetData = Schema.decodeUnknownEffect(GitHubActionTargetData)
 const decodeMarkReadyData = Schema.decodeUnknownOption(GitHubMarkReadyData)
 const decodeMergeData = Schema.decodeUnknownOption(GitHubMergeData)
+const decodeClosePullRequestData = Schema.decodeUnknownOption(GitHubClosePullRequestData)
+const decodeReopenPullRequestData = Schema.decodeUnknownOption(GitHubReopenPullRequestData)
 const decodeActivityData = Schema.decodeUnknownEffect(GitHubPullRequestActivityData)
 const decodeThreadCommentsData = Schema.decodeUnknownEffect(GitHubReviewThreadCommentsData)
 const decodeReactorsData = Schema.decodeUnknownEffect(GitHubPullRequestReactorsData)
@@ -667,8 +678,47 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
       : ({ _tag: 'HeadMoved', headSha: after.headRefOid } satisfies PullRequestActionResult)
   })
 
+  const close = Effect.fnUntraced(function* (pullRequest: PullRequestTarget) {
+    const found = yield* readActionTarget(pullRequest)
+    if (found.state === 'CLOSED') {
+      return { _tag: 'Done' } satisfies PullRequestActionResult
+    }
+    if (found.state === 'MERGED') {
+      return mergedBlocked(pullRequest)
+    }
+    const outcome = yield* runMutation(pullRequest, { name: 'close', lost: 'closing' }, GITHUB_CLOSE_PULL_REQUEST_MUTATION, { pullRequestId: found.id }, data =>
+      Option.exists(decodeClosePullRequestData(data), answer => answer.closePullRequest !== null),
+    )
+    return outcome._tag === 'Accepted' ? ({ _tag: 'Done' } satisfies PullRequestActionResult) : resultOfGitHubRefusal(outcome)
+  })
+
+  const reopen = Effect.fnUntraced(function* (pullRequest: PullRequestTarget) {
+    const found = yield* readActionTarget(pullRequest)
+    if (found.state === 'OPEN') {
+      return { _tag: 'Done' } satisfies PullRequestActionResult
+    }
+    if (found.state === 'MERGED') {
+      return mergedBlocked(pullRequest)
+    }
+    const outcome = yield* runMutation(
+      pullRequest,
+      { name: 'reopen', lost: 'reopening' },
+      GITHUB_REOPEN_PULL_REQUEST_MUTATION,
+      { pullRequestId: found.id },
+      data => Option.exists(decodeReopenPullRequestData(data), answer => answer.reopenPullRequest !== null),
+    )
+    return outcome._tag === 'Accepted' ? ({ _tag: 'Done' } satisfies PullRequestActionResult) : resultOfGitHubRefusal(outcome)
+  })
+
   const runAction = Effect.fn('GitHubStrategy.runAction')(function* (pullRequest: PullRequestTarget, action: PullRequestAction) {
-    const result: PullRequestActionResult = action._tag === 'merge' ? yield* merge(pullRequest, action) : yield* markReady(pullRequest)
+    const result: PullRequestActionResult =
+      action._tag === 'merge'
+        ? yield* merge(pullRequest, action)
+        : action._tag === 'close'
+          ? yield* close(pullRequest)
+          : action._tag === 'reopen'
+            ? yield* reopen(pullRequest)
+            : yield* markReady(pullRequest)
     return result
   })
 

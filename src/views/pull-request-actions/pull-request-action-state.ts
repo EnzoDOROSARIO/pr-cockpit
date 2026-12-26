@@ -35,7 +35,7 @@ export const pullRequestActionControlOf = (facts: {
   }
 }
 
-export const PullRequestActionRunning = Schema.Literals(['ready', 'merge', 'handoff'])
+export const PullRequestActionRunning = Schema.Literals(['ready', 'merge', 'handoff', 'close', 'reopen'])
 export type PullRequestActionRunning = typeof PullRequestActionRunning.Type
 
 const writeFailures = {
@@ -50,6 +50,8 @@ export type PullRequestWriteFailure = typeof PullRequestWriteFailure.Type
 export const PullRequestActionOutcome = Schema.TaggedUnion({
   MarkedReady: {},
   Merged: {},
+  Closed: {},
+  Reopened: {},
   ...writeFailures,
   HandedOff: { threadTitle: Schema.NullOr(Schema.String) },
 })
@@ -92,7 +94,24 @@ export const outcomeOfPullRequestActionOutput = (action: PullRequestAction, outp
   if (output._tag !== 'Done') {
     return writeFailureOf(output)
   }
-  return action._tag === 'merge' ? { _tag: 'Merged' } : { _tag: 'MarkedReady' }
+  switch (action._tag) {
+    case 'merge':
+      return { _tag: 'Merged' }
+    case 'close':
+      return { _tag: 'Closed' }
+    case 'reopen':
+      return { _tag: 'Reopened' }
+    case 'ready':
+      return { _tag: 'MarkedReady' }
+  }
+}
+
+export const failureMessageOfPullRequestActionOutput = (output: PullRequestActionOutput): string | null => {
+  if (output._tag === 'Done') {
+    return null
+  }
+  const failure = writeFailureOf(output)
+  return failure._tag === 'HeadMoved' ? 'the head commit moved' : failure.message
 }
 
 export const settledPullRequestAction = (

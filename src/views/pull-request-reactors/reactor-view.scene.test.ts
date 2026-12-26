@@ -350,7 +350,7 @@ describe('ReactorRow', () => {
       s.expect(bubble('reaction')).toBeAbsent()
       s.expectExact(WritePullRequestReview.make({ pullRequest: target, write })).resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } })),
+        reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Done' } })),
       )
       settleDetailReads(s, {
         detail: makeFoundDetailPage(detail),

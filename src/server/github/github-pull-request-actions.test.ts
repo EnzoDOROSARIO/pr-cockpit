@@ -16,6 +16,8 @@ const nodeId = 'PR_kwDOAbCdEf5xYz12'
 
 const ready = PullRequestAction.cases.ready.make({})
 const squash = PullRequestAction.cases.merge.make({ method: 'squash', expectedHeadSha: seenHead })
+const close = PullRequestAction.cases.close.make({})
+const reopen = PullRequestAction.cases.reopen.make({})
 
 const actionTarget = (pullRequest: { readonly state?: string; readonly isDraft?: boolean; readonly headRefOid?: string } | null) =>
   ({
@@ -32,6 +34,8 @@ const actionTarget = (pullRequest: { readonly state?: string; readonly isDraft?:
 
 const merged = { _tag: 'Answer', data: { mergePullRequest: { pullRequest: { state: 'MERGED' } } } } satisfies GraphqlReplay
 const markedReady = { _tag: 'Answer', data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } } satisfies GraphqlReplay
+const closedAnswer = { _tag: 'Answer', data: { closePullRequest: { pullRequest: { state: 'CLOSED', closed: true } } } } satisfies GraphqlReplay
+const reopenedAnswer = { _tag: 'Answer', data: { reopenPullRequest: { pullRequest: { state: 'OPEN' } } } } satisfies GraphqlReplay
 const refused = (field: string, type: string | undefined, message: string) =>
   ({ _tag: 'Answer', data: { [field]: null }, errors: [{ message, type }] }) satisfies GraphqlReplay
 
@@ -219,6 +223,88 @@ describe('GitHubStrategy.runAction', () => {
       expect(result._tag === 'Failure' && result.failure).toEqual(
         expect.objectContaining({ _tag: 'ForgeRequestFailed', message: 'GitHub mark ready answer unreadable: neither done nor refused' }),
       )
+    }),
+  )
+
+  it.effect('closes an open pull request with closePullRequest on its node id, and answers done for one already closed without mutating', () =>
+    Effect.gen(function* () {
+      const open = yield* runWith(close, [actionTarget({}), closedAnswer])
+      expect(open.result).toEqual({ _tag: 'Success', success: { _tag: 'Done' } })
+      expect(open.calls.map(call => call.operationName)).toEqual(['PrCockpitPullRequestActionTarget', 'PrCockpitClosePullRequest'])
+      expect(open.calls[1]?.variables).toEqual({ pullRequestId: nodeId })
+
+      const already = yield* runWith(close, [actionTarget({ state: 'CLOSED' })])
+      expect(already.result).toEqual({ _tag: 'Success', success: { _tag: 'Done' } })
+      expect(already.calls.map(call => call.operationName)).toEqual(['PrCockpitPullRequestActionTarget'])
+
+      const merged = yield* runWith(close, [actionTarget({ state: 'MERGED' })])
+      expect(merged.result).toEqual({
+        _tag: 'Success',
+        success: { _tag: 'Blocked', message: 'octo-org/octo-repo#7 is already merged.' },
+      })
+      expect(merged.calls.map(call => call.operationName)).toEqual(['PrCockpitPullRequestActionTarget'])
+    }),
+  )
+
+  it.effect('maps close refusals as forbidden to not permitted and other refusals to blocked with GitHub’s reason', () =>
+    Effect.gen(function* () {
+      const forbidden = yield* runWith(close, [
+        actionTarget({}),
+        refused('closePullRequest', 'FORBIDDEN', 'Resource not accessible by integration'),
+        actionTarget({}),
+      ])
+      expect(forbidden.result).toEqual({ _tag: 'Success', success: { _tag: 'NotPermitted', message: 'Resource not accessible by integration' } })
+      const blocked = yield* runWith(close, [actionTarget({}), refused('closePullRequest', 'UNPROCESSABLE', 'Pull request is locked'), actionTarget({})])
+      expect(blocked.result).toEqual({ _tag: 'Success', success: { _tag: 'Blocked', message: 'Pull request is locked' } })
+    }),
+  )
+
+  it.effect('reopens a closed pull request with reopenPullRequest, answers done when already open, and shows GitHub’s reason when refused', () =>
+    Effect.gen(function* () {
+      const closed = yield* runWith(reopen, [actionTarget({ state: 'CLOSED' }), reopenedAnswer])
+      expect(closed.result).toEqual({ _tag: 'Success', success: { _tag: 'Done' } })
+      expect(closed.calls.map(call => call.operationName)).toEqual(['PrCockpitPullRequestActionTarget', 'PrCockpitReopenPullRequest'])
+      expect(closed.calls[1]?.variables).toEqual({ pullRequestId: nodeId })
+
+      const open = yield* runWith(reopen, [actionTarget({ state: 'OPEN' })])
+      expect(open.result).toEqual({ _tag: 'Success', success: { _tag: 'Done' } })
+      expect(open.calls.map(call => call.operationName)).toEqual(['PrCockpitPullRequestActionTarget'])
+
+      const merged = yield* runWith(reopen, [actionTarget({ state: 'MERGED' })])
+      expect(merged.result).toEqual({
+        _tag: 'Success',
+        success: { _tag: 'Blocked', message: 'octo-org/octo-repo#7 is already merged.' },
+      })
+      expect(merged.calls.map(call => call.operationName)).toEqual(['PrCockpitPullRequestActionTarget'])
+
+      const refusedReopen = yield* runWith(reopen, [
+        actionTarget({ state: 'CLOSED' }),
+        refused('reopenPullRequest', 'UNPROCESSABLE', 'The branch was deleted after the pull request was closed.'),
+        actionTarget({ state: 'CLOSED' }),
+      ])
+      expect(refusedReopen.result).toEqual({
+        _tag: 'Success',
+        success: { _tag: 'Blocked', message: 'The branch was deleted after the pull request was closed.' },
+      })
+    }),
+  )
+
+  it.effect('reports a lost close answer as maybe-happened and sends the mutation once', () =>
+    Effect.gen(function* () {
+      const lost = yield* runWith(close, [
+        actionTarget({}),
+        { _tag: 'Failure', error: new GitHubRequestFailed({ host, status: 502, message: 'GitHub request failed: graphql answered 502' }) },
+        closedAnswer,
+      ])
+      expect(lost.result._tag).toBe('Failure')
+      expect(lost.result._tag === 'Failure' && lost.result.failure).toEqual(
+        expect.objectContaining({
+          _tag: 'ForgeRequestFailed',
+          message:
+            'GitHub did not confirm closing octo-org/octo-repo#7, which may have happened: GitHub request failed: graphql answered 502. Read the pull request again before you retry.',
+        }),
+      )
+      expect(lost.calls.filter(call => call.operationName === 'PrCockpitClosePullRequest')).toHaveLength(1)
     }),
   )
 })

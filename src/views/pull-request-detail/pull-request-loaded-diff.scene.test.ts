@@ -359,7 +359,10 @@ const sendOneComment = (s: Scene, path: string) =>
       throw new Error(`expected a pending review write for ${path}`)
     }
     const args = yield* Schema.decodeUnknownEffect(WriteArgs)(entry.command.args)
-    s.resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: args.write, output: { _tag: 'NotPermitted', message: 'stop' } })))
+    s.resolve(
+      WritePullRequestReview,
+      reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: args.write, output: { _tag: 'NotPermitted', message: 'stop' } })),
+    )
     return args.write
   })
 
@@ -467,7 +470,10 @@ describe('Pull request panel: loading a diff too large to show', () => {
       const plain = yield* filesScene([makePullRequestFile({ path: 'src/big.ts', patch, additions: 1, deletions: 1 })])
       const plainWrite = yield* sendOneComment(plain, 'src/big.ts')
       expect(write).toEqual(plainWrite)
-      withComment.resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'NotPermitted', message: 'stop' } })))
+      withComment.resolve(
+        WritePullRequestReview,
+        reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'NotPermitted', message: 'stop' } })),
+      )
     }),
   )
 
@@ -772,7 +778,10 @@ describe('Pull request panel: loading a diff too large to show', () => {
         comments: [{ anchor: { path: file.path, start: null, end: { side: 'new', line: 2000 } }, body: 'On the last drawn line' }],
         expectedHeadSha: head,
       })
-      s.resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'NotPermitted', message: 'stop' } })))
+      s.resolve(
+        WritePullRequestReview,
+        reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'NotPermitted', message: 'stop' } })),
+      )
     }),
   )
 

@@ -1,6 +1,6 @@
 import { Context, Effect, Layer, Option } from 'effect'
 import type { PullRequestActionOutput, RunPullRequestActionInput } from '../../contracts/pull-request-action-contract.ts'
-import { pullRequestActionRefusal } from '../../domain/pull-request-action.ts'
+import { forgeActionOfPullRequestAction, pullRequestActionRefusal } from '../../domain/pull-request-action.ts'
 import { ForgeRegistry } from '../forge/forge-registry.ts'
 import type { ThreadPullRequests } from '../thread-links/thread-pull-requests.ts'
 import { PullRequestDetails, pullRequestReadFailureOf, unsupportedHost } from './pull-request-details.ts'
@@ -30,9 +30,15 @@ export const makePullRequestActions: Effect.Effect<PullRequestActionsShape, neve
         return fresh
       }
       const { detail } = fresh
+      const needed = forgeActionOfPullRequestAction(action)
+      const stateDecides = action._tag === 'close' || action._tag === 'reopen'
+      const viewerPermissions =
+        stateDecides && (detail.state === 'merged' || (action._tag === 'close' ? detail.state === 'closed' : detail.state === 'open'))
+          ? [...new Set([...detail.merge.viewerPermissions, needed])]
+          : detail.merge.viewerPermissions
       const refusal = pullRequestActionRefusal(action, {
         capabilities: strategy.value.capabilities,
-        merge: detail.merge,
+        merge: { ...detail.merge, viewerPermissions },
         forgeName: strategy.value.forgeName,
         number: detail.number,
       })

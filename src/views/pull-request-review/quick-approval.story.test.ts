@@ -59,7 +59,7 @@ const refusedQuickApproval = () =>
       .expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
       .resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
+        reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
       )
     return s
   })

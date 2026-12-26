@@ -16,6 +16,7 @@ import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import type { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import { PullRequestTarget, pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import { ThreadId } from '../../domain/thread-pull-request-link.ts'
+import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
 import {
   FIXTURE_HEAD_SHA,
@@ -126,7 +127,7 @@ const anchorsUnder = <Msg, R>(node: View.Node<Msg, R>, marker: string, inside = 
 
 const written = (write: PullRequestReviewWrite) => WritePullRequestReview.make({ pullRequest: target, write })
 const searchFor = (query: string) => FindPullRequestReviewers.make({ pullRequest: target, query })
-const accepted = (write: PullRequestReviewWrite) => reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } }))
+const accepted = (write: PullRequestReviewWrite) => reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Done' } }))
 const focused = [HtmlCommand.Focus, { found: true }] as const
 
 interface PanelSceneReads {
@@ -292,7 +293,10 @@ const refusedReviewWindow = (backgroundRead: boolean) =>
       .change(Locator.attr('value', 'approve'), { checked: true })
       .submit(submitForm)
       .expectExact(WritePullRequestReview.make({ pullRequest: target, write: approval }))
-      .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: approval, output: { _tag: 'HeadMoved', headSha: thirdHead } })))
+      .resolve(
+        WritePullRequestReview,
+        reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approval, output: { _tag: 'HeadMoved', headSha: thirdHead } })),
+      )
     if (backgroundRead) {
       settleDetailReads(signalled(s), { detail: makeFoundDetailPage(detail), activity: makePullRequestActivity({ headSha: seenHead }) })
     }
@@ -346,7 +350,10 @@ const reviewBeforeRefusalNamingLoadedCommit = () =>
 const reviewSentBeforeLoadingNamedCommit = () =>
   Effect.gen(function* () {
     const { s, write } = yield* reviewBeforeRefusalNamingLoadedCommit()
-    s.resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
+    s.resolve(
+      WritePullRequestReview,
+      reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'HeadMoved', headSha: pushedHead } })),
+    )
     return { s, write }
   })
 
@@ -584,7 +591,7 @@ describe('Pull request panel: conversation', () => {
         .expectExact(written(write))
         .resolve(
           WritePullRequestReview,
-          reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Blocked', message: 'The conversation is locked.' } })),
+          reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Blocked', message: 'The conversation is locked.' } })),
         )
         .expect(HtmlLocator.role('alert'))
         .toHaveText('The conversation is locked.')
@@ -614,7 +621,7 @@ describe('Pull request panel: conversation', () => {
         .toBeAbsent()
         .submit(Locator.attr('data-pr-review-form', 'Comment'))
         .expectExact(written(write))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.FailedWriteReview({ write, message: 'The connection closed' })))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.FailedWriteReview({ pullRequest: target, write, message: 'The connection closed' })))
         .expect(notice)
         .toExist()
         .click(button('It is there'))
@@ -631,7 +638,10 @@ describe('Pull request panel: conversation', () => {
         .resolve(...focused)
         .type(textbox('Reply to the thread on src/queue.ts, line 2'), 'Because.')
         .submit(Locator.attr('data-pr-review-form', 'Reply'))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: reply, output: { _tag: 'HeldInPendingReview' } })))
+        .resolve(
+          WritePullRequestReview,
+          reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: reply, output: { _tag: 'HeldInPendingReview' } })),
+        )
       settleConversationAgain(s, activity)
         .expect(Locator.attr('data-pr-held-reply', 'thread-1'))
         .toHaveText(/waits in a review you have not submitted/u)
@@ -2792,7 +2802,10 @@ describe('Pull request panel: review of the diff', () => {
       s.click(button('Submit review (1)'))
         .submit(submitForm)
         .expectExact(written(write))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
+        .resolve(
+          WritePullRequestReview,
+          reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'HeadMoved', headSha: pushedHead } })),
+        )
         .expect(Locator.attr('data-pr-review-problem'))
         .toHaveText('New commits were pushed since you read this diff.')
 
@@ -2801,7 +2814,7 @@ describe('Pull request panel: review of the diff', () => {
         .toHaveAttribute('data-pr-kept-comment', 'changed')
         .submit(submitForm)
         .expectExact(written({ ...write, expectedHeadSha: pushedHead }))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.FailedWriteReview({ write, message: 'NOTREcode is not reachable' })))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.FailedWriteReview({ pullRequest: target, write, message: 'NOTREcode is not reachable' })))
     }),
   )
 
@@ -3264,7 +3277,10 @@ describe('Pull request panel: review actions', () => {
       s.click(button('Submitting…'))
       s.expect(Locator.attr('data-pr-submit-review')).toExist()
       s.click(inSubmitDialog('button', 'Cancel'))
-      s.resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
+      s.resolve(
+        WritePullRequestReview,
+        reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'HeadMoved', headSha: pushedHead } })),
+      )
       s.expect(problem).toHaveText('New commits were pushed since you read this diff.')
       s.click(button('Summary')).expectNone()
       s.expect(problem).toHaveText('New commits were pushed since you read this diff.')
@@ -3295,7 +3311,9 @@ describe('Pull request panel: review actions', () => {
       s.expect(problem).toBeAbsent()
       s.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: writeAtPushed, output: { _tag: 'Blocked', message: 'The review is locked.' } })),
+        reviewing(
+          ReviewMessage.SucceededWriteReview({ pullRequest: target, write: writeAtPushed, output: { _tag: 'Blocked', message: 'The review is locked.' } }),
+        ),
       )
       s.expect(problem).toHaveText('The review is locked.')
       s.click(button('Summary')).expectNone()
@@ -3945,7 +3963,10 @@ describe('Pull request panel: review actions', () => {
         .submit(submitForm)
         .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
         .click(inSubmitDialog('button', 'Cancel'))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })))
+        .resolve(
+          WritePullRequestReview,
+          reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })),
+        )
       s.expect(problem).toHaveText('GitHub timed out')
       s.expect(notice).toExist()
       const before: ReviewDrafts = { ...keptWithSummary, unanswered: [write] }
@@ -4027,7 +4048,10 @@ describe('Pull request panel: review actions', () => {
       const restoredKept = yield* keepReviewDrafts(target, { before: drafts, after: draftsWithWrite })
       expect((yield* readReviewDrafts(target)).drafts).toEqual(draftsWithWrite)
       s.subscription(restoreKey, reviewing(ReviewMessage.SucceededKeepDrafts(restoredKept)))
-      s.resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })))
+      s.resolve(
+        WritePullRequestReview,
+        reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })),
+      )
       expect((yield* readReviewDrafts(target)).drafts).toEqual(draftsWithWrite)
 
       const saved = yield* readReviewDrafts(target)
@@ -4064,7 +4088,7 @@ describe('Pull request panel: review actions', () => {
       s.subscription(key, reviewing(ReviewMessage.FailedKeepDrafts()))
       expect(keepDrafts(s)).toBe(key)
       s.expect(Locator.attr('data-pr-drafts-not-kept')).toExist()
-      s.resolve(WritePullRequestReview, reviewing(ReviewMessage.FailedWriteReview({ write, message: 'The connection closed' })))
+      s.resolve(WritePullRequestReview, reviewing(ReviewMessage.FailedWriteReview({ pullRequest: target, write, message: 'The connection closed' })))
     }),
   )
 
@@ -4076,7 +4100,10 @@ describe('Pull request panel: review actions', () => {
       s.click(button('Submit review')).change(Locator.attr('value', 'approve'), { checked: true })
       s.submit(submitForm)
         .expectExact(WritePullRequestReview.make({ pullRequest: target, write: approval }))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: approval, output: { _tag: 'HeadMoved', headSha: thirdHead } })))
+        .resolve(
+          WritePullRequestReview,
+          reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approval, output: { _tag: 'HeadMoved', headSha: thirdHead } })),
+        )
       settleFilesRead(
         settleDetailReads(signalled(s), { detail: makeFoundDetailPage(detail), activity: makePullRequestActivity({ headSha: seenHead }) }),
         [makePullRequestFile()],
@@ -4100,7 +4127,10 @@ describe('Pull request panel: review actions', () => {
       s.click(button('Submit review')).change(Locator.attr('value', 'approve'), { checked: true })
       s.submit(submitForm)
         .expectExact(WritePullRequestReview.make({ pullRequest: target, write: approval }))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: approval, output: { _tag: 'HeadMoved', headSha: thirdHead } })))
+        .resolve(
+          WritePullRequestReview,
+          reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approval, output: { _tag: 'HeadMoved', headSha: thirdHead } })),
+        )
       settleFilesRead(
         settleDetailReads(signalled(s), { detail: makeFoundDetailPage(detail), activity: makePullRequestActivity({ headSha: seenHead }) }),
         [makePullRequestFile()],
@@ -4157,7 +4187,10 @@ describe('Pull request panel: review actions', () => {
         .submit(submitForm)
         .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
         .click(inSubmitDialog('button', 'Cancel'))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: thirdHead } })))
+        .resolve(
+          WritePullRequestReview,
+          reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'HeadMoved', headSha: thirdHead } })),
+        )
       s.expect(problem).toHaveText('New commits were pushed since you read this diff.')
       s.expect(Locator.attr('data-pr-submit-review')).toBeAbsent()
       s.expect(newCommitsNotice).toExist()
@@ -4386,7 +4419,10 @@ describe('Pull request panel: review actions', () => {
       s.change(Locator.attr('value', 'approve'), { checked: true })
         .submit(submitForm)
         .expectExact(WritePullRequestReview.make({ pullRequest: target, write: approval }))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: approval, output: { _tag: 'HeadMoved', headSha: thirdHead } })))
+        .resolve(
+          WritePullRequestReview,
+          reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approval, output: { _tag: 'HeadMoved', headSha: thirdHead } })),
+        )
       s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
       s.expect(blocked).toHaveText(olderCommitText(seenHead, thirdHead))
       s.expect(Locator.attr('data-pr-submit-commit')).toBeAbsent()
@@ -4403,7 +4439,10 @@ describe('Pull request panel: review actions', () => {
         .change(Locator.attr('value', 'approve'), { checked: true })
         .submit(submitForm)
         .expectExact(WritePullRequestReview.make({ pullRequest: target, write: approval }))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: approval, output: { _tag: 'HeadMoved', headSha: '' } })))
+        .resolve(
+          WritePullRequestReview,
+          reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approval, output: { _tag: 'HeadMoved', headSha: '' } })),
+        )
       const blocked = Locator.attr('data-pr-submit-blocked')
       s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
       s.expect(blocked).toHaveText(otherNewerCommitText(seenHead, seenHead))
@@ -4481,7 +4520,10 @@ describe('Pull request panel: review actions', () => {
       s.click(button('Submit review (1)'))
         .submit(submitForm)
         .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: thirdHead } })))
+        .resolve(
+          WritePullRequestReview,
+          reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'HeadMoved', headSha: thirdHead } })),
+        )
       const blocked = Locator.attr('data-pr-submit-blocked')
       const loadFailure = Locator.attr('data-pr-load-failure')
       s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
@@ -4556,7 +4598,10 @@ describe('Pull request panel: review actions', () => {
       const { s, write } = yield* reviewBeforeRefusalNamingLoadedCommit()
       settleDetailTimer(s, makeFoundDetailPage({ ...detail, headSha: thirdHead }, PAGE_RECEIVED_AT + 2000))
       settleActivityRead(s, makePullRequestActivity({ headSha: thirdHead }))
-      s.resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
+      s.resolve(
+        WritePullRequestReview,
+        reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'HeadMoved', headSha: pushedHead } })),
+      )
       const blocked = Locator.attr('data-pr-submit-blocked')
       s.click(button('Submit review (1)'))
       s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
@@ -4581,7 +4626,10 @@ describe('Pull request panel: review actions', () => {
         s.click(button('Submit review (1)'))
           .submit(submitForm)
           .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
-          .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: refusalSha } })))
+          .resolve(
+            WritePullRequestReview,
+            reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'HeadMoved', headSha: refusalSha } })),
+          )
         const blocked = Locator.attr('data-pr-submit-blocked')
         s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
         s.click(inSubmitDialog('button', 'Load new commits'))
@@ -4619,7 +4667,10 @@ describe('Pull request panel: review actions', () => {
       s.click(button('Submit review (1)'))
         .submit(submitForm)
         .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
+        .resolve(
+          WritePullRequestReview,
+          reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'HeadMoved', headSha: pushedHead } })),
+        )
       s.click(inSubmitDialog('button', 'Load new commits'))
         .expectExact(RefreshPullRequest.make({ pullRequest: target }))
         .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
@@ -4663,7 +4714,10 @@ describe('Pull request panel: review actions', () => {
       s.click(button('Submit review (1)'))
         .submit(submitForm)
         .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: seenHead } })))
+        .resolve(
+          WritePullRequestReview,
+          reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'HeadMoved', headSha: seenHead } })),
+        )
       const blocked = Locator.attr('data-pr-submit-blocked')
       s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
       s.click(inSubmitDialog('button', 'Load new commits'))
@@ -4726,7 +4780,7 @@ describe('Pull request panel: review actions', () => {
         .click(inSubmitDialog('button', 'Cancel'))
         .resolve(
           WritePullRequestReview,
-          reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Blocked', message: 'The review is locked.' } })),
+          reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Blocked', message: 'The review is locked.' } })),
         )
       s.expect(problem).toHaveText('The review is locked.')
       s.click(button('Conversation'))
@@ -4752,7 +4806,14 @@ describe('Pull request panel: review actions', () => {
       const blocked = Locator.attr('data-pr-submit-blocked')
       s.click(button('Merge'))
         .submit(Locator.tag('form'))
-        .resolve(RunPullRequestAction, PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ output: { _tag: 'HeadMoved', headSha: pushedHead } }))
+        .resolve(
+          RunPullRequestAction,
+          PullRequestDetailPanelMessage.SucceededRunPullRequestAction({
+            pullRequest: target,
+            action: PullRequestAction.cases.merge.make({ method: 'squash', expectedHeadSha: seenHead }),
+            output: { _tag: 'HeadMoved', headSha: pushedHead },
+          }),
+        )
       s.click(button('Review new commits'))
       settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity })
       s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
@@ -4783,11 +4844,21 @@ describe('Pull request panel: review actions', () => {
         .submit(submitForm)
         .expectExact(WritePullRequestReview.make({ pullRequest: target, write }))
         .click(inSubmitDialog('button', 'Cancel'))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
+        .resolve(
+          WritePullRequestReview,
+          reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'HeadMoved', headSha: pushedHead } })),
+        )
       s.expect(problem).toHaveText('New commits were pushed since you read this diff.')
       s.click(button('Merge'))
         .submit(Locator.tag('form'))
-        .resolve(RunPullRequestAction, PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ output: { _tag: 'HeadMoved', headSha: pushedHead } }))
+        .resolve(
+          RunPullRequestAction,
+          PullRequestDetailPanelMessage.SucceededRunPullRequestAction({
+            pullRequest: target,
+            action: PullRequestAction.cases.merge.make({ method: 'squash', expectedHeadSha: seenHead }),
+            output: { _tag: 'HeadMoved', headSha: pushedHead },
+          }),
+        )
       settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(detail) }), [makePullRequestFile()], seenHead)
       s.click(button('Review new commits'))
       settleFilesRead(settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail), activity: pushedActivity }), [pushedFile], pushedHead)
@@ -4895,7 +4966,10 @@ describe('Pull request panel: review actions', () => {
         .change(Locator.attr('value', 'approve'), { checked: true })
         .submit(submitForm)
         .expectExact(WritePullRequestReview.make({ pullRequest: target, write: approval }))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: approval, output: { _tag: 'HeadMoved', headSha: pushedHead } })))
+        .resolve(
+          WritePullRequestReview,
+          reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approval, output: { _tag: 'HeadMoved', headSha: pushedHead } })),
+        )
       s.expect(blocked).toHaveAttribute('data-pr-submit-blocked', 'OtherCommit')
       s.expect(blocked).toHaveText(olderCommitText(seenHead, pushedHead))
       s.click(inSubmitDialog('button', 'Load new commits'))

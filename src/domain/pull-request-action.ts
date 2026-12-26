@@ -9,6 +9,8 @@ export const PullRequestAction = Schema.TaggedUnion({
     method: MergeMethod,
     expectedHeadSha: Schema.NonEmptyString.annotate({ description: 'The head commit the person saw; the forge refuses the merge when the head moved.' }),
   },
+  close: {},
+  reopen: {},
 })
 export type PullRequestAction = typeof PullRequestAction.Type
 
@@ -27,6 +29,8 @@ export type PullRequestActionResult = typeof PullRequestActionResult.Type
 const actionVerbs: Readonly<Record<PullRequestAction['_tag'], { readonly any: string; readonly one: (number: number) => string }>> = {
   ready: { any: 'mark a pull request ready for review', one: number => `mark #${number} ready for review` },
   merge: { any: 'merge a pull request', one: number => `merge #${number}` },
+  close: { any: 'close a pull request', one: number => `close #${number}` },
+  reopen: { any: 'reopen a pull request', one: number => `reopen #${number}` },
 }
 
 const mergeMethodWords: Readonly<Record<MergeMethod, { readonly refused: string; readonly usable: string }>> = {

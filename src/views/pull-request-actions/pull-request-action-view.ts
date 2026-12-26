@@ -43,7 +43,7 @@ const styles = {
   methodHint: css.class({ display: 'block', color: 'fg-muted', fontSize: 'xs' }),
 }
 
-const runningLabels = { ready: 'Marking ready…', merge: 'Merging…', handoff: 'Preparing the prompt…' } as const
+const runningLabels = { ready: 'Marking ready…', merge: 'Merging…', handoff: 'Preparing the prompt…', close: 'Closing…', reopen: 'Reopening…' } as const
 
 const PrimaryControl = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>) => {
   const { messages } = options
@@ -84,6 +84,8 @@ const OutcomeNote = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>)
     case undefined:
     case 'MarkedReady':
     case 'Merged':
+    case 'Closed':
+    case 'Reopened':
       return null
     case 'HeadMoved':
       return h.div

@@ -529,7 +529,11 @@ describe('Pull request panel: files changed', () => {
           s.resolve(
             WritePullRequestReview,
             PullRequestDetailPanelMessage.GotReviewMessage({
-              message: ReviewMessage.SucceededWriteReview({ write: expectedWrite, output: { _tag: 'Unconfirmed', message: 'Not confirmed' } }),
+              message: ReviewMessage.SucceededWriteReview({
+                pullRequest: target,
+                write: expectedWrite,
+                output: { _tag: 'Unconfirmed', message: 'Not confirmed' },
+              }),
             }),
           )
           return args
@@ -712,7 +716,7 @@ describe('Pull request panel: files changed', () => {
         .resolve(
           WritePullRequestReview,
           PullRequestDetailPanelMessage.GotReviewMessage({
-            message: ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Unconfirmed', message: 'Not confirmed' } }),
+            message: ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Unconfirmed', message: 'Not confirmed' } }),
           }),
         )
     }),
@@ -1022,7 +1026,7 @@ describe('Pull request panel: files changed', () => {
           s.resolve(
             WritePullRequestReview,
             PullRequestDetailPanelMessage.GotReviewMessage({
-              message: ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Unconfirmed', message: 'Not confirmed' } }),
+              message: ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Unconfirmed', message: 'Not confirmed' } }),
             }),
           )
           return args

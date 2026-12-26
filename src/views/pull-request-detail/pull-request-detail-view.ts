@@ -37,6 +37,7 @@ import { RefreshButton } from '../components/refresh-button.ts'
 import { RelativeTime } from '../components/relative-time.ts'
 import { css } from '../design/css.ts'
 import { handoffButtonText, pullRequestActionControlOf } from '../pull-request-actions/pull-request-action-state.ts'
+import { closeReopenOfferOf } from '../pull-request-review/close-reopen.ts'
 import type { HandoffThread, MergeDialogState, PullRequestActionControl, PullRequestActionState } from '../pull-request-actions/pull-request-action-state.ts'
 import { MergePullRequestDialog, PullRequestActionPlace } from '../pull-request-actions/pull-request-action-view.ts'
 import type { ChosenLinesState } from '../pull-request-handoff/chosen-lines-state.ts'
@@ -626,6 +627,8 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
     loadFailure: options.loadFailure,
     diffFailure: options.files._tag === 'Failed' ? options.files.message : null,
     refusalNamesLoadedCommit: refusalNamesLoadedCommit(taskOf(review, 'summary')?.failure ?? null, loadedHeadShaOf(options.reviewFacts)),
+    closeReopen: closeReopenOfferOf(detail.state, facts.permitted.actions),
+    actionRunning: options.action.running !== null,
   }
   return [
     PanelParts.header(h, {

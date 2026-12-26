@@ -104,7 +104,10 @@ describe('PullRequestDetailPanel actions', () => {
         .toHaveAttribute('aria-busy', 'true')
         .expect(button('Marking ready…'))
         .toHaveAttribute('disabled', '')
-        .resolve(RunPullRequestAction, PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ output: { _tag: 'Done' } }))
+        .resolve(
+          RunPullRequestAction,
+          PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ pullRequest: target, action: ready, output: { _tag: 'Done' } }),
+        )
         .expectExact(...reads)
         .expect(Locator.attr('data-pr-action-outcome'))
         .toHaveText('Marked ready for review')
@@ -152,7 +155,10 @@ describe('PullRequestDetailPanel actions', () => {
           PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detailOf({ headSha: pushedHead })) }),
         )
         .expectExact(RunPullRequestAction.make({ pullRequest: target, action: squashAtSeenHead }), ReadPullRequestActivity.make({ pullRequest: target }))
-        .resolve(RunPullRequestAction, PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ output: { _tag: 'Done' } }))
+        .resolve(
+          RunPullRequestAction,
+          PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ pullRequest: target, action: squashAtSeenHead, output: { _tag: 'Done' } }),
+        )
         .expect(mergeDialog)
         .toBeAbsent()
         .expect(Locator.attr('data-pr-action-outcome'))
@@ -167,7 +173,14 @@ describe('PullRequestDetailPanel actions', () => {
       s.click(button('Merge'))
         .submit(Locator.tag('form'))
         .expectExact(RunPullRequestAction.make({ pullRequest: target, action: rebaseAtSeenHead }))
-        .resolve(RunPullRequestAction, PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ output: { _tag: 'HeadMoved', headSha: pushedHead } }))
+        .resolve(
+          RunPullRequestAction,
+          PullRequestDetailPanelMessage.SucceededRunPullRequestAction({
+            pullRequest: target,
+            action: rebaseAtSeenHead,
+            output: { _tag: 'HeadMoved', headSha: pushedHead },
+          }),
+        )
         .expect(mergeDialog)
         .toBeAbsent()
         .expect(HtmlLocator.role('alert'))
@@ -189,6 +202,8 @@ describe('PullRequestDetailPanel actions', () => {
         .resolve(
           RunPullRequestAction,
           PullRequestDetailPanelMessage.SucceededRunPullRequestAction({
+            pullRequest: target,
+            action: rebaseAtSeenHead,
             output: { _tag: 'Blocked', message: 'At least 1 approving review is required by reviewers with write access.' },
           }),
         )
@@ -205,6 +220,8 @@ describe('PullRequestDetailPanel actions', () => {
         .resolve(
           RunPullRequestAction,
           PullRequestDetailPanelMessage.SucceededRunPullRequestAction({
+            pullRequest: target,
+            action: rebaseAtSeenHead,
             output: {
               _tag: 'ForgeRequestFailed',
               host: ForgeHost.make('github.com'),
@@ -218,7 +235,14 @@ describe('PullRequestDetailPanel actions', () => {
       settleDetailReads(failed, readAgain())
         .click(button('Retry'))
         .expectExact(RunPullRequestAction.make({ pullRequest: target, action: rebaseAtSeenHead }))
-        .resolve(RunPullRequestAction, PullRequestDetailPanelMessage.FailedRunPullRequestAction({ message: 'Lost the connection to NOTREcode' }))
+        .resolve(
+          RunPullRequestAction,
+          PullRequestDetailPanelMessage.FailedRunPullRequestAction({
+            pullRequest: target,
+            action: rebaseAtSeenHead,
+            message: 'Lost the connection to NOTREcode',
+          }),
+        )
         .expectExact(...reads)
         .expect(HtmlLocator.role('alert'))
         .toHaveText('Lost the connection to NOTREcode')

@@ -1,6 +1,7 @@
 import type { Html } from '@effect/ui/html'
 import type { PullRequestActivity, ReviewPermissions } from '../../domain/pull-request-activity.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
+import type { CloseReopenAction } from './close-reopen.ts'
 import type { ShownDiff } from '../../domain/shown-diff.ts'
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import type { DiffSettings } from '../pull-request-detail/diff-settings-storage.ts'
@@ -37,6 +38,8 @@ export interface ReviewContext {
   readonly loadFailure: string | null
   readonly diffFailure: string | null
   readonly refusalNamesLoadedCommit: boolean
+  readonly closeReopen?: CloseReopenAction | null
+  readonly actionRunning?: boolean
 }
 
 export type ActivityDisplay =

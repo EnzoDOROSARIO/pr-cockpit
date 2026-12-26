@@ -5,6 +5,8 @@ import { PullRequestReviewOutput, ReviewerCandidatesOutput } from '../../contrac
 import { QuotedLines } from '../../domain/diff-placement.ts'
 import { DiffLineRef } from '../../domain/pull-request-review.ts'
 import { ReactionContent, ReviewVerdict } from '../../domain/pull-request-activity.ts'
+import { PullRequestTarget } from '../../domain/pull-request-target.ts'
+import { CloseReopenAction } from './close-reopen.ts'
 import { DraftReviewComment, PullRequestReviewWrite, ReviewAnchor, reviewAnchorKey, ReviewerRef } from '../../domain/pull-request-review.ts'
 import { WritingMode } from './writing-state.ts'
 
@@ -91,13 +93,16 @@ export const ReviewMessage = UiSchema.TaggedEnum({
   QuickApprovalCanConfirm: { commit: Schema.String },
   QuickApprovalExpired: { commit: Schema.String },
   ClickedGoToComment: { anchor: ReviewAnchor },
+  ClickedCloseReopen: { action: CloseReopenAction, pullRequest: PullRequestTarget, comment: Schema.NullOr(Schema.String) },
+  SettledCloseReopen: { action: CloseReopenAction, failure: Schema.NullOr(Schema.String) },
+  AbandonedCloseReopen: {},
   ToldWhetherSent: { taskKey: Schema.String, sent: Schema.Boolean },
   RestoredDrafts: { drafts: ReviewDrafts, setAsideAs: Schema.NullOr(Schema.String) },
   SucceededKeepDrafts: { change: ReviewDraftsChange, setAsideAs: Schema.NullOr(Schema.String) },
   FailedKeepDrafts: {},
   ChangedKeptDrafts: { change: ReviewDraftsChange },
-  SucceededWriteReview: { write: PullRequestReviewWrite, output: PullRequestReviewOutput },
-  FailedWriteReview: { write: PullRequestReviewWrite, message: Schema.String },
+  SucceededWriteReview: { pullRequest: PullRequestTarget, write: PullRequestReviewWrite, output: PullRequestReviewOutput },
+  FailedWriteReview: { pullRequest: PullRequestTarget, write: PullRequestReviewWrite, message: Schema.String },
   SucceededReadThreadComments: { threadId: Schema.String, cursor: Schema.String, output: ReviewThreadCommentsOutput },
   FailedReadThreadComments: { threadId: Schema.String, cursor: Schema.String, message: Schema.String },
   SucceededFindReviewers: { output: ReviewerCandidatesOutput },

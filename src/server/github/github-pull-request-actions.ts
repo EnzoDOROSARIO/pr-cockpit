@@ -16,6 +16,14 @@ export const GITHUB_MERGE_PULL_REQUEST_MUTATION = `mutation PrCockpitMergePullRe
   mergePullRequest(input: { pullRequestId: $pullRequestId, expectedHeadOid: $expectedHeadOid, mergeMethod: $mergeMethod }) { pullRequest { state } }
 }`
 
+export const GITHUB_CLOSE_PULL_REQUEST_MUTATION = `mutation PrCockpitClosePullRequest($pullRequestId: ID!) {
+  closePullRequest(input: { pullRequestId: $pullRequestId }) { pullRequest { state } }
+}`
+
+export const GITHUB_REOPEN_PULL_REQUEST_MUTATION = `mutation PrCockpitReopenPullRequest($pullRequestId: ID!) {
+  reopenPullRequest(input: { pullRequestId: $pullRequestId }) { pullRequest { state } }
+}`
+
 const GitHubActionPullRequest = Schema.Struct({
   id: Schema.String,
   state: Schema.Literals(['OPEN', 'CLOSED', 'MERGED']),
@@ -34,6 +42,14 @@ export const GitHubMarkReadyData = Schema.Struct({
 
 export const GitHubMergeData = Schema.Struct({
   mergePullRequest: Schema.NullOr(Schema.Struct({ pullRequest: Schema.NullOr(Schema.Struct({ state: Schema.String })) })),
+})
+
+export const GitHubClosePullRequestData = Schema.Struct({
+  closePullRequest: Schema.NullOr(Schema.Struct({ pullRequest: Schema.NullOr(Schema.Struct({ state: Schema.String })) })),
+})
+
+export const GitHubReopenPullRequestData = Schema.Struct({
+  reopenPullRequest: Schema.NullOr(Schema.Struct({ pullRequest: Schema.NullOr(Schema.Struct({ state: Schema.String })) })),
 })
 
 export const gitHubMergeMethods = { merge: 'MERGE', squash: 'SQUASH', rebase: 'REBASE' } as const satisfies Record<MergeMethod, string>

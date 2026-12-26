@@ -31,6 +31,7 @@ import type { PullRequestReviewState, ReviewAsk, ReviewFacts } from './pull-requ
 import { cancelQuickApprovalArmed, quickApprovalStandingOf, settleQuickApproval } from './quick-approval.ts'
 import { writingModeOf } from './writing-state.ts'
 
+const target = makePullRequestTarget(7)
 const facts: ReviewFacts = {
   headSha: 'aaaa',
   shownHeadSha: 'aaaa',
@@ -151,7 +152,7 @@ describe('reviewAfter: what is sent', () => {
     expect(sent.asks).toEqual([{ _tag: 'Write', write }])
     expect(after(sent.review, ReviewMessage.SubmittedField({ field: comment })).asks).toEqual([])
 
-    const done = ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } })
+    const done = ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Done' } })
     expect(after(sent.review, done)).toEqual({ review: initialReviewState, asks: [{ _tag: 'ReadAgain' }] })
     expect(fieldTextOf(after(sent.review, ReviewMessage.TypedText({ field: comment, text: 'Hello, and' }), done).review, comment)).toBe('Hello, and')
   })
@@ -164,7 +165,7 @@ describe('reviewAfter: what is sent', () => {
       throw new Error('the review was not sent')
     }
 
-    const refused = after(sent.review, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: 'bbbb' } }))
+    const refused = after(sent.review, ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'HeadMoved', headSha: 'bbbb' } }))
     expect(refused.review.drafts).toEqual(review.drafts)
     expect(refused.asks).toEqual([])
     expect(taskOf(refused.review, 'summary')?.failure).toEqual({ _tag: 'HeadMoved', headSha: 'bbbb' })
@@ -188,7 +189,7 @@ describe('reviewAfter: what is sent', () => {
     expect(sent.asks).toEqual([{ _tag: 'Write', write }])
 
     const grown = { ...sent.review, drafts: { ...sent.review.drafts, comments: [kept, later] } }
-    const done = after(grown, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } })).review
+    const done = after(grown, ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Done' } })).review
     expect(done).toMatchObject({ dialog: null, verdict: null, tasks: [], drafts: { comments: [later], texts: [] } })
   })
 })
@@ -216,11 +217,14 @@ describe('a write without an answer', () => {
   })
 
   it('stays marked when the answer is lost or unsure, and not when the forge refuses', () => {
-    const lost = after(sent, ReviewMessage.FailedWriteReview({ write, message: 'The connection closed' })).review
-    const unsure = after(sent, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })).review
+    const lost = after(sent, ReviewMessage.FailedWriteReview({ pullRequest: target, write, message: 'The connection closed' })).review
+    const unsure = after(
+      sent,
+      ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } }),
+    ).review
     expect([lost, unsure].map(review => unansweredWriteOf(review, 'comment'))).toEqual([write, write])
 
-    const refused = after(sent, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Blocked', message: 'No' } })).review
+    const refused = after(sent, ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Blocked', message: 'No' } })).review
     expect(refused.drafts).toEqual({ ...noReviewDrafts, texts: [{ field: comment, text: 'Hello' }] })
   })
 
@@ -234,7 +238,7 @@ describe('a write without an answer', () => {
     ).review
     const reply1 = { _tag: 'Reply', threadId: 'thread-1', body: 'Because' } as const
     expect(away.drafts).toEqual({ ...noReviewDrafts, unanswered: [reply1] })
-    const refused = after(away, ReviewMessage.SucceededWriteReview({ write: reply1, output: { _tag: 'Blocked', message: 'No' } })).review
+    const refused = after(away, ReviewMessage.SucceededWriteReview({ pullRequest: target, write: reply1, output: { _tag: 'Blocked', message: 'No' } })).review
     expect(refused.drafts).toEqual({ ...noReviewDrafts, texts: [{ field: reply, text: 'Because' }] })
   })
 
@@ -332,17 +336,20 @@ describe('a write without an answer', () => {
       expect(unchanged.drafts.unanswered).toEqual([write])
       expect(unchanged.tasks).toEqual([{ key, failure: null }])
 
-      const unconfirmed = after(unchanged, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })).review
+      const unconfirmed = after(
+        unchanged,
+        ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } }),
+      ).review
       expect(unconfirmed.drafts.unanswered).toEqual([write])
       expect(unconfirmed.tasks).toEqual([{ key, failure: { _tag: 'Failed', message: 'GitHub timed out' } }])
       expect(unansweredWriteOf(unconfirmed, key)).toEqual(write)
 
-      const lost = after(unchanged, ReviewMessage.FailedWriteReview({ write, message: 'The connection closed' })).review
+      const lost = after(unchanged, ReviewMessage.FailedWriteReview({ pullRequest: target, write, message: 'The connection closed' })).review
       expect(lost.drafts.unanswered).toEqual([write])
       expect(lost.tasks).toEqual([{ key, failure: { _tag: 'Failed', message: 'The connection closed' } }])
       expect(unansweredWriteOf(lost, key)).toEqual(write)
 
-      const done = after(unchanged, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } })).review
+      const done = after(unchanged, ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Done' } })).review
       expect(done.drafts.unanswered).toEqual([])
       expect(done.tasks).toEqual([])
     }
@@ -352,19 +359,23 @@ describe('a write without an answer', () => {
     const reviewWrite = { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: 'aaaa' } as const
     const settled: PullRequestReviewState = { ...initialReviewState, tasks: [{ key: 'summary', failure: null }] }
     expect(
-      after(settled, ReviewMessage.SucceededWriteReview({ write: reviewWrite, output: { _tag: 'Blocked', message: 'The review is locked.' } })).review.tasks,
+      after(
+        settled,
+        ReviewMessage.SucceededWriteReview({ pullRequest: target, write: reviewWrite, output: { _tag: 'Blocked', message: 'The review is locked.' } }),
+      ).review.tasks,
     ).toEqual([{ key: 'summary', failure: { _tag: 'Refused', message: 'The review is locked.' } }])
 
     const reaction = { _tag: 'SetReaction', subjectId: null, content: 'thumbs-up', reacted: true } as const
     const reactionReview: PullRequestReviewState = { ...initialReviewState, tasks: [{ key: 'reaction:description', failure: null }] }
-    expect(after(reactionReview, ReviewMessage.FailedWriteReview({ write: reaction, message: 'The connection closed' })).review.tasks).toEqual([
-      { key: 'reaction:description', failure: { _tag: 'Failed', message: 'The connection closed' } },
-    ])
+    expect(
+      after(reactionReview, ReviewMessage.FailedWriteReview({ pullRequest: target, write: reaction, message: 'The connection closed' })).review.tasks,
+    ).toEqual([{ key: 'reaction:description', failure: { _tag: 'Failed', message: 'The connection closed' } }])
 
     const edit = { _tag: 'EditComment', commentId: 'comment-1', place: 'conversation', body: 'Edited' } as const
     const editReview: PullRequestReviewState = { ...initialReviewState, tasks: [{ key: 'edit:comment-1', failure: null }] }
     expect(
-      after(editReview, ReviewMessage.SucceededWriteReview({ write: edit, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })).review.tasks,
+      after(editReview, ReviewMessage.SucceededWriteReview({ pullRequest: target, write: edit, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } }))
+        .review.tasks,
     ).toEqual([{ key: 'edit:comment-1', failure: { _tag: 'Failed', message: 'GitHub timed out' } }])
   })
 
@@ -396,7 +407,7 @@ describe('a write without an answer', () => {
     expect(sendingStored.kept).toEqual(drafts)
     expect(sendingStored.drafts).toEqual(otherBack.drafts)
 
-    const accepted = after(sendingStored, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } })).review
+    const accepted = after(sendingStored, ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Done' } })).review
     expect(accepted.drafts).toEqual(noReviewDrafts)
     expect(accepted.tasks).toEqual([])
     const acceptedChange = { before: sendingStored.kept, after: accepted.drafts }
@@ -466,12 +477,15 @@ describe('a write without an answer', () => {
       }> = [
         {
           name: 'HeadMoved',
-          answer: review => after(review, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'HeadMoved', headSha: 'bbbb' } })).review,
+          answer: review =>
+            after(review, ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'HeadMoved', headSha: 'bbbb' } })).review,
           expected: withoutWrite,
         },
         {
           name: 'Refused',
-          answer: review => after(review, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Blocked', message: 'The review is locked.' } })).review,
+          answer: review =>
+            after(review, ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Blocked', message: 'The review is locked.' } }))
+              .review,
           expected: withoutWrite,
         },
         {
@@ -479,14 +493,14 @@ describe('a write without an answer', () => {
           answer: review =>
             after(
               review,
-              ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } }),
+              ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } }),
               ReviewMessage.ToldWhetherSent({ taskKey: 'summary', sent: false }),
             ).review,
           expected: withoutWrite,
         },
         {
           name: 'Done',
-          answer: review => after(review, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } })).review,
+          answer: review => after(review, ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Done' } })).review,
           expected: noReviewDrafts,
         },
       ]
@@ -599,7 +613,7 @@ describe('a write without an answer', () => {
             verdict: 'comment',
             tasks: [{ key: 'summary', failure: null }],
           }
-          let heard = after(sending, ReviewMessage.SucceededWriteReview({ write, output })).review
+          let heard = after(sending, ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output })).review
           expect(heard.drafts, `${refusal} ${order.join(' then ')}`).toEqual(withoutWrite)
           const beforeEvents = heard
           for (const event of order) {
@@ -647,7 +661,7 @@ describe('a write without an answer', () => {
             kept: full,
             tasks: [{ key: 'reply:thread-1', failure: null }],
           }
-          let heard = after(sending, ReviewMessage.SucceededWriteReview({ write, output })).review
+          let heard = after(sending, ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output })).review
           const label = `reply ${refusal} ${order.join(' then ')}`
           expect(heard.drafts, label).toEqual(withoutWrite)
           for (const event of order) {
@@ -690,7 +704,10 @@ describe('a write without an answer', () => {
         verdict: 'comment',
         tasks: [{ key: 'summary', failure: null }],
       }
-      let heard = after(sending, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Blocked', message: 'The review is locked.' } })).review
+      let heard = after(
+        sending,
+        ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Blocked', message: 'The review is locked.' } }),
+      ).review
       for (const change of [changeThere, changeNotThere]) {
         heard = after(heard, ReviewMessage.ChangedKeptDrafts({ change })).review
       }
@@ -702,7 +719,7 @@ describe('a write without an answer', () => {
       heard = after(heard, ReviewMessage.ChangedKeptDrafts({ change: added.change })).review
       expect(heard.drafts).toEqual(full)
       const resentStored = after(resent, ReviewMessage.SucceededKeepDrafts({ change: added.change, setAsideAs: added.setAsideAs })).review
-      const accepted = after(resentStored, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } })).review
+      const accepted = after(resentStored, ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Done' } })).review
       const removed = yield* keepReviewDrafts(target7, { before: accepted.kept, after: accepted.drafts })
       heard = after(heard, ReviewMessage.ChangedKeptDrafts({ change: removed.change })).review
       expect(heard.drafts).toEqual(noReviewDrafts)
@@ -724,7 +741,9 @@ describe('a write without an answer', () => {
   it('remembers only a refused write that is kept as unanswered', () => {
     const write = { _tag: 'SetReaction', subjectId: null, content: 'thumbs-up', reacted: true } as const
     const review = withDrafts({ unanswered: [write] })
-    expect(after(review, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Blocked', message: 'No' } })).review.refusedWrites).toEqual([])
+    expect(
+      after(review, ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Blocked', message: 'No' } })).review.refusedWrites,
+    ).toEqual([])
   })
 })
 
@@ -1134,7 +1153,11 @@ describe('the rule for the commits shown when the window opens, walked over ever
     }
     const runningWrite = isTaskRunning(taskOf(review, 'summary')) ? review.drafts.unanswered.find(write => write._tag === 'SubmitReview') : undefined
     if (runningWrite !== undefined) {
-      const acceptedReview = reviewAfter(review, ReviewMessage.SucceededWriteReview({ write: runningWrite, output: { _tag: 'Done' } }), facts).review
+      const acceptedReview = reviewAfter(
+        review,
+        ReviewMessage.SucceededWriteReview({ pullRequest: target, write: runningWrite, output: { _tag: 'Done' } }),
+        facts,
+      ).review
       const acceptedCloses = open && acceptedReview.dialog !== 'submit'
       steps.push(
         {
@@ -1157,7 +1180,8 @@ describe('the rule for the commits shown when the window opens, walked over ever
           name: 'send gets no answer',
           next: {
             ...state,
-            review: reviewAfter(review, ReviewMessage.FailedWriteReview({ write: runningWrite, message: 'The connection closed' }), facts).review,
+            review: reviewAfter(review, ReviewMessage.FailedWriteReview({ pullRequest: target, write: runningWrite, message: 'The connection closed' }), facts)
+              .review,
             submitted: { body: runningWrite.body, comments: runningWrite.comments },
           },
         },
@@ -1538,7 +1562,7 @@ describe('writing modes follow the text and the dialog', () => {
     expect(isTaskRunning(taskOf(starting.review, 'comment'))).toBe(true)
     const previewing = after(starting.review, ReviewMessage.SelectedWritingMode({ field: comment, mode: 'preview', focusTextarea: false }))
     expect(writingModeOf(previewing.review.writing, reviewFieldKey(comment))).toBe('preview')
-    const sent = after(previewing.review, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } }))
+    const sent = after(previewing.review, ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Done' } }))
     expect(fieldTextOf(sent.review, comment)).toBeNull()
     expect(writingModeOf(sent.review.writing, reviewFieldKey(comment))).toBe('write')
   })
@@ -1571,11 +1595,11 @@ describe('writing modes follow the text and the dialog', () => {
     const starting = after(previewing.review, ReviewMessage.SubmittedField({ field: comment }))
     expect(isTaskRunning(taskOf(starting.review, 'comment'))).toBe(true)
     expect(writingModeOf(starting.review.writing, reviewFieldKey(comment))).toBe('preview')
-    const failed = after(starting.review, ReviewMessage.FailedWriteReview({ write, message: 'answer lost' }))
+    const failed = after(starting.review, ReviewMessage.FailedWriteReview({ pullRequest: target, write, message: 'answer lost' }))
     expect(fieldTextOf(failed.review, comment)).toBe('Hello')
     expect(writingModeOf(failed.review.writing, reviewFieldKey(comment))).toBe('preview')
 
-    const refused = after(starting.review, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Blocked', message: 'not now' } }))
+    const refused = after(starting.review, ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Blocked', message: 'not now' } }))
     expect(fieldTextOf(refused.review, comment)).toBe('Hello')
     expect(writingModeOf(refused.review.writing, reviewFieldKey(comment))).toBe('preview')
   })
@@ -1590,7 +1614,7 @@ describe('writing modes follow the text and the dialog', () => {
     )
     const starting = after(previewing.review, ReviewMessage.SubmittedField({ field: comment }))
     expect(writingModeOf(starting.review.writing, reviewFieldKey(comment))).toBe('preview')
-    const sent = after(starting.review, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } }))
+    const sent = after(starting.review, ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Done' } }))
     expect(fieldTextOf(sent.review, comment)).toBeNull()
     expect(writingModeOf(sent.review.writing, reviewFieldKey(comment))).toBe('write')
   })

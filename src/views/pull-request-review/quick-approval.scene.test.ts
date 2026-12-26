@@ -220,7 +220,7 @@ const detailChanged = (s: Effect.Success<ReturnType<typeof sceneOf>>, shown: Pul
   return s
 }
 
-const accepted = (write: PullRequestReviewWrite) => reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } }))
+const accepted = (write: PullRequestReviewWrite) => reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Done' } }))
 
 const classTokensOf = (s: Effect.Success<ReturnType<typeof sceneOf>>, locator: Locator.Locator) => {
   const [node] = s.all(locator)
@@ -454,7 +454,7 @@ describe('Pull request panel: quick approval', () => {
       same.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
       same.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: seenHead } })),
+        reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: seenHead } })),
       )
       same.expect(button('Approve')).toHaveAttribute('aria-disabled', 'false')
       same
@@ -479,7 +479,7 @@ describe('Pull request panel: quick approval', () => {
       moved.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
       moved.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
+        reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
       )
       moved.expect(quick('blocked')).toHaveAttribute('aria-disabled', 'true').expect(status).toHaveText('New commits were pushed: load them before approving.')
       moved.click(button('Approve')).expectNone()
@@ -498,7 +498,13 @@ describe('Pull request panel: quick approval', () => {
       moved.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite(pushedHead) }))
       moved.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(pushedHead), output: { _tag: 'Blocked', message: 'The review is locked.' } })),
+        reviewing(
+          ReviewMessage.SucceededWriteReview({
+            pullRequest: target,
+            write: approvalWrite(pushedHead),
+            output: { _tag: 'Blocked', message: 'The review is locked.' },
+          }),
+        ),
       )
     }),
   )
@@ -511,7 +517,7 @@ describe('Pull request panel: quick approval', () => {
       s.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
       s.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
+        reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
       )
       s.click(button('Load new commits'))
         .expectExact(RefreshPullRequest.make({ pullRequest: target }))
@@ -540,7 +546,9 @@ describe('Pull request panel: quick approval', () => {
       s.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
       s.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })),
+        reviewing(
+          ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } }),
+        ),
       )
       s.expect(maybeSent).toExist()
       s.expect(maybeSent).toHaveText(/no answer has come back here/u)
@@ -564,7 +572,9 @@ describe('Pull request panel: quick approval', () => {
       another.expect(button('Approve')).toHaveAttribute('aria-disabled', 'false')
       s.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'Blocked', message: 'The review is locked.' } })),
+        reviewing(
+          ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'Blocked', message: 'The review is locked.' } }),
+        ),
       )
       s.expect(maybeSent).toBeAbsent()
     }),
@@ -578,7 +588,9 @@ describe('Pull request panel: quick approval', () => {
       s.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
       s.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })),
+        reviewing(
+          ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } }),
+        ),
       )
       s.click(button('It is there'))
       expect(s.current.pending.some(entry => entry.command.name === 'pr-cockpit/WritePullRequestReview')).toBe(false)
@@ -746,7 +758,9 @@ describe('Pull request panel: quick approval', () => {
       })
       sending.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'Blocked', message: 'The review is locked.' } })),
+        reviewing(
+          ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'Blocked', message: 'The review is locked.' } }),
+        ),
       )
       sending.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detail) }))
       sending.expect(button('Approve')).toExist()
@@ -860,7 +874,9 @@ describe('Pull request panel: quick approval', () => {
       raced.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
       raced.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })),
+        reviewing(
+          ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } }),
+        ),
       )
       raced.click(button('Conversation')).expectExact(ReadPullRequestActivity.make({ pullRequest: target }))
       const oldActivityRead = raced.current.pending.find(entry => entry.command.name === 'pr-cockpit/ReadPullRequestActivity')
@@ -904,7 +920,9 @@ describe('Pull request panel: quick approval', () => {
       notThere.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
       notThere.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })),
+        reviewing(
+          ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } }),
+        ),
       )
       notThere.subscription(
         draftsChanges,
@@ -940,7 +958,9 @@ describe('Pull request panel: quick approval', () => {
       s.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
       s.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })),
+        reviewing(
+          ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } }),
+        ),
       )
       s.subscription(
         draftsChanges,
@@ -1040,7 +1060,9 @@ describe('Pull request panel: quick approval', () => {
       s.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
       s.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'Blocked', message: 'The review is locked.' } })),
+        reviewing(
+          ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'Blocked', message: 'The review is locked.' } }),
+        ),
       )
     }),
   )
@@ -1053,7 +1075,7 @@ describe('Pull request panel: quick approval', () => {
       s.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
       s.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
+        reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
       )
       s.click(button('Load new commits'))
         .expectExact(RefreshPullRequest.make({ pullRequest: target }))
@@ -1092,7 +1114,7 @@ describe('Pull request panel: quick approval', () => {
       s.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
       s.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
+        reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
       )
       s.expect(quick('blocked')).toHaveAttribute('aria-disabled', 'true')
       s.expect(button('Load new commits')).toExist()
@@ -1140,7 +1162,7 @@ describe('Pull request panel: quick approval', () => {
         s.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
         s.resolve(
           WritePullRequestReview,
-          reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
+          reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
         )
         s.expect(problem).toHaveText('New commits were pushed since you read this diff.')
         s.subscription('refetch-signals', PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target }))
@@ -1163,7 +1185,13 @@ describe('Pull request panel: quick approval', () => {
         s.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite(pushedHead) }))
         s.resolve(
           WritePullRequestReview,
-          reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(pushedHead), output: { _tag: 'Blocked', message: 'The review is locked.' } })),
+          reviewing(
+            ReviewMessage.SucceededWriteReview({
+              pullRequest: target,
+              write: approvalWrite(pushedHead),
+              output: { _tag: 'Blocked', message: 'The review is locked.' },
+            }),
+          ),
         )
       }),
   )
@@ -1178,7 +1206,9 @@ describe('Pull request panel: quick approval', () => {
         afterFailure.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
         afterFailure.resolve(
           WritePullRequestReview,
-          reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })),
+          reviewing(
+            ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } }),
+          ),
         )
         afterFailure.expect(maybeSent).toExist()
         afterFailure.expect(problem).toHaveText('GitHub timed out')
@@ -1196,7 +1226,10 @@ describe('Pull request panel: quick approval', () => {
         beforeFailure.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
         beforeFailure.click(button('Conversation'))
         settleActivityRead(beforeFailure, makePullRequestActivity({ reviews: [makeSubmittedReview({ viewerDidAuthor: true, commitSha: seenHead })] }))
-        beforeFailure.resolve(WritePullRequestReview, reviewing(ReviewMessage.FailedWriteReview({ write: approvalWrite(), message: 'The connection closed' })))
+        beforeFailure.resolve(
+          WritePullRequestReview,
+          reviewing(ReviewMessage.FailedWriteReview({ pullRequest: target, write: approvalWrite(), message: 'The connection closed' })),
+        )
         beforeFailure.expect(maybeSent).toBeAbsent()
         beforeFailure.expect(problem).toBeAbsent()
         beforeFailure.expect(quick('approved')).toHaveText('You approved')
@@ -1256,7 +1289,9 @@ describe('Pull request panel: quick approval', () => {
       expect(classTokensOf(ready, quick('sending'))).toEqual(expect.arrayContaining(handoffButtonStyle.split(' ')))
       ready.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'Blocked', message: 'The review is locked.' } })),
+        reviewing(
+          ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'Blocked', message: 'The review is locked.' } }),
+        ),
       )
     }),
   )
@@ -1322,7 +1357,7 @@ describe('Pull request panel: quick approval', () => {
       s.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
       s.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
+        reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
       )
       s.click(button('Load new commits'))
         .expectExact(RefreshPullRequest.make({ pullRequest: target }))
@@ -1346,7 +1381,7 @@ describe('Pull request panel: quick approval', () => {
       s.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
       s.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
+        reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
       )
       s.click(button('Submit review')).expectExact(ReadPullRequestFiles.make({ pullRequest: target }))
       s.resolve(
@@ -1375,7 +1410,7 @@ describe('Pull request panel: quick approval', () => {
       s.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
       s.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
+        reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
       )
       s.click(button('Load new commits'))
         .expectExact(RefreshPullRequest.make({ pullRequest: target }))
@@ -1408,7 +1443,7 @@ describe('Pull request panel: quick approval', () => {
       files.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
       files.resolve(
         WritePullRequestReview,
-        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
+        reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(), output: { _tag: 'HeadMoved', headSha: pushedHead } })),
       )
       files
         .click(button('Load new commits'))

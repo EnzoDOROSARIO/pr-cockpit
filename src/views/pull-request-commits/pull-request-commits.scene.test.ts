@@ -676,7 +676,10 @@ describe('Pull request panel: commits of a pull request', () => {
         `This review goes to commit ${shaHead.slice(0, 7)}. It covers all the changes of the pull request, not only commit ${sha2.slice(0, 7)}.`,
       )
       s.submit(submitForm).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite(shaHead) }))
-      s.resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(shaHead), output: { _tag: 'Done' } })))
+      s.resolve(
+        WritePullRequestReview,
+        reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(shaHead), output: { _tag: 'Done' } })),
+      )
       yield* settleAfterWrite(s)
 
       const quick = yield* filesScene()
@@ -690,7 +693,10 @@ describe('Pull request panel: commits of a pull request', () => {
         .subscription(quickGuardKey(shaHead), reviewing(ReviewMessage.QuickApprovalCanConfirm({ commit: shaHead })))
         .click(button('Confirm approve?'))
         .expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite(shaHead) }))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(shaHead), output: { _tag: 'Done' } })))
+        .resolve(
+          WritePullRequestReview,
+          reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: approvalWrite(shaHead), output: { _tag: 'Done' } })),
+        )
         .resolve(...quickFocused)
         .expect(Locator.attr('data-pr-quick-approval', 'approved'))
         .toHaveText('You approved')

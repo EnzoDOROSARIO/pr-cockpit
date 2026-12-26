@@ -20,6 +20,8 @@ const created = Date.parse('2026-12-01T09:00:00Z')
 
 const squash = PullRequestAction.cases.merge.make({ method: 'squash', expectedHeadSha: head })
 const ready = PullRequestAction.cases.ready.make({})
+const close = PullRequestAction.cases.close.make({})
+const reopen = PullRequestAction.cases.reopen.make({})
 
 const sevenWith = (overrides: PullRequestDetailOverrides = {}) =>
   makePullRequestDetail({ number: 7, title: 'Add the merge queue', headSha: head, updatedAt: '2026-12-13T10:00:00Z', ...overrides })
@@ -163,6 +165,54 @@ describe('PullRequestActions.run', () => {
       expect(after._tag === 'Found' && after.detail.isDraft).toBe(false)
       const [link] = yield* server.store.listThreadLinks(threadId)
       expect(link?.snapshot?.isDraft).toBe(false)
+    }),
+  )
+
+  it.effect('closes and reopens through the operation, and an already closed or merged pull request is not a permission problem', () =>
+    Effect.gen(function* () {
+      const capabilities = { actions: ['merge', 'ready', 'close', 'reopen'] as const, mergeMethods: ['squash', 'rebase'] as const }
+      const { server, forge } = yield* serverWith({ capabilities })
+      expect(yield* server.actions.run({ pullRequest: target, action: close })).toEqual({ _tag: 'Done' })
+      expect(forge.actionRuns().at(-1)).toEqual({ pullRequest: target, action: close })
+      const closed = yield* server.details.detail(target)
+      expect(closed._tag === 'Found' && closed.detail.state).toBe('closed')
+
+      expect(yield* server.actions.run({ pullRequest: target, action: close })).toEqual({ _tag: 'Done' })
+      expect(yield* server.actions.run({ pullRequest: target, action: reopen })).toEqual({ _tag: 'Done' })
+      const opened = yield* server.details.detail(target)
+      expect(opened._tag === 'Found' && opened.detail.state).toBe('open')
+
+      const closedWithoutClosePermission = yield* serverWith({
+        capabilities,
+        details: [
+          sevenWith({
+            state: 'closed',
+            closedAt: '2026-12-13T10:00:00Z',
+            merge: { status: 'clean', allowedMergeMethods: ['squash'], defaultMergeMethod: 'squash', viewerPermissions: ['reopen'] },
+          }),
+        ],
+      })
+      expect(yield* closedWithoutClosePermission.server.actions.run({ pullRequest: target, action: close })).toEqual({ _tag: 'Done' })
+      expect(closedWithoutClosePermission.forge.actionRuns()).toHaveLength(1)
+
+      const merged = yield* serverWith({
+        capabilities,
+        details: [
+          sevenWith({
+            state: 'merged',
+            mergedAt: '2026-12-13T10:00:00Z',
+            merge: { status: 'clean', allowedMergeMethods: ['squash'], defaultMergeMethod: 'squash', viewerPermissions: [] },
+          }),
+        ],
+      })
+      expect(yield* merged.server.actions.run({ pullRequest: target, action: close })).toEqual({
+        _tag: 'Blocked',
+        message: 'octo-org/octo-repo#7 is already merged.',
+      })
+      expect(yield* merged.server.actions.run({ pullRequest: target, action: reopen })).toEqual({
+        _tag: 'Blocked',
+        message: 'octo-org/octo-repo#7 is already merged.',
+      })
     }),
   )
 

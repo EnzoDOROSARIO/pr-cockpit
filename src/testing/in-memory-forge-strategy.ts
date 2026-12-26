@@ -2,7 +2,7 @@ import { DateTime, Effect, Option, Schema } from 'effect'
 import { preferredBranchPullRequest } from '../domain/branch-pull-request.ts'
 import type { ForgeCapabilities } from '../domain/forge-capabilities.ts'
 import type { ForgeRateLimit } from '../domain/forge-rate-limit.ts'
-import { ForgeHost, repositoryKey } from '../domain/forge-repository.ts'
+import { ForgeHost, repositoryKey, repositorySlug } from '../domain/forge-repository.ts'
 import type { RepositoryRef } from '../domain/forge-repository.ts'
 import type { PullRequestAction, PullRequestActionResult } from '../domain/pull-request-action.ts'
 import type { PullRequestActivity, PullRequestComment } from '../domain/pull-request-activity.ts'
@@ -534,6 +534,32 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
         return { _tag: 'NotPermitted', message: 'In-memory forge: the viewer may not mark this pull request ready' } satisfies PullRequestActionResult
       }
       details.set(pullRequestTargetKey(pullRequestTargetOf(detail)), { ...detail, isDraft: false, merge: { ...detail.merge, status: 'clean' } })
+      return done
+    }
+    if (action._tag === 'close' || action._tag === 'reopen') {
+      if (detail.state === 'merged') {
+        return {
+          _tag: 'Blocked',
+          message: `${repositorySlug(detail.repository)}#${detail.number} is already merged.`,
+        } satisfies PullRequestActionResult
+      }
+      const already = action._tag === 'close' ? detail.state === 'closed' : detail.state === 'open'
+      if (already) {
+        return done
+      }
+      if (!may.includes(action._tag)) {
+        return {
+          _tag: 'NotPermitted',
+          message: `In-memory forge: the viewer may not ${action._tag} this pull request`,
+        } satisfies PullRequestActionResult
+      }
+      const now = yield* DateTime.now
+      details.set(pullRequestTargetKey(pullRequestTargetOf(detail)), {
+        ...detail,
+        state: action._tag === 'close' ? 'closed' : 'open',
+        closedAt: action._tag === 'close' ? now : null,
+        updatedAt: now,
+      })
       return done
     }
     if (detail.headSha !== action.expectedHeadSha) {

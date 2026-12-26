@@ -33,12 +33,16 @@ const pushedHead = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567'
 const actions: Readonly<Record<PullRequestAction['_tag'], PullRequestAction>> = {
   ready: PullRequestAction.cases.ready.make({}),
   merge: PullRequestAction.cases.merge.make({ method: 'squash', expectedHeadSha: seenHead }),
+  close: PullRequestAction.cases.close.make({}),
+  reopen: PullRequestAction.cases.reopen.make({}),
 }
 
 /** What GitHub answers when it accepts each action's mutation, as `runMutation` reads it. */
 const gitHubAccepts: Readonly<Record<PullRequestAction['_tag'], { readonly field: string; readonly data: unknown }>> = {
   ready: { field: 'markPullRequestReadyForReview', data: { pullRequest: { isDraft: false } } },
   merge: { field: 'mergePullRequest', data: { pullRequest: { state: 'MERGED' } } },
+  close: { field: 'closePullRequest', data: { pullRequest: { state: 'CLOSED' } } },
+  reopen: { field: 'reopenPullRequest', data: { pullRequest: { state: 'OPEN' } } },
 }
 
 interface World {

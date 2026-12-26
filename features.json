@@ -5636,6 +5636,65 @@
           "test": "removes the counted comments on confirm and keeps the summary, unfinished text and edited kept comment text"
         }
       ]
+    },
+    {
+      "id": "close-reopen-pull-request",
+      "title": "Close or reopen a pull request, with a comment when wanted",
+      "summary": "Close and reopen are pull request actions on the domain, operation, GitHub mutations closePullRequest/reopenPullRequest and the in-memory forge. The conversation comment box offers one secondary button beside Comment: Close pull request or Close with comment on an open pull request (drafts included), Reopen pull request or Reopen with comment when closed, never on a merged one, and only when the forge can do it and viewerPermissions allow it; without comment rights only the button without a comment is offered. Closing with a comment posts the comment first through the wrote-review path and its unanswered protection, then runs the action; a refused or failed comment closes nothing and keeps the text, an unconfirmed comment shows the maybe-sent notice and pressing again does not send it twice. A post-comment action failure shows the exact sentence with a button that retries only the close or reopen. While either write runs both buttons are disabled and the pressed one says Closing… or Reopening…; text typed meanwhile stays and is not sent; another window or pull request never gets the close; merge and ready do not start alongside. An already closed close or open reopen succeeds, a merged pull request is named in plain words, and a reopening GitHub refuses shows GitHub’s reason. No confirmation is asked, closing is not styled dangerous, and after the action everything is read again so summary, list and timeline show the new state.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.runAction", "prCockpit.pullRequests.writeReview"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/domain/pull-request-action.test.ts",
+          "test": "lets close and reopen run when the forge and viewer allow them, and refuses each otherwise"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-actions.test.ts",
+          "test": "closes an open pull request with closePullRequest on its node id, and answers done for one already closed without mutating"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-actions.test.ts",
+          "test": "reopens a closed pull request with reopenPullRequest, answers done when already open, and shows GitHub’s reason when refused"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-actions.test.ts",
+          "test": "closes and reopens through the operation, and an already closed or merged pull request is not a permission problem"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/close-reopen.test.ts",
+          "test": "sends the comment first, then closes or reopens only after it is accepted, emptying the box"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-review/close-reopen.test.ts",
+          "test": "keeps the comment box emptied and reports the reason when the comment was posted but closing failed, then retries only closing"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/close-reopen-actions.story.test.ts",
+          "test": "drops the close when the panel moved to another pull request while the comment was being sent"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/close-reopen.scene.test.ts",
+          "test": "offers Close pull request, becomes Close with comment when typing, sends the comment first then closes"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/close-reopen.scene.test.ts",
+          "test": "shows the exact failure sentence after a posted comment and retries only closing"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/close-reopen.scene.test.ts",
+          "test": "offers no button without the right or on a merged pull request, and only the no-comment button when comment is not allowed"
+        }
+      ]
     }
   ]
 }

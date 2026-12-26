@@ -7,6 +7,7 @@ import { StartPullRequestThreadOutput } from '../../contracts/pull-request-start
 import { RefetchReason } from '../../contracts/pull-request-refresh-contracts.ts'
 import { MergeMethod } from '../../domain/forge-capabilities.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
+import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import { ChosenLinesMessage } from '../pull-request-handoff/chosen-lines-message.ts'
 import { ChangedImageMessage } from './changed-image-message.ts'
 import { PatchExpansionMessage } from './patch-expansion-message.ts'
@@ -115,8 +116,8 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   RequestedCloseMergeDialog: {},
   SelectedMergeMethod: { method: MergeMethod },
   SubmittedMergeForm: {},
-  SucceededRunPullRequestAction: { output: PullRequestActionOutput },
-  FailedRunPullRequestAction: { message: Schema.String },
+  SucceededRunPullRequestAction: { pullRequest: PullRequestTarget, action: PullRequestAction, output: PullRequestActionOutput },
+  FailedRunPullRequestAction: { pullRequest: PullRequestTarget, action: PullRequestAction, message: Schema.String },
   ClickedRetryPullRequestAction: {},
   ClickedReviewNewCommits: {},
   ClickedFixChecks: {},

@@ -452,7 +452,7 @@ describe('Pull request panel: unchanged lines around hunks', () => {
             throw new Error('expected a pending review write')
           }
           const args = yield* Schema.decodeUnknownEffect(WriteArgs)(entry.command.args)
-          s.resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: args.write, output: { _tag: 'Done' } })))
+          s.resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: args.write, output: { _tag: 'Done' } })))
           settleAfterWrite(s, freshFile)
           return args.write
         })

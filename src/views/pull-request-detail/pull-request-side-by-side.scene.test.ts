@@ -184,7 +184,7 @@ const settleReviewWrite = (s: Scene, write: PullRequestReviewWrite) =>
   s.resolve(
     WritePullRequestReview,
     PullRequestDetailPanelMessage.GotReviewMessage({
-      message: ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Unconfirmed', message: 'Not confirmed' } }),
+      message: ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Unconfirmed', message: 'Not confirmed' } }),
     }),
   )
 

@@ -73,7 +73,7 @@ const panelSceneOf = (activity: PullRequestActivity, threads: ReadonlyArray<Link
 const conversationScene = (activity: PullRequestActivity, threads: ReadonlyArray<LinkedThread> = []) =>
   Effect.map(panelSceneOf(activity, threads), s => settleActivityRead(s.click(button('Conversation')), activity))
 
-const accepted = (write: PullRequestReviewWrite) => reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } }))
+const accepted = (write: PullRequestReviewWrite) => reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Done' } }))
 const focused = [HtmlCommand.Focus, { found: true }] as const
 
 const openFilterMenu = (s: Effect.Success<ReturnType<typeof conversationScene>>) =>
@@ -351,7 +351,10 @@ describe('Pull request panel: filter and order the conversation', () => {
         .type(textbox('Reply to the thread on src/queue.ts, line 2'), reply.body)
         .submit(Locator.attr('data-pr-review-form', 'Reply'))
         .expectExact(WritePullRequestReview.make({ pullRequest: target, write: reply }))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write: reply, output: { _tag: 'HeldInPendingReview' } })))
+        .resolve(
+          WritePullRequestReview,
+          reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write: reply, output: { _tag: 'HeldInPendingReview' } })),
+        )
       settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity })
       s.expect(Locator.attr('data-pr-held-reply', 'held-thread')).toExist()
       s.expect(filterMenu).toBeAbsent()
@@ -511,7 +514,7 @@ describe('Pull request panel: filter and order the conversation', () => {
         .type(textbox('Reply to the thread on src/queue.ts, line 2'), reply.body)
         .submit(Locator.attr('data-pr-review-form', 'Reply'))
         .expectExact(WritePullRequestReview.make({ pullRequest: target, write: reply }))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.FailedWriteReview({ write: reply, message: 'The connection closed' })))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.FailedWriteReview({ pullRequest: target, write: reply, message: 'The connection closed' })))
       s.click(button('It is there'))
       settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity })
       s.expect(Locator.attr('data-pr-thread', 'resolved-thread')).toExist()
@@ -545,7 +548,7 @@ describe('Pull request panel: filter and order the conversation', () => {
         .type(textbox('Reply to the thread on src/queue.ts, line 2'), reply.body)
         .submit(Locator.attr('data-pr-review-form', 'Reply'))
         .expectExact(WritePullRequestReview.make({ pullRequest: target, write: reply }))
-        .resolve(WritePullRequestReview, reviewing(ReviewMessage.FailedWriteReview({ write: reply, message: 'The connection closed' })))
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.FailedWriteReview({ pullRequest: target, write: reply, message: 'The connection closed' })))
       s.click(button('It is not there'))
       s.expect(Locator.attr('data-pr-thread', 'resolved-thread')).toExist()
       s.click(Locator.inside(Locator.attr('data-pr-review-form', 'Reply'), button('Cancel')))

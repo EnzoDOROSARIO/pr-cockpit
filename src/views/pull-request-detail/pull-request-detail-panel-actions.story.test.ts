@@ -31,9 +31,12 @@ import { ReadPullRequestViewedFiles } from '../pull-request-viewed-files/viewed-
 import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
 
 const target = makePullRequestTarget(7)
+const otherTarget = makePullRequestTarget(8)
 const head = 'f3c2a1b0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4'
 const green = makePullRequestDetail({ number: 7, title: 'Add the merge queue', headSha: head })
+const otherGreen = makePullRequestDetail({ number: 8, title: 'Another pull request', headSha: head })
 const squash = PullRequestAction.cases.merge.make({ method: 'squash', expectedHeadSha: head })
+const closeAction = PullRequestAction.cases.close.make({})
 
 const reads = [
   ReadPullRequestDetail.make({ pullRequest: target }),
@@ -88,7 +91,10 @@ describe('PullRequestDetailPanel actions story', () => {
       expect(s.model.mergeDialog).toBeNull()
       s.expectExact(RunPullRequestAction.make({ pullRequest: target, action: squash }))
 
-      s.resolve(RunPullRequestAction, PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ output: { _tag: 'Done' } }))
+      s.resolve(
+        RunPullRequestAction,
+        PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ pullRequest: target, action: squash, output: { _tag: 'Done' } }),
+      )
       expect(s.model.action).toEqual({ running: null, outcome: { _tag: 'Merged' }, lastAction: squash })
       s.expectExact(...reads)
       settleDetailReads(s, { detail: makeFoundDetailPage({ ...green, state: 'merged' }) })
@@ -99,13 +105,19 @@ describe('PullRequestDetailPanel actions story', () => {
     Effect.gen(function* () {
       const s = yield* storyWith()
       s.send(PullRequestDetailPanelMessage.ClickedMerge()).send(PullRequestDetailPanelMessage.SubmittedMergeForm())
-      s.resolve(RunPullRequestAction, PullRequestDetailPanelMessage.FailedRunPullRequestAction({ message: 'Lost the connection to NOTREcode' }))
+      s.resolve(
+        RunPullRequestAction,
+        PullRequestDetailPanelMessage.FailedRunPullRequestAction({ pullRequest: target, action: squash, message: 'Lost the connection to NOTREcode' }),
+      )
       expect(s.model.action.outcome).toEqual({ _tag: 'Failed', message: 'Lost the connection to NOTREcode' })
       s.expectExact(...reads)
       settleDetailReads(s, { detail: makeFoundDetailPage(green), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
 
       s.send(PullRequestDetailPanelMessage.ClickedRetryPullRequestAction()).expectExact(RunPullRequestAction.make({ pullRequest: target, action: squash }))
-      s.resolve(RunPullRequestAction, PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ output: { _tag: 'HeadMoved', headSha: 'abc123' } }))
+      s.resolve(
+        RunPullRequestAction,
+        PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ pullRequest: target, action: squash, output: { _tag: 'HeadMoved', headSha: 'abc123' } }),
+      )
       expect(s.model.action.outcome).toEqual({ _tag: 'HeadMoved', headSha: 'abc123' })
       settleDetailReads(s, { detail: makeFoundDetailPage(green), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
 
@@ -121,13 +133,16 @@ describe('PullRequestDetailPanel actions story', () => {
       const reviewWrite = { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: head } as const
       s.send(
         PullRequestDetailPanelMessage.GotReviewMessage({
-          message: ReviewMessage.SucceededWriteReview({ write: reviewWrite, output: { _tag: 'HeadMoved', headSha: 'abc123' } }),
+          message: ReviewMessage.SucceededWriteReview({ pullRequest: target, write: reviewWrite, output: { _tag: 'HeadMoved', headSha: 'abc123' } }),
         }),
       )
       expect(s.model.heldHead).toBe('abc123')
       expect(s.model.newestHead?.sha).toBe('abc123')
       s.send(PullRequestDetailPanelMessage.ClickedMerge()).send(PullRequestDetailPanelMessage.SubmittedMergeForm())
-      s.resolve(RunPullRequestAction, PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ output: { _tag: 'HeadMoved', headSha: 'def456' } }))
+      s.resolve(
+        RunPullRequestAction,
+        PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ pullRequest: target, action: squash, output: { _tag: 'HeadMoved', headSha: 'def456' } }),
+      )
       expect(s.model.newestHead?.sha).toBe('def456')
       expect(s.model.heldHead).toBeNull()
       settleDetailReads(s, { detail: makeFoundDetailPage(green), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
@@ -199,6 +214,85 @@ describe('PullRequestDetailPanel actions story', () => {
       s.send(PullRequestDetailPanelMessage.GotReviewMessage({ message: ReviewMessage.OpenedDialog({ dialog: 'submit' }) }))
       expect(s.model.review.dialog).toBe('submit')
       expect(s.model.review.shownShas).toEqual([third])
+    }),
+  )
+
+  it.effect('settles an action answer only for the action still running on this pull request, leaving a reopened merge dialog alone', () =>
+    Effect.gen(function* () {
+      const idle = { running: null, outcome: null, lastAction: null }
+      const s = yield* storyWith()
+      s.send(PullRequestDetailPanelMessage.ClickedMerge()).send(PullRequestDetailPanelMessage.SubmittedMergeForm())
+      expect(s.model.action).toEqual({ running: 'merge', outcome: null, lastAction: squash })
+      s.send(PullRequestDetailPanelMessage.ClickedReviewNewCommits())
+      expect(s.model.action).toEqual(idle)
+      settleDetailReads(s, { detail: makeFoundDetailPage(green), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
+      s.send(PullRequestDetailPanelMessage.ClickedMerge())
+      expect(s.model.mergeDialog).not.toBeNull()
+      s.resolve(
+        RunPullRequestAction,
+        PullRequestDetailPanelMessage.SucceededRunPullRequestAction({
+          pullRequest: target,
+          action: squash,
+          output: { _tag: 'Blocked', message: 'At least 1 approving review is required.' },
+        }),
+      )
+      expect(s.model.action).toEqual(idle)
+      expect(s.model.mergeDialog).not.toBeNull()
+      settleDetailReads(s, { detail: makeFoundDetailPage(green), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
+      s.send(PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ pullRequest: target, action: closeAction, output: { _tag: 'Done' } }))
+      expect(s.model.action).toEqual(idle)
+      expect(s.model.mergeDialog).not.toBeNull()
+      settleDetailReads(s, { detail: makeFoundDetailPage(green), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
+
+      const failed = yield* storyWith()
+      failed.send(PullRequestDetailPanelMessage.ClickedMerge()).send(PullRequestDetailPanelMessage.SubmittedMergeForm())
+      failed.send(PullRequestDetailPanelMessage.ClickedReviewNewCommits())
+      settleDetailReads(failed, { detail: makeFoundDetailPage(green), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
+      failed.send(PullRequestDetailPanelMessage.ClickedMerge())
+      expect(failed.model.mergeDialog).not.toBeNull()
+      failed.resolve(
+        RunPullRequestAction,
+        PullRequestDetailPanelMessage.FailedRunPullRequestAction({
+          pullRequest: target,
+          action: squash,
+          message: 'Lost the connection to NOTREcode',
+        }),
+      )
+      expect(failed.model.action).toEqual(idle)
+      expect(failed.model.mergeDialog).not.toBeNull()
+      settleDetailReads(failed, { detail: makeFoundDetailPage(green), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
+      failed.send(
+        PullRequestDetailPanelMessage.FailedRunPullRequestAction({
+          pullRequest: target,
+          action: closeAction,
+          message: 'Lost the connection to NOTREcode',
+        }),
+      )
+      expect(failed.model.action).toEqual(idle)
+      expect(failed.model.mergeDialog).not.toBeNull()
+      settleDetailReads(failed, { detail: makeFoundDetailPage(green), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
+    }),
+  )
+
+  it.effect('resets a running action and merge dialog when the panel moves to another pull request', () =>
+    Effect.gen(function* () {
+      const s = yield* storyWith()
+      s.send(PullRequestDetailPanelMessage.ClickedMerge()).send(PullRequestDetailPanelMessage.SubmittedMergeForm())
+      expect(s.model.action).toEqual({ running: 'merge', outcome: null, lastAction: squash })
+      expect(s.model.mergeDialog).not.toBeNull()
+      s.send(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(otherTarget) }))
+      expect(s.model.target?.number).toBe(8)
+      expect(s.model.action).toEqual({ running: null, outcome: null, lastAction: null })
+      expect(s.model.mergeDialog).toBeNull()
+      settleDetailReads(s, { detail: makeFoundDetailPage(otherGreen), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
+      s.send(PullRequestDetailPanelMessage.ClickedMerge())
+      expect(s.model.mergeDialog).toMatchObject({ pullRequest: otherTarget })
+      s.resolve(
+        RunPullRequestAction,
+        PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ pullRequest: target, action: squash, output: { _tag: 'Done' } }),
+      )
+      expect(s.model.mergeDialog).toMatchObject({ pullRequest: otherTarget })
+      settleDetailReads(s, { detail: makeFoundDetailPage(otherGreen), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
     }),
   )
 })

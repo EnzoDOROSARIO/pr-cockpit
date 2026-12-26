@@ -726,7 +726,9 @@ describe('Pull request panel: files marked as viewed', () => {
         write: { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: seenHead },
       })
       const write = { _tag: 'SubmitReview' as const, verdict: 'approve' as const, body: '', comments: [], expectedHeadSha: seenHead }
-      quick.resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } }))).resolve(...quickFocused)
+      quick
+        .resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Done' } })))
+        .resolve(...quickFocused)
       yield* settleAcceptedReview(quick, [fileA])
 
       const submit = yield* openFiles({ files: [fileA] })
@@ -741,7 +743,7 @@ describe('Pull request panel: files marked as viewed', () => {
         pullRequest: target,
         write: { _tag: 'SubmitReview', verdict: 'approve', body: '', comments: [], expectedHeadSha: seenHead },
       })
-      submit.resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } })))
+      submit.resolve(WritePullRequestReview, reviewing(ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Done' } })))
       if (submit.current.pending.some(entry => entry.command.name === '@effect/ui/html/HtmlCommand/Focus')) {
         submit.resolve(...focused)
       }

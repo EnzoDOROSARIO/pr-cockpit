@@ -16,6 +16,10 @@ import {
 } from '../../domain/pull-request-review.ts'
 import type { ReviewAnchor, ReviewSubmission } from '../../domain/pull-request-review.ts'
 import { PullRequestWriteFailure, writeFailureOf } from '../pull-request-actions/pull-request-action-state.ts'
+import { closeReopenClickAccepted, CloseReopenState, closeReopenIsRunning } from './close-reopen.ts'
+import type { CloseReopenAction } from './close-reopen.ts'
+import { samePullRequestTarget } from '../../domain/pull-request-target.ts'
+import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { HandoffSubject } from '../pull-request-handoff/handoff-state.ts'
 import { readFailureMessage } from '../queries/read-failure-message.ts'
 import { parsedHunksOf } from '../pull-request-detail/parsed-patch-hunks.ts'
@@ -90,6 +94,7 @@ export const PullRequestReviewState = Schema.Struct({
   allReviewersShown: Schema.Boolean,
   discardQuestion: Schema.NullOr(Schema.Struct({ asked: Schema.Array(KeptComment), open: Schema.Boolean })),
   writing: WritingState,
+  closeReopen: Schema.NullOr(CloseReopenState),
 })
 export type PullRequestReviewState = typeof PullRequestReviewState.Type
 
@@ -125,6 +130,7 @@ export const initialReviewState: PullRequestReviewState = {
   allReviewersShown: false,
   discardQuestion: null,
   writing: noWritingState,
+  closeReopen: null,
 }
 
 export interface ReviewFacts {
@@ -162,6 +168,7 @@ export type ReviewAsk =
   | { readonly _tag: 'ReadDiff' }
   | { readonly _tag: 'ShowFiles' }
   | { readonly _tag: 'FocusQuickApproval' }
+  | { readonly _tag: 'RunCloseReopenAction'; readonly action: CloseReopenAction; readonly pullRequest: PullRequestTarget }
 
 export interface ReviewStep {
   readonly review: PullRequestReviewState
@@ -463,6 +470,9 @@ const writeOfField = (field: Extract<ReviewField, { readonly _tag: 'Comment' | '
 }
 
 const submittedField = (review: PullRequestReviewState, field: ReviewField, facts: ReviewFacts): ReviewStep => {
+  if (field._tag === 'Comment' && closeReopenIsRunning(review.closeReopen)) {
+    return step(review)
+  }
   if (field._tag === 'Summary') {
     const standing = submissionStandingOf(review, facts)
     return standing._tag === 'Ready' ? sent(review, standing.submission) : step(review)
@@ -576,20 +586,55 @@ const writeTaken = (review: PullRequestReviewState, write: PullRequestReviewWrit
   }
 }
 
-const writeAnswered = (review: PullRequestReviewState, write: PullRequestReviewWrite, output: PullRequestReviewOutput): ReviewStep => {
+const writeAnswered = (
+  review: PullRequestReviewState,
+  pullRequest: PullRequestTarget,
+  write: PullRequestReviewWrite,
+  output: PullRequestReviewOutput,
+): ReviewStep => {
   const key = writeTaskKey(write)
+  const afterComment =
+    write._tag === 'Comment' && review.closeReopen?._tag === 'Commenting' && samePullRequestTarget(review.closeReopen.pullRequest, pullRequest)
+      ? review.closeReopen
+      : null
   switch (output._tag) {
-    case 'Done':
-      return writeTaken(review, write)
+    case 'Done': {
+      const taken = writeTaken(review, write)
+      if (afterComment !== null) {
+        return {
+          review: {
+            ...taken.review,
+            closeReopen: {
+              _tag: 'Acting',
+              action: afterComment.action,
+              pullRequest: afterComment.pullRequest,
+              commentPosted: true,
+              failure: null,
+              awaitingRead: false,
+            },
+          },
+          asks: [{ _tag: 'RunCloseReopenAction', action: afterComment.action, pullRequest: afterComment.pullRequest }],
+        }
+      }
+      return taken
+    }
     case 'HeldInPendingReview': {
       const taken = writeTaken(review, write)
-      return write._tag === 'Reply' ? { ...taken, review: { ...taken.review, heldReplies: [...taken.review.heldReplies, write.threadId] } } : taken
+      const settled = afterComment === null ? taken : { ...taken, review: { ...taken.review, closeReopen: null } }
+      return write._tag === 'Reply' ? { ...settled, review: { ...settled.review, heldReplies: [...settled.review.heldReplies, write.threadId] } } : settled
     }
-    case 'Unconfirmed':
-      return step(failedTask(review, key, { _tag: 'Failed', message: output.message }))
+    case 'Unconfirmed': {
+      const failed = failedTask(review, key, { _tag: 'Failed', message: output.message })
+      return step(afterComment === null ? failed : { ...failed, closeReopen: null })
+    }
     default: {
       const refusedWrites = showsTwiceWhenRepeated(write) ? [...review.refusedWrites.filter(each => writeTaskKey(each) !== key), write] : review.refusedWrites
-      return step(failedTask({ ...review, drafts: withTextBack(review, write), refusedWrites }, key, writeFailureOf(output)))
+      const failed = failedTask(
+        { ...review, drafts: withTextBack(review, write), refusedWrites, ...(afterComment === null ? null : { closeReopen: null }) },
+        key,
+        writeFailureOf(output),
+      )
+      return step(failed)
     }
   }
 }
@@ -599,15 +644,17 @@ const toldWhetherSent = (review: PullRequestReviewState, taskKey: string, arrive
   if (write === null) {
     return step(review)
   }
+  const clearsClose = taskKey === 'comment' && review.closeReopen?._tag === 'Commenting'
   if (!arrived) {
-    return step({ ...review, drafts: withTextBack(review, write), tasks: withoutTask(review, taskKey) })
+    return step({ ...review, drafts: withTextBack(review, write), tasks: withoutTask(review, taskKey), ...(clearsClose ? { closeReopen: null } : null) })
   }
   const shownShas = write._tag === 'SubmitReview' && review.dialog === 'submit' ? shownShasWhenClosed(review, facts) : review.shownShas
   const taken = writeTaken(review, write, shownShas)
   const asks = taken.asks.filter(ask => ask._tag !== 'FocusQuickApproval')
+  const cleared = clearsClose ? { ...taken, review: { ...taken.review, closeReopen: null } } : taken
   return write._tag === 'SubmitReview' && write.verdict === 'approve' && review.dialog === null
-    ? { ...taken, asks: [...asks, { _tag: 'FocusQuickApproval' }] }
-    : { ...taken, asks }
+    ? { ...cleared, asks: [...asks, { _tag: 'FocusQuickApproval' }] }
+    : { ...cleared, asks }
 }
 
 const restoredDrafts = (review: PullRequestReviewState, kept: ReviewDrafts): ReviewDrafts => ({
@@ -879,6 +926,61 @@ const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessa
         { _tag: 'FocusField', field: { _tag: 'Line', anchor, quote: '' } },
       )
     }
+    case 'ClickedCloseReopen': {
+      if (closeReopenIsRunning(review.closeReopen)) {
+        return step(review)
+      }
+      const { action, pullRequest, comment } = message
+      const accepted = closeReopenClickAccepted({
+        state: review.closeReopen,
+        action,
+        comment,
+        commentTaskRunning: isTaskRunning(taskOf(review, 'comment')),
+        commentUnanswered: unansweredWriteOf(review, 'comment') !== null,
+      })
+      if (!accepted) {
+        return step(review)
+      }
+      if (comment !== null) {
+        return sent({ ...review, closeReopen: { _tag: 'Commenting', action, pullRequest } }, { _tag: 'Comment', body: comment })
+      }
+      const previous = review.closeReopen?._tag === 'Failed' && review.closeReopen.action === action ? review.closeReopen : null
+      return step(
+        {
+          ...review,
+          closeReopen: {
+            _tag: 'Acting',
+            action,
+            pullRequest,
+            commentPosted: previous?.commentPosted ?? false,
+            failure: previous?.message ?? null,
+            awaitingRead: false,
+          },
+        },
+        { _tag: 'RunCloseReopenAction', action, pullRequest },
+      )
+    }
+    case 'SettledCloseReopen': {
+      const pending = review.closeReopen
+      if (pending?._tag !== 'Acting' || pending.action !== message.action) {
+        return step(review)
+      }
+      if (message.failure === null) {
+        return step({ ...review, closeReopen: { ...pending, failure: null, awaitingRead: true } })
+      }
+      return step({
+        ...review,
+        closeReopen: {
+          _tag: 'Failed',
+          action: pending.action,
+          pullRequest: pending.pullRequest,
+          commentPosted: pending.commentPosted,
+          message: message.failure,
+        },
+      })
+    }
+    case 'AbandonedCloseReopen':
+      return review.closeReopen === null ? step(review) : step({ ...review, closeReopen: null })
     case 'ToldWhetherSent':
       return toldWhetherSent(review, message.taskKey, message.sent, facts)
     case 'RestoredDrafts':
@@ -928,9 +1030,15 @@ const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessa
       return removedApproval ? step(next, { _tag: 'ReadAgain' }) : step(next)
     }
     case 'SucceededWriteReview':
-      return writeAnswered(review, message.write, message.output)
-    case 'FailedWriteReview':
-      return step(failedTask(review, writeTaskKey(message.write), { _tag: 'Failed', message: message.message }))
+      return writeAnswered(review, message.pullRequest, message.write, message.output)
+    case 'FailedWriteReview': {
+      const failed = failedTask(review, writeTaskKey(message.write), { _tag: 'Failed', message: message.message })
+      const clearsClose =
+        message.write._tag === 'Comment' &&
+        review.closeReopen?._tag === 'Commenting' &&
+        samePullRequestTarget(review.closeReopen.pullRequest, message.pullRequest)
+      return step(clearsClose ? { ...failed, closeReopen: null } : failed)
+    }
     case 'SucceededReadThreadComments':
       return threadCommentsRead(review, message.threadId, message.cursor, message.output)
     case 'FailedReadThreadComments': {

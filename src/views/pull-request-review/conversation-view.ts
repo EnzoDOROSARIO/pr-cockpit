@@ -37,7 +37,16 @@ import { ConversationToolbar } from '../pull-request-conversation/conversation-t
 import { gotConversationMessage, PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
 import type { ReviewField } from './pull-request-review-message.ts'
-import { fieldTextOf } from './pull-request-review-state.ts'
+import { fieldTextOf, isTaskRunning, taskOf, unansweredWriteOf } from './pull-request-review-state.ts'
+import { isCommentBody } from '../../domain/pull-request-review.ts'
+import {
+  closeReopenBusyLabel,
+  closeReopenClickAccepted,
+  closeReopenFailureOf,
+  closeReopenFailureText,
+  closeReopenIsRunning,
+  closeReopenLabel,
+} from './close-reopen.ts'
 import { ReactionBar, remarkHasHandoffFeedback, Remark } from './remark-view.ts'
 import { reviewCardClasses } from './review-card-style.ts'
 import { reviewing } from './review-context.ts'
@@ -123,6 +132,9 @@ const styles = {
     scrollMarginTop: 'var(--pr-conversation-scroll-margin, 96px)',
   }),
   arrivalSentence: css.class({ margin: 0, overflowWrap: 'anywhere' }),
+  lockedComposer: css.class({ display: 'flex', flexDirection: 'column', gap: 0.75, minWidth: 0 }),
+  closeFailure: css.class({ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.75, minWidth: 0 }),
+  closeFailureText: css.class({ margin: 0, color: 'danger-ink', fontSize: 'sm', overflowWrap: 'anywhere' }),
   arrivalLink: css.class({
     color: 'accent-ink',
     textUnderlineOffset: '3px',
@@ -238,22 +250,110 @@ const MemoizedEntry = (h: ReviewH, entry: ConversationEntry, context: ReviewCont
 
 const comment: ReviewField = { _tag: 'Comment' }
 
-const Composer = (h: ReviewH, context: ReviewContext) =>
-  context.permissions.comment
-    ? ReviewFieldForm(h, {
-        field: comment,
-        context,
-        text: fieldTextOf(context.review, comment) ?? '',
-        label: 'Comment on the pull request',
-        placeholder: 'Leave a comment',
-        submit: 'Comment',
-        submitting: 'Commenting…',
-        closes: false,
-      })
-    : [
-        h.p.class(panelClasses.note).children('You cannot comment here: the conversation is locked, or the repository is archived.'),
-        MaybeSentNotice(h, context, reviewFieldKey(comment)),
-      ]
+const CloseReopenFailure = (h: ReviewH, context: ReviewContext, failure: NonNullable<ReturnType<typeof closeReopenFailureOf>>) => {
+  const label = failure.busy ? closeReopenBusyLabel(failure.action) : closeReopenLabel(failure.action, false)
+  const accepted = closeReopenClickAccepted({
+    state: context.review.closeReopen,
+    action: failure.action,
+    comment: null,
+    commentTaskRunning: isTaskRunning(taskOf(context.review, 'comment')),
+    commentUnanswered: unansweredWriteOf(context.review, 'comment') !== null,
+    actionRunning: context.actionRunning === true,
+  })
+  return h.div
+    .class(styles.closeFailure)
+    .attr('role', 'alert')
+    .attr('data-pr-close-reopen-failure', failure.action)
+    .children(
+      h.p.class(styles.closeFailureText).children(closeReopenFailureText(failure.action, failure.commentPosted, failure.message)),
+      h.button
+        .attr('type', 'button')
+        .class(`${buttonClasses.secondarySm} ${phoneTargets}`)
+        .attr('data-pr-close-reopen-retry', failure.action)
+        .attr('aria-busy', String(failure.busy))
+        .disabled(!accepted)
+        .on('click', reviewing(ReviewMessage.ClickedCloseReopen({ action: failure.action, pullRequest: failure.pullRequest, comment: null })))
+        .children(label),
+    )
+}
+
+const CloseReopenButton = (
+  h: ReviewH,
+  context: ReviewContext,
+  options: {
+    readonly action: 'close' | 'reopen'
+    readonly withComment: boolean
+    readonly busy: boolean
+    readonly busyAction: 'close' | 'reopen' | null
+    readonly disabled: boolean
+  },
+) => {
+  const label = options.busy && options.busyAction !== null ? closeReopenBusyLabel(options.busyAction) : closeReopenLabel(options.action, options.withComment)
+  return h.button
+    .attr('type', 'button')
+    .class(`${buttonClasses.secondarySm} ${phoneTargets}`)
+    .attr('data-pr-close-reopen', options.action)
+    .attr('aria-busy', String(options.busy))
+    .disabled(options.disabled)
+    .on(
+      'click',
+      reviewing(
+        ReviewMessage.ClickedCloseReopen({
+          action: options.action,
+          pullRequest: context.pullRequest,
+          comment: options.withComment ? (fieldTextOf(context.review, comment) ?? '') : null,
+        }),
+      ),
+    )
+    .children(label)
+}
+
+const Composer = (h: ReviewH, context: ReviewContext) => {
+  const offer = context.closeReopen ?? null
+  const state = context.review.closeReopen
+  const busy = closeReopenIsRunning(state)
+  const busyAction = busy && state !== null && state._tag !== 'Failed' ? state.action : null
+  const rawFailure = closeReopenFailureOf(state)
+  const failure = rawFailure !== null && rawFailure.action === offer ? rawFailure : null
+  const text = fieldTextOf(context.review, comment) ?? ''
+  const holdsText = text.trim() !== ''
+  const withComment = holdsText && isCommentBody(text)
+  const commentTaskRunning = isTaskRunning(taskOf(context.review, 'comment'))
+  const unanswered = unansweredWriteOf(context.review, 'comment') !== null
+  const failureBusy = failure?.busy === true
+  const showMain = offer !== null && !failureBusy && (failure === null || (context.permissions.comment && holdsText))
+  const main =
+    showMain &&
+    CloseReopenButton(h, context, {
+      action: offer,
+      withComment: context.permissions.comment && withComment,
+      busy,
+      busyAction,
+      disabled: busy || commentTaskRunning || unanswered || context.actionRunning === true || (context.permissions.comment && holdsText && !withComment),
+    })
+  const failed = failure === null ? null : CloseReopenFailure(h, context, failure)
+  if (context.permissions.comment) {
+    return ReviewFieldForm(h, {
+      field: comment,
+      context,
+      text,
+      label: 'Comment on the pull request',
+      placeholder: 'Leave a comment',
+      submit: 'Comment',
+      submitting: busy ? 'Comment' : 'Commenting…',
+      closes: false,
+      secondaryAction: main,
+      feedback: failed,
+      submitDisabled: busy,
+    })
+  }
+  return [
+    h.div
+      .class(styles.lockedComposer)
+      .children(h.p.class(panelClasses.note).children('You cannot comment here: the conversation is locked, or the repository is archived.'), failed, main),
+    MaybeSentNotice(h, context, reviewFieldKey(comment)),
+  ]
+}
 
 const LostReplies = (h: ReviewH, activity: PullRequestActivity, context: ReviewContext) => {
   const { texts, unanswered } = context.review.drafts

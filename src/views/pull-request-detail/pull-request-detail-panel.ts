@@ -29,9 +29,11 @@ import { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import type { DiffLineRef, ReviewAnchor } from '../../domain/pull-request-review.ts'
 import type { PatchHunk } from '../../domain/unified-patch.ts'
 import { PullRequestTarget, pullRequestTargetKey, samePullRequestTarget } from '../../domain/pull-request-target.ts'
+import { permittedPullRequestActions } from '../../domain/forge-capabilities.ts'
 import { copyTextToClipboard } from '../components/copy-to-clipboard.ts'
 import {
   failedPullRequestAction,
+  failureMessageOfPullRequestActionOutput,
   idlePullRequestActionState,
   MergeDialogState,
   mergeActionOfDialog,
@@ -192,6 +194,7 @@ import {
 import type { ReviewAsk, ReviewFacts, ReviewStep } from '../pull-request-review/pull-request-review-state.ts'
 import { displayPullRequestActivity, reviewing } from '../pull-request-review/review-context.ts'
 import { missingDraftsFromKept, noReviewDrafts, unansweredMissingFromKept } from '../pull-request-review/review-drafts-change.ts'
+import { closeReopenAfterRead, closeReopenIsRunning, closeReopenOfferOf, closeReopenPullRequestAction } from '../pull-request-review/close-reopen.ts'
 import { keepReviewDrafts, readReviewDrafts, reviewDraftsChanges } from '../pull-request-review/review-drafts-storage.ts'
 import { FocusQuickApprovalIfFree } from '../pull-request-review/focus-quick-approval.ts'
 import { LineAboveRef, LineBelowRef, ReviewFieldRef } from '../pull-request-review/review-field-view.ts'
@@ -502,8 +505,8 @@ export class WritePullRequestReview extends Command.Service<WritePullRequestRevi
       return ({ pullRequest, write }) =>
         client.invoke(prCockpitPullRequestsWriteReview, { pullRequest, write }).pipe(
           Effect.match({
-            onSuccess: output => reviewing(ReviewMessage.SucceededWriteReview({ write, output })),
-            onFailure: error => reviewing(ReviewMessage.FailedWriteReview({ write, message: explainError(error).text })),
+            onSuccess: output => reviewing(ReviewMessage.SucceededWriteReview({ pullRequest, write, output })),
+            onFailure: error => reviewing(ReviewMessage.FailedWriteReview({ pullRequest, write, message: explainError(error).text })),
           }),
         )
     }),
@@ -606,8 +609,8 @@ export class RunPullRequestAction extends Command.Service<RunPullRequestAction>(
       return ({ pullRequest, action }) =>
         client.invoke(prCockpitPullRequestsRunAction, { pullRequest, action }).pipe(
           Effect.match({
-            onSuccess: output => PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ output }),
-            onFailure: error => PullRequestDetailPanelMessage.FailedRunPullRequestAction({ message: explainError(error).text }),
+            onSuccess: output => PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ pullRequest, action, output }),
+            onFailure: error => PullRequestDetailPanelMessage.FailedRunPullRequestAction({ pullRequest, action, message: explainError(error).text }),
           }),
         )
     }),
@@ -781,6 +784,7 @@ type PullRequestPanelCommands =
   | RefreshPullRequest
   | HighlightPullRequestFiles
   | HighlightPullRequestCommitFiles
+  | RunPullRequestAction
   | StartPullRequestThread
   | KeepDiffSettings
 
@@ -859,7 +863,8 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     detailReadAsked: false,
     timeline: initialTimelineState,
     reactors: initialReactorsState,
-    review: resetQuickApproval(sameTarget ? $.model.review : { ...$.model.review, discardQuestion: null, writing: noWritingState }),
+    ...(sameTarget ? null : { action: idlePullRequestActionState, mergeDialog: null }),
+    review: resetQuickApproval(sameTarget ? $.model.review : { ...$.model.review, discardQuestion: null, writing: noWritingState, closeReopen: null }),
   })
   const step = target === null ? restored : seedViewedFolds(startViewedReadWhenShown(readPullRequestAgain(restored, target), target))
   return target === null || remark === null ? step : step.emit(IslandEvents.PanelMoved({ params: { remark: '' } }))
@@ -1207,9 +1212,17 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
           ? { loadFailure: null }
           : null),
   })
+  const offered =
+    answer._tag === 'Found' ? closeReopenOfferOf(answer.detail.state, permittedPullRequestActions(answer.capabilities, answer.detail.merge).actions) : undefined
+  const withOffer = answered.evolve({
+    review: review => {
+      const closeReopen = closeReopenAfterRead(review.closeReopen, offered)
+      return closeReopen === review.closeReopen ? review : { ...review, closeReopen }
+    },
+  })
   const changed = target !== null && changedBetween(latestValueOf($.model.detail), page)
   const rereadsActivity = changed && latestValueOf(activity) !== null && !activity.waiting
-  const withActivity = rereadsActivity && target !== null ? startActivityRead(answered, target) : answered
+  const withActivity = rereadsActivity && target !== null ? startActivityRead(withOffer, target) : withOffer
   const withTimeline =
     changed && target !== null
       ? timelineReadAllowed({ view, conversation: $.model.conversation })
@@ -1968,7 +1981,7 @@ const actionFactsOf = (model: PullRequestDetailPanelModel) => {
 
 const sendAction = ($: PullRequestDetailPanelUpdate, action: PullRequestAction) => {
   const { target } = $.model
-  return target === null || $.model.action.running !== null
+  return target === null || $.model.action.running !== null || closeReopenIsRunning($.model.review.closeReopen)
     ? $.model
     : $.evolve({ action: startedPullRequestAction(action) }).run(RunPullRequestAction.make({ pullRequest: target, action }))
 }
@@ -1978,7 +1991,13 @@ const clickedReadyForReview = PullRequestDetailPanelDef.update('ClickedReadyForR
 const clickedMerge = PullRequestDetailPanelDef.update('ClickedMerge', $ => {
   const read = actionFactsOf($.model)
   const { target } = $.model
-  if (read === null || target === null || $.model.action.running !== null || read.facts.control !== 'merge') {
+  if (
+    read === null ||
+    target === null ||
+    $.model.action.running !== null ||
+    closeReopenIsRunning($.model.review.closeReopen) ||
+    read.facts.control !== 'merge'
+  ) {
     return $.model
   }
   const { detail } = read.found
@@ -2003,7 +2022,7 @@ const selectedMergeMethod = PullRequestDetailPanelDef.update('SelectedMergeMetho
 const submittedMergeForm = PullRequestDetailPanelDef.update('SubmittedMergeForm', $ => {
   const dialog = $.model.mergeDialog
   const { target } = $.model
-  if (dialog === null || target === null || dialog.submitting || $.model.action.running !== null) {
+  if (dialog === null || target === null || dialog.submitting || $.model.action.running !== null || closeReopenIsRunning($.model.review.closeReopen)) {
     return $.model
   }
   const action = mergeActionOfDialog(dialog)
@@ -2022,15 +2041,37 @@ const readAfterRefresh = (step: PullRequestDetailPanelStep, target: PullRequestT
   return rereadFailedCommitFiles(rereadCommitsList(read, target), target)
 }
 
-const succeededRunAction = PullRequestDetailPanelDef.update('SucceededRunPullRequestAction', ($, { output }) => {
+const samePullRequestAction = (left: PullRequestAction, right: PullRequestAction): boolean =>
+  left._tag === right._tag &&
+  (left._tag !== 'merge' || (right._tag === 'merge' && left.method === right.method && left.expectedHeadSha === right.expectedHeadSha))
+
+const tracksAction = (state: PullRequestActionState, sent: PullRequestAction): boolean =>
+  state.running !== null && state.lastAction !== null && samePullRequestAction(state.lastAction, sent)
+
+const succeededRunAction = PullRequestDetailPanelDef.update('SucceededRunPullRequestAction', ($, { pullRequest, action: sentAction, output }) => {
   const { action, newestHead: known, target } = $.model
-  const sent = action.lastAction
   const moved = output._tag === 'HeadMoved' && hasCommit(output.headSha)
   const heard = $.evolve({
     newestHead: output._tag === 'HeadMoved' ? movedHeadOf(known, output.headSha) : known,
     heldHead: moved ? null : $.model.heldHead,
   })
-  return readAfter(sent === null ? heard : heard.evolve({ action: settledPullRequestAction(action, sent, output), mergeDialog: null }), target)
+  if (sentAction._tag === 'close' || sentAction._tag === 'reopen') {
+    const pending = $.model.review.closeReopen
+    const answers = pending?._tag === 'Acting' && pending.action === sentAction._tag && samePullRequestTarget(pending.pullRequest, pullRequest)
+    if (!answers) {
+      return readAfter(heard, target)
+    }
+    const settled = reviewAfter(
+      $.model.review,
+      ReviewMessage.SettledCloseReopen({ action: sentAction._tag, failure: failureMessageOfPullRequestActionOutput(output) }),
+      reviewFactsOf($.model),
+    )
+    return readAfter(heard.evolve({ action: idlePullRequestActionState, mergeDialog: null, review: settled.review }), target)
+  }
+  if (target === null || !samePullRequestTarget(pullRequest, target) || !tracksAction(action, sentAction)) {
+    return readAfter(heard, target)
+  }
+  return readAfter(heard.evolve({ action: settledPullRequestAction(action, sentAction, output), mergeDialog: null }), target)
 })
 
 const clickedRetryAction = PullRequestDetailPanelDef.update('ClickedRetryPullRequestAction', $ => {
@@ -2781,6 +2822,22 @@ const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullReque
   switch (ask._tag) {
     case 'Write':
       return step.run(WritePullRequestReview.make({ pullRequest, write: ask.write }))
+    case 'RunCloseReopenAction': {
+      if (!samePullRequestTarget(ask.pullRequest, pullRequest)) {
+        const abandoned = reviewAfter(step.model.review, ReviewMessage.AbandonedCloseReopen(), reviewFactsOf(step.model))
+        return step.evolve({ review: abandoned.review })
+      }
+      if (step.model.action.running !== null) {
+        const settled = reviewAfter(
+          step.model.review,
+          ReviewMessage.SettledCloseReopen({ action: ask.action, failure: 'another action was running.' }),
+          reviewFactsOf(step.model),
+        )
+        return step.evolve({ review: settled.review })
+      }
+      const action = closeReopenPullRequestAction(ask.action)
+      return step.evolve({ action: { ...idlePullRequestActionState, lastAction: action } }).run(RunPullRequestAction.make({ pullRequest, action }))
+    }
     case 'ReadThreadComments':
       return step.run(ReadReviewThreadComments.make({ pullRequest, threadId: ask.threadId, cursor: ask.cursor }))
     case 'FindReviewers':
@@ -3362,6 +3419,9 @@ const gotReviewMessage = PullRequestDetailPanelDef.update('GotReviewMessage', ($
   if (target === null) {
     return $.model
   }
+  if (message._tag === 'ClickedCloseReopen' && $.model.action.running !== null) {
+    return $.model
+  }
   const known = $.model.newestHead
   const facts = reviewFactsOf($.model)
   const refusal = message._tag === 'SucceededWriteReview' && message.output._tag === 'HeadMoved' && hasCommit(message.output.headSha) ? message.output : null
@@ -3741,7 +3801,12 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           detailReadAsked: $.model.refreshing && $.model.detailReadAsked,
           ...(loadedWithoutDiff ? { loadingNewCommits: false, loadFailure: failure.message } : null),
         }),
-      )
+      ).evolve({
+        review: review => {
+          const closeReopen = closeReopenAfterRead(review.closeReopen, undefined)
+          return closeReopen === review.closeReopen ? review : { ...review, closeReopen }
+        },
+      })
       return advanceRemarkArrival(normal)
     },
     SucceededReadPullRequestChecks: checksRead,
@@ -3860,8 +3925,22 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     SelectedMergeMethod: selectedMergeMethod,
     SubmittedMergeForm: submittedMergeForm,
     SucceededRunPullRequestAction: succeededRunAction,
-    FailedRunPullRequestAction: ($, { message }) =>
-      readAfter($.evolve({ action: failedPullRequestAction($.model.action, message), mergeDialog: null }), $.model.target),
+    FailedRunPullRequestAction: ($, { pullRequest, action: sentAction, message }) => {
+      const { target } = $.model
+      if (sentAction._tag === 'close' || sentAction._tag === 'reopen') {
+        const pending = $.model.review.closeReopen
+        const answers = pending?._tag === 'Acting' && pending.action === sentAction._tag && samePullRequestTarget(pending.pullRequest, pullRequest)
+        if (!answers) {
+          return readAfter($.evolve({}), target)
+        }
+        const settled = reviewAfter($.model.review, ReviewMessage.SettledCloseReopen({ action: sentAction._tag, failure: message }), reviewFactsOf($.model))
+        return readAfter($.evolve({ action: idlePullRequestActionState, mergeDialog: null, review: settled.review }), target)
+      }
+      if (target === null || !samePullRequestTarget(pullRequest, target) || !tracksAction($.model.action, sentAction)) {
+        return readAfter($.evolve({}), target)
+      }
+      return readAfter($.evolve({ action: failedPullRequestAction($.model.action, message), mergeDialog: null }), target)
+    },
     ClickedRetryPullRequestAction: clickedRetryAction,
     ClickedReviewNewCommits: clickedReviewNewCommits,
     ClickedFixChecks: $ => handedOff($, 'fix'),

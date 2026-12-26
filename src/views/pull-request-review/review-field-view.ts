@@ -131,7 +131,9 @@ export interface ReviewFieldFormOptions {
   readonly closes: boolean
   readonly header?: ReviewFieldHeader
   readonly footerStart?: View.Input<PullRequestDetailPanelMessage> | null
+  readonly secondaryAction?: View.Input<PullRequestDetailPanelMessage> | null
   readonly feedback?: View.Input<PullRequestDetailPanelMessage> | null
+  readonly submitDisabled?: boolean
 }
 
 export const ReviewFieldForm = (h: ReviewH, options: ReviewFieldFormOptions) => {
@@ -176,6 +178,7 @@ export const ReviewFieldForm = (h: ReviewH, options: ReviewFieldFormOptions) => 
       h.div.class(styles.footer).children(
         options.footerStart !== undefined && options.footerStart !== null && options.footerStart,
         h.div.class(styles.footerEnd).children(
+          options.secondaryAction !== undefined && options.secondaryAction !== null && options.secondaryAction,
           options.closes &&
             h.button
               .attr('type', 'button')
@@ -185,8 +188,8 @@ export const ReviewFieldForm = (h: ReviewH, options: ReviewFieldFormOptions) => 
           h.button
             .attr('type', 'submit')
             .class(`${buttonClasses.primarySm} ${phoneTargets}`)
-            .attr('aria-busy', String(running))
-            .disabled(running || !isCommentBody(text) || unansweredWriteOf(context.review, key) !== null)
+            .attr('aria-busy', String(running && options.submitDisabled !== true))
+            .disabled(running || !isCommentBody(text) || unansweredWriteOf(context.review, key) !== null || options.submitDisabled === true)
             .children(running ? options.submitting : options.submit),
         ),
       ),

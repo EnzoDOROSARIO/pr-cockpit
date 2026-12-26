@@ -27,6 +27,7 @@ import {
   viewerApprovalOf,
 } from './quick-approval.ts'
 
+const target = makePullRequestTarget(7)
 const head = 'a'.repeat(40)
 const pushed = 'b'.repeat(40)
 const older = 'c'.repeat(40)
@@ -360,7 +361,10 @@ describe('quick approval rules', () => {
 
   it('asks for an answer before sending again, and accepts when told it is there', () => {
     const sending = sent()
-    const unconfirmed = after(sending, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } }))
+    const unconfirmed = after(
+      sending,
+      ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } }),
+    )
     expect(unconfirmed.review.approvalSentOn).toBe(head)
     expect(unansweredWriteOf(unconfirmed.review, 'summary')).toEqual(write)
     expect(after(unconfirmed.review, ReviewMessage.ClickedQuickApproval()).asks).toEqual([])
@@ -422,7 +426,9 @@ describe('quick approval rules', () => {
       drafts: { ...noReviewDrafts, unanswered: [write] },
       tasks: [{ key: 'summary', failure: null }],
     }
-    expect(after(windowSentApproval, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } })).asks).toEqual([{ _tag: 'ReadAgain' }])
+    expect(after(windowSentApproval, ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Done' } })).asks).toEqual([
+      { _tag: 'ReadAgain' },
+    ])
 
     const olderApproval: PullRequestReviewState = {
       ...initialReviewState,
@@ -430,7 +436,7 @@ describe('quick approval rules', () => {
       drafts: { ...noReviewDrafts, unanswered: [commentWrite] },
       tasks: [{ key: 'summary', failure: null }],
     }
-    const commentAccepted = after(olderApproval, ReviewMessage.SucceededWriteReview({ write: commentWrite, output: { _tag: 'Done' } }))
+    const commentAccepted = after(olderApproval, ReviewMessage.SucceededWriteReview({ pullRequest: target, write: commentWrite, output: { _tag: 'Done' } }))
     expect(commentAccepted.asks).toEqual([{ _tag: 'ReadAgain' }])
     expect(commentAccepted.review.acceptedReview).toEqual({ verdict: 'approve', commitSha: head })
 
@@ -440,7 +446,7 @@ describe('quick approval rules', () => {
       tasks: [{ key: 'summary', failure: null }],
       approvalSentOn: head,
     }
-    expect(after(quickSending, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Done' } })).asks).toEqual([
+    expect(after(quickSending, ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Done' } })).asks).toEqual([
       { _tag: 'ReadAgain' },
       { _tag: 'FocusQuickApproval' },
     ])
@@ -448,7 +454,10 @@ describe('quick approval rules', () => {
 
   it('removes only its own write when another panel settles the question', () => {
     const sending = sent()
-    const unconfirmed = after(sending, ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } }))
+    const unconfirmed = after(
+      sending,
+      ReviewMessage.SucceededWriteReview({ pullRequest: target, write, output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } }),
+    )
     const change = { before: { ...noReviewDrafts, unanswered: [write] }, after: noReviewDrafts }
     const settled = after(unconfirmed.review, ReviewMessage.ChangedKeptDrafts({ change }))
     expect(settled.review.approvalSentOn).toBeNull()

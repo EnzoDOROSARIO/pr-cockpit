@@ -45,6 +45,8 @@ describe('outcomeOfPullRequestActionOutput', () => {
   it('reads each answer as what the pull request shows', () => {
     expect(outcomeOfPullRequestActionOutput(ready, { _tag: 'Done' })).toEqual({ _tag: 'MarkedReady' })
     expect(outcomeOfPullRequestActionOutput(merge, { _tag: 'Done' })).toEqual({ _tag: 'Merged' })
+    expect(outcomeOfPullRequestActionOutput(PullRequestAction.cases.close.make({}), { _tag: 'Done' })).toEqual({ _tag: 'Closed' })
+    expect(outcomeOfPullRequestActionOutput(PullRequestAction.cases.reopen.make({}), { _tag: 'Done' })).toEqual({ _tag: 'Reopened' })
     expect(outcomeOfPullRequestActionOutput(merge, { _tag: 'HeadMoved', headSha: 'abc' })).toEqual({ _tag: 'HeadMoved', headSha: 'abc' })
     expect(outcomeOfPullRequestActionOutput(merge, { _tag: 'Blocked', message: 'A review is required.' })).toEqual({
       _tag: 'Refused',
