@@ -1,4 +1,5 @@
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
+import { phoneTargets } from '@notrecode/web-plugin/design'
 import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
 import { conversationEntriesOf } from '../../domain/pull-request-activity.ts'
 import type { ConversationEntry, PullRequestActivity, SubmittedReviewState } from '../../domain/pull-request-activity.ts'
@@ -9,7 +10,8 @@ import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-reque
 import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
 import type { ReviewField } from './pull-request-review-message.ts'
 import { fieldTextOf } from './pull-request-review-state.ts'
-import { ReactionBar, Remark } from './remark-view.ts'
+import { ReactionBar, remarkHasHandoffFeedback, Remark } from './remark-view.ts'
+import { reviewCardClasses } from './review-card-style.ts'
 import { reviewing } from './review-context.ts'
 import type { ActivityDisplay, ReviewContext, ReviewH } from './review-context.ts'
 import { ReviewFieldForm } from './review-field-view.ts'
@@ -18,31 +20,23 @@ import { ThreadCard } from './review-thread-view.ts'
 
 const styles = {
   conversation: css.class({ display: 'flex', flexDirection: 'column', gap: 1.5, minWidth: 0 }),
-  entry: css.class({
-    padding: 1.25,
-    borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: 'border',
-    borderRadius: 'md',
-    minWidth: 0,
-    '&[data-pr-verdict="approved"][data-pr-verdict-freshness="current"]': { borderColor: 'success' },
-    '&[data-pr-verdict="changes-requested"][data-pr-verdict-freshness="current"]': { borderColor: 'danger' },
-    '&[data-pr-verdict-freshness="before-latest-commits"]': { borderStyle: 'dashed', borderColor: 'border-strong' },
-  }),
+  entry: css.class({ paddingTop: 1, paddingInline: 1.5, paddingBottom: 1.5, minWidth: 0 }),
+  bareEntry: css.class({ paddingBlock: 0.5, paddingInline: 1.5, minWidth: 0 }),
   lost: css.class({
     display: 'flex',
     flexDirection: 'column',
     gap: 0.75,
-    padding: 1.25,
-    borderWidth: '1px',
-    borderStyle: 'dashed',
-    borderColor: 'border-strong',
-    borderRadius: 'md',
     minWidth: 0,
-    fontSize: 'sm',
+    paddingBlock: 1,
+    paddingInline: 1.5,
+    fontFamily: 'sans',
   }),
-  lostText: css.class({ margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }),
-  line: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, margin: 0, color: 'fg-muted', fontSize: 'sm' }),
+  lostNote: css.class({ margin: 0, color: 'fg-muted', fontSize: 'xs', overflowWrap: 'anywhere' }),
+  lostText: css.class({ margin: 0, color: 'fg', fontSize: 'sm', lineHeight: 'base', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }),
+  lostActions: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75 }),
+  line: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75, minWidth: 0 }),
+  waitingText: css.class({ color: 'fg-muted', fontSize: 'xs' }),
+  toDiffButton: css.class({ marginInlineStart: 'auto' }),
 }
 
 const reviewTexts: Readonly<Record<SubmittedReviewState, string>> = {
@@ -57,17 +51,27 @@ const Entry = (h: ReviewH, entry: ConversationEntry, context: ReviewContext) => 
     case 'Comment':
       return h.div
         .key(`comment:${entry.comment.id}`)
-        .class(styles.entry)
+        .class(`${reviewCardClasses.card} ${styles.entry}`)
         .children(Remark(h, { remark: entry.comment, context, place: 'conversation', said: 'commented', fixable: true }))
     case 'Review': {
       const freshness = verdictFreshnessOf(entry.review, context.newestHeadSha)
       const said = `${reviewTexts[entry.review.state]}${freshness === 'before-latest-commits' ? BEFORE_LATEST_COMMITS : ''}`
+      const bare = entry.review.body.trim() === '' && entry.review.reactions.length === 0 && !remarkHasHandoffFeedback(context, entry.review.id)
       return h.div
         .key(`review:${entry.review.id}`)
-        .class(styles.entry)
+        .class(bare ? styles.bareEntry : `${freshness === 'before-latest-commits' ? reviewCardClasses.dashedCard : reviewCardClasses.card} ${styles.entry}`)
         .attr('data-pr-verdict', entry.review.state)
         .attr('data-pr-verdict-freshness', freshness ?? undefined)
-        .children(Remark(h, { remark: entry.review, context, place: 'conversation', said, fixable: true }))
+        .children(
+          Remark(h, {
+            remark: entry.review,
+            context,
+            place: 'conversation',
+            said,
+            fixable: true,
+            verdict: { state: entry.review.state, freshness },
+          }),
+        )
     }
     case 'Thread':
       return ThreadCard(h, { thread: entry.thread, context, onItsLine: false })
@@ -107,11 +111,11 @@ const LostReplies = (h: ReviewH, activity: PullRequestActivity, context: ReviewC
     const field: ReviewField = { _tag: 'Reply', threadId }
     return h.div
       .key(`lost-reply:${threadId}`)
-      .class(styles.lost)
+      .class(`${reviewCardClasses.dashedCard} ${styles.lost} ${phoneTargets}`)
       .attr('data-pr-lost-reply', threadId)
       .children(
         h.p
-          .class(panelClasses.note)
+          .class(styles.lostNote)
           .children(
             activity.truncated
               ? 'You wrote this reply to a thread that is not among those read here:'
@@ -119,10 +123,10 @@ const LostReplies = (h: ReviewH, activity: PullRequestActivity, context: ReviewC
           ),
         h.p.class(styles.lostText).children(fieldTextOf(context.review, field) ?? ''),
         MaybeSentNotice(h, context, reviewFieldKey(field)),
-        h.div.children(
+        h.div.class(styles.lostActions).children(
           h.button
             .attr('type', 'button')
-            .class(buttonClasses.secondarySm)
+            .class(buttonClasses.ghostSm)
             .on('click', reviewing(ReviewMessage.ClosedField({ field })))
             .children('Discard'),
         ),
@@ -134,11 +138,12 @@ const ToTheDiff = (h: ReviewH, keptComments: number) =>
   h.div.class(styles.line).children(
     keptComments > 0 &&
       h.span
+        .class(styles.waitingText)
         .attr('data-pr-kept-comments', String(keptComments))
         .children(`${keptComments} ${keptComments === 1 ? 'comment is' : 'comments are'} waiting for your review to be submitted.`),
     h.button
       .attr('type', 'button')
-      .class(buttonClasses.secondarySm)
+      .class(`${buttonClasses.secondarySm} ${styles.toDiffButton}`)
       .on('click', PullRequestDetailPanelMessage.SelectedView({ view: 'files' }))
       .children('Review the changes'),
   )

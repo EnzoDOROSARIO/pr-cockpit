@@ -143,6 +143,13 @@ const verdictsOf = (s: PanelScene) => {
   return s.all(verdict).map((node, index) => [said[index], node.attrs?.['data-pr-verdict-freshness']])
 }
 
+const verdictSentenceClassOf = (s: PanelScene, id: string) => {
+  const span = s
+    .all(Locator.inside(Locator.attr('data-pr-remark', id), Locator.tag('span')))
+    .find(node => Locator.textOf(node).startsWith('approved these changes'))
+  return span?.attrs?.['class'] ?? ''
+}
+
 const conversationScene = (activity: PullRequestActivity, threads: ReadonlyArray<LinkedThread> = []) =>
   Effect.map(panelScene(threads, { activity }), s => settleActivityRead(s.click(button('Conversation')), activity))
 
@@ -771,6 +778,105 @@ describe('Pull request panel: conversation', () => {
         .expectExact(written(add))
         .resolve(WritePullRequestReview, accepted(add))
       settleConversationAgain(s, makePullRequestActivity())
+    }),
+  )
+
+  it.effect('keeps React before the description picker choices so a second press lands on it', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity())
+      s.click(Locator.inside(Locator.attr('data-pr-reactions', 'description'), button('React')))
+      const names = s
+        .all(Locator.inside(Locator.attr('data-pr-reactions', 'description'), Locator.tag('button')))
+        .map(node => node.attrs?.['aria-label'] ?? Locator.textOf(node))
+      expect(names[0]).toBe('React')
+      expect(names).toContain('React with rocket')
+    }),
+  )
+
+  it.effect('draws React and its picker outside the folded text of a hidden comment', () =>
+    Effect.gen(function* () {
+      const hidden = makePullRequestComment({ id: 'hidden', body: 'Hidden remark', isHidden: true })
+      const s = yield* conversationScene(makePullRequestActivity({ comments: [hidden] }))
+      const details = inRemark('hidden', Locator.tag('details'))
+      s.expect(details).toExist()
+      s.expect(Locator.inside(details, Locator.attr('data-pr-remark-body'))).toExist()
+      s.expect(inRemark('hidden', button('React'))).toExist()
+      s.expect(Locator.inside(details, Locator.attr('data-pr-reactions'))).toBeAbsent()
+      s.click(inRemark('hidden', button('React')))
+      s.expect(Locator.inside(details, Locator.attr('data-pr-reactions'))).toBeAbsent()
+      s.expect(button('React with rocket')).toExist()
+    }),
+  )
+
+  it.effect('takes React away while a comment is being edited', () =>
+    Effect.gen(function* () {
+      const mine = makePullRequestComment({ id: 'mine', viewerCanEdit: true })
+      const s = yield* conversationScene(makePullRequestActivity({ comments: [mine] }))
+      s.expect(inRemark('mine', button('React'))).toExist()
+      s.click(inRemark('mine', button('Edit')))
+        .resolve(...focused)
+        .expect(inRemark('mine', textbox('Edit your comment')))
+        .toExist()
+        .expect(inRemark('mine', button('React')))
+        .toBeAbsent()
+    }),
+  )
+
+  it.effect('shows React once, with and without reactions, fixed in the head row', () =>
+    Effect.gen(function* () {
+      const plain = yield* conversationScene(makePullRequestActivity({ comments: [makePullRequestComment({ id: 'plain', reactions: [] })] }))
+      plain.expect(inRemark('plain', button('React'))).toExist()
+      plain.expect(inRemark('plain', Locator.attr('data-pr-reactions'))).toBeAbsent()
+      expect(plain.all(inRemark('plain', button('React')))).toHaveLength(1)
+
+      const reacted = yield* conversationScene(
+        makePullRequestActivity({
+          comments: [makePullRequestComment({ id: 'reacted', reactions: [{ content: 'heart', count: 2, viewerHasReacted: true }] })],
+        }),
+      )
+      reacted.expect(inRemark('reacted', button('React'))).toExist()
+      reacted.expect(inRemark('reacted', Locator.attr('data-pr-reactions'))).toExist()
+      reacted.expect(Locator.inside(inRemark('reacted', Locator.attr('data-pr-reactions')), button('React'))).toBeAbsent()
+      expect(reacted.all(inRemark('reacted', button('React')))).toHaveLength(1)
+    }),
+  )
+
+  it.effect('draws a review without text as one line, with no body or reactions row', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(
+        makePullRequestActivity({
+          reviews: [makeSubmittedReview({ id: 'bare', state: 'approved', body: '' })],
+        }),
+      )
+      s.expect(Locator.attr('data-pr-verdict', 'approved')).toExist()
+      s.expect(inRemark('bare', Locator.attr('data-pr-remark-body'))).toBeAbsent()
+      s.expect(inRemark('bare', Locator.attr('data-pr-reactions'))).toBeAbsent()
+      s.expect(inRemark('bare', button('React'))).toBeAbsent()
+      s.expect(inRemark('bare', Locator.text('approved these changes'))).toExist()
+    }),
+  )
+
+  it.effect('draws an unknown-head verdict muted, not coloured like a current one', () =>
+    Effect.gen(function* () {
+      const current = yield* conversationScene(
+        makePullRequestActivity({ reviews: [makeSubmittedReview({ id: 'current', state: 'approved', commitSha: seenHead })] }),
+      )
+      const stale = yield* conversationScene(
+        makePullRequestActivity({ reviews: [makeSubmittedReview({ id: 'stale', state: 'approved', commitSha: pushedHead })] }),
+      )
+      const unknownActivity = makePullRequestActivity({
+        headSha: '',
+        reviews: [makeSubmittedReview({ id: 'unknown', state: 'approved', commitSha: seenHead })],
+      })
+      const unknown = settleActivityRead(
+        (yield* panelSceneOf({ ...detail, headSha: '' }, [], { activity: unknownActivity })).click(button('Conversation')),
+        unknownActivity,
+      )
+      const currentClass = verdictSentenceClassOf(current, 'current')
+      const staleClass = verdictSentenceClassOf(stale, 'stale')
+      const unknownClass = verdictSentenceClassOf(unknown, 'unknown')
+      expect(unknownClass).not.toEqual(currentClass)
+      expect(unknownClass).toEqual(staleClass)
     }),
   )
 
@@ -2785,6 +2891,20 @@ describe('Pull request panel: review of the diff', () => {
         .click(button('Submit review (1)'))
         .expect(submit)
         .toBeDisabled(false)
+    }),
+  )
+
+  it.effect('draws the verdict tiles over native radio inputs', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene()
+      s.click(button('Submit review'))
+      const radios = Locator.inside(Locator.attr('data-pr-submit-review'), Locator.tag('input'))
+      expect(s.all(radios).map(node => [node.attrs?.['type'], node.attrs?.['name'], node.attrs?.['value']])).toEqual([
+        ['radio', 'pull-request-review-verdict', 'comment'],
+        ['radio', 'pull-request-review-verdict', 'approve'],
+        ['radio', 'pull-request-review-verdict', 'request-changes'],
+      ])
+      s.expect(Locator.inside(Locator.attr('data-pr-submit-review'), Locator.text('Verdict'))).toExist()
     }),
   )
 

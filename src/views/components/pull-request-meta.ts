@@ -20,6 +20,21 @@ const styles = {
     lineHeight: 'none',
     textTransform: 'uppercase',
   }),
+  markLarge: css.class({
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flex: 'none',
+    width: '20px',
+    height: '20px',
+    borderRadius: 'full',
+    backgroundColor: 'bg-muted',
+    color: 'fg-muted',
+    fontSize: '3xs',
+    fontWeight: 'medium',
+    lineHeight: 'none',
+    textTransform: 'uppercase',
+  }),
   login: css.class({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
   ghost: css.class({ fontStyle: 'italic' }),
   labels: css.class({ display: 'inline-flex', flexWrap: 'wrap', gap: 0.5, minWidth: 0 }),
@@ -29,13 +44,21 @@ const styles = {
   deletions: css.class({ color: 'danger-ink' }),
 }
 
-export const AuthorMark = <M>(h: Html.H<M>, author: PullRequestAuthor | null) =>
+export type AuthorMarkSize = 'default' | 'large'
+
+export const AuthorMark = <M>(h: Html.H<M>, author: PullRequestAuthor | null, options: { readonly size?: AuthorMarkSize } = {}) =>
   author === null
     ? h.span.class(`${styles.author} ${styles.ghost}`).attr('data-pull-request-author', '').children('Deleted account')
     : h.span
         .class(styles.author)
         .attr('data-pull-request-author', author.login)
-        .children(h.span.class(styles.mark).attr('aria-hidden', 'true').children(author.login.slice(0, 1)), h.span.class(styles.login).children(author.login))
+        .children(
+          h.span
+            .class(options.size === 'large' ? styles.markLarge : styles.mark)
+            .attr('aria-hidden', 'true')
+            .children(author.login.slice(0, 1)),
+          h.span.class(styles.login).children(author.login),
+        )
 
 const LABEL_COLOR = /^[0-9a-f]{6}$/iu
 

@@ -22,6 +22,7 @@ import { chosenLinesInFilesOf, chosenLinesLabelOf, neighbourAnchorOf, stretchedA
 import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
 import type { KeptComment, LineField } from './pull-request-review-message.ts'
 import { threadCommentsOf } from './pull-request-review-state.ts'
+import { reviewCardClasses } from './review-card-style.ts'
 import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
 import { LineAboveRef, LineBelowRef, ReviewFieldForm } from './review-field-view.ts'
@@ -46,14 +47,9 @@ const styles = {
   kept: css.class({
     display: 'flex',
     flexDirection: 'column',
-    gap: 0.75,
     minWidth: 0,
-    padding: 1,
-    borderWidth: '1px',
-    borderStyle: 'dashed',
-    borderColor: 'border-strong',
-    borderRadius: 'md',
-    backgroundColor: 'bg',
+    fontFamily: 'sans',
+    fontSize: 'sm',
   }),
   stretchButton: css.class({
     display: 'inline-flex',
@@ -76,9 +72,44 @@ const styles = {
   }),
   stretchGlyph: css.class({ width: '14px', height: '14px' }),
   stretchUp: css.class({ width: '14px', height: '14px', transform: 'rotate(180deg)' }),
-  row: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75, color: 'fg-muted' }),
-  body: css.class({ margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }),
-  warning: css.class({ margin: 0, color: 'warning-ink' }),
+  row: css.class({
+    display: 'flex',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 0.75,
+    minHeight: '32px',
+    paddingBlock: 0.5,
+    paddingInlineStart: 1.5,
+    paddingInlineEnd: 0.75,
+    color: 'fg-muted',
+  }),
+  draftChip: css.class({
+    display: 'inline-flex',
+    alignItems: 'center',
+    paddingBlock: 0.25,
+    paddingInline: 0.75,
+    borderRadius: 'full',
+    backgroundColor: 'accent-subtle',
+    color: 'accent-ink',
+    fontSize: 'xs',
+    fontWeight: 'medium',
+    lineHeight: 'snug',
+    whiteSpace: 'nowrap',
+  }),
+  place: css.class({ color: 'fg-muted', fontSize: 'xs', fontWeight: 'medium' }),
+  actions: css.class({ display: 'inline-flex', alignItems: 'center', gap: 0.25, marginInlineStart: 'auto' }),
+  remove: css.class({ _hover: { color: 'danger-ink' }, _focusVisible: { color: 'danger-ink' } }),
+  body: css.class({
+    margin: 0,
+    paddingInline: 1.5,
+    paddingBottom: 1.5,
+    color: 'fg',
+    fontSize: 'sm',
+    lineHeight: 'base',
+    whiteSpace: 'pre-wrap',
+    overflowWrap: 'anywhere',
+  }),
+  warning: css.class({ margin: 0, paddingInline: 1.5, color: 'warning-ink', fontSize: 'xs', overflowWrap: 'anywhere' }),
 }
 
 interface ReviewSpot {
@@ -188,24 +219,26 @@ const KeptCommentCard = (h: ReviewH, comment: KeptComment, standing: DraftStandi
   const note = standingNotes[standing]
   return h.article
     .key(`kept:${reviewAnchorKey(anchor)}`)
-    .class(styles.kept)
+    .class(`${reviewCardClasses.dashedCard} ${styles.kept} ${phoneTargets}`)
     .attr('aria-label', `Your comment on ${place}, not sent yet`)
     .attr('data-pr-kept-comment', standing)
     .children(
       h.div.class(styles.row).children(
-        h.span.class(panelClasses.chip).children('Not sent yet'),
-        h.span.children(`On ${place}`),
-        standing !== 'missing' &&
+        h.span.class(styles.draftChip).children('Not sent yet'),
+        h.span.class(styles.place).children(chosenLinesLabelOf(anchor)),
+        h.span.class(styles.actions).children(
+          standing !== 'missing' &&
+            h.button
+              .attr('type', 'button')
+              .class(buttonClasses.ghostXs)
+              .on('click', reviewing(ReviewMessage.OpenedField({ field: { _tag: 'Line', anchor, quote }, text: body })))
+              .children('Edit'),
           h.button
             .attr('type', 'button')
-            .class(buttonClasses.ghostXs)
-            .on('click', reviewing(ReviewMessage.OpenedField({ field: { _tag: 'Line', anchor, quote }, text: body })))
-            .children('Edit'),
-        h.button
-          .attr('type', 'button')
-          .class(buttonClasses.ghostXs)
-          .on('click', reviewing(ReviewMessage.RemovedKeptComment({ anchor })))
-          .children('Remove'),
+            .class(`${buttonClasses.ghostXs} ${styles.remove}`)
+            .on('click', reviewing(ReviewMessage.RemovedKeptComment({ anchor })))
+            .children('Remove'),
+        ),
       ),
       note !== null && h.p.class(styles.warning).children(note),
       h.p.class(styles.body).children(body),

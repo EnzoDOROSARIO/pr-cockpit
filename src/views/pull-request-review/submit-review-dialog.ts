@@ -1,5 +1,6 @@
 import { Dialog } from '@effect/ui-kit'
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
+import { phoneTargets } from '@notrecode/web-plugin/design'
 import { closeButton, dialogClasses } from '@notrecode/web-plugin/dialog-chrome'
 import type { ReviewVerdict } from '../../domain/pull-request-activity.ts'
 import { anchorLabel, draftStandingIn } from '../../domain/diff-placement.ts'
@@ -28,28 +29,93 @@ import { APPROVAL_DOES_NOT_COUNT_TEXT } from './quick-approval.ts'
 
 const styles = {
   form: css.class({ display: 'flex', flexDirection: 'column', gap: 1.5, margin: 0, minWidth: 0 }),
-  verdicts: css.class({ display: 'flex', flexDirection: 'column', gap: 0.75, margin: 0, padding: 0, borderWidth: 0 }),
-  legend: css.class({ marginBottom: 0.5, padding: 0, fontSize: 'sm', fontWeight: 'medium' }),
-  verdict: css.class({ display: 'flex', alignItems: 'flex-start', gap: 1, fontSize: 'sm', cursor: 'pointer' }),
-  hint: css.class({ display: 'block', color: 'fg-muted', fontSize: 'xs' }),
+  verdicts: css.class({ display: 'flex', flexDirection: 'column', gap: 0.75, margin: 0, padding: 0, borderWidth: 0, minWidth: 0 }),
+  legend: css.class({ marginBottom: 0.5, padding: 0, color: 'fg-muted', fontSize: 'xs', fontWeight: 'medium' }),
+  verdictRow: css.class({
+    display: 'flex',
+    alignItems: 'stretch',
+    gap: 0.5,
+    minWidth: 0,
+    '@media (max-width: 479px)': { flexDirection: 'column' },
+  }),
+  verdictTile: css.class({
+    position: 'relative',
+    display: 'flex',
+    flexDirection: 'column',
+    flex: '1 1 0',
+    gap: 0.25,
+    minWidth: 0,
+    paddingBlock: 1,
+    paddingInline: 1.25,
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'border-strong',
+    borderRadius: 'md',
+    backgroundColor: 'bg-raised',
+    color: 'fg',
+    fontFamily: 'sans',
+    fontSize: 'sm',
+    cursor: 'pointer',
+    transitionProperty: 'background-color, opacity',
+    transitionDuration: 'fast',
+    transitionTimingFunction: 'out',
+    '&:not(:has(input:checked)):hover': { backgroundColor: 'bg-hover' },
+    '&:has(input:checked)': { borderColor: 'accent', backgroundColor: 'accent-subtle' },
+    '&:has(input:checked) [data-pr-verdict-label]': { color: 'accent-ink' },
+    '&:has(:focus-visible)': { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: 'focus', outlineOffset: '1px' },
+    '@media (prefers-reduced-motion: reduce)': { transitionProperty: 'none' },
+    '@media (max-width: 479px)': { flex: 'none' },
+  }),
+  verdictRadio: css.class({
+    position: 'absolute',
+    width: '1px',
+    height: '1px',
+    margin: 0,
+    padding: 0,
+    overflow: 'hidden',
+    clipPath: 'inset(50%)',
+    whiteSpace: 'nowrap',
+    borderWidth: 0,
+  }),
+  verdictLabel: css.class({ display: 'inline-flex', alignItems: 'center', gap: 0.5, fontSize: 'sm', fontWeight: 'medium', lineHeight: 'snug' }),
+  commentsBlock: css.class({ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }),
+  commentsHeading: css.class({ margin: 0, color: 'fg-muted', fontSize: 'xs', fontWeight: 'medium' }),
   comments: css.class({
     display: 'flex',
     flexDirection: 'column',
-    gap: 1,
     maxHeight: '240px',
     margin: 0,
     padding: 0,
     overflowY: 'auto',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'border',
+    borderRadius: 'md',
     listStyle: 'none',
     fontSize: 'sm',
+    '& > li + li': { borderTopWidth: '1px', borderTopStyle: 'solid', borderTopColor: 'border' },
   }),
-  comment: css.class({ display: 'flex', alignItems: 'flex-start', gap: 1, minWidth: 0 }),
-  commentText: css.class({ flex: '1 1 0', minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }),
-  place: css.class({ display: 'block', color: 'fg-muted', fontFamily: 'mono', fontSize: 'xs' }),
-  warning: css.class({ display: 'block', color: 'warning-ink', fontSize: 'xs' }),
-  blocked: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75 }),
+  comment: css.class({
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: 0.75,
+    minWidth: 0,
+    paddingBlock: 1,
+    paddingInlineStart: 1.5,
+    paddingInlineEnd: 0.75,
+  }),
+  commentBody: css.class({ display: 'flex', flexDirection: 'column', gap: 0.25, flex: '1 1 0', minWidth: 0 }),
+  commentText: css.class({ display: 'block', minWidth: 0, color: 'fg', fontSize: 'sm', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }),
+  place: css.class({ display: 'block', color: 'fg-muted', fontSize: 'xs', overflowWrap: 'anywhere' }),
+  path: css.class({ fontFamily: 'mono' }),
+  range: css.class({ fontFamily: 'sans' }),
+  warning: css.class({ margin: 0, color: 'warning-ink', fontSize: 'xs', overflowWrap: 'anywhere' }),
+  blocked: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75, minWidth: 0 }),
   empty: css.class({ display: 'none' }),
+  status: css.class({ margin: 0, minWidth: 0, color: 'fg-muted', fontSize: 'xs', overflowWrap: 'anywhere' }),
+  statusBlocked: css.class({ margin: 0, minWidth: 0, color: 'fg', fontSize: 'xs', overflowWrap: 'anywhere' }),
   note: css.class({ margin: 0, color: 'fg-muted', fontSize: 'sm' }),
+  submit: css.class({ phone: { width: '100%' } }),
 }
 
 const verdictTexts: Readonly<Record<ReviewVerdict, { readonly label: string; readonly hint: string }>> = {
@@ -122,7 +188,7 @@ const SubmissionStatus = (
         : ''
   return h.div.class(text === '' ? styles.empty : styles.blocked).children(
     h.p
-      .class(styles.note)
+      .class(block === null ? styles.status : styles.statusBlocked)
       .attr('id', BLOCK_ID)
       .attr('role', 'status')
       .attr('data-pr-submit-blocked', block === null ? undefined : block._tag)
@@ -160,10 +226,12 @@ const KeptCommentRow = (h: ReviewH, comment: KeptComment, standing: DraftStandin
     .attr('data-pr-kept-comment', standing)
     .children(
       h.span
-        .class(styles.commentText)
+        .class(styles.commentBody)
         .children(
-          h.span.class(styles.place).children(place),
-          comment.body,
+          h.span
+            .class(styles.place)
+            .children(h.span.class(styles.path).children(comment.anchor.path), h.span.class(styles.range).children(`, ${anchorLabel(comment.anchor)}`)),
+          h.span.class(styles.commentText).children(comment.body),
           standing !== 'placed' && h.span.class(styles.warning).children(standingWarnings[standing]),
         ),
       h.button
@@ -197,6 +265,7 @@ export const SubmitReviewDialog = (h: ReviewH, options: { readonly context: Revi
       ? options.context.loadFailure
       : null
   const close = reviewing(ReviewMessage.ClosedDialog())
+  const commentsHeading = `${comments.length} ${comments.length === 1 ? 'comment' : 'comments'} in this review`
   return Dialog(h, {
     key: 'pull-request-submit-review',
     props: { open: true, id: SUBMIT_REVIEW_DIALOG_ID },
@@ -211,25 +280,30 @@ export const SubmitReviewDialog = (h: ReviewH, options: { readonly context: Revi
                 .class(dialogClasses.head)
                 .children(kitDialog.title(h.h2.class(dialogClasses.title)).children('Submit review'), closeButton(h, { onPress: close })),
               h.form
-                .class(styles.form)
+                .class(`${styles.form} ${phoneTargets}`)
                 .attr('novalidate', '')
                 .on('submit', () => reviewing(ReviewMessage.SubmittedField({ field: summary })))
                 .children(
                   h.fieldset.class(styles.verdicts).children(
                     h.legend.class(styles.legend).children('Verdict'),
-                    facts.verdicts.map(offered =>
-                      h.label
-                        .key(offered)
-                        .class(styles.verdict)
-                        .children(
-                          h.input
-                            .attr('type', 'radio')
-                            .attr('name', 'pull-request-review-verdict')
-                            .attr('value', offered)
-                            .checked(offered === verdict)
-                            .on('change', () => reviewing(ReviewMessage.PickedVerdict({ verdict: offered }))),
-                          h.span.children(verdictTexts[offered].label, h.span.class(styles.hint).children(verdictTexts[offered].hint)),
-                        ),
+                    h.div.class(styles.verdictRow).children(
+                      facts.verdicts.map(offered => {
+                        const text = verdictTexts[offered]
+                        return h.label
+                          .key(offered)
+                          .class(styles.verdictTile)
+                          .children(
+                            h.input
+                              .attr('type', 'radio')
+                              .attr('name', 'pull-request-review-verdict')
+                              .attr('value', offered)
+                              .class(styles.verdictRadio)
+                              .checked(offered === verdict)
+                              .on('change', () => reviewing(ReviewMessage.PickedVerdict({ verdict: offered }))),
+                            h.span.attr('data-pr-verdict-label', '').class(styles.verdictLabel).children(text.label),
+                            h.span.class(buttonClasses.choiceHint).children(text.hint),
+                          )
+                      }),
                     ),
                   ),
                   verdict === 'approve' &&
@@ -244,10 +318,13 @@ export const SubmitReviewDialog = (h: ReviewH, options: { readonly context: Revi
                     context: options.context,
                   }),
                   comments.length > 0 &&
-                    h.ul
-                      .class(styles.comments)
-                      .attr('aria-label', 'Comments sent with this review')
-                      .children(comments.map(comment => KeptCommentRow(h, comment, diff._tag === 'Read' ? draftStandingIn(diff.files, comment) : 'placed'))),
+                    h.div.class(styles.commentsBlock).children(
+                      h.h3.class(styles.commentsHeading).children(commentsHeading),
+                      h.ul
+                        .class(styles.comments)
+                        .attr('aria-label', commentsHeading)
+                        .children(comments.map(comment => KeptCommentRow(h, comment, diff._tag === 'Read' ? draftStandingIn(diff.files, comment) : 'placed'))),
+                    ),
                   unfinished > 0 &&
                     h.p
                       .class(styles.note)
@@ -274,10 +351,10 @@ export const SubmitReviewDialog = (h: ReviewH, options: { readonly context: Revi
                     coverageText: oneCommitCoverageTextOf(options.context.shownDiff),
                   }),
                   h.div.class(dialogClasses.actions).children(
-                    h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', close).children('Cancel'),
+                    h.button.attr('type', 'button').class(buttonClasses.ghostSm).on('click', close).children('Cancel'),
                     h.button
                       .attr('type', 'submit')
-                      .class(buttonClasses.primarySm)
+                      .class(`${buttonClasses.primarySm} ${styles.submit}`)
                       .attr('aria-busy', String(running))
                       .attr('aria-describedby', !running && standing._tag === 'Blocked' ? BLOCK_ID : undefined)
                       .disabled(running || standing._tag === 'Blocked')
