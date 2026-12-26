@@ -153,9 +153,11 @@ describe('remark arrival search', () => {
 
 describe('remark focus and motion', () => {
   const body = {}
+  type TestPanel = { readonly tagName?: string }
   type TestNode = {
     readonly getAttribute: (name: string) => string | null
     readonly getRootNode: () => { readonly body: object }
+    readonly querySelector?: (selector: string) => TestPanel | null
     readonly tagName?: string
     readonly isContentEditable?: boolean
     readonly parentElement?: TestNode | null
@@ -163,7 +165,7 @@ describe('remark focus and motion', () => {
   }
   const node = (
     attributes: Readonly<Record<string, string>> = {},
-    extra: Partial<Pick<TestNode, 'tagName' | 'isContentEditable' | 'parentElement' | 'shadowRoot'>> = {},
+    extra: Partial<Pick<TestNode, 'tagName' | 'isContentEditable' | 'parentElement' | 'shadowRoot' | 'querySelector'>> = {},
   ): TestNode => ({
     getAttribute: (name: string) => attributes[name] ?? null,
     getRootNode: () => ({ body }),
@@ -192,6 +194,76 @@ describe('remark focus and motion', () => {
     ).toBe(false)
     const field = node({}, { tagName: 'TEXTAREA' })
     expect(remarkFocusIsFree({ activeElement: node({}, { shadowRoot: { activeElement: field } }), body })).toBe(false)
+  })
+
+  it('is not free in a select, an open dialog, menu or listbox, or on a button that holds one open', () => {
+    const inside = (parent: TestNode, child: TestNode = node()) => ({ ...child, parentElement: parent })
+    expect(remarkFocusIsFree({ activeElement: node({}, { tagName: 'SELECT' }), body })).toBe(false)
+    expect(remarkFocusIsFree({ activeElement: inside(node({}, { tagName: 'dialog' })), body })).toBe(false)
+    expect(remarkFocusIsFree({ activeElement: node({}, { tagName: 'DIALOG' }), body })).toBe(false)
+    for (const role of ['dialog', 'alertdialog', 'menu', 'listbox']) {
+      expect(remarkFocusIsFree({ activeElement: node({ role }), body })).toBe(false)
+      expect(remarkFocusIsFree({ activeElement: inside(node({ role })), body })).toBe(false)
+      expect(remarkFocusIsFree({ activeElement: inside(node({}, { tagName: 'DIALOG' })), body })).toBe(false)
+    }
+    const filterItem = inside(node({ role: 'menu' }, { parentElement: node({}, { tagName: 'DIALOG' }) }), node({ role: 'menuitemcheckbox' }))
+    expect(remarkFocusIsFree({ activeElement: filterItem, body })).toBe(false)
+    const dialogButton = inside(node({}, { tagName: 'DIALOG' }), node({}, { tagName: 'BUTTON' }))
+    expect(remarkFocusIsFree({ activeElement: dialogButton, body })).toBe(false)
+    expect(
+      remarkFocusIsFree({
+        activeElement: node({ 'aria-haspopup': 'dialog', 'aria-expanded': 'true' }, { tagName: 'BUTTON' }),
+        body,
+      }),
+    ).toBe(false)
+    expect(remarkFocusIsFree({ activeElement: node({ 'aria-haspopup': 'dialog', 'aria-expanded': 'false' }), body })).toBe(true)
+    expect(remarkFocusIsFree({ activeElement: node({ 'aria-haspopup': 'dialog' }), body })).toBe(true)
+    expect(remarkFocusIsFree({ activeElement: node({ 'aria-expanded': 'true' }), body })).toBe(true)
+    expect(remarkFocusIsFree({ activeElement: node({}, { tagName: 'BUTTON' }), body })).toBe(true)
+  })
+
+  it('does not hold focus for a host dialog or role wrapper that contains the panel', () => {
+    const panel = { tagName: 'MAIN' }
+    const containsPanel = (selector: string) => (selector === '[data-pr-cockpit="pull-request"]' ? panel : null)
+    const focused = node({ href: `${base}#issuecomment-5` })
+    expect(
+      remarkFocusIsFree({
+        activeElement: { ...focused, parentElement: node({}, { tagName: 'DIALOG', querySelector: containsPanel }) },
+        body,
+      }),
+    ).toBe(true)
+    expect(
+      remarkFocusIsFree({
+        activeElement: { ...focused, parentElement: node({ role: 'dialog' }, { querySelector: containsPanel }) },
+        body,
+      }),
+    ).toBe(true)
+  })
+
+  it('still holds focus for our own dialog inside the panel', () => {
+    const focused = node({ href: `${base}#issuecomment-5` })
+    expect(
+      remarkFocusIsFree({
+        activeElement: { ...focused, parentElement: node({}, { tagName: 'DIALOG', querySelector: () => null }) },
+        body,
+      }),
+    ).toBe(false)
+    expect(
+      remarkFocusIsFree({
+        activeElement: { ...focused, parentElement: node({ role: 'menu' }, { querySelector: () => null }) },
+        body,
+      }),
+    ).toBe(false)
+  })
+
+  it('still holds focus for a host dialog beside the panel', () => {
+    const focused = node({ href: `${base}#issuecomment-5` })
+    expect(
+      remarkFocusIsFree({
+        activeElement: { ...focused, parentElement: node({}, { tagName: 'DIALOG', querySelector: () => null }) },
+        body,
+      }),
+    ).toBe(false)
   })
 
   it('reads the reduced-motion preference when the browser offers matchMedia', () => {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@effect/vitest'
+import { afterEach, describe, expect, it, vi } from '@effect/vitest'
 import {
   captureConversationAnchor,
   conversationEntryFocusTarget,
@@ -6,6 +6,7 @@ import {
   conversationScrollKeyInterrupts,
   conversationScrollMarginOf,
   conversationScrollParentOf,
+  followConversationScrollMargin,
   restoreConversationAnchor,
 } from './conversation-scroll-anchor.ts'
 import type {
@@ -164,5 +165,83 @@ describe('conversation scroll anchor', () => {
     expect(conversationEntryFocusTarget(null)).toBe(false)
     expect(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].every(conversationScrollKeyInterrupts)).toBe(true)
     expect(['a', 'Enter', 'Tab'].some(conversationScrollKeyInterrupts)).toBe(false)
+  })
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+class FakeResizeObserver {
+  static last: FakeResizeObserver | null = null
+  readonly callback: () => void
+  observed: unknown = null
+  disconnected = false
+
+  constructor(callback: () => void) {
+    this.callback = callback
+    FakeResizeObserver.last = this
+  }
+
+  observe(target: unknown) {
+    this.observed = target
+  }
+
+  disconnect() {
+    this.disconnected = true
+  }
+
+  run() {
+    this.callback()
+  }
+}
+
+const marginContainer = () => {
+  let height = 56
+  const styles = new Map<string, string>()
+  const header = {
+    getBoundingClientRect: () => ({ height }),
+  }
+  const container = {
+    querySelector: (selector: string) => (selector === '[data-panel-header]' ? header : null),
+    style: {
+      setProperty: (name: string, value: string) => {
+        styles.set(name, value)
+      },
+      removeProperty: (name: string) => {
+        styles.delete(name)
+      },
+    },
+  }
+  return {
+    container,
+    header,
+    styles,
+    setHeight: (next: number) => {
+      height = next
+    },
+  }
+}
+
+describe('conversation scroll margin following the header', () => {
+  it('updates the margin when the panel header resizes and disconnects at the end', () => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    const { container, header, styles, setHeight } = marginContainer()
+    const stop = followConversationScrollMargin(container)
+    expect(styles.get('--pr-conversation-scroll-margin')).toBe('64px')
+    expect(FakeResizeObserver.last?.observed).toBe(header)
+    setHeight(104)
+    FakeResizeObserver.last?.run()
+    expect(styles.get('--pr-conversation-scroll-margin')).toBe('112px')
+    stop()
+    expect(FakeResizeObserver.last?.disconnected).toBe(true)
+  })
+
+  it('sets the margin once and still stops cleanly where ResizeObserver does not exist', () => {
+    vi.stubGlobal('ResizeObserver', undefined)
+    const { container, styles } = marginContainer()
+    const stop = followConversationScrollMargin(container)
+    expect(styles.get('--pr-conversation-scroll-margin')).toBe('64px')
+    expect(() => stop()).not.toThrow()
   })
 })

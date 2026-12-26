@@ -30,9 +30,11 @@ import {
   ReadPullRequestPanelParams,
   ReadReviewThreadComments,
   RefreshPullRequest,
+  RestoreReviewDrafts,
 } from '../pull-request-detail/pull-request-detail-panel.ts'
 import { gotConversationMessage, gotViewedFilesMessage, PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { readPullRequestPanelRemark, writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
+import { noReviewDrafts } from '../pull-request-review/review-drafts-change.ts'
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
 import { reviewCardClasses } from '../pull-request-review/review-card-style.ts'
 import { reviewing } from '../pull-request-review/review-context.ts'
@@ -66,6 +68,7 @@ const button = (name: string | RegExp) => HtmlLocator.role('button', { name })
 const link = (name: string) => HtmlLocator.role('link', { name })
 const marked = Locator.attr('data-pr-remark-marked')
 const notice = Locator.attr('data-pr-remark-arrival')
+const classTokensOf = (classes: string): ReadonlySet<string> => new Set((classes ?? '').split(/\s+/u).filter(Boolean))
 
 const comment = (overrides: Parameters<typeof makePullRequestComment>[0] = {}) =>
   makePullRequestComment({ id: 'comment-1', url: `${base}#issuecomment-5`, ...overrides })
@@ -906,7 +909,7 @@ describe('Pull request panel: remark arrival when other reads and presses happen
     }),
   )
 
-  it.effect('marks the whole card and never moves the text of a marked discussion comment', () =>
+  it.effect('marks the whole card with one surface class and never moves the text of a marked discussion comment', () =>
     Effect.gen(function* () {
       const activity = makePullRequestActivity({ comments: [comment()] })
       const body = `See [the comment](${base}#issuecomment-5).`
@@ -917,13 +920,53 @@ describe('Pull request panel: remark arrival when other reads and presses happen
       acknowledgeMark(s, 1)
       const entryClasses = s.all(Locator.attr('data-pr-conversation-entry')).map(node => node.attrs?.['class'] ?? '')
       const remarkClasses = s.all(Locator.attr('data-pr-remark', 'comment-1')).map(node => node.attrs?.['class'] ?? '')
-      const markTokens = reviewCardClasses.marked.split(/\s+/u)
-      const hasMark = (classes: string) => {
-        const tokens = new Set(classes.split(/\s+/u))
-        return markTokens.every(token => tokens.has(token))
+      const raisedTokens = new Set([
+        ...[...classTokensOf(reviewCardClasses.card)].filter(token => !classTokensOf(reviewCardClasses.markedCard).has(token)),
+        ...[...classTokensOf(reviewCardClasses.dashedCard)].filter(token => !classTokensOf(reviewCardClasses.markedDashedCard).has(token)),
+      ])
+      const markedTokens = classTokensOf(reviewCardClasses.marked)
+      const hasRaised = (classes: string) => [...classTokensOf(classes)].some(token => raisedTokens.has(token))
+      const hasMarked = (classes: string) => [...classTokensOf(classes)].some(token => markedTokens.has(token))
+      expect(entryClasses.some(classes => hasMarked(classes) && !hasRaised(classes))).toBe(true)
+      expect(entryClasses.every(classes => !(hasMarked(classes) && hasRaised(classes)))).toBe(true)
+      expect(remarkClasses.some(classes => hasRaised(classes) || hasMarked(classes))).toBe(false)
+      settleArrival(s)
+    }),
+  )
+
+  it.effect('uses the marked dashed surface on a review given before the latest commits', () =>
+    Effect.gen(function* () {
+      const review = makeSubmittedReview({
+        id: 'review-old',
+        url: `${base}#pullrequestreview-9`,
+        state: 'approved',
+        body: 'Looks good from before.',
+        commitSha: 'old-sha',
+        createdAt: '2026-12-13T09:00:00Z',
+      })
+      const body = `See [the old approval](${base}#pullrequestreview-9).`
+      const shown = makePullRequestDetail({ number: 7, title: 'Add the merge queue', body })
+      const s = yield* panelScene({ detail: shown, activity: makePullRequestActivity({ reviews: [review] }) })
+      s.click(link('the old approval'))
+      settleSearchTimeline(s)
+      acknowledgeMark(s, 1)
+      s.expect(Locator.attr('data-pr-verdict-freshness', 'before-latest-commits')).toExist()
+      const entryClasses = s.all(Locator.attr('data-pr-conversation-entry')).map(node => node.attrs?.['class'] ?? '')
+      const hasAll = (classes: string, target: string) => {
+        const tokens = classTokensOf(classes)
+        const wanted = classTokensOf(target)
+        return wanted.size > 0 && [...wanted].every(token => tokens.has(token))
       }
-      expect(entryClasses.some(hasMark)).toBe(true)
-      expect(remarkClasses.every(classes => !hasMark(classes))).toBe(true)
+      const raisedTokens = new Set([
+        ...[...classTokensOf(reviewCardClasses.card)].filter(token => !classTokensOf(reviewCardClasses.markedCard).has(token)),
+        ...[...classTokensOf(reviewCardClasses.dashedCard)].filter(token => !classTokensOf(reviewCardClasses.markedDashedCard).has(token)),
+      ])
+      const markedTokens = classTokensOf(reviewCardClasses.marked)
+      const hasRaised = (classes: string) => [...classTokensOf(classes)].some(token => raisedTokens.has(token))
+      const hasMarked = (classes: string) => [...classTokensOf(classes)].some(token => markedTokens.has(token))
+      expect(entryClasses.some(classes => hasAll(classes, reviewCardClasses.markedDashedCard))).toBe(true)
+      expect(entryClasses.some(classes => hasMarked(classes) && !hasRaised(classes))).toBe(true)
+      expect(entryClasses.every(classes => !(hasMarked(classes) && hasRaised(classes)))).toBe(true)
       settleArrival(s)
     }),
   )
@@ -1138,6 +1181,252 @@ describe('Pull request panel: remark arrival when other reads and presses happen
       acknowledgeMark(s, 1)
       s.expect(marked).toExist()
       s.expect(Locator.attr('data-pr-remark', 'comment-1')).toExist()
+      settleArrival(s)
+    }),
+  )
+
+  it.effect('waits for a running Load more instead of re-reading when a missing remark link arrives', () =>
+    Effect.gen(function* () {
+      const c1 = makePullRequestComment({
+        id: 'c1',
+        url: `${base}#issuecomment-1`,
+        body: `See [the gone](${base}#issuecomment-99).`,
+        createdAt: '2026-12-13T09:00:00Z',
+      })
+      const shallow = makePullRequestActivity({
+        comments: [c1],
+        truncated: true,
+        reviewsTruncated: true,
+        reviewsTotalCount: 2,
+      })
+      const shown = makePullRequestDetail({ number: 7, title: 'Add the merge queue' })
+      const s = yield* panelScene({ detail: shown, activity: shallow })
+      settleActivityRead(s.click(button('Conversation')), shallow)
+      s.expect(button('Load more')).toExist()
+      s.click(button('Load more')).expectExact(ReadPullRequestActivity.make({ pullRequest: target, depth: 2 }))
+      s.click(link('the gone'))
+      expect(s.current.pending.filter(entry => entry.command.name === 'pr-cockpit/ReadPullRequestActivity').map(entry => entry.command.args)).toEqual([
+        { pullRequest: target, depth: 2 },
+      ])
+      s.expect(button('Looking for the remark…')).toExist()
+      s.expect(button('Looking for the remark…')).toHaveAttribute('aria-disabled', 'true')
+      const deeper = makePullRequestActivity({
+        comments: [c1],
+        truncated: true,
+        reviewsTruncated: true,
+        reviewsTotalCount: 2,
+      })
+      s.resolve(ReadPullRequestActivity, succeeded(deeper, 2))
+      s.expect(notice).toHaveAttribute('data-pr-remark-arrival', 'NotFound')
+      s.expect(Locator.inside(notice, Locator.text('This remark was not found in the conversation.'))).toExist()
+      s.expect(button('Load more')).toExist()
+      s.expect(button('Load more')).toHaveAttribute('aria-disabled', false)
+      settleArrival(s)
+    }),
+  )
+
+  it.effect('starts a fresh search when Try again reads the conversation after a failed deeper read', () =>
+    Effect.gen(function* () {
+      const c1 = makePullRequestComment({ id: 'c1', url: `${base}#issuecomment-1`, createdAt: '2026-12-13T09:00:00Z' })
+      const c2 = makePullRequestComment({ id: 'c2', url: `${base}#issuecomment-2`, createdAt: '2026-12-13T10:00:00Z' })
+      const c3 = makePullRequestComment({ id: 'c3', url: `${base}#issuecomment-3`, createdAt: '2026-12-13T11:00:00Z' })
+      const shallow = makePullRequestActivity({ comments: [c1], truncated: true, commentsTruncated: true, commentsTotalCount: 3 })
+      const full = makePullRequestActivity({ comments: [c1, c2, c3], commentsTotalCount: 3 })
+      const body = `See [the third](${base}#issuecomment-3).`
+      const shown = makePullRequestDetail({ number: 7, title: 'Add the merge queue', body })
+      const s = yield* panelScene({ detail: shown, activity: shallow })
+      s.click(link('the third'))
+      settleSearchTimeline(s)
+      s.expectExact(ReadPullRequestActivity.make({ pullRequest: target, depth: 2 }))
+      s.resolve(
+        ReadPullRequestActivity,
+        PullRequestDetailPanelMessage.FailedReadPullRequestActivity({
+          failure: new PullRequestActivityUnreadable({ message: 'rate limited' }),
+          depth: 2,
+        }),
+      )
+      s.expect(notice).toHaveAttribute('data-pr-remark-arrival', 'Failed')
+      s.expect(button('Try again')).toExist()
+      settleArrival(s)
+      s.click(button('Try again')).expectExact(ReadPullRequestActivity.make({ pullRequest: target, depth: 2 }))
+      s.expect(notice).toBeAbsent()
+      s.expect(button('Looking for the remark…')).toExist()
+      s.resolve(ReadPullRequestActivity, succeeded(full, 2))
+      acknowledgeMark(s, 1)
+      s.expect(marked).toExist()
+      s.expect(Locator.attr('data-pr-remark', 'c3')).toExist()
+      settleArrival(s)
+    }),
+  )
+
+  it.effect('keeps a failed notice on an ordinary Load more and lets Load more take its focus handoff', () =>
+    Effect.gen(function* () {
+      const c1 = makePullRequestComment({
+        id: 'c1',
+        url: `${base}#issuecomment-1`,
+        body: `See [the gone](${base}#issuecomment-99).`,
+        createdAt: '2026-12-13T09:00:00Z',
+      })
+      const c2 = makePullRequestComment({ id: 'c2', url: `${base}#issuecomment-2`, createdAt: '2026-12-13T10:00:00Z' })
+      const shallow = makePullRequestActivity({
+        comments: [c1],
+        truncated: true,
+        reviewsTruncated: true,
+        reviewsTotalCount: 2,
+      })
+      const deeper = makePullRequestActivity({ comments: [c1, c2] })
+      const shown = makePullRequestDetail({ number: 7, title: 'Add the merge queue' })
+      const s = yield* panelScene({ detail: shown, activity: shallow })
+      settleActivityRead(s.click(button('Conversation')), shallow)
+      s.click(link('the gone'))
+      settleSearchTimeline(s)
+      s.expectExact(ReadPullRequestActivity.make({ pullRequest: target }))
+      s.resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: failureActivityPage, depth: 1 }))
+      s.expect(notice).toHaveAttribute('data-pr-remark-arrival', 'Failed')
+      s.expect(Locator.inside(notice, Locator.text('The conversation could not be read: GitHub could not be read: rate limited'))).toExist()
+      settleArrival(s)
+      s.click(button('Load more')).expectExact(ReadPullRequestActivity.make({ pullRequest: target, depth: 2 }))
+      s.expect(notice).toHaveAttribute('data-pr-remark-arrival', 'Failed')
+      s.resolve(ReadPullRequestActivity, succeeded(deeper, 2))
+      s.expect(notice).toHaveAttribute('data-pr-remark-arrival', 'Failed')
+      s.expect(marked).toBeAbsent()
+      expect(focusRefsOf(s)).toEqual([ConversationRemarkRef.at('c2').key])
+      s.resolve(HtmlCommand.Focus, { found: true })
+      settleArrival(s)
+    }),
+  )
+
+  it.effect('keeps a failed notice and moves nothing when a background read succeeds', () =>
+    Effect.gen(function* () {
+      const c1 = makePullRequestComment({ id: 'c1', url: `${base}#issuecomment-1`, createdAt: '2026-12-13T09:00:00Z' })
+      const gone = makePullRequestComment({ id: 'comment-99', url: `${base}#issuecomment-99` })
+      const body = `See [the gone](${base}#issuecomment-99).`
+      const shown = makePullRequestDetail({ number: 7, title: 'Add the merge queue', body })
+      const s = yield* panelScene({ detail: shown, activity: makePullRequestActivity({ comments: [c1] }) })
+      s.click(link('the gone'))
+      settleSearchTimeline(s)
+      s.expectExact(ReadPullRequestActivity.make({ pullRequest: target }))
+      s.resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: failureActivityPage, depth: 1 }))
+      s.expect(notice).toHaveAttribute('data-pr-remark-arrival', 'Failed')
+      s.expect(Locator.inside(notice, Locator.text('The conversation could not be read: GitHub could not be read: rate limited'))).toExist()
+      settleArrival(s)
+      s.subscription('refetch-signals', PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target }))
+      settleDetailReads(s, { detail: makeFoundDetailPage(shown), activity: makePullRequestActivity({ comments: [c1, gone] }) })
+      s.expect(notice).toHaveAttribute('data-pr-remark-arrival', 'Failed')
+      s.expect(Locator.inside(notice, Locator.text('The conversation could not be read: GitHub could not be read: rate limited'))).toExist()
+      s.expect(marked).toBeAbsent()
+      expect(focusRefsOf(s)).toEqual([])
+      expect(scrollArgsOf(s)).toEqual([])
+    }),
+  )
+
+  it.effect('drops a pending failure when an activity answer succeeds before the detail is drawn', () =>
+    Effect.gen(function* () {
+      const present = makePullRequestComment({ id: 'comment-1', url: `${base}#issuecomment-5` })
+      const body = `See [the comment](${base}#issuecomment-5).`
+      const shown = makePullRequestDetail({ number: 7, title: 'Add the merge queue', body })
+      const missing = makePullRequestActivity({ comments: [] })
+      const found = makePullRequestActivity({ comments: [present] })
+      const s = yield* HtmlScene.make(PullRequestDetailPanel, {})
+      const params = writePullRequestPanelParams(target, 'issuecomment-5')
+      s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params })).emitted(
+        IslandEvents.PanelMoved({ params: { remark: '' } }),
+      )
+      s.resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: failureActivityPage, depth: 1 }))
+      s.expect(notice).toBeAbsent()
+      s.subscription('refetch-signals', PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target }))
+      s.resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(missing), depth: 1 }))
+      choose(s, { filters: {}, order: 'oldest' })
+      settleDetailReads(s, { detail: makeFoundDetailPage(shown), activity: missing })
+      s.expect(notice).toBeAbsent()
+      expect(s.current.pending.filter(entry => entry.command.name === 'pr-cockpit/ReadPullRequestActivity').map(entry => entry.command.args)).toEqual([
+        { pullRequest: target },
+      ])
+      s.resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(found), depth: 1 }))
+      acknowledgeMark(s, 1)
+      s.expect(marked).toExist()
+      s.expect(Locator.attr('data-pr-remark', 'comment-1')).toExist()
+      s.expect(notice).toBeAbsent()
+      settleArrival(s)
+    }),
+  )
+
+  it.effect('finds a loaded remark even when a background activity read fails before the timeline answers', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({ comments: [comment()] })
+      const body = `See [the comment](${base}#issuecomment-5).`
+      const shown = makePullRequestDetail({ number: 7, title: 'Add the merge queue', body })
+      const s = yield* panelScene({ detail: shown, activity, timeline: null })
+      s.click(link('the comment'))
+      s.subscription('refetch-signals', PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target }))
+      s.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(shown) }))
+      s.resolve(ReadPullRequestChecks, PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page: makeFoundChecksPage([]) }))
+      s.resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }))
+      s.resolve(
+        ReadPullRequestActivity,
+        PullRequestDetailPanelMessage.FailedReadPullRequestActivity({
+          failure: new PullRequestActivityUnreadable({ message: 'rate limited' }),
+          depth: 1,
+        }),
+      )
+      s.expect(notice).toBeAbsent()
+      s.expect(marked).toBeAbsent()
+      expect(pendingAsync(s, 'pr-cockpit/ReadPullRequestTimeline')).toBe(true)
+      resolveTimeline(s)
+      acknowledgeMark(s, 1)
+      s.expect(marked).toExist()
+      s.expect(Locator.attr('data-pr-remark', 'comment-1')).toExist()
+      s.expect(notice).toBeAbsent()
+      settleArrival(s)
+    }),
+  )
+
+  it.effect('ends a search whose activity never loaded in a failed notice', () =>
+    Effect.gen(function* () {
+      const body = `See [the comment](${base}#issuecomment-5).`
+      const shown = makePullRequestDetail({ number: 7, title: 'Add the merge queue', body })
+      const s = yield* HtmlScene.make(PullRequestDetailPanel, {})
+      const params = writePullRequestPanelParams(target, 'issuecomment-5')
+      s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params })).emitted(
+        IslandEvents.PanelMoved({ params: { remark: '' } }),
+      )
+      s.resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }))
+      s.resolve(ReadPullRequestChecks, PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page: makeFoundChecksPage([]) }))
+      s.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(shown) })).emitted(
+        IslandEvents.TitleChanged({ title: '#7 Add the merge queue' }),
+      )
+      s.resolve(RestoreReviewDrafts, reviewing(ReviewMessage.RestoredDrafts({ drafts: noReviewDrafts, setAsideAs: null })))
+      choose(s, { filters: {}, order: 'oldest' })
+      resolveTimeline(s)
+      s.resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: failureActivityPage, depth: 1 }))
+      s.expect(notice).toHaveAttribute('data-pr-remark-arrival', 'Failed')
+      s.expect(Locator.inside(notice, Locator.text('The conversation could not be read: GitHub could not be read: rate limited'))).toExist()
+      s.expect(marked).toBeAbsent()
+      settleArrival(s)
+    }),
+  )
+
+  it.effect('does not hand Load more focus to an unrelated remark while the search goes deeper', () =>
+    Effect.gen(function* () {
+      const c1 = makePullRequestComment({ id: 'c1', url: `${base}#issuecomment-1`, createdAt: '2026-12-13T09:00:00Z' })
+      const c2 = makePullRequestComment({ id: 'c2', url: `${base}#issuecomment-2`, createdAt: '2026-12-13T10:00:00Z' })
+      const c3 = makePullRequestComment({ id: 'c3', url: `${base}#issuecomment-3`, createdAt: '2026-12-13T11:00:00Z' })
+      const shallow = makePullRequestActivity({ comments: [c1], truncated: true, commentsTruncated: true, commentsTotalCount: 3 })
+      const deeper = makePullRequestActivity({ comments: [c1, c2], commentsTotalCount: 2 })
+      const full = makePullRequestActivity({ comments: [c1, c2, c3], commentsTotalCount: 3 })
+      const body = `See [the third](${base}#issuecomment-3).`
+      const shown = makePullRequestDetail({ number: 7, title: 'Add the merge queue', body })
+      const s = yield* panelScene({ detail: shown, activity: shallow })
+      s.click(link('the third'))
+      settleSearchTimeline(s)
+      s.expectExact(ReadPullRequestActivity.make({ pullRequest: target, depth: 2 }))
+      s.resolve(ReadPullRequestActivity, succeeded(deeper, 2))
+      expect(focusRefsOf(s)).toEqual([])
+      expect(pendingAsync(s, 'pr-cockpit/ReadPullRequestActivity')).toBe(true)
+      s.resolve(ReadPullRequestActivity, succeeded(full, 2))
+      acknowledgeMark(s, 1)
+      s.expect(marked).toExist()
+      expect(focusRefsOf(s).every(ref => ref === ConversationRemarkRef.at('c3').key)).toBe(true)
       settleArrival(s)
     }),
   )

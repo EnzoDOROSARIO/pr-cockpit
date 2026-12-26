@@ -169,20 +169,44 @@ export const nextRemarkSearchAction = (inputs: RemarkSearchInputs): RemarkSearch
 
 export const threadCursorKey = (threadId: string, cursor: string): string => `${threadId}:${cursor}`
 
-const isTextField = (node: FocusNode): boolean => {
+const focusBlockingRoles: ReadonlySet<string> = new Set(['dialog', 'alertdialog', 'menu', 'listbox'])
+
+const attributeOf = (node: FocusNode, name: string): string | null => (typeof node.getAttribute === 'function' ? node.getAttribute(name) : null)
+
+const containsRemarkPanel = (node: FocusNode): boolean => {
+  if (typeof node.querySelector !== 'function') {
+    return false
+  }
+  return node.querySelector('[data-pr-cockpit="pull-request"]') !== null
+}
+
+const blocksRemarkFocus = (node: FocusNode): boolean => {
   let current: FocusNode | null = node
   while (current !== null) {
     if (current.isContentEditable === true) {
       return true
     }
-    if (typeof current.tagName === 'string') {
-      const tag = current.tagName.toLowerCase()
-      if (tag === 'input' || tag === 'textarea') {
-        return true
-      }
+    const tag = typeof current.tagName === 'string' ? current.tagName.toLowerCase() : null
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+      return true
     }
-    const editable = typeof current.getAttribute === 'function' ? current.getAttribute('contenteditable') : null
+    const editable = attributeOf(current, 'contenteditable')
     if (editable !== null && editable.toLowerCase() !== 'false') {
+      return true
+    }
+    const role = attributeOf(current, 'role')
+    const roleBlocks =
+      role !== null &&
+      role
+        .toLowerCase()
+        .split(/\s+/u)
+        .some(part => focusBlockingRoles.has(part))
+    if ((tag === 'dialog' || roleBlocks) && !containsRemarkPanel(current)) {
+      return true
+    }
+    const hasPopup = attributeOf(current, 'aria-haspopup')
+    const expanded = attributeOf(current, 'aria-expanded')
+    if (hasPopup !== null && expanded !== null && expanded.trim().toLowerCase() === 'true') {
       return true
     }
     current = current.parentElement ?? null
@@ -191,7 +215,7 @@ const isTextField = (node: FocusNode): boolean => {
 }
 
 export const remarkFocusIsFree = (activeDocument: FocusDocument | undefined = typeof document === 'undefined' ? undefined : document): boolean =>
-  activeDocument === undefined || focusIsFree(activeDocument, node => !isTextField(node))
+  activeDocument === undefined || focusIsFree(activeDocument, node => !blocksRemarkFocus(node))
 
 export const prefersReducedMotion = (): boolean =>
   typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches

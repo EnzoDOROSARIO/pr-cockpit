@@ -146,12 +146,13 @@ const Entry = (h: ReviewH, entry: ConversationEntry, context: ReviewContext, mar
   switch (entry._tag) {
     case 'Comment': {
       const marked = mark !== null && mark.target._tag === 'Entry' && mark.target.entryId === entry.comment.id
+      const cardClass = marked ? reviewCardClasses.markedCard : reviewCardClasses.card
       return h.div
         .key(conversationEntryKeyOf(entry))
         .ref(ConversationRemarkRef.at(entry.comment.id))
         .attr('data-pr-conversation-entry', conversationEntryKeyOf(entry))
         .attr('tabindex', '-1')
-        .class(`${reviewCardClasses.card} ${styles.entry} ${reviewCardClasses.markable} ${marked ? reviewCardClasses.marked : ''}`)
+        .class(`${cardClass} ${styles.entry} ${reviewCardClasses.markable}`)
         .children(
           Remark(h, {
             remark: entry.comment,
@@ -168,14 +169,15 @@ const Entry = (h: ReviewH, entry: ConversationEntry, context: ReviewContext, mar
       const said = `${reviewTexts[entry.review.state]}${freshness === 'before-latest-commits' ? BEFORE_LATEST_COMMITS : ''}`
       const bare = entry.review.body.trim() === '' && entry.review.reactions.length === 0 && !remarkHasHandoffFeedback(context, entry.review.id)
       const marked = mark !== null && mark.target._tag === 'Entry' && mark.target.entryId === entry.review.id
+      const cardClass = bare
+        ? styles.bareEntry
+        : `${freshness === 'before-latest-commits' ? (marked ? reviewCardClasses.markedDashedCard : reviewCardClasses.dashedCard) : marked ? reviewCardClasses.markedCard : reviewCardClasses.card} ${styles.entry}`
       return h.div
         .key(conversationEntryKeyOf(entry))
         .ref(ConversationRemarkRef.at(entry.review.id))
         .attr('data-pr-conversation-entry', conversationEntryKeyOf(entry))
         .attr('tabindex', '-1')
-        .class(
-          `${bare ? styles.bareEntry : `${freshness === 'before-latest-commits' ? reviewCardClasses.dashedCard : reviewCardClasses.card} ${styles.entry}`} ${reviewCardClasses.markable} ${marked ? reviewCardClasses.marked : ''}`,
-        )
+        .class(`${cardClass} ${reviewCardClasses.markable} ${bare && marked ? reviewCardClasses.marked : ''}`)
         .attr('data-pr-verdict', entry.review.state)
         .attr('data-pr-verdict-freshness', freshness ?? undefined)
         .children(

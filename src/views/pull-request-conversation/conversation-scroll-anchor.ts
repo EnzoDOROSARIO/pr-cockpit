@@ -180,6 +180,37 @@ export const conversationScrollMarginOf = (headerHeight: number, gap = 8): numbe
 
 const isHtmlElement = (node: Element | null): node is HTMLElement => node !== null && 'style' in node
 
+export interface ConversationScrollHeader {
+  getBoundingClientRect(): { readonly height: number }
+}
+
+export interface ConversationScrollMarginContainer {
+  readonly style: { setProperty(name: string, value: string): void }
+  querySelector(selector: string): ConversationScrollHeader | null
+}
+
+interface HeaderResizeObserver {
+  observe(target: ConversationScrollHeader): void
+  disconnect(): void
+}
+
+export const updateConversationScrollMargin = (container: ConversationScrollMarginContainer | null): void => {
+  const header = container?.querySelector('[data-panel-header]') ?? null
+  const margin = conversationScrollMarginOf(header?.getBoundingClientRect().height ?? 0)
+  container?.style.setProperty('--pr-conversation-scroll-margin', `${margin}px`)
+}
+
+export const followConversationScrollMargin = (container: ConversationScrollMarginContainer | null): (() => void) => {
+  updateConversationScrollMargin(container)
+  const header = container?.querySelector('[data-panel-header]') ?? null
+  if (container === null || header === null || typeof ResizeObserver === 'undefined') {
+    return () => undefined
+  }
+  const observer: HeaderResizeObserver = new ResizeObserver(() => updateConversationScrollMargin(container))
+  observer.observe(header)
+  return () => observer.disconnect()
+}
+
 export const conversationScrollLayoutKey = (conversation: ConversationState): string =>
   JSON.stringify([
     conversation.choice.order,
@@ -200,12 +231,8 @@ export const ConversationScrollAnchor = Mount.make(
       const view = document.defaultView
       const containerNode = node.closest('[data-pr-cockpit]')
       const headerContainer = isHtmlElement(containerNode) ? containerNode : null
-      const updateScrollMargin = () => {
-        const header = headerContainer?.querySelector<HTMLElement>('[data-panel-header]') ?? null
-        const margin = conversationScrollMarginOf(header?.getBoundingClientRect().height ?? 0)
-        headerContainer?.style.setProperty('--pr-conversation-scroll-margin', `${margin}px`)
-      }
-      updateScrollMargin()
+      const stopFollowingHeader = followConversationScrollMargin(headerContainer)
+      const updateScrollMargin = () => updateConversationScrollMargin(headerContainer)
       view?.addEventListener('resize', updateScrollMargin)
       let snapshot: ConversationScrollSnapshot | null = captureConversationAnchor(node)
       let previous: ConversationScrollStep = { depth: args.depth, layout: args.layout }
@@ -340,6 +367,7 @@ export const ConversationScrollAnchor = Mount.make(
           node.removeEventListener('focusout', onLayoutEvent)
           view?.removeEventListener('resize', onLayoutEvent)
           view?.removeEventListener('resize', updateScrollMargin)
+          stopFollowingHeader()
           headerContainer?.style.removeProperty('--pr-conversation-scroll-margin')
           cancelScan()
           cancelCorrection()

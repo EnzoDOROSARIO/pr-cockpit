@@ -8,10 +8,15 @@ export interface FocusQuickApprovalOutcome {
   readonly focused: boolean
 }
 
+export interface FocusElement {
+  readonly tagName?: string
+}
+
 export interface FocusNode {
   readonly shadowRoot?: { readonly activeElement: FocusNode | null } | null
   readonly getRootNode?: () => object
   readonly getAttribute?: (name: string) => string | null
+  readonly querySelector?: (selector: string) => FocusElement | null
   readonly tagName?: string
   readonly isContentEditable?: boolean
   readonly parentElement?: FocusNode | null

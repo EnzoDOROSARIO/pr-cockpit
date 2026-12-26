@@ -1232,11 +1232,20 @@ const checksRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestChe
   return settleQuickApprovalIn($.evolve({ checks: answeredWith(page), ...heard }))
 })
 
+const restartFailedRemarkArrival = (step: PullRequestDetailPanelStep | PullRequestDetailPanelUpdate): PullRequestDetailPanelStep => {
+  const arrival = step.model.remarkArrival
+  return arrival._tag === 'Failed' ? step.evolve({ remarkArrival: { _tag: 'Searching', anchor: arrival.anchor, tried: [], reread: true } }) : step.evolve({})
+}
+
 const refreshRequested = PullRequestDetailPanelDef.update($ => {
   const { target } = $.model
-  return $.model.refreshing || target === null
-    ? $.model
-    : settleQuickApprovalIn($.evolve({ refreshing: true, detailReadAsked: true, refreshFailure: null }).run(RefreshPullRequest.make({ pullRequest: target })))
+  if ($.model.refreshing || target === null) {
+    return $.model
+  }
+  const restarted = restartFailedRemarkArrival($)
+  return settleQuickApprovalIn(
+    restarted.evolve({ refreshing: true, detailReadAsked: true, refreshFailure: null }).run(RefreshPullRequest.make({ pullRequest: target })),
+  )
 })
 
 const signalledRefetch = PullRequestDetailPanelDef.update('SignalledRefetch', ($, signal) => {
@@ -3178,18 +3187,21 @@ const focusArrivedRemark = (step: PullRequestDetailPanelStep, target: RemarkArri
 
 const advanceRemarkArrival = (step: PullRequestDetailPanelStep, event: RemarkAdvanceEvent = { _tag: 'Other' }): PullRequestDetailPanelStep => {
   const current = step.model.remarkArrival
-  if (current._tag === 'Failed' && event._tag === 'ActivitySucceeded') {
-    const searching: RemarkArrival = { _tag: 'Searching', anchor: current.anchor, tried: [], reread: true }
-    step = step.evolve({ remarkArrival: searching })
-  } else if (current._tag !== 'Searching') {
+  if (current._tag !== 'Searching') {
     return step
+  }
+  let searching = current
+  if (event._tag === 'ActivitySucceeded' && searching.pendingFailure !== undefined) {
+    const { pendingFailure: _pending, ...rest } = searching
+    searching = rest
+    step = step.evolve({ remarkArrival: searching })
+  }
+  if (event._tag === 'ActivityFailed') {
+    searching = { ...searching, pendingFailure: event.message }
+    step = step.evolve({ remarkArrival: searching })
   }
   const { target } = step.model
   if (target === null) {
-    return step
-  }
-  let searching = step.model.remarkArrival
-  if (searching._tag !== 'Searching') {
     return step
   }
   if (event._tag === 'ThreadRead' && remarkAnchorKind(searching.anchor) === 'line') {
@@ -3217,17 +3229,8 @@ const advanceRemarkArrival = (step: PullRequestDetailPanelStep, event: RemarkAdv
   }
   const detail = displayPullRequestDetail({ restored: step.model.restored, openedPullRequest: target, result: step.model.detail })
   const drawn = detail._tag === 'Found' && step.model.view === 'conversation'
-  if (event._tag === 'ActivityFailed') {
-    if (!drawn) {
-      return step.evolve({ remarkArrival: { ...searching, pendingFailure: event.message } })
-    }
-    return arrivalNotice(step, { _tag: 'Failed', anchor: searching.anchor, message: event.message })
-  }
   if (!drawn) {
     return step
-  }
-  if (searching.pendingFailure !== undefined) {
-    return arrivalNotice(step, { _tag: 'Failed', anchor: searching.anchor, message: searching.pendingFailure })
   }
   if (!step.model.conversation.restored) {
     return step
@@ -3246,6 +3249,12 @@ const advanceRemarkArrival = (step: PullRequestDetailPanelStep, event: RemarkAdv
     if (step.model.activity.waiting) {
       return step
     }
+    if (step.model.conversationLoad._tag === 'Loading') {
+      return searching.reread === true ? step : step.evolve({ remarkArrival: { ...searching, reread: true } })
+    }
+    if (searching.pendingFailure !== undefined) {
+      return arrivalNotice(step, { _tag: 'Failed', anchor: searching.anchor, message: searching.pendingFailure })
+    }
     if (searching.reread !== true) {
       return startActivityRead(step.evolve({ remarkArrival: { ...searching, reread: true } }), target, { depth: step.model.activityDepth })
     }
@@ -3260,14 +3269,21 @@ const advanceRemarkArrival = (step: PullRequestDetailPanelStep, event: RemarkAdv
     tried: searching.tried,
     threadFailure: searching.threadFailure,
   })
-  if (step.model.activity.waiting && action._tag !== 'Found') {
+  if (action._tag === 'Found') {
+    return focusArrivedRemark(step, action.target, searching.anchor)
+  }
+  if (action._tag === 'NoText') {
+    return arrivalNotice(step, { _tag: 'NoText', anchor: searching.anchor })
+  }
+  if (searching.pendingFailure !== undefined) {
+    return step.model.conversationLoad._tag === 'Loading'
+      ? step
+      : arrivalNotice(step, { _tag: 'Failed', anchor: searching.anchor, message: searching.pendingFailure })
+  }
+  if (step.model.activity.waiting) {
     return step
   }
   switch (action._tag) {
-    case 'Found':
-      return focusArrivedRemark(step, action.target, searching.anchor)
-    case 'NoText':
-      return arrivalNotice(step, { _tag: 'NoText', anchor: searching.anchor })
     case 'ReadDeeper': {
       const depth = step.model.activityDepth + 1
       const loading = step.evolve({ conversationLoad: { _tag: 'Loading', depth }, remarkArrival: searching })
@@ -3289,9 +3305,10 @@ const advanceRemarkArrival = (step: PullRequestDetailPanelStep, event: RemarkAdv
       return step
     case 'NotFound': {
       if (searching.reread !== true) {
-        return startActivityRead(step.evolve({ remarkArrival: { ...searching, reread: true } }), target, { depth: step.model.activityDepth })
+        const rereading = step.evolve({ remarkArrival: { ...searching, reread: true } })
+        return step.model.conversationLoad._tag === 'Loading' ? rereading : startActivityRead(rereading, target, { depth: step.model.activityDepth })
       }
-      return arrivalNotice(step, { _tag: 'NotFound', anchor: searching.anchor })
+      return step.model.conversationLoad._tag === 'Loading' ? step : arrivalNotice(step, { _tag: 'NotFound', anchor: searching.anchor })
     }
     case 'Failed':
       return arrivalNotice(step, { _tag: 'Failed', anchor: searching.anchor, message: action.message })
@@ -3372,7 +3389,8 @@ const clickedConversationLoadMore = ($: PullRequestDetailPanelUpdate): PullReque
   }
   const depth = activityDepth + 1
   const loading = $.evolve({ conversationLoad: { _tag: 'Loading', depth } })
-  return startActivityRead(loading, target, { depth, markWaiting: false })
+  const ready = conversationLoad._tag === 'Failed' ? restartFailedRemarkArrival(loading) : loading
+  return startActivityRead(ready, target, { depth, markWaiting: false })
 }
 
 const activityDeeperFailed = (
@@ -3447,6 +3465,7 @@ const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestA
     ...(deeper ? { activityDepth: wantedDepth, conversationLoad: initialConversationLoadState } : null),
   })
   const settled = settleQuickApprovalIn(target === null ? answered : reviewStepped(answered, afterRead, target))
+  const searchingArrival = settled.model.remarkArrival._tag === 'Searching'
   if (!deeper || target === null || oldActivity === null) {
     return finishActivityArrival(settled)
   }
@@ -3456,7 +3475,7 @@ const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestA
   const panelKey = pullRequestTargetKey(target)
   if (conversationCanLoadMore(answer.activity, wantedDepth)) {
     return finishActivityArrival(
-      panelLoadMoreHasFocus(panelKey)
+      !searchingArrival && panelLoadMoreHasFocus(panelKey)
         ? settled.run(
             HtmlCommand.focus(ConversationLoadMoreButtonRef, () => gotConversationMessage(ConversationMessage.CompletedFocusLoadedRemark()), {
               preventScroll: true,
@@ -3481,7 +3500,7 @@ const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestA
     review: settled.model.review,
     handoffView,
   })
-  if (focus === null || !loadedRemarkFocusIsFree(panelKey)) {
+  if (searchingArrival || focus === null || !loadedRemarkFocusIsFree(panelKey)) {
     return finishActivityArrival(settled)
   }
   const ref = focus._tag === 'Remark' ? ConversationRemarkRef.at(focus.id) : ConversationHiddenLineRef
