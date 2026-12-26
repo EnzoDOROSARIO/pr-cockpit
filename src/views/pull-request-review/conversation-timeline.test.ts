@@ -8,6 +8,7 @@ import {
   makePullRequestTimeline,
   makeTimelineCommit,
 } from '../../testing/pull-request-fixtures.ts'
+import type { PullRequestTimelineEvent } from '../../domain/pull-request-timeline.ts'
 import { conversationTimelineOf, foldedCommitsOf, groupedTimelineRows } from './conversation-timeline.ts'
 
 const millisAt = (value: string) => DateTime.makeUnsafe(value).epochMilliseconds
@@ -73,6 +74,48 @@ describe('conversationTimelineOf', () => {
 
     const hidden = conversationTimelineOf(entries, detail, timeline, { events: false })
     expect(hidden.map(row => row._tag)).toEqual(['Remark'])
+  })
+})
+
+const closed = (id: string, createdAt: string, login: string | null = 'ada'): PullRequestTimelineEvent => ({
+  _tag: 'Closed',
+  id,
+  createdAt: DateTime.makeUnsafe(createdAt),
+  author: login === null ? null : { login, avatarUrl: '' },
+})
+
+const reopened = (id: string, createdAt: string): PullRequestTimelineEvent => ({
+  _tag: 'Reopened',
+  id,
+  createdAt: DateTime.makeUnsafe(createdAt),
+  author: { login: 'ada', avatarUrl: '' },
+})
+
+const merged = (id: string, createdAt: string, login: string | null = 'ada'): PullRequestTimelineEvent => ({
+  _tag: 'Merged',
+  id,
+  createdAt: DateTime.makeUnsafe(createdAt),
+  author: login === null ? null : { login, avatarUrl: '' },
+  mergeRefName: 'main',
+})
+
+const eventKindsOf = (events: ReadonlyArray<PullRequestTimelineEvent>, hasEarlier = false) =>
+  conversationTimelineOf([], detail, makePullRequestTimeline({ events, hasEarlier, earlierCursor: hasEarlier ? 'cursor-1' : null })).flatMap(row =>
+    row._tag === 'Event' && row.event._tag !== 'Opened' ? [row.event._tag] : [],
+  )
+
+describe('conversationTimelineOf close beside merge', () => {
+  it('drops only the close that came with a merge, across pages and either order, and keeps a close without a merge or reopened before a later merge', () => {
+    const pair = [closed('closed', '2026-12-10T09:20:00Z', 'Ada'), merged('merged', '2026-12-10T09:20:02Z', 'ada')]
+    expect(eventKindsOf(pair, true)).toEqual(['Merged'])
+    expect(eventKindsOf([...pair].reverse(), true)).toEqual(['Merged'])
+    expect(eventKindsOf([closed('closed', '2026-12-10T09:20:00Z', null), merged('merged', '2026-12-10T09:20:02Z', null)], true)).toEqual(['Merged'])
+    expect(eventKindsOf([closed('closed', '2026-12-10T09:20:00Z')], true)).toEqual(['Closed'])
+    expect(
+      eventKindsOf([closed('closed', '2026-12-10T09:20:00Z'), reopened('reopened', '2026-12-10T09:20:01Z'), merged('merged', '2026-12-10T09:20:02Z')], true),
+    ).toEqual(['Closed', 'Reopened', 'Merged'])
+    expect(eventKindsOf([closed('closed', '2026-12-10T09:20:00Z', 'ada'), merged('merged', '2026-12-10T09:20:02Z', 'bob')], true)).toEqual(['Closed', 'Merged'])
+    expect(eventKindsOf([closed('closed', '2026-12-10T09:20:00Z'), merged('merged', '2026-12-10T09:20:10Z')], true)).toEqual(['Closed', 'Merged'])
   })
 })
 

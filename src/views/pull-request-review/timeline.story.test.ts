@@ -22,11 +22,14 @@ import {
   ReadPullRequestFiles,
   ReadPullRequestLinkedThreads,
   ReadPullRequestPanelParams,
+  RefreshPullRequest,
 } from '../pull-request-detail/pull-request-detail-panel.ts'
 import { gotConversationMessage, PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
 import { initialTimelineState } from '../pull-request-timeline/timeline-state.ts'
 import { ReadPullRequestTimeline } from '../pull-request-timeline/timeline-commands.ts'
+import { PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
+import { PullRequestTimelineUnreadable } from '../queries/get-pull-request-timeline.ts'
 import { ReadPullRequestViewedFiles } from '../pull-request-viewed-files/viewed-files-commands.ts'
 import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
 import {
@@ -35,6 +38,7 @@ import {
   makeFoundDetailPage,
   makeFoundTimelinePage,
   settleDetailReads,
+  settleDraftsRestored,
 } from '../testing/pull-request-detail-pages.ts'
 import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
@@ -158,6 +162,145 @@ describe('Pull request timeline story', () => {
         }),
       )
       expect(s.model.review.shownShas).toEqual(before)
+    }),
+  )
+
+  it.effect('does not force a timeline read on the first detail answer, reads a held timeline again after a change, and forces one on refresh', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(PullRequestDetailPanel, {})
+      s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
+      s.subscription(choiceKey, gotConversationMessage(ConversationMessage.LoadedConversationChoice({ choice: defaultConversationChoice })))
+      const withTimeline = s.send(PullRequestDetailPanelMessage.SelectedView({ view: 'conversation' })).resolve(
+        ReadPullRequestTimeline,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestTimeline({
+          pullRequest: target,
+          before: null,
+          page: makeFoundTimelinePage(timeline),
+        }),
+      )
+      const firstDetail = withTimeline
+        .resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detail) }))
+        .emitted(IslandEvents.TitleChanged({ title: '#7 Add the merge queue' }))
+      expect(firstDetail.pending.filter(entry => entry.command.name === 'pr-cockpit/ReadPullRequestTimeline')).toHaveLength(0)
+
+      const ready = settleDraftsRestored(
+        firstDetail
+          .resolve(ReadPullRequestChecks, PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page: makeFoundChecksPage([], detail.headSha) }))
+          .resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }))
+          .resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: activityPage() })),
+      )
+      const pushed = { ...detail, headSha: '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567', updatedAt: DateTime.makeUnsafe('2026-12-10T11:00:00Z') }
+      const changed = ready
+        .send(PullRequestDetailPanelMessage.TickedDetailTimer())
+        .resolve(
+          ReadPullRequestDetail,
+          PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(pushed, PAGE_RECEIVED_AT + 1000) }),
+        )
+      expect(changed.pending.filter(entry => entry.command.name === 'pr-cockpit/ReadPullRequestTimeline')).toHaveLength(1)
+
+      const settled = changed
+        .resolve(
+          ReadPullRequestTimeline,
+          PullRequestDetailPanelMessage.SucceededReadPullRequestTimeline({
+            pullRequest: target,
+            before: null,
+            page: makeFoundTimelinePage(timeline),
+          }),
+        )
+        .resolve(
+          ReadPullRequestActivity,
+          PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({
+            page: makeFoundActivityPage(makePullRequestActivity({ headSha: pushed.headSha })),
+          }),
+        )
+      const refreshed = settled
+        .send(PullRequestDetailPanelMessage.ClickedRefresh())
+        .expectExact(RefreshPullRequest.make({ pullRequest: target }))
+        .resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      expect(refreshed.pending.filter(entry => entry.command.name === 'pr-cockpit/ReadPullRequestTimeline')).toHaveLength(1)
+      settleDetailReads(refreshed, {
+        detail: makeFoundDetailPage(pushed, PAGE_RECEIVED_AT + 2000),
+        activity: makePullRequestActivity({ headSha: pushed.headSha }),
+      })
+    }),
+  )
+
+  it.effect('starts one timeline read when the detail becomes readable after both detail and timeline failed', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(PullRequestDetailPanel, {})
+      s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
+      s.subscription(choiceKey, gotConversationMessage(ConversationMessage.LoadedConversationChoice({ choice: defaultConversationChoice })))
+      const opened = s.send(PullRequestDetailPanelMessage.SelectedView({ view: 'conversation' }))
+      const timelineFailed = opened.resolve(
+        ReadPullRequestTimeline,
+        PullRequestDetailPanelMessage.FailedReadPullRequestTimeline({
+          pullRequest: target,
+          before: null,
+          failure: new PullRequestTimelineUnreadable({ message: 'timeline away' }),
+        }),
+      )
+      const detailFailed = timelineFailed.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.FailedReadPullRequestDetail({ failure: new PullRequestDetailUnreadable({ message: 'detail away' }) }),
+      )
+      const readingDetail = detailFailed.send(PullRequestDetailPanelMessage.TickedDetailTimer())
+      expect(readingDetail.pending.filter(entry => entry.command.name === 'pr-cockpit/ReadPullRequestDetail')).toHaveLength(1)
+      const detailFound = readingDetail
+        .resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detail) }))
+        .emitted(IslandEvents.TitleChanged({ title: '#7 Add the merge queue' }))
+      expect(detailFound.pending.filter(entry => entry.command.name === 'pr-cockpit/ReadPullRequestTimeline')).toHaveLength(1)
+      expect(detailFound.pending.find(entry => entry.command.name === 'pr-cockpit/ReadPullRequestTimeline')?.command.args).toEqual({
+        pullRequest: target,
+        before: null,
+      })
+      settleDraftsRestored(
+        detailFound
+          .resolve(ReadPullRequestChecks, PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page: makeFoundChecksPage([], detail.headSha) }))
+          .resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }))
+          .resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: activityPage() }))
+          .resolve(
+            ReadPullRequestTimeline,
+            PullRequestDetailPanelMessage.SucceededReadPullRequestTimeline({
+              pullRequest: target,
+              before: null,
+              page: makeFoundTimelinePage(timeline),
+            }),
+          ),
+      )
+    }),
+  )
+
+  it.effect('reads the timeline again from the newest page when a changed detail arrives during a read', () =>
+    Effect.gen(function* () {
+      const s = yield* loaded()
+      const opened = s.send(PullRequestDetailPanelMessage.SelectedView({ view: 'conversation' }))
+      const firstTimeline = opened.current.pending.find(entry => entry.command.name === 'pr-cockpit/ReadPullRequestTimeline')
+      expect(firstTimeline).toBeDefined()
+      const pushed = { ...detail, headSha: '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567', updatedAt: DateTime.makeUnsafe('2026-12-10T11:00:00Z') }
+      const changed = opened
+        .send(PullRequestDetailPanelMessage.TickedDetailTimer())
+        .resolve(
+          ReadPullRequestDetail,
+          PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(pushed, PAGE_RECEIVED_AT + 1000) }),
+        )
+      const restarted = changed.current.pending.find(entry => entry.command.name === 'pr-cockpit/ReadPullRequestTimeline')
+      expect(restarted).toBeDefined()
+      expect(restarted).not.toBe(firstTimeline)
+      expect(restarted?.command.args).toEqual({ pullRequest: target, before: null })
+      const withTimeline = changed.resolve(
+        ReadPullRequestTimeline,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestTimeline({
+          pullRequest: target,
+          before: null,
+          page: makeFoundTimelinePage(timeline),
+        }),
+      )
+      withTimeline.resolve(
+        ReadPullRequestActivity,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({
+          page: makeFoundActivityPage(makePullRequestActivity({ headSha: pushed.headSha })),
+        }),
+      )
     }),
   )
 

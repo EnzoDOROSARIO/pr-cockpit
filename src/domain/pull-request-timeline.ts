@@ -136,7 +136,11 @@ export interface RaisedTimelineEvent {
   readonly at: number
 }
 
-export const raisedTimelineEvents = (events: ReadonlyArray<PullRequestTimelineEvent>, openedAt: number): ReadonlyArray<RaisedTimelineEvent> => {
+export const raisedTimelineEvents = (
+  events: ReadonlyArray<PullRequestTimelineEvent>,
+  openedAt: number,
+  hasEarlier = false,
+): ReadonlyArray<RaisedTimelineEvent> => {
   const nextNonCommitAt: Array<number | null> = Array.from({ length: events.length }, () => null)
   let next: number | null = null
   for (let index = events.length - 1; index >= 0; index -= 1) {
@@ -144,6 +148,21 @@ export const raisedTimelineEvents = (events: ReadonlyArray<PullRequestTimelineEv
     const event = events[index]
     if (event !== undefined && event._tag !== 'Commit') {
       next = timelineEventMilliseconds(event)
+    }
+  }
+  let leadingOldEnd = 0
+  let leadingOldAnchorAt: number | null = null
+  if (hasEarlier) {
+    while (leadingOldEnd < events.length) {
+      const event = events[leadingOldEnd]
+      if (event === undefined || event._tag !== 'Commit' || timelineEventMilliseconds(event) >= openedAt) {
+        break
+      }
+      leadingOldEnd += 1
+    }
+    if (leadingOldEnd > 0) {
+      const anchor = events[leadingOldEnd]
+      leadingOldAnchorAt = anchor === undefined ? openedAt : timelineEventMilliseconds(anchor)
     }
   }
   let previous = openedAt
@@ -154,6 +173,11 @@ export const raisedTimelineEvents = (events: ReadonlyArray<PullRequestTimelineEv
       return { event, at: own }
     }
     const cap = nextNonCommitAt[index] ?? null
+    if (index < leadingOldEnd) {
+      const at = leadingOldAnchorAt ?? openedAt
+      previous = at
+      return { event, at }
+    }
     const raised = Math.max(own, previous, openedAt)
     const at = cap === null ? raised : Math.min(raised, cap)
     previous = at

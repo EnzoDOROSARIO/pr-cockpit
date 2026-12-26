@@ -74,6 +74,7 @@ import {
   receiveTimelineFailure,
   receiveTimelinePage,
   startLoadEarlier,
+  startLoadEarlierDuringRead,
   startRetryEarlier,
   startTimelineRead,
 } from '../pull-request-timeline/timeline-state.ts'
@@ -904,7 +905,7 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
   const withTimeline =
     changed && target !== null
       ? timelineReadAllowed({ view, conversation: $.model.conversation })
-        ? rereadTimelineWhenShown(withActivity, target, { force: true })
+        ? rereadTimelineWhenShown(withActivity, target, { force: heldPage !== null })
         : withActivity.evolve({ timeline: initialTimelineState })
       : withActivity
   const rereadsFiles =
@@ -1630,10 +1631,11 @@ const clickedLoadEarlierEvents = ($: PullRequestDetailPanelUpdate) => {
     return $.model
   }
   const started = startLoadEarlier($.model.timeline)
-  if (started === null) {
-    return $.model
+  if (started !== null) {
+    return $.evolve({ timeline: started.state }).run(ReadPullRequestTimeline.make({ pullRequest: target, before: started.before }))
   }
-  return $.evolve({ timeline: started.state }).run(ReadPullRequestTimeline.make({ pullRequest: target, before: started.before }))
+  const counted = startLoadEarlierDuringRead($.model.timeline)
+  return counted === null ? $.model : $.evolve({ timeline: counted })
 }
 
 const clickedRetryTimeline = ($: PullRequestDetailPanelUpdate) => {

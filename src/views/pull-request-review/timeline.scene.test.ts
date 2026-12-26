@@ -262,6 +262,65 @@ describe('Pull request conversation timeline', () => {
     }),
   )
 
+  it.effect('keeps Load earlier events in place with aria-disabled during a re-read, and counts a press once', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity()
+      const newest = makePullRequestTimeline({
+        events: [labeled('newest', '2026-12-10T11:00:00Z', 'ada', 'urgent')],
+        hasEarlier: true,
+        earlierCursor: 'cursor-1',
+      })
+      const s = yield* conversationScene(activity, newest)
+      const pushed = { ...detail, headSha: '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567', updatedAt: DateTime.makeUnsafe('2026-12-10T11:00:00Z') }
+      s.subscription(detailTimer, PullRequestDetailPanelMessage.TickedDetailTimer()).resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(pushed, PAGE_RECEIVED_AT + 1000) }),
+      )
+      s.resolve(
+        ReadPullRequestActivity,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({
+          page: makeFoundActivityPage(makePullRequestActivity({ headSha: pushed.headSha })),
+        }),
+      )
+      expect(s.current.pending.filter(entry => entry.command.name === 'pr-cockpit/ReadPullRequestTimeline')).toHaveLength(1)
+      s.expect(button('Load earlier events')).toExist()
+      s.expect(button('Load earlier events')).toHaveAttribute('aria-disabled', 'true')
+      s.expect(button('Load earlier events')).toHaveAttribute('disabled', false)
+      s.expect(Locator.attr('data-pr-timeline-label', 'urgent')).toExist()
+
+      s.click(button('Load earlier events'))
+      s.expect(button('Load earlier events')).toBeAbsent()
+      s.expect(Locator.attr('data-pr-timeline-loading-earlier')).toExist()
+      expect(s.current.pending.filter(entry => entry.command.name === 'pr-cockpit/ReadPullRequestTimeline')).toHaveLength(1)
+
+      s.resolve(
+        ReadPullRequestTimeline,
+        succeededTimeline(
+          makePullRequestTimeline({
+            events: [labeled('fresh-newest', '2026-12-10T11:30:00Z', 'ada', 'fresh')],
+            hasEarlier: true,
+            earlierCursor: 'cursor-new',
+          }),
+        ),
+      )
+      expect(s.current.pending.find(entry => entry.command.name === 'pr-cockpit/ReadPullRequestTimeline')?.command.args).toEqual({
+        pullRequest: target,
+        before: 'cursor-new',
+      })
+      s.resolve(
+        ReadPullRequestTimeline,
+        succeededTimeline(
+          makePullRequestTimeline({ events: [labeled('fresh-older', '2026-12-10T10:30:00Z', 'ada', 'fresh-old')], hasEarlier: false, earlierCursor: null }),
+          'cursor-new',
+        ),
+      )
+      s.expect(Locator.attr('data-pr-timeline-loading-earlier')).toBeAbsent()
+      s.expect(Locator.attr('data-pr-timeline-label', 'fresh-old')).toExist()
+      s.expect(Locator.attr('data-pr-timeline-label', 'urgent')).toBeAbsent()
+      expect(pendingNames(s)).not.toContain('pr-cockpit/ReadPullRequestTimeline')
+    }),
+  )
+
   it.effect('opens a commit alone in Files changed when its button is pressed', () =>
     Effect.gen(function* () {
       const sha = '1111111111111111111111111111111111111111'

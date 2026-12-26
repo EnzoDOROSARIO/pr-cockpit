@@ -122,6 +122,7 @@ const styles = {
   }),
   noticeText: css.class({ margin: 0, color: 'fg-muted', fontSize: 'sm', overflowWrap: 'anywhere' }),
   loadEarlier: css.class({ display: 'flex', alignItems: 'center', gap: 0.75, paddingInline: 1.5, minWidth: 0 }),
+  loadEarlierButton: css.class({ '&[aria-disabled="true"]': { opacity: 0.5, cursor: 'not-allowed' } }),
 }
 
 const shortSha = (sha: string): string => sha.slice(0, 7)
@@ -449,7 +450,11 @@ export const TimelineFailureLine = (h: ReviewH, options: { readonly message: str
 
 export const TimelineLoadEarlier = (h: ReviewH, options: { readonly state: PullRequestTimelineState }) => {
   const { state } = options
-  if (state.read._tag !== 'Found') {
+  if (state.read._tag === 'Unread' || state.read._tag === 'Failed') {
+    return null
+  }
+  const timeline = state.read._tag === 'Found' ? state.read.timeline : state.read.previous
+  if (timeline === null) {
     return null
   }
   if (state.earlier._tag === 'Reading') {
@@ -461,16 +466,18 @@ export const TimelineLoadEarlier = (h: ReviewH, options: { readonly state: PullR
   if (state.earlier._tag === 'Failed') {
     return TimelineFailureLine(h, { message: state.earlier.message, earlier: true })
   }
-  if (!state.read.timeline.hasEarlier || state.read.timeline.earlierCursor === null) {
+  if (!timeline.hasEarlier || timeline.earlierCursor === null) {
     return null
   }
+  const rereading = state.read._tag === 'Reading'
   return h.div
     .class(styles.loadEarlier)
     .attr('data-pr-timeline-earlier', '')
     .children(
       h.button
         .attr('type', 'button')
-        .class(`${buttonClasses.secondarySm} ${phoneTargets}`)
+        .class(`${buttonClasses.secondarySm} ${phoneTargets} ${styles.loadEarlierButton}`)
+        .attr('aria-disabled', rereading ? 'true' : undefined)
         .on('click', PullRequestDetailPanelMessage.ClickedLoadEarlierEvents())
         .children('Load earlier events'),
     )

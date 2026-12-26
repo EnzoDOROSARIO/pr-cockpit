@@ -64,11 +64,13 @@ export const startTimelineRead = (state: PullRequestTimelineState, force = false
   if (!force && (state.read._tag === 'Reading' || state.read._tag === 'Found')) {
     return { state, started: false }
   }
+  const extraPage = state.read._tag === 'Found' && state.earlier._tag === 'Reading' ? 1 : 0
   return {
     state: {
       ...state,
+      pages: state.pages + extraPage,
       read: { _tag: 'Reading', previous: latestTimelineOf(state), collected: null, pagesRead: 0 },
-      earlier: { _tag: 'Idle' },
+      earlier: state.earlier._tag === 'Reading' ? state.earlier : { _tag: 'Idle' },
     },
     started: true,
   }
@@ -83,6 +85,17 @@ export const startLoadEarlier = (state: PullRequestTimelineState): { readonly st
     return null
   }
   return { state: { ...state, earlier: { _tag: 'Reading', before: timeline.earlierCursor } }, before: timeline.earlierCursor }
+}
+
+export const startLoadEarlierDuringRead = (state: PullRequestTimelineState): PullRequestTimelineState | null => {
+  if (state.read._tag !== 'Reading' || state.earlier._tag !== 'Idle') {
+    return null
+  }
+  const timeline = state.read.previous
+  if (timeline === null || !timeline.hasEarlier || timeline.earlierCursor === null) {
+    return null
+  }
+  return { ...state, earlier: { _tag: 'Reading', before: timeline.earlierCursor }, pages: state.pages + 1 }
 }
 
 export const startRetryEarlier = (state: PullRequestTimelineState): { readonly state: PullRequestTimelineState; readonly before: string } | null => {

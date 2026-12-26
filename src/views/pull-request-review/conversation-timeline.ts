@@ -50,6 +50,46 @@ export interface ConversationTimelineOptions {
   readonly newestFirst?: boolean
 }
 
+const authorKeyOf = (author: { readonly login: string } | null): string | null => (author === null ? null : author.login.toLowerCase())
+
+const sameAuthor = (left: { readonly login: string } | null, right: { readonly login: string } | null): boolean => authorKeyOf(left) === authorKeyOf(right)
+
+const MERGE_CLOSE_MAX_MILLIS = 5000
+
+const mergedCloseIndices = (events: ReadonlyArray<PullRequestTimelineEvent>): ReadonlySet<number> => {
+  const indices = new Set<number>()
+  for (let index = 0; index < events.length; index += 1) {
+    const closed = events[index]
+    if (closed?._tag !== 'Closed') {
+      continue
+    }
+    const closedAt = closed.createdAt.epochMilliseconds
+    const besideMerge = events.some((candidate, otherIndex) => {
+      if (otherIndex === index || candidate._tag !== 'Merged') {
+        return false
+      }
+      if (!sameAuthor(closed.author, candidate.author)) {
+        return false
+      }
+      if (Math.abs(closedAt - candidate.createdAt.epochMilliseconds) > MERGE_CLOSE_MAX_MILLIS) {
+        return false
+      }
+      const from = Math.min(index, otherIndex)
+      const to = Math.max(index, otherIndex)
+      for (let between = from + 1; between < to; between += 1) {
+        if (events[between]?._tag === 'Reopened') {
+          return false
+        }
+      }
+      return true
+    })
+    if (besideMerge) {
+      indices.add(index)
+    }
+  }
+  return indices
+}
+
 export const conversationTimelineOf = (
   entries: ReadonlyArray<ConversationEntry>,
   detail: Pick<PullRequestDetail, 'author' | 'createdAt' | 'url'>,
@@ -70,9 +110,12 @@ export const conversationTimelineOf = (
   const events: ReadonlyArray<DatedTimelineItem> =
     !showEvents || timeline === null
       ? []
-      : raisedTimelineEvents(timeline.events, detail.createdAt.epochMilliseconds)
-          .filter(({ event }) => event._tag !== 'Opened')
-          .map(({ event, at }) => ({ _tag: 'Event' as const, at, event }))
+      : (() => {
+          const closes = mergedCloseIndices(timeline.events)
+          return raisedTimelineEvents(timeline.events, detail.createdAt.epochMilliseconds, timeline.hasEarlier)
+            .filter(({ event }, index) => event._tag !== 'Opened' && !closes.has(index))
+            .map(({ event, at }) => ({ _tag: 'Event' as const, at, event }))
+        })()
   const remarks: ReadonlyArray<DatedTimelineItem> = entries.map(entry => ({
     _tag: 'Remark' as const,
     at: entry.at,
@@ -82,10 +125,6 @@ export const conversationTimelineOf = (
   const rows = groupedTimelineRows(ordered)
   return options.newestFirst === true ? rows.toReversed() : rows
 }
-
-const authorKeyOf = (author: { readonly login: string } | null): string | null => (author === null ? null : author.login.toLowerCase())
-
-const sameAuthor = (left: { readonly login: string } | null, right: { readonly login: string } | null): boolean => authorKeyOf(left) === authorKeyOf(right)
 
 const sameMinute = (left: number, right: number): boolean => Math.floor(left / 60_000) === Math.floor(right / 60_000)
 

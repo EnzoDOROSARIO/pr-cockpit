@@ -11,6 +11,7 @@ import {
   receiveTimelineFailure,
   receiveTimelinePage,
   startLoadEarlier,
+  startLoadEarlierDuringRead,
   startTimelineRead,
 } from './timeline-state.ts'
 
@@ -106,6 +107,70 @@ describe('timeline state', () => {
     )
     expect(retriedFirst.read._tag).toBe('Reading')
     expect(nextTimelinePageRequest(retriedFirst)).toEqual({ before: 'cursor-new' })
+  })
+
+  it('keeps the earlier page asked for when a re-read starts over it, once, and reads that many pages again after failure', () => {
+    const newest = makePullRequestTimeline({ events: [commit('newest', 12)], hasEarlier: true, earlierCursor: 'cursor-1' })
+    const state = receiveTimelinePage(startTimelineRead(initialTimelineState).state, null, found(newest))
+    const loading = startLoadEarlier(state)
+    expect(loading?.before).toBe('cursor-1')
+    const reread = startTimelineRead(loading?.state ?? state, true)
+    expect(reread.started).toBe(true)
+    expect(reread.state.pages).toBe(2)
+    const rereadAgain = startTimelineRead(reread.state, true)
+    expect(rereadAgain.started).toBe(true)
+    expect(rereadAgain.state.pages).toBe(2)
+    const firstPage = receiveTimelinePage(
+      rereadAgain.state,
+      null,
+      found(makePullRequestTimeline({ events: [commit('fresh-newest', 13)], hasEarlier: true, earlierCursor: 'cursor-2' })),
+    )
+    expect(firstPage.read._tag).toBe('Reading')
+    expect(nextTimelinePageRequest(firstPage)).toEqual({ before: 'cursor-2' })
+    const failure = receiveTimelinePage(firstPage, 'cursor-2', failed('away'))
+    expect(failure.read._tag).toBe('Failed')
+    expect(failure.pages).toBe(2)
+    const retry = startTimelineRead(failure, true)
+    expect(retry.started).toBe(true)
+    expect(retry.state.pages).toBe(2)
+    const retriedFirst = receiveTimelinePage(
+      retry.state,
+      null,
+      found(makePullRequestTimeline({ events: [commit('fresh-newest', 13)], hasEarlier: true, earlierCursor: 'cursor-2' })),
+    )
+    expect(nextTimelinePageRequest(retriedFirst)).toEqual({ before: 'cursor-2' })
+  })
+
+  it('counts an earlier page press once across forced re-reads and keeps loading until the read settles', () => {
+    const newest = makePullRequestTimeline({ events: [commit('newest', 12)], hasEarlier: true, earlierCursor: 'cursor-1' })
+    const state = receiveTimelinePage(startTimelineRead(initialTimelineState).state, null, found(newest))
+    const pressed = startLoadEarlier(state)
+    expect(pressed?.before).toBe('cursor-1')
+    const reread = startTimelineRead(pressed?.state ?? state, true)
+    expect(reread.started).toBe(true)
+    expect(reread.state.pages).toBe(2)
+    expect(reread.state.earlier._tag).toBe('Reading')
+    const pressedAgain = startLoadEarlierDuringRead(reread.state) ?? reread.state
+    expect(pressedAgain.pages).toBe(2)
+    const rereadAgain = startTimelineRead(pressedAgain, true)
+    expect(rereadAgain.state.pages).toBe(2)
+    expect(rereadAgain.state.earlier._tag).toBe('Reading')
+    const first = receiveTimelinePage(
+      rereadAgain.state,
+      null,
+      found(makePullRequestTimeline({ events: [commit('fresh', 13)], hasEarlier: true, earlierCursor: 'cursor-2' })),
+    )
+    expect(first.read._tag).toBe('Reading')
+    expect(first.pages).toBe(2)
+    expect(first.earlier._tag).toBe('Reading')
+    const settled = receiveTimelinePage(
+      first,
+      'cursor-2',
+      found(makePullRequestTimeline({ events: [commit('older', 11)], hasEarlier: false, earlierCursor: null })),
+    )
+    expect(settled.read._tag).toBe('Found')
+    expect(settled.pages).toBe(2)
+    expect(settled.earlier._tag).toBe('Idle')
   })
 
   it('starts a new read when forced while a read is already running, keeping the previous list', () => {
