@@ -5175,3 +5175,68 @@ describe('Pull request panel: commenting on several lines and the redrawn line b
     }),
   )
 })
+
+describe('Pull request panel: loaded activity reaches Fix all and Files changed', () => {
+  it.effect('loads more threads for Fix all open remarks and drops the not-read note once all are read', () =>
+    Effect.gen(function* () {
+      const first = remarkThread('thread-1', 'src/queue.ts', 'Why open?')
+      const second = remarkThread('thread-2', 'src/drain.ts', 'Why drain?')
+      const partial = makePullRequestActivity({ threads: [first], truncated: true, threadsTruncated: true, threadsTotalCount: 2 })
+      const full = makePullRequestActivity({ threads: [first, second], threadsTotalCount: 2 })
+      const s = yield* conversationScene(partial, [queueMerges])
+
+      s.expect(fixAllButton).toHaveText('Fix 1 open remark in thread')
+      s.expect(fixAllButton).toHaveAttribute(
+        'data-tip',
+        'Puts the 1 open remark in the message box of “Queue merges”, for you to review and send. Some remarks were not read from the forge; the message says so.',
+      )
+      s.click(button('Load more'))
+        .expectExact(ReadPullRequestActivity.make({ pullRequest: target, depth: 2 }))
+        .resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(full), depth: 2 }))
+      s.resolve(HtmlCommand.Focus, { found: true })
+      s.expect(fixAllButton).toHaveText('Fix 2 open remarks in thread')
+      s.expect(fixAllButton).toHaveAttribute('data-tip', 'Puts the 2 open remarks in the message box of “Queue merges”, for you to review and send')
+
+      const prompt = fixAllPromptOf(full)
+      expect(prompt).not.toContain('Some review remarks were not read')
+      s.click(fixAllButton)
+        .expectExact(readLinkedThreads)
+        .resolve(ReadPullRequestLinkedThreads, handoffRead([queueMerges]))
+        .emitted(...threadHandoff(queueMerges, prompt))
+      s.expect(Locator.inside(fixAllArea, HtmlLocator.role('status'))).toHaveText(
+        '2 open remarks were added to the message box of “Queue merges”: review them there, then send.',
+      )
+    }),
+  )
+
+  it.effect('shows the Files changed note only when discussions are truncated, and adds the loaded threads', () =>
+    Effect.gen(function* () {
+      const first = remarkThread('thread-1', 'src/queue.ts', 'Why open?')
+      const second = remarkThread('thread-2', 'src/queue.ts', 'Why drain?')
+      const partial = makePullRequestActivity({ threads: [first], truncated: true, threadsTruncated: true, threadsTotalCount: 2 })
+      const full = makePullRequestActivity({ threads: [first, second], threadsTotalCount: 2 })
+      const note = 'Some discussions are not read yet, so their threads are missing from this diff. The Conversation view has the rest.'
+
+      const cut = yield* filesScene({ activity: partial })
+      cut.expect(Locator.text(note)).toExist()
+      const commentsCut = yield* filesScene({
+        activity: makePullRequestActivity({ threads: [first], truncated: true, commentsTruncated: true, threadsTruncated: false, commentsTotalCount: 2 }),
+      })
+      commentsCut.expect(Locator.text(note)).toBeAbsent()
+
+      const s = yield* conversationScene(partial, [queueMerges])
+      s.click(button('Load more'))
+        .expectExact(ReadPullRequestActivity.make({ pullRequest: target, depth: 2 }))
+        .resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(full), depth: 2 }))
+      s.resolve(HtmlCommand.Focus, { found: true })
+      s.click(button(/^Files changed/))
+      settleActivityRead(s, full, undefined, 2)
+      const read = settleFilesRead(s, [makePullRequestFile()], seenHead)
+      if (read.current.pending.some(entry => entry.command.name === 'pr-cockpit/ReadPullRequestDetail')) {
+        read.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detail) }))
+      }
+      read.expect(Locator.attr('data-pr-thread', 'thread-2')).toExist()
+      read.expect(Locator.text(note)).toBeAbsent()
+    }),
+  )
+})

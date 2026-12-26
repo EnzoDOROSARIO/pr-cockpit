@@ -548,8 +548,12 @@ describe('quick approval rules', () => {
       reactions: [],
       permissions: { comment: true, verdicts: ['comment', 'approve', 'request-changes'], requestReviewers: true, approvalCounts: true },
       truncated: false,
+      commentsTruncated: false,
       threadsTruncated: false,
       reviewsTruncated: false,
+      commentsTotalCount: 0,
+      reviewsTotalCount: 1,
+      threadsTotalCount: 0,
     }
     const decoded = Schema.decodeSync(Schema.toCodecJson(PullRequestActivity))(wire)
     expect(decoded.reviews).toHaveLength(1)

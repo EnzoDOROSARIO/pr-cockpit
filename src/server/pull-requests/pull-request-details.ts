@@ -12,7 +12,7 @@ import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import { pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { ForgeRegistry } from '../forge/forge-registry.ts'
-import type { ForgeError, ForgePullRequestNotFound, ForgeStrategy } from '../forge/forge-strategy.ts'
+import type { ForgeError, ForgePullRequestNotFound, ForgeStrategy, PullRequestActivityCursors } from '../forge/forge-strategy.ts'
 import { PullRequestList } from './pull-request-list.ts'
 import { RefetchSignals } from './refetch-signals.ts'
 
@@ -24,6 +24,7 @@ const COMMITS_TIME_TO_LIVE = Duration.seconds(60)
 const TIMELINE_TIME_TO_LIVE = Duration.seconds(60)
 const COMMIT_FILES_TIME_TO_LIVE = Duration.seconds(60)
 const ACTIVITY_TIME_TO_LIVE = Duration.seconds(60)
+const ACTIVITY_TIME_TO_LIVE_MILLIS = Duration.toMillis(ACTIVITY_TIME_TO_LIVE)
 
 const caseFoldedTarget = (target: PullRequestTarget): PullRequestTarget => ({
   host: target.host,
@@ -51,6 +52,30 @@ const timelineKeyOf = (pullRequest: PullRequestTarget, before: string | null): T
   before,
 })
 
+interface ActivityCacheKey {
+  readonly pullRequest: PullRequestTarget
+  readonly depth: number
+}
+
+interface FoundActivityCache {
+  readonly _tag: 'Found'
+  readonly output: Extract<PullRequestActivityOutput, { readonly _tag: 'Found' }>
+  readonly cursors: PullRequestActivityCursors
+  readonly remainingMillis: number
+}
+
+interface OtherActivityCache {
+  readonly _tag: 'Other'
+  readonly output: Exclude<PullRequestActivityOutput, { readonly _tag: 'Found' }>
+  readonly remainingMillis: 0
+}
+
+type ActivityCacheEntry = FoundActivityCache | OtherActivityCache
+
+const activityCacheKeyOf = (target: PullRequestTarget, depth: number): ActivityCacheKey => ({
+  pullRequest: caseFoldedTarget(target),
+  depth,
+})
 export type PullRequestReadFailure = Exclude<PullRequestDetailOutput, { readonly _tag: 'Found' }>
 
 export const pullRequestReadFailureOf = (strategy: ForgeStrategy, error: ForgeError | ForgePullRequestNotFound): PullRequestReadFailure => {
@@ -92,7 +117,7 @@ export interface PullRequestDetailsShape {
   readonly commits: (target: PullRequestTarget) => Effect.Effect<PullRequestCommitsOutput>
   readonly timeline: (input: PullRequestTimelineInput) => Effect.Effect<PullRequestTimelineOutput>
   readonly commitFiles: (input: PullRequestCommitFilesInput) => Effect.Effect<PullRequestCommitFilesOutput>
-  readonly activity: (target: PullRequestTarget) => Effect.Effect<PullRequestActivityOutput>
+  readonly activity: (input: PullRequestTarget & { readonly depth?: number }) => Effect.Effect<PullRequestActivityOutput>
   readonly invalidate: (target: Option.Option<PullRequestTarget>) => Effect.Effect<{ readonly invalidatedAt: DateTime.Utc }>
 }
 
@@ -179,23 +204,87 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
     timeToLive: exit => (Exit.isSuccess(exit) && exit.value._tag === 'Found' ? COMMIT_FILES_TIME_TO_LIVE : Duration.zero),
   })
 
-  const readActivity = Effect.fn('PullRequestDetails.readActivity')(function* (target: PullRequestTarget) {
-    const strategy = registry.strategyFor(target.host)
+  const readActivity: (key: ActivityCacheKey) => Effect.Effect<ActivityCacheEntry> = Effect.fn('PullRequestDetails.readActivity')(function* ({
+    pullRequest,
+    depth,
+  }: ActivityCacheKey) {
+    const strategy = registry.strategyFor(pullRequest.host)
     if (Option.isNone(strategy)) {
-      return unsupportedHost(target.host)
+      return { _tag: 'Other', output: unsupportedHost(pullRequest.host), remainingMillis: 0 } satisfies ActivityCacheEntry
     }
-    const read = yield* Effect.result(strategy.value.pullRequestActivity(target))
+    const readFresh = () =>
+      Effect.gen(function* () {
+        const read = yield* Effect.result(strategy.value.pullRequestActivity(pullRequest, { depth }))
+        if (read._tag === 'Failure') {
+          return { _tag: 'Other', output: pullRequestReadFailureOf(strategy.value, read.failure), remainingMillis: 0 } satisfies ActivityCacheEntry
+        }
+        const now = yield* DateTime.now
+        const output: Extract<PullRequestActivityOutput, { readonly _tag: 'Found' }> = {
+          _tag: 'Found',
+          activity: read.success.activity,
+          fetchedAt: now,
+        }
+        return { _tag: 'Found', output, cursors: read.success.cursors, remainingMillis: ACTIVITY_TIME_TO_LIVE_MILLIS } satisfies ActivityCacheEntry
+      })
+    let previous: FoundActivityCache | null = null
+    if (depth > 1) {
+      const prior = yield* Cache.getOption(activities, activityCacheKeyOf(pullRequest, depth - 1))
+      if (Option.isSome(prior) && prior.value._tag === 'Found') {
+        const elapsed = (yield* DateTime.now).epochMilliseconds - prior.value.output.fetchedAt.epochMilliseconds
+        if (elapsed < ACTIVITY_TIME_TO_LIVE_MILLIS) {
+          previous = prior.value
+        }
+      }
+    }
+    if (previous === null) {
+      return yield* readFresh()
+    }
+    const read = yield* Effect.result(
+      strategy.value.pullRequestActivity(pullRequest, {
+        depth,
+        from: { depth: depth - 1, activity: previous.output.activity, cursors: previous.cursors },
+      }),
+    )
     if (read._tag === 'Failure') {
-      return pullRequestReadFailureOf(strategy.value, read.failure)
+      return { _tag: 'Other', output: pullRequestReadFailureOf(strategy.value, read.failure), remainingMillis: 0 } satisfies ActivityCacheEntry
     }
-    const found: PullRequestActivityOutput = { _tag: 'Found', activity: read.success, fetchedAt: yield* DateTime.now }
-    return found
+    const now = yield* DateTime.now
+    if (!read.success.continued) {
+      const output: Extract<PullRequestActivityOutput, { readonly _tag: 'Found' }> = {
+        _tag: 'Found',
+        activity: read.success.activity,
+        fetchedAt: now,
+      }
+      return { _tag: 'Found', output, cursors: read.success.cursors, remainingMillis: ACTIVITY_TIME_TO_LIVE_MILLIS } satisfies ActivityCacheEntry
+    }
+    const fetchedAt = previous.output.fetchedAt
+    const remainingMillis = ACTIVITY_TIME_TO_LIVE_MILLIS - (now.epochMilliseconds - fetchedAt.epochMilliseconds)
+    if (remainingMillis <= 0) {
+      return yield* readFresh()
+    }
+    const output: Extract<PullRequestActivityOutput, { readonly _tag: 'Found' }> = {
+      _tag: 'Found',
+      activity: read.success.activity,
+      fetchedAt,
+    }
+    return { _tag: 'Found', output, cursors: read.success.cursors, remainingMillis } satisfies ActivityCacheEntry
   })
 
-  const activity = yield* Cache.makeWith(readActivity, {
+  const activities: Cache.Cache<ActivityCacheKey, ActivityCacheEntry> = yield* Cache.makeWith(readActivity, {
     capacity: 50,
-    timeToLive: exit => (Exit.isSuccess(exit) && exit.value._tag === 'Found' ? ACTIVITY_TIME_TO_LIVE : Duration.zero),
+    timeToLive: exit => (Exit.isSuccess(exit) && exit.value._tag === 'Found' ? Duration.millis(exit.value.remainingMillis) : Duration.zero),
   })
+
+  const forgetActivity = (pullRequest: PullRequestTarget) =>
+    Effect.gen(function* () {
+      const wanted = pullRequestTargetKey(pullRequest)
+      const keys = [...(yield* Cache.keys(activities))]
+      yield* Effect.forEach(
+        keys.filter(key => pullRequestTargetKey(key.pullRequest) === wanted),
+        key => Cache.invalidate(activities, key),
+        { discard: true },
+      )
+    })
 
   const noteListFacts = Effect.fnUntraced(function* (factsKey: string, target: PullRequestTarget, facts: string) {
     const previous = (yield* Ref.get(lastListFacts)).get(factsKey)
@@ -204,7 +293,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
       yield* Cache.invalidate(files, caseFoldedTarget(target))
       yield* Cache.invalidate(commits, caseFoldedTarget(target))
       yield* forgetTimeline(target)
-      yield* Cache.invalidate(activity, caseFoldedTarget(target))
+      yield* forgetActivity(target)
       yield* pullRequestList.forgetAnswers
       const signal: RefetchSignal = { reason: 'pull-request-changed', at: yield* DateTime.now, pullRequest: target }
       yield* refetchSignals.publish(signal)
@@ -291,7 +380,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
           yield* Cache.invalidateAll(commits)
           yield* Cache.invalidateAll(timelines)
           yield* Cache.invalidateAll(commitFiles)
-          yield* Cache.invalidateAll(activity)
+          yield* Cache.invalidateAll(activities)
           return yield* pullRequestList.invalidate
         }),
       onSome: pullRequest =>
@@ -302,7 +391,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
           yield* Cache.invalidate(commits, caseFoldedTarget(pullRequest))
           yield* forgetTimeline(pullRequest)
           yield* forgetCommitFiles(pullRequest)
-          yield* Cache.invalidate(activity, caseFoldedTarget(pullRequest))
+          yield* forgetActivity(pullRequest)
           const invalidatedAt = yield* DateTime.now
           const signal: RefetchSignal = { reason: 'invalidated', at: invalidatedAt, pullRequest }
           yield* refetchSignals.publish(signal)
@@ -321,7 +410,7 @@ export const makePullRequestDetails: Effect.Effect<PullRequestDetailsShape, neve
     commits: target => Cache.get(commits, caseFoldedTarget(target)),
     timeline: input => Cache.get(timelines, timelineKeyOf(input.pullRequest, input.before)),
     commitFiles: input => Cache.get(commitFiles, commitFilesKeyOf(input.pullRequest, input.sha)),
-    activity: target => Cache.get(activity, caseFoldedTarget(target)),
+    activity: input => Effect.map(Cache.get(activities, activityCacheKeyOf(input, input.depth ?? 1)), entry => entry.output),
     invalidate,
   })
 })

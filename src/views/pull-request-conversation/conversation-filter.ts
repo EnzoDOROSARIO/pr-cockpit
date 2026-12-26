@@ -3,7 +3,7 @@ import type { HandoffView } from '../pull-request-handoff/handoff-state.ts'
 import type { ReviewDrafts, ReviewField } from '../pull-request-review/pull-request-review-message.ts'
 import type { PullRequestReviewState } from '../pull-request-review/pull-request-review-state.ts'
 import { threadCommentsOf } from '../pull-request-review/pull-request-review-state.ts'
-import type { ConversationFilters } from './conversation-choice.ts'
+import type { ConversationFilters, ConversationOrder } from './conversation-choice.ts'
 
 export interface ConversationHiddenCounts {
   readonly total: number
@@ -149,6 +149,9 @@ export const hiddenRemarksSentence = (hidden: ConversationHiddenCounts, showAll:
     ? `Showing ${hidden.total} ${remarks} your filter hides: ${reasons}.`
     : `${hidden.total} ${remarks} ${hidden.total === 1 ? 'is' : 'are'} hidden: ${reasons}.`
 }
+
+export const orderConversationEntries = (entries: ReadonlyArray<ConversationEntry>, order: ConversationOrder): ReadonlyArray<ConversationEntry> =>
+  order === 'newest' ? entries.toReversed() : entries
 
 export const filterConversationEntries = (entries: ReadonlyArray<ConversationEntry>, options: ConversationFilterOptions): FilteredConversation => {
   const revealed = new Set(options.revealed)

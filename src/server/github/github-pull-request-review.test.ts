@@ -72,7 +72,7 @@ const replaying = (answers: ReadonlyArray<GraphqlReplay>, rest?: RestReplay) =>
 const permissionsOf = (pullRequest: object, repository: object) =>
   Effect.gen(function* () {
     const { strategy } = yield* replaying([activityAnswer(pullRequest, repository)])
-    return (yield* strategy.pullRequestActivity(target)).permissions
+    return (yield* strategy.pullRequestActivity(target)).activity.permissions
   })
 
 const laterCommentsOf = (threadPullRequestId: string): GraphqlReplay => ({
@@ -90,6 +90,29 @@ const runWrite = (write: PullRequestReviewWrite, answers: ReadonlyArray<GraphqlR
     const { strategy, port } = yield* replaying(answers, rest)
     const result = yield* Effect.result(strategy.runReviewWrite(target, write))
     return { outcome: result._tag === 'Success' ? result.success : result.failure, calls: port.graphqlCalls(), restCalls: port.restCalls() }
+  })
+
+const threadPageOf = (index: number, more: boolean) =>
+  activityAnswer({
+    comments: { totalCount: 0, pageInfo: lastPage, nodes: [] },
+    reviews: { totalCount: 0, pageInfo: lastPage, nodes: [] },
+    reviewThreads: {
+      totalCount: 10,
+      pageInfo: more ? { hasNextPage: true, endCursor: `t${index}` } : lastPage,
+      nodes: [thread(`t${index}`)],
+    },
+  })
+
+const threadPagesOf = (headSha: string, index: number, more: boolean, totalCount: number) =>
+  activityAnswer({
+    headRefOid: headSha,
+    comments: { totalCount: 0, pageInfo: lastPage, nodes: [] },
+    reviews: { totalCount: 0, pageInfo: lastPage, nodes: [] },
+    reviewThreads: {
+      totalCount,
+      pageInfo: more ? { hasNextPage: true, endCursor: `t${index}` } : lastPage,
+      nodes: [thread(`t${index}`)],
+    },
   })
 
 const accepted = (field: string): GraphqlReplay => ({ _tag: 'Answer', data: { [field]: { any: true } } })
@@ -123,7 +146,7 @@ describe('GitHubStrategy.pullRequestActivity', () => {
         }),
       ])
 
-      const activity = yield* strategy.pullRequestActivity(target)
+      const activity = (yield* strategy.pullRequestActivity(target)).activity
 
       expect(activity.headSha).toBe(head)
       expect(activity.truncated).toBe(false)
@@ -185,7 +208,7 @@ describe('GitHubStrategy.pullRequestActivity', () => {
           },
         }),
       ])
-      const activity = yield* strategy.pullRequestActivity(target)
+      const activity = (yield* strategy.pullRequestActivity(target)).activity
       expect(activity.comments.map(({ id, author }) => [id, author?.isApp ?? null])).toEqual([
         ['bot-note', true],
         ['person-note', null],
@@ -211,7 +234,7 @@ describe('GitHubStrategy.pullRequestActivity', () => {
           },
         }),
       ])
-      const activity = yield* strategy.pullRequestActivity(target)
+      const activity = (yield* strategy.pullRequestActivity(target)).activity
       expect(activity.reviews).toMatchObject([{ id: 'mine', viewerDidAuthor: true }])
     }),
   )
@@ -227,7 +250,7 @@ describe('GitHubStrategy.pullRequestActivity', () => {
         activityAnswer({ reviewThreads: { pageInfo: lastPage, nodes: [thread('t2')] } }),
       ])
 
-      const activity = yield* strategy.pullRequestActivity(target)
+      const activity = (yield* strategy.pullRequestActivity(target)).activity
 
       expect(activity.comments.map(({ id }) => id)).toEqual(['c1'])
       expect(activity.threads.map(({ id }) => id)).toEqual(['t1', 't2'])
@@ -240,7 +263,7 @@ describe('GitHubStrategy.pullRequestActivity', () => {
       const page = activityAnswer({ comments: { pageInfo: { hasNextPage: true, endCursor: 'more' }, nodes: [comment('c')] } })
       const { strategy, port } = yield* replaying([page, page, page, page, page])
 
-      const activity = yield* strategy.pullRequestActivity(target)
+      const activity = (yield* strategy.pullRequestActivity(target)).activity
 
       expect(activity.truncated).toBe(true)
       expect(activity.threadsTruncated).toBe(false)
@@ -254,7 +277,7 @@ describe('GitHubStrategy.pullRequestActivity', () => {
       const page = activityAnswer({ reviews: { pageInfo: { hasNextPage: true, endCursor: 'more-reviews' }, nodes: [] } })
       const { strategy, port } = yield* replaying([page, page, page, page, page])
 
-      const activity = yield* strategy.pullRequestActivity(target)
+      const activity = (yield* strategy.pullRequestActivity(target)).activity
 
       expect(activity.truncated).toBe(true)
       expect(activity.threadsTruncated).toBe(false)
@@ -268,12 +291,136 @@ describe('GitHubStrategy.pullRequestActivity', () => {
       const page = activityAnswer({ reviewThreads: { pageInfo: { hasNextPage: true, endCursor: 'more-threads' }, nodes: [thread('t')] } })
       const { strategy, port } = yield* replaying([page, page, page, page, page])
 
-      const activity = yield* strategy.pullRequestActivity(target)
+      const result = yield* strategy.pullRequestActivity(target)
+      const activity = result.activity
 
       expect(activity.truncated).toBe(true)
       expect(activity.threadsTruncated).toBe(true)
+      expect(activity.commentsTruncated).toBe(false)
       expect(activity.reviewsTruncated).toBe(false)
+      expect(result.cursors).toEqual({ comments: null, reviews: null, threads: 'more-threads' })
       expect(port.graphqlCalls()).toHaveLength(5)
+    }),
+  )
+
+  it.effect('reads the connection totals and counts what exists past the pages read', () =>
+    Effect.gen(function* () {
+      const { strategy } = yield* replaying([
+        activityAnswer({
+          comments: { totalCount: 12, pageInfo: lastPage, nodes: [comment('c1')] },
+          reviews: {
+            totalCount: 7,
+            pageInfo: lastPage,
+            nodes: [{ ...remark('approval'), state: 'APPROVED', submittedAt: '2026-12-13T12:00:00Z', commit: { oid: head }, viewerDidAuthor: false }],
+          },
+          reviewThreads: { totalCount: 9, pageInfo: lastPage, nodes: [thread('t1')] },
+        }),
+      ])
+
+      const { activity } = yield* strategy.pullRequestActivity(target)
+
+      expect(activity).toMatchObject({
+        commentsTotalCount: 12,
+        reviewsTotalCount: 7,
+        threadsTotalCount: 9,
+        commentsTruncated: false,
+        reviewsTruncated: false,
+        threadsTruncated: false,
+      })
+    }),
+  )
+
+  it.effect('appears each item once by id when GitHub moves it into the next page', () =>
+    Effect.gen(function* () {
+      const { strategy } = yield* replaying([
+        activityAnswer({
+          comments: { totalCount: 3, pageInfo: { hasNextPage: true, endCursor: 'c2' }, nodes: [comment('c1'), comment('c2')] },
+          reviews: { totalCount: 0, pageInfo: lastPage, nodes: [] },
+          reviewThreads: { totalCount: 0, pageInfo: lastPage, nodes: [] },
+        }),
+        activityAnswer({
+          comments: { totalCount: 3, pageInfo: lastPage, nodes: [comment('c2'), comment('c3')] },
+          reviews: { totalCount: 0, pageInfo: lastPage, nodes: [] },
+          reviewThreads: { totalCount: 0, pageInfo: lastPage, nodes: [] },
+        }),
+      ])
+
+      const { activity } = yield* strategy.pullRequestActivity(target)
+
+      expect(activity.comments.map(({ id }) => id)).toEqual(['c1', 'c2', 'c3'])
+      expect(activity.commentsTotalCount).toBe(3)
+    }),
+  )
+
+  it.effect('deepens to ten pages when depth is 2 with nothing cached, and continues from the cursors of depth 1', () =>
+    Effect.gen(function* () {
+      const answers = Array.from({ length: 10 }, (_, index) => threadPageOf(index + 1, index < 9))
+      const fresh = yield* replaying(answers)
+      const deep = yield* fresh.strategy.pullRequestActivity(target, { depth: 2 })
+      expect(fresh.port.graphqlCalls()).toHaveLength(10)
+      expect(deep.activity.threads.map(({ id }) => id)).toEqual(answers.map((_, index) => `t${index + 1}`))
+      expect(deep.activity.truncated).toBe(false)
+      expect(deep.activity.threadsTotalCount).toBe(10)
+      expect(deep.continued).toBe(false)
+
+      const continuedRun = yield* replaying([...answers.slice(0, 5), threadPageOf(6, false)])
+      const first = yield* continuedRun.strategy.pullRequestActivity(target)
+      expect(continuedRun.port.graphqlCalls()).toHaveLength(5)
+      expect(first.activity.threadsTruncated).toBe(true)
+      const second = yield* continuedRun.strategy.pullRequestActivity(target, {
+        depth: 2,
+        from: { depth: 1, activity: first.activity, cursors: first.cursors },
+      })
+      expect(continuedRun.port.graphqlCalls()).toHaveLength(6)
+      expect(continuedRun.port.graphqlCalls()[5]?.variables).toEqual({
+        owner: 'octo-org',
+        name: 'octo-repo',
+        number: 7,
+        withComments: false,
+        withReviews: false,
+        withThreads: true,
+        commentsAfter: null,
+        reviewsAfter: null,
+        threadsAfter: 't5',
+      })
+      expect(second.continued).toBe(true)
+      expect(second.activity.threads.map(({ id }) => id)).toEqual(answers.slice(0, 6).map((_, index) => `t${index + 1}`))
+      expect(second.activity.threadsTruncated).toBe(false)
+    }),
+  )
+
+  it.effect('reads everything again when the head commit moved between the cached part and the following page', () =>
+    Effect.gen(function* () {
+      const oldHead = 'old-head'
+      const firstPages = Array.from({ length: 5 }, (_, index) => threadPagesOf(oldHead, index + 1, true, 6))
+      const probe = threadPagesOf(head, 99, false, 1)
+      const fresh = threadPagesOf(head, 100, false, 1)
+      const { strategy, port } = yield* replaying([...firstPages, probe, fresh])
+
+      const first = yield* strategy.pullRequestActivity(target)
+      expect(first.activity.threads.map(({ id }) => id)).toEqual(['t1', 't2', 't3', 't4', 't5'])
+      const second = yield* strategy.pullRequestActivity(target, {
+        depth: 2,
+        from: { depth: 1, activity: first.activity, cursors: first.cursors },
+      })
+
+      expect(port.graphqlCalls()).toHaveLength(7)
+      expect(port.graphqlCalls()[5]?.variables).toMatchObject({ threadsAfter: 't5', withThreads: true, withComments: false, withReviews: false })
+      expect(port.graphqlCalls()[6]?.variables).toEqual({
+        owner: 'octo-org',
+        name: 'octo-repo',
+        number: 7,
+        withComments: true,
+        withReviews: true,
+        withThreads: true,
+        commentsAfter: null,
+        reviewsAfter: null,
+        threadsAfter: null,
+      })
+      expect(second.continued).toBe(false)
+      expect(second.activity.headSha).toBe(head)
+      expect(second.activity.threads.map(({ id }) => id)).toEqual(['t100'])
+      expect(second.activity.threadsTotalCount).toBe(1)
     }),
   )
 

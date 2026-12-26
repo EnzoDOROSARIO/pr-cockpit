@@ -35,6 +35,8 @@ import type {
   BranchPullRequestRequest,
   ForgeError,
   ForgeStrategy,
+  PullRequestActivityRead,
+  PullRequestActivityRequest,
   PullRequestFilterOptionsAnswer,
   PullRequestFilterOptionsRequest,
   PullRequestSearchPage,
@@ -132,6 +134,11 @@ export interface InMemoryTimelineRead {
   readonly before: string | null
 }
 
+export interface InMemoryActivityRead {
+  readonly pullRequest: PullRequestTarget
+  readonly depth: number
+  readonly continued: boolean
+}
 export interface InMemoryForgeStrategy {
   readonly strategy: ForgeStrategy
   readonly searches: () => ReadonlyArray<PullRequestSearchRequest>
@@ -150,6 +157,7 @@ export interface InMemoryForgeStrategy {
   readonly actionRuns: () => ReadonlyArray<InMemoryActionRun>
   readonly answerNextAction: (answer: PullRequestActionResult | ForgeError) => void
   readonly activityReads: () => ReadonlyArray<PullRequestTarget>
+  readonly activityRequests: () => ReadonlyArray<InMemoryActivityRead>
   readonly reviewWrites: () => ReadonlyArray<InMemoryReviewWrite>
   readonly answerNextReviewWrite: (answer: PullRequestReviewResult | ForgeError) => void
 }
@@ -178,8 +186,12 @@ const emptyActivity: PullRequestActivity = {
   reactions: [],
   permissions: { comment: true, verdicts: ['comment', 'approve', 'request-changes'], requestReviewers: true, approvalCounts: true },
   truncated: false,
+  commentsTruncated: false,
   threadsTruncated: false,
   reviewsTruncated: false,
+  commentsTotalCount: 0,
+  reviewsTotalCount: 0,
+  threadsTotalCount: 0,
 }
 
 const asTeamReviewRequest = (entry: PullRequestListEntry, request: PullRequestSearchRequest): PullRequestListEntry => ({
@@ -485,6 +497,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
 
   const activities = new Map((options.activities ?? []).map(entry => [pullRequestTargetKey(entry.pullRequest), entry.activity]))
   const activityReads: Array<PullRequestTarget> = []
+  const activityRequests: Array<InMemoryActivityRead> = []
   const reviewWrites: Array<InMemoryReviewWrite> = []
   let nextReviewWriteAnswer: PullRequestReviewResult | ForgeError | undefined
   let candidates = options.reviewerCandidates ?? []
@@ -495,10 +508,27 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     headSha: detail.headSha,
   })
 
-  const pullRequestActivity = (pullRequest: PullRequestTarget) =>
+  const pullRequestActivity = (
+    pullRequest: PullRequestTarget,
+    request: PullRequestActivityRequest = {},
+  ): Effect.Effect<PullRequestActivityRead, ForgeError | ForgePullRequestNotFound> =>
     Effect.suspend(() => {
+      const depth = request.depth ?? 1
+      const from = request.from
       activityReads.push(pullRequest)
-      return Effect.map(findDetail(pullRequest), activityOf)
+      activityRequests.push({ pullRequest, depth, continued: from !== undefined })
+      return Effect.map(findDetail(pullRequest), detail => {
+        const activity = activityOf(detail)
+        const continued = from !== undefined && from.activity.headSha === activity.headSha
+        const cursors = continued
+          ? from.cursors
+          : {
+              comments: activity.commentsTruncated ? 'in-memory-comments' : null,
+              reviews: activity.reviewsTruncated ? 'in-memory-reviews' : null,
+              threads: activity.threadsTruncated ? 'in-memory-threads' : null,
+            }
+        return { activity, cursors, continued }
+      })
     })
 
   const reviewThreadComments = (pullRequest: PullRequestTarget, threadId: string) =>
@@ -683,6 +713,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       nextActionAnswer = answer
     },
     activityReads: () => [...activityReads],
+    activityRequests: () => [...activityRequests],
     reviewWrites: () => [...reviewWrites],
     answerNextReviewWrite: answer => {
       nextReviewWriteAnswer = answer

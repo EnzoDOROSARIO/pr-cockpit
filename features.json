@@ -893,7 +893,7 @@
     {
       "id": "pull-request-conversation",
       "title": "Read and answer a pull request's conversation",
-      "summary": "The Conversation view of the Pull request panel shows the comments, the submitted reviews with their verdict, marked when it was given before the latest commits, and the review threads, oldest first, each thread with the diff lines it is on and whether it is resolved or outdated; a long thread loads its next comments on demand. A toolbar above the conversation hides comments, bot reviews except approvals and change requests, discussions whose loaded comments are all by bots, resolved discussions and dismissed reviews, and chooses oldest or newest first, remembered in this browser for every pull request, each change written alone so another open panel keeps its setting; hidden remarks are counted with why, shown here with Show them without changing the choice, and never include something being written, waiting, held in a pending review, touched here (resolved, replied, edited, reacted or further comments loaded). You can comment, reply to a thread, resolve or reopen it, edit your own comments and react, each only where the forge lets you. A refused write keeps what you typed and says why; one that got no answer is marked as maybe sent, and goes again only once you say it is not there. The conversation is read again when the pull request changed, without folding what you opened. A reply the forge holds in a review you have not submitted there, and one written to a thread that is gone, are pointed out. Between the remarks in time, the conversation shows who opened the pull request and the commits, force pushes, review requests, label changes, draft and ready marks, title, base and head branch changes, closes, reopens and merges the forge lists, quiet on a thin line: consecutive commits of one author fold into one line with the commits under it (the first five open, the rest on Show more), consecutive labels or review requests of one author in a minute fold together, the opening comes first and a commit sits at its own date, raised to the place of what comes before it in the forge's order (the opening at least) and never later than the next event that is not a commit; while earlier events are not loaded, every leading commit dated before the opening, with only such commits before it in the loaded list, waits at the first later event that is not a commit or is a commit dated at or after the opening (or after the opening when there is none), keeping its place before it at equal dates, and a commit dated after the opening keeps its own date (capped by the next non-commit event), and with everything loaded commits before the opening rise to the opening, while other events and the time shown keep their own dates; a close recorded beside a merge by the same actor within a few seconds is left out, while a close without a merge or one reopened before a later merge stays; pressing a commit opens it alone in Files changed. The timeline is read only while the Conversation view shows, starts over when a refresh or seen change happens while another view shows, and is read again when the conversation is read again after the pull request changed: a first detail answer reads a Failed or Unread timeline but leaves a Reading or Found one alone, a changed detail held before replaces a running or held timeline read, and Refresh still forces one; its newest 100 events come first, Load earlier events sits where the earlier ones are missing and keeps those shown, and a re-read walks the same number of pages with the new cursors while keeping the old list until the end, then swaps it whole, counting an earlier page asked for during a re-read once and keeping Loading earlier events… until it settles; while a re-read runs the held Load earlier events button stays in place marked aria-disabled (not disabled) and a press shows Loading earlier events…; a failed page keeps the previous list and says commits and events could not be read (or Earlier commits and events could not be read) with the cause once and Try again, a sign-in failure keeping its message and hint. The Filter menu's third choice, Hide commits and events, is remembered in this browser like the others; when it is on, the events are not read and only the remarks remain, and events are never counted in the remarks hidden.",
+      "summary": "The Conversation view of the Pull request panel shows the comments, the submitted reviews with their verdict, marked when it was given before the latest commits, and the review threads, oldest first, each thread with the diff lines it is on and whether it is resolved or outdated; a long thread loads its next comments on demand. A toolbar above the conversation hides comments, bot reviews except approvals and change requests, discussions whose loaded comments are all by bots, resolved discussions and dismissed reviews, and chooses oldest or newest first, remembered in this browser for every pull request, each change written alone so another open panel keeps its setting; hidden remarks are counted with why, shown here with Show them without changing the choice, and never include something being written, waiting, held in a pending review, touched here (resolved, replied, edited, reacted or further comments loaded). You can comment, reply to a thread, resolve or reopen it, edit your own comments and react, each only where the forge lets you. A refused write keeps what you typed and says why; one that got no answer is marked as maybe sent, and goes again only once you say it is not there. The conversation is read again when the pull request changed, without folding what you opened. A reply the forge holds in a review you have not submitted there, and one written to a thread that is gone, are pointed out. Between the remarks in time, the conversation shows who opened the pull request and the commits, force pushes, review requests, label changes, draft and ready marks, title, base and head branch changes, closes, reopens and merges the forge lists, quiet on a thin line: consecutive commits of one author fold into one line with the commits under it (the first five open, the rest on Show more), consecutive labels or review requests of one author in a minute fold together, the opening comes first and a commit sits at its own date, raised to the place of what comes before it in the forge's order (the opening at least) and never later than the next event that is not a commit; while earlier events are not loaded, every leading commit dated before the opening, with only such commits before it in the loaded list, waits at the first later event that is not a commit or is a commit dated at or after the opening (or after the opening when there is none), keeping its place before it at equal dates, and a commit dated after the opening keeps its own date (capped by the next non-commit event), and with everything loaded commits before the opening rise to the opening, while other events and the time shown keep their own dates; a close recorded beside a merge by the same actor within a few seconds is left out, while a close without a merge or one reopened before a later merge stays; pressing a commit opens it alone in Files changed. The timeline is read only while the Conversation view shows, starts over when a refresh or seen change happens while another view shows, and is read again when the conversation is read again after the pull request changed: a first detail answer reads a Failed or Unread timeline but leaves a Reading or Found one alone, a changed detail held before replaces a running or held timeline read, and Refresh still forces one; its newest 100 events come first, Load earlier events sits where the earlier ones are missing and keeps those shown, and a re-read walks the same number of pages with the new cursors while keeping the old list until the end, then swaps it whole, counting an earlier page asked for during a re-read once and keeping Loading earlier events… until it settles; while a re-read runs the held Load earlier events button stays in place marked aria-disabled (not disabled) and a press shows Loading earlier events…; a failed page keeps the previous list and says commits and events could not be read (or Earlier commits and events could not be read) with the cause once and Try again, a sign-in failure keeping its message and hint. The Filter menu's third choice, Hide commits and events, is remembered in this browser like the others; when it is on, the events are not read and only the remarks remain, and events are never counted in the remarks hidden. In a conversation longer than the first five pages of each kind, Load more sits in the Conversation timeline list where remarks are missing: after the last read item of a truncated kind, or on its other side with newest first, among rows of all kinds by time, with the counts read (`250 of 412 discussions read.`, comments with numbers, reviews without), under filters too and never a remark or hidden; it is there with events hidden and when no row is shown at all. It reads the next five pages while the button is busy with aria-disabled keeping focus on it and the rest stays usable, keeps a reply being written, moves keyboard focus only when free (on nothing or still on the button) to the new remark next to the place of the button (the first new one oldest first, the last new one newest first, or the hidden line when all new remarks are hidden), says why beside Try again when it fails, and at depth 20 says the rest is on the forge with its link. Every read of the activity uses the depth held by a pressed Load more while it loads and the loaded depth otherwise, and a re-read lost under a press runs again at the held depth when the deeper read fails, so a waiting quick approval settles; the panel remembers that depth for every later read of the same pull request and ignores a late answer of a smaller depth; another pull request starts again at depth 1. What the person is reading does not move when remarks arrive, in either order; a deeper load corrects the scroll against a measure taken as late as possible and finds the scroller again, while a read at the same depth never changes the scroll.",
       "surfaces": ["web"],
       "operations": [
         "prCockpit.pullRequests.activity",
@@ -1381,13 +1381,213 @@
           "kind": "unit",
           "file": "src/views/pull-request-timeline/timeline-state.test.ts",
           "test": "counts an earlier page press once across forced re-reads and keeps loading until the read settles"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-details.test.ts",
+          "test": "never serves a continued answer past 60 seconds from its oldest part, and reads the whole depth again then"
+        },
+        {
+          "kind": "unit",
+          "file": "src/contracts/pull-request-activity-contract.test.ts",
+          "test": "round-trips the activity with its totals and truncation flags as plain JSON"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-details.test.ts",
+          "test": "reads ten pages from scratch when depth is 2 with nothing cached for depth 1"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/conversation-load-more.story.test.ts",
+          "test": "ignores a late failed answer of a smaller depth once a deeper answer is loaded"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/conversation-load-more.story.test.ts",
+          "test": "uses the loaded depth on a refetch signal after a write"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/conversation-load-more.scene.test.ts",
+          "test": "keeps the loaded depth on a return to the view and ignores a late shallow answer"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-load-more.test.ts",
+          "test": "words the numbers for discussions and comments, and no numbers for reviews"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-load-more.test.ts",
+          "test": "moves focus for a loaded remark only when the active element is the body or the Load more button"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/conversation-load-more.story.test.ts",
+          "test": "shows why a deeper read failed and runs the re-read lost under a press again at the held depth"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/conversation-load-more.story.test.ts",
+          "test": "answers a press when returning to the conversation interrupts Load more at the held depth"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-review.test.ts",
+          "test": "deepens to ten pages when depth is 2 with nothing cached, and continues from the cursors of depth 1"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-details.test.ts",
+          "test": "reads everything again and stamps the fresh read when the head commit moves between the two parts"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/conversation-load-more.scene.test.ts",
+          "test": "with newest first moves focus to the last new remark shown when the last page arrives"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/conversation-load-more.story.test.ts",
+          "test": "starts another pull request again at depth 1"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/timeline.scene.test.ts",
+          "test": "keeps Load more inside the timeline list among rows by time, with events hidden and with no row at all"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/conversation-load-more.scene.test.ts",
+          "test": "keeps Load more under filters, counts only hidden remarks, and focuses the hidden line when everything newly loaded is hidden"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/conversation-load-more.story.test.ts",
+          "test": "answers a press when a background detail re-read interrupts Load more at the held depth"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-details.test.ts",
+          "test": "drops every depth of the conversation on invalidation and on a pull request change, whatever the repository case"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-details.test.ts",
+          "test": "continues depth 2 from the cached depth 1 with only the following pages and the kinds that have more"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/conversation-load-more.scene.test.ts",
+          "test": "places Load more after the last read item oldest first and on the other side newest first, with a number sentence"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-load-more.test.ts",
+          "test": "takes the new remark nearest the place of the button: first new shown oldest first, last new shown newest first"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-scroll-anchor.test.ts",
+          "test": "finds the scroller again at each measure and each correction"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/conversation-load-more.story.test.ts",
+          "test": "ignores a late answer of depth 1 once depth 2 is loaded, and keeps depth 2 for the next load"
+        },
+        {
+          "kind": "unit",
+          "file": "src/contracts/pull-request-activity-contract.test.ts",
+          "test": "takes a pull request target without depth, or a depth from 1 to 20"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/conversation-load-more.scene.test.ts",
+          "test": "says how many discussions or reviews are left without numbers for reviews"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-details.test.ts",
+          "test": "fails a deeper read when one of its pages fails and keeps the cached depth before it"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-load-more.test.ts",
+          "test": "says the missing remarks boundary is after the earliest last read item of the truncated kinds, in time"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-reviews.test.ts",
+          "test": "reads the conversation again in every depth after somebody writes to it"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-scroll-anchor.test.ts",
+          "test": "restores the scroll only after a deeper load, never on a read at the same depth"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/queries/get-pull-request-activity.test.ts",
+          "test": "reads without depth to keep the pull request’s today request, and sends depth when asked"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-conversation/conversation-load-more.test.ts",
+          "test": "places the line after the last read item oldest first, and on the other side of it newest first"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/conversation-load-more.story.test.ts",
+          "test": "keeps focus in a reply being typed when the last page arrives"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-review.test.ts",
+          "test": "reads the connection totals and counts what exists past the pages read"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-review.test.ts",
+          "test": "reads everything again when the head commit moved between the cached part and the following page"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-details.test.ts",
+          "test": "keeps today’s five-page read and requests when depth is left out"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-review.test.ts",
+          "test": "appears each item once by id when GitHub moves it into the next page"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/conversation-load-more.scene.test.ts",
+          "test": "says why Load more failed next to Try again, keeps the shown remarks, and clears it on success"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/conversation-load-more.scene.test.ts",
+          "test": "keeps Load more inside the shared list when there is no row at all"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/conversation-load-more.scene.test.ts",
+          "test": "at depth 20 says the rest is on the forge with its link and no Load more button"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-conversation/conversation-load-more.scene.test.ts",
+          "test": "busy button cannot be pressed twice, keeps the shown remarks and a reply being written, then focuses the first new remark"
         }
       ]
     },
     {
       "id": "pull-request-review",
       "title": "Review a pull request from every tab",
-      "summary": "Submit review sits above the tabs in Summary, Conversation and Files changed, with the number of kept comments, whenever the person may give a verdict; the Files changed sentence about comments not sent yet stays, the maybe-sent notice shows in every tab, and the window keeps its own; draft-storage warnings show once above the tabs and inside the window. In Files changed, review threads show under their lines, each file counts its comments (with a + while some are not loaded), and pressing a line's numbers writes a comment on it; Shift-press on another line of the hunk makes it cover the range. Comments are kept in this browser, shared by every panel and window on the pull request, and survive tab changes and closing and opening the window, until Submit review sends them together with a summary and a verdict: comment, approve or request changes. When the conversation could not be read in Summary, the place of Submit review says the review rights could not be read, and Refresh reads them again. Opening the window from any tab reads the diff when none is loaded, blocks with the reason until it is ready, and sends only to the commit of the loaded diff, which only Load new commits replaces: it keeps your comments and marks those whose lines, or the ones next to them, changed or left the diff. The remembered commits are the distinct commits the page showed at each opening of the window since the question was settled (empty commits are ignored): opening remembers the loaded diff when it is on screen and otherwise adds the commit shown now; closing clears the list when the diff is on screen or read at a commit all of them share, otherwise keeps it; showing a loaded diff in Files changed with the window closed clears it. Answering It is there keeps the list, applying that closing rule when it closes the window; an accepted write clears it. When another panel settles an unanswered review that had a picked verdict, the window asks for a new verdict instead of falling back to comment; while this panel is sending, its unanswered write stays until its own answer settles it, along with the summary and comments it sends when the other panel removes them, so a failure keeps the question and drafts, while other failures and clear refusals stay; a change that leaves the running write alone applies in full. A refused comment, reply or review is remembered here until this panel sends one with the same task key again or another panel adds it again, so a late change removing that refused write keeps its summary, comments and line texts. A kept write the other panel removed is stored again when its task key is missing from the kept drafts, and when a comment or a text worth keeping is not in the kept drafts at all, so a reload restores its question. Review <diff> makes the list that diff's commit; Load new commits replaces the list with the commit its found answer brings while the window is open and empties it when the window is closed, and Review new commits from a refused merge does the same and clears the same HeadMoved failure when a diff is loaded; with no diff loaded it only reads the page again, and the diff the window then reads does not replace the commit remembered when it opened. If the loaded diff is not among the remembered commits nothing is sent: the window says which commit the review goes to when nothing blocks, calls the diff older than the newest commit when the page's remembered commit is the newest heard, says newer commits were pushed when another commit was heard, and offers See the changes and Review <commit> only otherwise; the first two offer only Load new commits. When a load of new commits that the person started fails the window says why next to the notice and keeps the block and drafts until a load starts again, a new commit arrives, or a later read names the loaded commit again; while a load of new commits is under way and its refresh has answered, the files it reads belong to the load, and any other files answer, found or failed, is background: it leaves the files shown at another commit, the refusal, the load failure and the loading state alone, or fills a panel that had no files yet, and a same-commit answer may return the same files. When the load's refresh fails the load is over with its failure sentence, refusal and Load new commits kept; the reads that follow are background, a header refresh failure does not show that sentence, and the failure sentence goes only when files first fill a panel that had none, when the load's own answer puts new files on screen, or when a new load starts. Load new commits after a HeadMoved refusal remembers the commit the refusal named even if an older read named the shown commit, and while that commit is held answers naming another commit do not replace it whatever their date, while an answer naming it confirms it and the usual rule by date applies; a successful refresh or a merge refused because of a commit ends the hold, a failed refresh does not. A refusal that names the commit of the loaded diff is not held and leaves the newest heard as it is, so a commit heard before or after it still blocks the window with Load new commits. A found answer from a load drops the refusal, even when it brings the commit already shown; after a load's found answer, the commit it answers is the newest when it brings new files, while an answer at the commit already shown keeps a commit heard later as the newest, so the window is ready on the answered commit unless a later read named another, even if it differs from the refused one, and if GitHub was late the server refuses the next sending and the window blocks again. Load new commits keeps the refusal until a load's found answer arrives, so a failed load leaves the Load new commits button and blocks with only that commit as older, and a successful load clears the refusal, block and sentence in and outside the window; the failure sentence also shows while the diff block is OtherCommit. When the HeadMoved refusal of the summary names the commit of the loaded diff, the alert under Submit review and in the window says « This review was not sent: new commits arrived while it was being sent. They are loaded now: read them, then submit again. » instead of « New commits were pushed since you read this diff. »; it leaves when the review is sent again, while other HeadMoved refusals keep the other sentence. A diff that cannot be read says its cause. A failed re-read of the conversation keeps the Found page, its button, count, verdicts and text, and says in the conversation that it could not be read again. When the window is closed while the review is submitting, Submit review reads Submitting…; a failure shows under it in every tab—even when the verdicts are gone, leaving no button—and goes when sent again, accepted, or another panel settles its unanswered write, while a running task stays; it is not shown twice inside the window. New commits arriving never change the loaded diff, and while the window is open or new commits are loading over a loaded diff, the diff is read again even outside Files changed. Go to the comment switches to Files changed. While new commits are waiting, on every tab, nothing is sent: the window blocks the review with the loaded commit older than the newest heard, or says newer commits were pushed when the newest is not known, and offers only Load new commits; the summary, comments and chosen verdict stay, a refusal naming the loaded commit does not count as waiting, a load that answers clears the block and names the commit it answers—new or already shown—and a failed load leaves the block and its button. One polite live region beside the Submit review button says what keeps the review from being sent, such as a comment on lines the diff no longer shows or a change to a comment you have not saved, or, when the review is ready, which commit it goes to; it stays in the open window, empty while the review is being sent, so a change is announced once. The panel says when the browser refuses to store the drafts, and sets those it cannot read aside. Beside Submit review in every tab, Approve takes two presses to send an approval with no body or comments to the commit of the pull request detail shown, never the diff: the first press shows Confirm approve? and names the commit, the second sends it and shows Approving…, then You approved until a read decides; You approved shows only for the viewer’s last verdict (viewerDidAuthor) on the newest commit, and the sentence when approval does not count appears on both. Finish review replaces Approve for a kept comment, summary, line comment or another shown commit; blocks name new commits, a diff on another commit, an unknown commit, a re-read, another panel settling an approval this panel held, or a sending or unanswered review; any dialog open in the panel hides Approve and clears a waiting confirmation; Escape, blur, another tab, a window, another pull request, a review settled in another panel, three seconds or holding Enter on Confirm approve? cancel the confirmation without sending; a press during the first 500 ms is ignored, so the end of a double click leaves the confirmation until three seconds; new commits load without a diff. The button keeps focus with aria-disabled until You approved. You approved takes the focus only when nothing else has it (the active element is the body or none), after an approval sent or answered here, not when a read brings it; keyboard repeat never confirms. When another panel settles an unanswered approval this panel held, Approve stays blocked until a Found activity read decides whether it is there, and a failed or other answer says to refresh; ReadAgain is asked even while the window is open, replacing any earlier activity read. A background reread that only says the pull request could not be read keeps the page, its chooser and tab title, starts no new read and leaves a waiting confirmation; other failed answers still replace the page, and a first failed read still shows the error screen. Loading new commits whose detail could not be read ends the load, keeps the block and offers Load new commits again, with or without a diff loaded. When the activity shows the viewer approved the newest commit, an unanswered bare approval with no comments, not running and with its Submit review window closed settles on its own: its question and failed task go, other drafts stay, and a reload or another panel stops asking. Blocked and sending Approve look disabled. An unanswered review that is not a comment keeps its question and disables quick approval instead of showing You approved; an unanswered comment review leaves You approved alone. Loading new commits without a diff applies the same window rule as loading with a diff: an open Submit review window remembers the answered commit, and closing it forgets the shown commits. Accepting a quick approval forgets the shown commits when Submit review is closed and keeps them when it is open, also when the person answers It is there. A background read that brings a different commit clears an old load failure only when no diff is loaded. A conversation read cut off before its reviews never shows You approved by itself, while an approval just accepted here stays until the commit moves. When only comments or threads were cut and all reviews were read, You approved follows those reviews, so a later dismissal takes it away Dragging from a line’s comment button with the mouse selects a range in either direction, clamped to the pressed line’s hunk wherever the pointer goes (above the block, below it, over another file or hunk) and highlighted as it grows; release opens one box under the last line with the text area focused, while Escape, pointercancel or window blur cancels without opening anything, the synthetic click after a cancel opens nothing, a plain click stays one box and Shift+click stretches within the hunk or to the open box’s hunk edge from another hunk. Choose lines (aria-pressed) stretches the box to the next pressed line (tap, click or Enter) with the same clamp, turns the file’s row buttons full width and tints its number columns, turns off on a second press, Escape or a press in another file (which opens nothing else), and gives the focus back to the text area. Every line box that is not editing a kept draft shows Line above and Line below icon buttons, even without the agent hand-off, adding one line at a time, marked aria-disabled at the block edge while still drawn and keeping focus on the pressed button; the hand-off action sits at the left of the footer and its feedback above it. The box shows its capitalised range label, Choose lines toggle, Write a comment placeholder, a focus-only card frame, a danger border on failure, phone controls of 44px and a 16px phone text area, and its range label names removed ranges. Chosen lines keep their added or removed colour under an accent tint and 3px bar, shared with the read-only agent choice. Published threads carry startDiffSide as startSide, name removed-to-added ranges, show Lines 12 to 18 for several-line threads even on their own line, and still decode older data without the field; the review mutation sends line, side, startLine and startSide, omitting start fields on a one-line comment.",
+      "summary": "Submit review sits above the tabs in Summary, Conversation and Files changed, with the number of kept comments, whenever the person may give a verdict; the Files changed sentence about comments not sent yet stays, the maybe-sent notice shows in every tab, and the window keeps its own; draft-storage warnings show once above the tabs and inside the window. In Files changed, review threads show under their lines, each file counts its comments (with a + while some are not loaded), and pressing a line's numbers writes a comment on it; Shift-press on another line of the hunk makes it cover the range. Comments are kept in this browser, shared by every panel and window on the pull request, and survive tab changes and closing and opening the window, until Submit review sends them together with a summary and a verdict: comment, approve or request changes. When the conversation could not be read in Summary, the place of Submit review says the review rights could not be read, and Refresh reads them again. Opening the window from any tab reads the diff when none is loaded, blocks with the reason until it is ready, and sends only to the commit of the loaded diff, which only Load new commits replaces: it keeps your comments and marks those whose lines, or the ones next to them, changed or left the diff. The remembered commits are the distinct commits the page showed at each opening of the window since the question was settled (empty commits are ignored): opening remembers the loaded diff when it is on screen and otherwise adds the commit shown now; closing clears the list when the diff is on screen or read at a commit all of them share, otherwise keeps it; showing a loaded diff in Files changed with the window closed clears it. Answering It is there keeps the list, applying that closing rule when it closes the window; an accepted write clears it. When another panel settles an unanswered review that had a picked verdict, the window asks for a new verdict instead of falling back to comment; while this panel is sending, its unanswered write stays until its own answer settles it, along with the summary and comments it sends when the other panel removes them, so a failure keeps the question and drafts, while other failures and clear refusals stay; a change that leaves the running write alone applies in full. A refused comment, reply or review is remembered here until this panel sends one with the same task key again or another panel adds it again, so a late change removing that refused write keeps its summary, comments and line texts. A kept write the other panel removed is stored again when its task key is missing from the kept drafts, and when a comment or a text worth keeping is not in the kept drafts at all, so a reload restores its question. Review <diff> makes the list that diff's commit; Load new commits replaces the list with the commit its found answer brings while the window is open and empties it when the window is closed, and Review new commits from a refused merge does the same and clears the same HeadMoved failure when a diff is loaded; with no diff loaded it only reads the page again, and the diff the window then reads does not replace the commit remembered when it opened. If the loaded diff is not among the remembered commits nothing is sent: the window says which commit the review goes to when nothing blocks, calls the diff older than the newest commit when the page's remembered commit is the newest heard, says newer commits were pushed when another commit was heard, and offers See the changes and Review <commit> only otherwise; the first two offer only Load new commits. When a load of new commits that the person started fails the window says why next to the notice and keeps the block and drafts until a load starts again, a new commit arrives, or a later read names the loaded commit again; while a load of new commits is under way and its refresh has answered, the files it reads belong to the load, and any other files answer, found or failed, is background: it leaves the files shown at another commit, the refusal, the load failure and the loading state alone, or fills a panel that had no files yet, and a same-commit answer may return the same files. When the load's refresh fails the load is over with its failure sentence, refusal and Load new commits kept; the reads that follow are background, a header refresh failure does not show that sentence, and the failure sentence goes only when files first fill a panel that had none, when the load's own answer puts new files on screen, or when a new load starts. Load new commits after a HeadMoved refusal remembers the commit the refusal named even if an older read named the shown commit, and while that commit is held answers naming another commit do not replace it whatever their date, while an answer naming it confirms it and the usual rule by date applies; a successful refresh or a merge refused because of a commit ends the hold, a failed refresh does not. A refusal that names the commit of the loaded diff is not held and leaves the newest heard as it is, so a commit heard before or after it still blocks the window with Load new commits. A found answer from a load drops the refusal, even when it brings the commit already shown; after a load's found answer, the commit it answers is the newest when it brings new files, while an answer at the commit already shown keeps a commit heard later as the newest, so the window is ready on the answered commit unless a later read named another, even if it differs from the refused one, and if GitHub was late the server refuses the next sending and the window blocks again. Load new commits keeps the refusal until a load's found answer arrives, so a failed load leaves the Load new commits button and blocks with only that commit as older, and a successful load clears the refusal, block and sentence in and outside the window; the failure sentence also shows while the diff block is OtherCommit. When the HeadMoved refusal of the summary names the commit of the loaded diff, the alert under Submit review and in the window says « This review was not sent: new commits arrived while it was being sent. They are loaded now: read them, then submit again. » instead of « New commits were pushed since you read this diff. »; it leaves when the review is sent again, while other HeadMoved refusals keep the other sentence. A diff that cannot be read says its cause. A failed re-read of the conversation keeps the Found page, its button, count, verdicts and text, and says in the conversation that it could not be read again. When the window is closed while the review is submitting, Submit review reads Submitting…; a failure shows under it in every tab—even when the verdicts are gone, leaving no button—and goes when sent again, accepted, or another panel settles its unanswered write, while a running task stays; it is not shown twice inside the window. New commits arriving never change the loaded diff, and while the window is open or new commits are loading over a loaded diff, the diff is read again even outside Files changed. Go to the comment switches to Files changed. While new commits are waiting, on every tab, nothing is sent: the window blocks the review with the loaded commit older than the newest heard, or says newer commits were pushed when the newest is not known, and offers only Load new commits; the summary, comments and chosen verdict stay, a refusal naming the loaded commit does not count as waiting, a load that answers clears the block and names the commit it answers—new or already shown—and a failed load leaves the block and its button. One polite live region beside the Submit review button says what keeps the review from being sent, such as a comment on lines the diff no longer shows or a change to a comment you have not saved, or, when the review is ready, which commit it goes to; it stays in the open window, empty while the review is being sent, so a change is announced once. The panel says when the browser refuses to store the drafts, and sets those it cannot read aside. Beside Submit review in every tab, Approve takes two presses to send an approval with no body or comments to the commit of the pull request detail shown, never the diff: the first press shows Confirm approve? and names the commit, the second sends it and shows Approving…, then You approved until a read decides; You approved shows only for the viewer’s last verdict (viewerDidAuthor) on the newest commit, and the sentence when approval does not count appears on both. Finish review replaces Approve for a kept comment, summary, line comment or another shown commit; blocks name new commits, a diff on another commit, an unknown commit, a re-read, another panel settling an approval this panel held, or a sending or unanswered review; any dialog open in the panel hides Approve and clears a waiting confirmation; Escape, blur, another tab, a window, another pull request, a review settled in another panel, three seconds or holding Enter on Confirm approve? cancel the confirmation without sending; a press during the first 500 ms is ignored, so the end of a double click leaves the confirmation until three seconds; new commits load without a diff. The button keeps focus with aria-disabled until You approved. You approved takes the focus only when nothing else has it (the active element is the body or none), after an approval sent or answered here, not when a read brings it; keyboard repeat never confirms. When another panel settles an unanswered approval this panel held, Approve stays blocked until a Found activity read decides whether it is there, and a failed or other answer says to refresh; ReadAgain is asked even while the window is open, replacing any earlier activity read. A background reread that only says the pull request could not be read keeps the page, its chooser and tab title, starts no new read and leaves a waiting confirmation; other failed answers still replace the page, and a first failed read still shows the error screen. Loading new commits whose detail could not be read ends the load, keeps the block and offers Load new commits again, with or without a diff loaded. When the activity shows the viewer approved the newest commit, an unanswered bare approval with no comments, not running and with its Submit review window closed settles on its own: its question and failed task go, other drafts stay, and a reload or another panel stops asking. Blocked and sending Approve look disabled. An unanswered review that is not a comment keeps its question and disables quick approval instead of showing You approved; an unanswered comment review leaves You approved alone. Loading new commits without a diff applies the same window rule as loading with a diff: an open Submit review window remembers the answered commit, and closing it forgets the shown commits. Accepting a quick approval forgets the shown commits when Submit review is closed and keeps them when it is open, also when the person answers It is there. A background read that brings a different commit clears an old load failure only when no diff is loaded. A conversation read cut off before its reviews never shows You approved by itself, while an approval just accepted here stays until the commit moves. When only comments or threads were cut and all reviews were read, You approved follows those reviews, so a later dismissal takes it away Dragging from a line’s comment button with the mouse selects a range in either direction, clamped to the pressed line’s hunk wherever the pointer goes (above the block, below it, over another file or hunk) and highlighted as it grows; release opens one box under the last line with the text area focused, while Escape, pointercancel or window blur cancels without opening anything, the synthetic click after a cancel opens nothing, a plain click stays one box and Shift+click stretches within the hunk or to the open box’s hunk edge from another hunk. Choose lines (aria-pressed) stretches the box to the next pressed line (tap, click or Enter) with the same clamp, turns the file’s row buttons full width and tints its number columns, turns off on a second press, Escape or a press in another file (which opens nothing else), and gives the focus back to the text area. Every line box that is not editing a kept draft shows Line above and Line below icon buttons, even without the agent hand-off, adding one line at a time, marked aria-disabled at the block edge while still drawn and keeping focus on the pressed button; the hand-off action sits at the left of the footer and its feedback above it. The box shows its capitalised range label, Choose lines toggle, Write a comment placeholder, a focus-only card frame, a danger border on failure, phone controls of 44px and a 16px phone text area, and its range label names removed ranges. Chosen lines keep their added or removed colour under an accent tint and 3px bar, shared with the read-only agent choice. Published threads carry startDiffSide as startSide, name removed-to-added ranges, show Lines 12 to 18 for several-line threads even on their own line, and still decode older data without the field; the review mutation sends line, side, startLine and startSide, omitting start fields on a one-line comment. When discussions are truncated, Files changed says some discussions are not read yet, so their threads are missing from this diff and the Conversation view has the rest; a deeper conversation read clears an accepted approval only once all reviews are read and decides You approved from those reviews.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.activity", "prCockpit.pullRequests.files", "prCockpit.pullRequests.writeReview"],
       "proof": [
@@ -2315,6 +2515,21 @@
           "kind": "unit",
           "file": "src/server/github/github-pull-request-review.test.ts",
           "test": "sends line, side, startLine and startSide for a review holding only that comment, and none of the start fields on a one-line comment"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/quick-approval.scene.test.ts",
+          "test": "settles a quick approval waiting for the lost re-read when Load more fails after interrupting it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "shows the Files changed note only when discussions are truncated, and adds the loaded threads"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/quick-approval.scene.test.ts",
+          "test": "keeps or clears an accepted approval right after a deeper read finishes the reviews"
         }
       ]
     },
@@ -2742,7 +2957,7 @@
     {
       "id": "fix-all-open-remarks",
       "title": "Fix every open review remark in one thread",
-      "summary": "On an open pull request whose conversation is read, one button above the conversation and the changed files reads Fix N open remarks in new thread or in thread, counting only unresolved review threads. A press reads the linked threads again, works out the prompt from the remarks on screen at that moment, opens, picks or starts the thread, and adds the prompt without sending; when no open remark is left on the page it creates or opens nothing and says so under the button, and if some remarks were not read from the forge it says that no open remark is left among those read from the forge and that some were not read. The tip says when remarks were not read from the forge; the prompt and the note also say when later comments of a remark were not read. When the message was too long to hold everything, the note says so without a number, and another open dialog stops a handover with a line under the button.",
+      "summary": "On an open pull request whose conversation is read, one button above the conversation and the changed files reads Fix N open remarks in new thread or in thread, counting only unresolved review threads. A press reads the linked threads again, works out the prompt from the remarks on screen at that moment, opens, picks or starts the thread, and adds the prompt without sending; when no open remark is left on the page it creates or opens nothing and says so under the button, and if some remarks were not read from the forge it says that no open remark is left among those read from the forge and that some were not read. The tip says when remarks were not read from the forge; the prompt and the note also say when later comments of a remark were not read. When the message was too long to hold everything, the note says so without a number, and another open dialog stops a handover with a line under the button. Load more in the Conversation brings further threads into that count and prompt, and once all are read the not-read note is gone.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.activity", "prCockpit.pullRequests.linkedThreads", "prCockpit.pullRequests.startThread"],
       "proof": [
@@ -2870,6 +3085,11 @@
           "kind": "scene",
           "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
           "test": "hides the whole area when the last remark is resolved after another dialog blocked the handover and closed"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-review/pull-request-review.scene.test.ts",
+          "test": "loads more threads for Fix all open remarks and drops the not-read note once all are read"
         }
       ]
     },

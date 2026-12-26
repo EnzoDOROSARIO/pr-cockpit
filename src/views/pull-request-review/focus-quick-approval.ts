@@ -8,12 +8,13 @@ export interface FocusQuickApprovalOutcome {
   readonly focused: boolean
 }
 
-interface FocusNode {
+export interface FocusNode {
   readonly shadowRoot?: { readonly activeElement: FocusNode | null } | null
   readonly getRootNode?: () => object
+  readonly getAttribute?: (name: string) => string | null
 }
 
-interface FocusDocument {
+export interface FocusDocument {
   readonly activeElement: FocusNode | null
   readonly body: FocusNode | null
 }
@@ -30,15 +31,20 @@ const deepestActive = (active: FocusNode | null): FocusNode | null => {
   return null
 }
 
-export const quickApprovalFocusIsFree = (document: FocusDocument): boolean => {
+export const focusIsFree = (document: FocusDocument, alsoFree: (node: FocusNode) => boolean = () => false): boolean => {
   const active = deepestActive(document.activeElement)
   if (active === null) {
+    return true
+  }
+  if (alsoFree(active)) {
     return true
   }
   const root = active.getRootNode?.()
   const body: unknown = root !== undefined && root !== null && 'body' in root ? root.body : document.body
   return active === document.body || active === body
 }
+
+export const quickApprovalFocusIsFree = (document: FocusDocument): boolean => focusIsFree(document)
 
 export const FocusQuickApprovalIfFree = Command.make('pr-cockpit/FocusQuickApprovalIfFree', { args: {} }, () =>
   Effect.gen(function* () {

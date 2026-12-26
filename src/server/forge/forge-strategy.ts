@@ -105,6 +105,29 @@ export interface BranchPullRequestAnswer {
   readonly rateLimit: Option.Option<ForgeRateLimit>
 }
 
+export interface PullRequestActivityCursors {
+  readonly comments: string | null
+  readonly reviews: string | null
+  readonly threads: string | null
+}
+
+export interface PullRequestActivityContinuation {
+  readonly depth: number
+  readonly activity: PullRequestActivity
+  readonly cursors: PullRequestActivityCursors
+}
+
+export interface PullRequestActivityRequest {
+  readonly depth?: number
+  readonly from?: PullRequestActivityContinuation
+}
+
+export interface PullRequestActivityRead {
+  readonly activity: PullRequestActivity
+  readonly cursors: PullRequestActivityCursors
+  readonly continued: boolean
+}
+
 export interface ForgeStrategy {
   readonly host: ForgeHost
   readonly sshOnlyHosts: ReadonlyArray<ForgeHost>
@@ -137,7 +160,10 @@ export interface ForgeStrategy {
     pullRequest: PullRequestTarget,
     action: PullRequestAction,
   ) => Effect.Effect<PullRequestActionResult, ForgeError | ForgePullRequestNotFound>
-  readonly pullRequestActivity: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestActivity, ForgeError | ForgePullRequestNotFound>
+  readonly pullRequestActivity: (
+    pullRequest: PullRequestTarget,
+    request?: PullRequestActivityRequest,
+  ) => Effect.Effect<PullRequestActivityRead, ForgeError | ForgePullRequestNotFound>
   readonly reviewThreadComments: (
     pullRequest: PullRequestTarget,
     threadId: string,

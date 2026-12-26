@@ -272,9 +272,9 @@ describe('the in-memory forge answers review writes as the GitHub strategy does'
           },
         ],
       })
-      const activityBefore = yield* forge.strategy.pullRequestActivity(target)
+      const activityBefore = (yield* forge.strategy.pullRequestActivity(target)).activity
       const inMemoryOutcome = yield* Effect.result(forge.strategy.runReviewWrite(target, write))
-      const activityAfter = yield* forge.strategy.pullRequestActivity(target)
+      const activityAfter = (yield* forge.strategy.pullRequestActivity(target)).activity
 
       expect({
         outcome: gitHubOutcome._tag === 'Success' ? gitHubOutcome.success : { _tag: 'Failed' as const, failure: gitHubOutcome.failure },

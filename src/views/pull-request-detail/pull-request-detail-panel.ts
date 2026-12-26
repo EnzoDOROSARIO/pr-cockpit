@@ -17,6 +17,7 @@ import { prCockpitPullRequestsStartThread } from '../../contracts/pull-request-s
 import type { StartPullRequestThreadOutput } from '../../contracts/pull-request-start-thread-contract.ts'
 import type { RefetchReason } from '../../contracts/pull-request-refresh-contracts.ts'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
+import { PullRequestActivityDepth } from '../../domain/pull-request-activity.ts'
 import { headBranchLabelOf } from '../../domain/pull-request-branch-checkout.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
@@ -48,6 +49,7 @@ import {
   handoffProblemAfterLinksRead,
   handoffTargetsOf,
   handoffTargetsOfThreads,
+  handoffViewOf,
   idleHandoffState,
   PullRequestHandoffState,
 } from '../pull-request-handoff/handoff-state.ts'
@@ -64,6 +66,15 @@ import {
 import { HighlightPullRequestCommitFiles, ReadPullRequestCommitFiles, ReadPullRequestCommits } from '../pull-request-commits/commits-commands.ts'
 import { CommitsMessage } from '../pull-request-commits/commits-message.ts'
 import { changeConversationChoice, readConversationChoice } from '../pull-request-conversation/conversation-choice-storage.ts'
+import {
+  conversationFocusAfterLoad,
+  ConversationHiddenLineRef,
+  ConversationLoadState,
+  ConversationRemarkRef,
+  conversationCanLoadMore,
+  initialConversationLoadState,
+  loadedRemarkFocusIsFree,
+} from '../pull-request-conversation/conversation-load-more.ts'
 import { ConversationMessage } from '../pull-request-conversation/conversation-message.ts'
 import { ConversationChoiceChange } from '../pull-request-conversation/conversation-choice.ts'
 import { ConversationState, conversationTransition, initialConversationState } from '../pull-request-conversation/conversation-state.ts'
@@ -278,21 +289,23 @@ export class ReadPullRequestFiles extends Command.Service<ReadPullRequestFiles>(
 }
 
 export class ReadPullRequestActivity extends Command.Service<ReadPullRequestActivity>()('pr-cockpit/ReadPullRequestActivity', {
-  args: { pullRequest: PullRequestTarget },
+  args: { pullRequest: PullRequestTarget, depth: Schema.optionalKey(Schema.Int) },
   success: PullRequestDetailPanelMessage,
   mode: 'switch',
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* KernelClient
-      return ({ pullRequest }) =>
-        readPullRequestActivity(pullRequest).pipe(
+      return ({ pullRequest, depth }) => {
+        const wanted = depth ?? 1
+        return readPullRequestActivity(wanted > 1 ? { ...pullRequest, depth: wanted } : pullRequest).pipe(
           Effect.match({
-            onSuccess: page => PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page }),
-            onFailure: failure => PullRequestDetailPanelMessage.FailedReadPullRequestActivity({ failure }),
+            onSuccess: page => PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page, depth: wanted }),
+            onFailure: failure => PullRequestDetailPanelMessage.FailedReadPullRequestActivity({ failure, depth: wanted }),
           }),
           Effect.provideService(KernelClient, client),
         )
+      }
     }),
   )
 }
@@ -517,6 +530,8 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   view: PullRequestPanelView,
   commits: PullRequestCommitsState,
   conversation: ConversationState,
+  conversationLoad: ConversationLoadState,
+  activityDepth: PullRequestActivityDepth,
   chosenLines: ChosenLinesState,
   fileFolds: Schema.Record(Schema.String, Schema.Boolean),
   fileTones: PullRequestFileTones,
@@ -588,13 +603,23 @@ const settleReviewShownShas = (review: PullRequestReviewState, diffOnScreen: boo
   shownShas: shownShasWithDiffOnScreen(review, diffOnScreen),
 })
 
+const activityReadDepthOf = (model: Pick<PullRequestDetailPanelModel, 'activityDepth' | 'conversationLoad'>): number =>
+  model.conversationLoad._tag === 'Loading' ? model.conversationLoad.depth : model.activityDepth
+
+const startActivityRead = (
+  step: PullRequestDetailPanelStep | PullRequestDetailPanelUpdate,
+  pullRequest: PullRequestTarget,
+  options: { readonly depth?: number; readonly markWaiting?: boolean } = {},
+): PullRequestDetailPanelStep => {
+  const depth = options.depth ?? activityReadDepthOf(step.model)
+  const prepared = options.markWaiting === false ? step : step.evolve({ activity: readingAnswer })
+  return prepared.run(ReadPullRequestActivity.make({ pullRequest, ...(depth > 1 ? { depth } : null) }))
+}
+
 const readShownAgain = (step: PullRequestDetailPanelStep | PullRequestDetailPanelUpdate, pullRequest: PullRequestTarget, viewChosen = false) => {
   const { view, review, activity } = step.model
   const keepsActivity = activity.waiting || (activity._tag === 'Success' && activity.value.answer._tag === 'Found')
-  const reading =
-    viewChosen && view === 'summary' && keepsActivity
-      ? step.evolve({})
-      : step.evolve({ activity: readingAnswer }).run(ReadPullRequestActivity.make({ pullRequest }))
+  const reading = viewChosen && view === 'summary' && keepsActivity ? step.evolve({}) : startActivityRead(step, pullRequest)
   const restoring = review.restored ? reading : reading.run(RestoreReviewDrafts.make({ pullRequest }))
   return view === 'files' || filesOutsideView(step.model)
     ? restoring.evolve({ files: readingAnswer }).run(ReadPullRequestFiles.make({ pullRequest }))
@@ -619,6 +644,8 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     target,
     commits: initialCommitsState,
     conversation: initialConversationState,
+    conversationLoad: initialConversationLoadState,
+    activityDepth: 1,
     chosenLines: initialChosenLinesState,
     fileFolds: {},
     diffSettings: $.model.restored ? $.model.diffSettings : (diffSettings ?? defaultDiffSettings),
@@ -901,7 +928,7 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
   })
   const changed = target !== null && changedBetween(latestValueOf($.model.detail), page)
   const rereadsActivity = changed && latestValueOf(activity) !== null && !activity.waiting
-  const withActivity = rereadsActivity ? answered.evolve({ activity: readingAnswer }).run(ReadPullRequestActivity.make({ pullRequest: target })) : answered
+  const withActivity = rereadsActivity && target !== null ? startActivityRead(answered, target) : answered
   const withTimeline =
     changed && target !== null
       ? timelineReadAllowed({ view, conversation: $.model.conversation })
@@ -1661,6 +1688,9 @@ const clickedTimelineCommit = ($: PullRequestDetailPanelUpdate, sha: string) => 
 }
 
 const receivedConversationMessage = ($: PullRequestDetailPanelUpdate, message: ConversationMessage) => {
+  if (message._tag === 'ClickedLoadMoreConversation') {
+    return clickedConversationLoadMore($)
+  }
   const before = $.model.conversation
   const next = conversationTransition(before, message)
   if (next === before) {
@@ -1825,10 +1855,45 @@ const gotReviewMessage = PullRequestDetailPanelDef.update('GotReviewMessage', ($
   )
 })
 
-const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestActivity', ($, { page }) => {
+const clickedConversationLoadMore = ($: PullRequestDetailPanelUpdate): PullRequestDetailPanelStep => {
+  const { target, activity, activityDepth, conversationLoad } = $.model
+  const page = latestValueOf(activity)
+  if (
+    target === null ||
+    conversationLoad._tag === 'Loading' ||
+    page?.answer._tag !== 'Found' ||
+    !conversationCanLoadMore(page.answer.activity, activityDepth)
+  ) {
+    return $.evolve({})
+  }
+  const depth = activityDepth + 1
+  const loading = $.evolve({ conversationLoad: { _tag: 'Loading', depth } })
+  return startActivityRead(loading, target, { depth, markWaiting: false })
+}
+
+const activityDeeperFailed = (
+  $: PullRequestDetailPanelUpdate,
+  target: PullRequestTarget | null,
+  wantedDepth: number,
+  message: string,
+): PullRequestDetailPanelStep => {
+  const lostReread = $.model.activity.waiting
+  const failed = settleQuickApprovalIn($.evolve({ conversationLoad: { _tag: 'Failed', depth: wantedDepth, message } }))
+  return lostReread && target !== null ? startActivityRead(failed, target) : failed
+}
+
+const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestActivity', ($, { page, depth }) => {
+  const wantedDepth = depth ?? 1
+  if (wantedDepth < $.model.activityDepth) {
+    return $.model
+  }
   const { target, review } = $.model
   const { answer } = page
+  const deeper = wantedDepth > $.model.activityDepth
   if (answer._tag !== 'Found') {
+    if (deeper) {
+      return activityDeeperFailed($, target, wantedDepth, readFailureMessage(answer))
+    }
     const hasFound = latestValueOf($.model.activity)?.answer._tag === 'Found'
     return settleQuickApprovalIn(
       hasFound
@@ -1838,11 +1903,45 @@ const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestA
         : $.evolve({ activity: answeredWith(page) }),
     )
   }
+  const oldPage = latestValueOf($.model.activity)
+  const oldActivity = oldPage?.answer._tag === 'Found' ? oldPage.answer.activity : null
   const heard = newestHeadAfter($.model, answer.activity.headSha, answer.fetchedAt)
   const kept = answer.activity.reviewsTruncated ? review : clearAcceptedReview(review)
   const cleared = { ...kept, approvalSettledElsewhere: false }
-  const answered = $.evolve({ activity: answeredWith(page), ...heard, review: cleared })
-  return settleQuickApprovalIn(target === null ? answered : reviewStepped(answered, afterActivityRead(cleared, answer.activity), target))
+  const answered = $.evolve({
+    activity: answeredWith(page),
+    ...heard,
+    review: cleared,
+    ...(deeper ? { activityDepth: wantedDepth, conversationLoad: initialConversationLoadState } : null),
+  })
+  const settled = settleQuickApprovalIn(target === null ? answered : reviewStepped(answered, afterActivityRead(cleared, answer.activity), target))
+  if (!deeper || target === null || oldActivity === null) {
+    return settled
+  }
+  if (!conversationCanLoadMore(oldActivity, $.model.activityDepth) || conversationCanLoadMore(answer.activity, wantedDepth)) {
+    return settled
+  }
+  const detail = foundDetailOf(latestValueOf(settled.model.detail))
+  const handoffView =
+    detail !== null && detail.state === 'open'
+      ? handoffViewOf(settled.model.handoff, handoffTargetsOf(settled.model.linkedThreads), settled.model.threadStart.starting)
+      : null
+  const focus = conversationFocusAfterLoad({
+    oldActivity,
+    newActivity: answer.activity,
+    order: settled.model.conversation.choice.order,
+    filters: settled.model.conversation.choice.filters,
+    showAll: settled.model.conversation.showAll,
+    revealed: settled.model.conversation.revealed,
+    touchedHere: settled.model.conversation.touchedHere,
+    review: settled.model.review,
+    handoffView,
+  })
+  if (focus === null || !loadedRemarkFocusIsFree()) {
+    return settled
+  }
+  const ref = focus._tag === 'Remark' ? ConversationRemarkRef.at(focus.id) : ConversationHiddenLineRef
+  return settled.run(HtmlCommand.focus(ref, () => gotConversationMessage(ConversationMessage.CompletedFocusLoadedRemark())))
 })
 
 const clickedStartThread = PullRequestDetailPanelDef.update('ClickedStartThread', $ => {
@@ -1933,6 +2032,8 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       view: 'summary',
       commits: initialCommitsState,
       conversation: initialConversationState,
+      conversationLoad: initialConversationLoadState,
+      activityDepth: 1,
       chosenLines: initialChosenLinesState,
       fileFolds: {},
       fileTones: {},
@@ -2062,7 +2163,16 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     SelectedView: selectedView,
     SucceededReadPullRequestFiles: filesRead,
     SucceededReadPullRequestActivity: activityRead,
-    FailedReadPullRequestActivity: ($, { failure }) => settleQuickApprovalIn($.evolve({ activity: answer => failedWith(answer, failure) })),
+    FailedReadPullRequestActivity: ($, { failure, depth }) => {
+      const wantedDepth = depth ?? 1
+      if (wantedDepth < $.model.activityDepth) {
+        return $.model
+      }
+      if (wantedDepth > $.model.activityDepth) {
+        return activityDeeperFailed($, $.model.target, wantedDepth, failure.message)
+      }
+      return settleQuickApprovalIn($.evolve({ activity: answer => failedWith(answer, failure) }))
+    },
     GotReviewMessage: gotReviewMessage,
     GotHandoffMessage: ($, { message }) => gotHandoffMessage($, message),
     GotChosenLinesMessage: ($, { message }) => chosenLinesStepped($, message),
@@ -2148,6 +2258,8 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           view: model.view,
           commits: model.commits,
           conversation: model.conversation,
+          conversationLoad: model.conversationLoad,
+          activityDepth: model.activityDepth,
           chosenLines: model.chosenLines,
           checks: displayPullRequestChecks(model.checks),
           files: displayPullRequestFiles(model.files),

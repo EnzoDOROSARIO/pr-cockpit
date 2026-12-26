@@ -185,19 +185,37 @@ export const makeReviewThread = (overrides: Partial<ReviewThread> = {}): ReviewT
     ...overrides,
   })
 
-export const makePullRequestActivity = (overrides: Partial<PullRequestActivity> = {}): PullRequestActivity =>
-  PullRequestActivity.make({
+export const makePullRequestActivity = (overrides: Partial<PullRequestActivity> = {}): PullRequestActivity => {
+  const {
+    comments = [],
+    reviews = [],
+    threads = [],
+    truncated = false,
+    threadsTruncated = false,
+    reviewsTruncated = false,
+    commentsTruncated = truncated && !threadsTruncated && !reviewsTruncated,
+    commentsTotalCount = comments.length,
+    reviewsTotalCount = reviews.length,
+    threadsTotalCount = threads.length,
+    ...fields
+  } = overrides
+  return PullRequestActivity.make({
     headSha: FIXTURE_HEAD_SHA,
-    comments: [],
-    reviews: [],
-    threads: [],
     reactions: [],
     permissions: { comment: true, verdicts: ['comment', 'approve', 'request-changes'], requestReviewers: true, approvalCounts: true },
-    truncated: false,
-    threadsTruncated: false,
-    reviewsTruncated: false,
-    ...overrides,
+    ...fields,
+    comments,
+    reviews,
+    threads,
+    truncated,
+    commentsTruncated,
+    threadsTruncated,
+    reviewsTruncated,
+    commentsTotalCount,
+    reviewsTotalCount,
+    threadsTotalCount,
   })
+}
 
 export type TimelineCommitOverrides = Partial<Omit<TimelineCommit, 'committedAt'>> & {
   readonly committedAt?: string

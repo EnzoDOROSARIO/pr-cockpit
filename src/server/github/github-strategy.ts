@@ -5,7 +5,6 @@ import { preferredBranchPullRequest } from '../../domain/branch-pull-request.ts'
 import type { PullRequestAction, PullRequestActionResult } from '../../domain/pull-request-action.ts'
 import { ForgeHost, repositorySlug } from '../../domain/forge-repository.ts'
 import type { RepositoryRef } from '../../domain/forge-repository.ts'
-import type { PullRequestActivity } from '../../domain/pull-request-activity.ts'
 import { makePullRequestChecks } from '../../domain/pull-request-checks.ts'
 import type { PullRequestCheck } from '../../domain/pull-request-checks.ts'
 import { withinPatchLimit } from '../../domain/pull-request-files.ts'
@@ -25,6 +24,9 @@ import type {
   BranchPullRequestRequest,
   ForgeError,
   ForgeStrategy,
+  PullRequestActivityCursors,
+  PullRequestActivityRead,
+  PullRequestActivityRequest,
   PullRequestFilterOptionsAnswer,
   PullRequestFilterOptionsRequest,
   PullRequestSearchEnd,
@@ -64,6 +66,7 @@ import {
   toReviewerCandidates,
   toReviewThreadCommentsPage,
 } from './github-pull-request-activity.ts'
+import type { GitHubActivityPart } from './github-pull-request-activity.ts'
 import { GITHUB_PULL_REQUEST_CHECKS_QUERY, GitHubPullRequestChecksData, toPullRequestChecksPage } from './github-pull-request-checks.ts'
 import { GITHUB_PULL_REQUEST_DETAIL_QUERY, GitHubPullRequestDetailData, toPullRequestDetail } from './github-pull-request-detail.ts'
 import {
@@ -123,6 +126,18 @@ const gitHubCapabilities: ForgeCapabilities = { actions: ['merge', 'ready', 'clo
  * and check rollup took ~6 s on a busy repository (measured 2026-12-13), close to GitHub's 10 s GraphQL timeout (a 502).
  */
 const GITHUB_SEARCH_PAGE_SIZE = 50
+
+const noActivityCursors: PullRequestActivityCursors = { comments: null, reviews: null, threads: null }
+const noActivitySeen = () => ({ comments: new Set<string>(), reviews: new Set<string>(), threads: new Set<string>() })
+const noActivityTotals = () => ({ comments: 0, reviews: 0, threads: 0 })
+const unseenById = <Item extends { readonly id: string }>(seen: Set<string>, items: ReadonlyArray<Item>): ReadonlyArray<Item> =>
+  items.filter(item => {
+    if (seen.has(item.id)) {
+      return false
+    }
+    seen.add(item.id)
+    return true
+  })
 
 // GitHub returns at most 1,000 search results, then reports no next page even when issueCount is higher.
 const GITHUB_SEARCH_RESULT_LIMIT = 1000
@@ -604,38 +619,104 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     return result
   })
 
-  const pullRequestActivity = Effect.fn('GitHubStrategy.pullRequestActivity')(function* (pullRequest: PullRequestTarget) {
+  const pullRequestActivity = Effect.fn('GitHubStrategy.pullRequestActivity')(function* (
+    pullRequest: PullRequestTarget,
+    request: PullRequestActivityRequest = {},
+  ) {
+    const depth = request.depth ?? 1
     const { owner, name } = repositoryOfTarget(pullRequest)
-    let activity: Omit<PullRequestActivity, 'truncated' | 'threadsTruncated' | 'reviewsTruncated'> | undefined
-    let pending = { withComments: true, withReviews: true, withThreads: true }
-    let after: { commentsAfter: string | null; reviewsAfter: string | null; threadsAfter: string | null } = {
-      commentsAfter: null,
-      reviewsAfter: null,
-      threadsAfter: null,
-    }
-    for (let page = 0; page < GITHUB_ACTIVITY_PAGE_LIMIT; page += 1) {
-      const response = yield* runReadQuery(GITHUB_PULL_REQUEST_ACTIVITY_QUERY, { owner, name, number: pullRequest.number, ...pending, ...after })
+    const from = request.from
+    let activity: GitHubActivityPart | undefined = from?.activity
+    let seen =
+      from === undefined
+        ? noActivitySeen()
+        : {
+            comments: new Set(from.activity.comments.map(({ id }) => id)),
+            reviews: new Set(from.activity.reviews.map(({ id }) => id)),
+            threads: new Set(from.activity.threads.map(({ id }) => id)),
+          }
+    let totals =
+      from === undefined
+        ? noActivityTotals()
+        : { comments: from.activity.commentsTotalCount, reviews: from.activity.reviewsTotalCount, threads: from.activity.threadsTotalCount }
+    let cursors: PullRequestActivityCursors = from?.cursors ?? noActivityCursors
+    let pending =
+      from === undefined
+        ? { withComments: true, withReviews: true, withThreads: true }
+        : { withComments: cursors.comments !== null, withReviews: cursors.reviews !== null, withThreads: cursors.threads !== null }
+    let pagesRemaining = Math.max(0, (depth - (from?.depth ?? 0)) * GITHUB_ACTIVITY_PAGE_LIMIT)
+    let pagesRead = 0
+    let continued = from !== undefined
+    let checkingHead = from !== undefined
+    const resumeHead = from?.activity.headSha
+    while (pagesRead < pagesRemaining && (pending.withComments || pending.withReviews || pending.withThreads)) {
+      const response = yield* runReadQuery(GITHUB_PULL_REQUEST_ACTIVITY_QUERY, {
+        owner,
+        name,
+        number: pullRequest.number,
+        ...pending,
+        commentsAfter: cursors.comments,
+        reviewsAfter: cursors.reviews,
+        threadsAfter: cursors.threads,
+      })
       const data = yield* decodeActivityData(response.data).pipe(Effect.mapError(error => unreadableAnswer('conversation', response, error.message)))
       const repository = data.repository
       if (repository === null || repository.pullRequest === null) {
         return yield* missingPullRequest(pullRequest, response)
       }
       const read = toPullRequestActivityPage(repository, repository.pullRequest)
+      if (checkingHead && read.activity.headSha !== resumeHead) {
+        activity = undefined
+        seen = noActivitySeen()
+        totals = noActivityTotals()
+        cursors = noActivityCursors
+        pending = { withComments: true, withReviews: true, withThreads: true }
+        pagesRemaining = depth * GITHUB_ACTIVITY_PAGE_LIMIT
+        pagesRead = 0
+        continued = false
+        checkingHead = false
+        continue
+      }
+      checkingHead = false
+      const comments = unseenById(seen.comments, read.activity.comments)
+      const reviews = unseenById(seen.reviews, read.activity.reviews)
+      const threads = unseenById(seen.threads, read.activity.threads)
       activity = {
         ...read.activity,
-        comments: [...(activity?.comments ?? []), ...read.activity.comments],
-        reviews: [...(activity?.reviews ?? []), ...read.activity.reviews],
-        threads: [...(activity?.threads ?? []), ...read.activity.threads],
+        comments: [...(activity?.comments ?? []), ...comments],
+        reviews: [...(activity?.reviews ?? []), ...reviews],
+        threads: [...(activity?.threads ?? []), ...threads],
       }
-      after = { commentsAfter: read.commentsAfter, reviewsAfter: read.reviewsAfter, threadsAfter: read.threadsAfter }
-      pending = { withComments: after.commentsAfter !== null, withReviews: after.reviewsAfter !== null, withThreads: after.threadsAfter !== null }
-      if (!pending.withComments && !pending.withReviews && !pending.withThreads) {
-        return { ...activity, truncated: false, threadsTruncated: false, reviewsTruncated: false }
+      totals = {
+        comments: Math.max(totals.comments, read.commentsTotalCount ?? 0, activity.comments.length),
+        reviews: Math.max(totals.reviews, read.reviewsTotalCount ?? 0, activity.reviews.length),
+        threads: Math.max(totals.threads, read.threadsTotalCount ?? 0, activity.threads.length),
       }
+      cursors = { comments: read.commentsAfter, reviews: read.reviewsAfter, threads: read.threadsAfter }
+      pending = { withComments: cursors.comments !== null, withReviews: cursors.reviews !== null, withThreads: cursors.threads !== null }
+      pagesRead += 1
     }
-    return activity === undefined
-      ? yield* new ForgeRequestFailed({ host, message: 'GitHub conversation answer unreadable: no page read' })
-      : { ...activity, truncated: true, threadsTruncated: after.threadsAfter !== null, reviewsTruncated: after.reviewsAfter !== null }
+    if (activity === undefined) {
+      return yield* new ForgeRequestFailed({ host, message: 'GitHub conversation answer unreadable: no page read' })
+    }
+    const commentsTruncated = cursors.comments !== null
+    const threadsTruncated = cursors.threads !== null
+    const reviewsTruncated = cursors.reviews !== null
+    const result: PullRequestActivityRead = {
+      activity: {
+        ...activity,
+        truncated: commentsTruncated || threadsTruncated || reviewsTruncated,
+        commentsTruncated,
+        threadsTruncated,
+        reviewsTruncated,
+        commentsTotalCount: totals.comments,
+        reviewsTotalCount: totals.reviews,
+        threadsTotalCount: totals.threads,
+      },
+      cursors,
+      continued,
+    }
+    return result
   })
 
   const reviewThreadComments = Effect.fn('GitHubStrategy.reviewThreadComments')(function* (pullRequest: PullRequestTarget, threadId: string, cursor: string) {

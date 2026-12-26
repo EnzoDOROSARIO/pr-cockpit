@@ -622,8 +622,8 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
         PanelParts.error(h, { message: `The review comments could not be read again: ${activity.refetchFailure}` }),
       review !== null &&
         activity._tag === 'Found' &&
-        activity.activity.truncated &&
-        h.p.class(styles.note).children('This conversation is longer than PR Cockpit reads: some threads may be missing from this diff.'),
+        activity.activity.threadsTruncated &&
+        h.p.class(styles.note).children('Some discussions are not read yet, so their threads are missing from this diff. The Conversation view has the rest.'),
       showsNewCommits &&
         NewCommitsNotice(h, context.newCommits, {
           ...(options.showReview ? null : { message: ONE_COMMIT_NEW_COMMITS_MESSAGE }),

@@ -76,6 +76,13 @@ export const ReviewPermissions = Schema.Struct({
 })
 export type ReviewPermissions = typeof ReviewPermissions.Type
 
+export const PULL_REQUEST_ACTIVITY_DEPTH_MIN = 1
+export const PULL_REQUEST_ACTIVITY_DEPTH_MAX = 20
+export const PullRequestActivityDepth = Schema.Int.check(
+  Schema.isBetween({ minimum: PULL_REQUEST_ACTIVITY_DEPTH_MIN, maximum: PULL_REQUEST_ACTIVITY_DEPTH_MAX }),
+)
+export type PullRequestActivityDepth = typeof PullRequestActivityDepth.Type
+
 export const PullRequestActivity = Schema.Struct({
   headSha: Schema.String,
   comments: Schema.Array(PullRequestComment),
@@ -84,8 +91,12 @@ export const PullRequestActivity = Schema.Struct({
   reactions: Schema.Array(Reaction),
   permissions: ReviewPermissions,
   truncated: Schema.Boolean,
+  commentsTruncated: Schema.Boolean,
   threadsTruncated: Schema.Boolean,
   reviewsTruncated: Schema.Boolean,
+  commentsTotalCount: Schema.Int,
+  reviewsTotalCount: Schema.Int,
+  threadsTotalCount: Schema.Int,
 })
 export type PullRequestActivity = typeof PullRequestActivity.Type
 

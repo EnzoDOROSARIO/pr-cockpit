@@ -148,10 +148,14 @@ export const settleActivityRead = <S extends Steps.Steps<typeof PullRequestDetai
   s: S,
   activity: PullRequestActivity = makePullRequestActivity(),
   timeline?: PullRequestTimeline | { readonly failure: string },
+  depth?: number,
 ): S => {
   const withActivity = s.resolve(
     ReadPullRequestActivity,
-    PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(activity) }),
+    PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({
+      page: makeFoundActivityPage(activity),
+      ...(depth === undefined ? null : { depth }),
+    }),
   )
   return settlePendingTimeline(withActivity, timeline)
 }

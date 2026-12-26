@@ -931,6 +931,63 @@ describe('Pull request panel: quick approval', () => {
     }),
   )
 
+  it.effect('settles a quick approval waiting for the lost re-read when Load more fails after interrupting it', () =>
+    Effect.gen(function* () {
+      const cut = makePullRequestActivity({ headSha: seenHead, truncated: true, commentsTruncated: true, commentsTotalCount: 1 })
+      const s = yield* conversationOf({ activity: cut })
+      s.click(button('Approve')).expectNone()
+      s.subscription(guardKey(), reviewing(ReviewMessage.QuickApprovalCanConfirm({ commit: seenHead })))
+      s.click(button('Confirm approve?')).expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
+      s.resolve(
+        WritePullRequestReview,
+        reviewing(ReviewMessage.SucceededWriteReview({ write: approvalWrite(), output: { _tag: 'Unconfirmed', message: 'GitHub timed out' } })),
+      )
+      s.subscription(
+        draftsChanges,
+        reviewing(
+          ReviewMessage.ChangedKeptDrafts({
+            change: { before: { ...noReviewDrafts, unanswered: [approvalWrite()] }, after: noReviewDrafts },
+          }),
+        ),
+      )
+      s.expect(quick('blocked')).toHaveAttribute('aria-disabled', 'true')
+      s.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detail) }))
+      s.resolve(ReadPullRequestChecks, PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page: makeFoundChecksPage([], seenHead) }))
+      s.resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }))
+
+      s.click(button('Load more')).expectExact(ReadPullRequestActivity.make({ pullRequest: target, depth: 2 }))
+      s.resolve(
+        ReadPullRequestActivity,
+        PullRequestDetailPanelMessage.FailedReadPullRequestActivity({
+          failure: new PullRequestActivityUnreadable({ message: 'rate limited' }),
+          depth: 2,
+        }),
+      )
+      s.expect(Locator.inside(Locator.attr('data-pr-conversation-load-more'), HtmlLocator.role('alert'))).toHaveText(
+        'More of the conversation could not be read: rate limited',
+      )
+      const held = s.current.pending.find(entry => entry.command.name === 'pr-cockpit/ReadPullRequestActivity')
+      expect(held?.command.args).toEqual({ pullRequest: target })
+      s.expect(quick('blocked')).toHaveAttribute('aria-disabled', 'true')
+
+      const approvedActivity = makePullRequestActivity({
+        headSha: seenHead,
+        truncated: true,
+        commentsTruncated: true,
+        commentsTotalCount: 2,
+        reviews: [makeSubmittedReview({ id: 'mine', viewerDidAuthor: true, commitSha: seenHead })],
+      })
+      s.resolve(
+        ReadPullRequestActivity,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({
+          page: makeFoundActivityPage(approvedActivity),
+          depth: 1,
+        }),
+      )
+      s.expect(quick('approved')).toHaveText('You approved')
+    }),
+  )
+
   it.effect('shows You approved at once for an unanswered approval answered here, focusing it through a detail answer before a failed activity read', () =>
     Effect.gen(function* () {
       const s = yield* sceneOf({ drafts: { ...noReviewDrafts, unanswered: [approvalWrite()] } })
@@ -1407,6 +1464,53 @@ describe('Pull request panel: quick approval', () => {
       const reloaded = yield* conversationOf({ activity })
       reloaded.expect(quick('approved')).toHaveText('You approved')
       reloaded.expect(button('Approve')).toBeAbsent()
+    }),
+  )
+
+  it.effect('keeps or clears an accepted approval right after a deeper read finishes the reviews', () =>
+    Effect.gen(function* () {
+      const cut = makePullRequestActivity({ headSha: seenHead, truncated: true, reviewsTruncated: true })
+      const approved = (s: Effect.Success<ReturnType<typeof conversationOf>>) => {
+        s.click(button('Approve')).expectNone()
+        s.expect(button('Confirm approve?')).toExist()
+        s.subscription(guardKey(), reviewing(ReviewMessage.QuickApprovalCanConfirm({ commit: seenHead })))
+        s.click(button('Confirm approve?'))
+          .expectExact(WritePullRequestReview.make({ pullRequest: target, write: approvalWrite() }))
+          .resolve(WritePullRequestReview, accepted(approvalWrite()))
+          .resolve(...quickFocused)
+        s.expect(quick('approved')).toHaveText('You approved')
+        return s
+      }
+
+      const withApproval = makePullRequestActivity({
+        headSha: seenHead,
+        reviews: [makeSubmittedReview({ id: 'mine', viewerDidAuthor: true, commitSha: seenHead })],
+      })
+      const kept = approved(yield* conversationOf({ activity: cut }))
+      settleDetailReads(kept, { detail: makeFoundDetailPage(detail), activity: cut })
+      kept
+        .click(button('Load more'))
+        .expectExact(ReadPullRequestActivity.make({ pullRequest: target, depth: 2 }))
+        .resolve(
+          ReadPullRequestActivity,
+          PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(withApproval), depth: 2 }),
+        )
+      kept.expect(quick('approved')).toHaveText('You approved')
+      kept.expect(button('Approve')).toBeAbsent()
+      kept.resolve(HtmlCommand.Focus, { found: true })
+
+      const cleared = approved(yield* conversationOf({ activity: cut }))
+      settleDetailReads(cleared, { detail: makeFoundDetailPage(detail), activity: cut })
+      const withoutApproval = makePullRequestActivity({ headSha: seenHead })
+      cleared
+        .click(button('Load more'))
+        .expectExact(ReadPullRequestActivity.make({ pullRequest: target, depth: 2 }))
+        .resolve(
+          ReadPullRequestActivity,
+          PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(withoutApproval), depth: 2 }),
+        )
+      cleared.expect(quick('approved')).toBeAbsent()
+      cleared.expect(button('Approve')).toExist()
     }),
   )
 

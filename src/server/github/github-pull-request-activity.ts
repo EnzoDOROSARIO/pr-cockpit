@@ -29,9 +29,10 @@ export const GITHUB_PULL_REQUEST_ACTIVITY_QUERY = `query PrCockpitPullRequestAct
     pullRequest(number: $number) {
       ${GITHUB_REVIEW_STANDING_FIELDS}
       reactionGroups { content viewerHasReacted reactors { totalCount } }
-      comments(first: 100, after: $commentsAfter) @include(if: $withComments) { pageInfo { hasNextPage endCursor } nodes { ${COMMENT_FIELDS} } }
-      reviews(first: 100, after: $reviewsAfter) @include(if: $withReviews) { pageInfo { hasNextPage endCursor } nodes { ${REMARK_FIELDS} state submittedAt commit { oid } viewerDidAuthor } }
+      comments(first: 100, after: $commentsAfter) @include(if: $withComments) { totalCount pageInfo { hasNextPage endCursor } nodes { ${COMMENT_FIELDS} } }
+      reviews(first: 100, after: $reviewsAfter) @include(if: $withReviews) { totalCount pageInfo { hasNextPage endCursor } nodes { ${REMARK_FIELDS} state submittedAt commit { oid } viewerDidAuthor } }
       reviewThreads(first: 50, after: $threadsAfter) @include(if: $withThreads) {
+        totalCount
         pageInfo { hasNextPage endCursor }
         nodes {
           id path diffSide line startLine startDiffSide isResolved isOutdated viewerCanReply viewerCanResolve viewerCanUnresolve
@@ -66,6 +67,9 @@ const GitHubPageInfo = Schema.Struct({ hasNextPage: Schema.Boolean, endCursor: S
 type GitHubPageInfo = typeof GitHubPageInfo.Type
 
 const connectionOf = <Node extends Schema.Top>(node: Node) => Schema.Struct({ pageInfo: GitHubPageInfo, nodes: Schema.Array(Schema.NullOr(node)) })
+
+const countedConnectionOf = <Node extends Schema.Top>(node: Node) =>
+  Schema.Struct({ totalCount: Schema.optionalKey(Schema.Int), pageInfo: GitHubPageInfo, nodes: Schema.Array(Schema.NullOr(node)) })
 
 const reactionContents = {
   THUMBS_UP: 'thumbs-up',
@@ -153,9 +157,9 @@ const GitHubReviewStandingRepository = Schema.Struct({
 const GitHubActivityPullRequest = Schema.Struct({
   ...GitHubReviewStandingPullRequest.fields,
   reactionGroups: GitHubReactionGroups,
-  comments: Schema.optionalKey(connectionOf(GitHubComment)),
-  reviews: Schema.optionalKey(Schema.NullOr(connectionOf(GitHubReview))),
-  reviewThreads: Schema.optionalKey(connectionOf(GitHubReviewThread)),
+  comments: Schema.optionalKey(countedConnectionOf(GitHubComment)),
+  reviews: Schema.optionalKey(Schema.NullOr(countedConnectionOf(GitHubReview))),
+  reviewThreads: Schema.optionalKey(countedConnectionOf(GitHubReviewThread)),
 })
 
 export const GitHubPullRequestActivityData = Schema.Struct({
@@ -320,11 +324,19 @@ const reviewThreadsOf = (thread: typeof GitHubReviewThread.Type): ReadonlyArray<
       ]
 }
 
+export type GitHubActivityPart = Omit<
+  PullRequestActivity,
+  'truncated' | 'commentsTruncated' | 'threadsTruncated' | 'reviewsTruncated' | 'commentsTotalCount' | 'reviewsTotalCount' | 'threadsTotalCount'
+>
+
 export interface GitHubActivityPage {
-  readonly activity: Omit<PullRequestActivity, 'truncated' | 'threadsTruncated' | 'reviewsTruncated'>
+  readonly activity: GitHubActivityPart
   readonly commentsAfter: string | null
   readonly reviewsAfter: string | null
   readonly threadsAfter: string | null
+  readonly commentsTotalCount: number | null
+  readonly reviewsTotalCount: number | null
+  readonly threadsTotalCount: number | null
 }
 
 export const toPullRequestActivityPage = (
@@ -332,18 +344,24 @@ export const toPullRequestActivityPage = (
   pullRequest: typeof GitHubActivityPullRequest.Type,
 ): GitHubActivityPage => {
   const { comments, reviews, reviewThreads } = pullRequest
+  const commentNodes = presentNodes(comments?.nodes ?? []).map(commentOf)
+  const reviewNodes = presentNodes(reviews?.nodes ?? []).flatMap(submittedReviewsOf)
+  const threadNodes = presentNodes(reviewThreads?.nodes ?? []).flatMap(reviewThreadsOf)
   return {
     activity: {
       headSha: pullRequest.headRefOid,
-      comments: presentNodes(comments?.nodes ?? []).map(commentOf),
-      reviews: presentNodes(reviews?.nodes ?? []).flatMap(submittedReviewsOf),
-      threads: presentNodes(reviewThreads?.nodes ?? []).flatMap(reviewThreadsOf),
+      comments: commentNodes,
+      reviews: reviewNodes,
+      threads: threadNodes,
       reactions: reactionsOf(pullRequest.reactionGroups),
       permissions: gitHubReviewPermissionsOf(repository, pullRequest),
     },
     commentsAfter: comments === undefined ? null : nextCursorOf(comments.pageInfo),
     reviewsAfter: reviews === undefined || reviews === null ? null : nextCursorOf(reviews.pageInfo),
     threadsAfter: reviewThreads === undefined ? null : nextCursorOf(reviewThreads.pageInfo),
+    commentsTotalCount: comments === undefined || comments === null ? null : Math.max(comments.totalCount ?? 0, commentNodes.length),
+    reviewsTotalCount: reviews === undefined || reviews === null ? null : Math.max(reviews.totalCount ?? 0, reviewNodes.length),
+    threadsTotalCount: reviewThreads === undefined || reviewThreads === null ? null : Math.max(reviewThreads.totalCount ?? 0, threadNodes.length),
   }
 }
 

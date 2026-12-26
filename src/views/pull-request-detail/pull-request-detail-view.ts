@@ -55,6 +55,7 @@ import type { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-re
 import { readFailureMessage } from '../queries/read-failure-message.ts'
 import type { RemoteAnswer } from '../queries/remote-answer.ts'
 import { Conversation } from '../pull-request-review/conversation-view.ts'
+import type { ConversationLoadState } from '../pull-request-conversation/conversation-load-more.ts'
 import type { ConversationState } from '../pull-request-conversation/conversation-state.ts'
 import type { PullRequestReviewState, ReviewFacts } from '../pull-request-review/pull-request-review-state.ts'
 import { loadedHeadShaOf, refusalNamesLoadedCommit, taskOf } from '../pull-request-review/pull-request-review-state.ts'
@@ -455,6 +456,8 @@ export interface FoundPullRequestOptions {
   readonly view: PullRequestPanelView
   readonly commits: PullRequestCommitsState
   readonly conversation: ConversationState
+  readonly conversationLoad: ConversationLoadState
+  readonly activityDepth: number
   readonly chosenLines: ChosenLinesState
   readonly checks: ChecksDisplay
   readonly files: FilesDisplay
@@ -526,7 +529,17 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
         CommentsSection(h, detail),
       ]
     case 'conversation':
-      return [Conversation(h, options.activity, context, options.conversation, { detail, timeline: options.timeline })]
+      return [
+        Conversation(
+          h,
+          options.activity,
+          context,
+          options.conversation,
+          { detail, timeline: options.timeline },
+          options.conversationLoad,
+          options.activityDepth,
+        ),
+      ]
     case 'files':
       return [
         FilesChangedWithCommits(h, {

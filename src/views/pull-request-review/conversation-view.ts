@@ -1,7 +1,6 @@
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { phoneTargets } from '@notrecode/web-plugin/design'
 import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
-import { conversationEntriesOf } from '../../domain/pull-request-activity.ts'
 import type { ConversationEntry, PullRequestActivity, SubmittedReviewState } from '../../domain/pull-request-activity.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import type { PullRequestTimelineState } from '../pull-request-timeline/timeline-state.ts'
@@ -13,6 +12,20 @@ import { verdictFreshnessOf } from '../../domain/verdict-freshness.ts'
 import { BEFORE_LATEST_COMMITS } from '../components/pull-request-status-icons.ts'
 import { css } from '../design/css.ts'
 import { ConversationMessage } from '../pull-request-conversation/conversation-message.ts'
+import {
+  conversationMissingIndex,
+  ConversationHiddenLineRef,
+  ConversationLoadMore,
+  ConversationRemarkRef,
+} from '../pull-request-conversation/conversation-load-more.ts'
+import type { ConversationLoadState } from '../pull-request-conversation/conversation-load-more.ts'
+import {
+  cachedConversationEntries,
+  conversationEntryDependencyKey,
+  conversationEntryKeyOf,
+  sharedEntryContextKey,
+} from '../pull-request-conversation/conversation-entry-key.ts'
+import { ConversationScrollAnchor, conversationScrollLayoutKey } from '../pull-request-conversation/conversation-scroll-anchor.ts'
 import { filterConversationEntries, hiddenRemarksSentence } from '../pull-request-conversation/conversation-filter.ts'
 import type { ConversationHiddenCounts } from '../pull-request-conversation/conversation-filter.ts'
 import type { ConversationState } from '../pull-request-conversation/conversation-state.ts'
@@ -39,8 +52,29 @@ const styles = {
   }),
   list: css.class({ display: 'flex', flexDirection: 'column', gap: 1.5, margin: 0, padding: 0, listStyle: 'none', minWidth: 0 }),
   listItem: css.class({ minWidth: 0 }),
-  entry: css.class({ paddingTop: 1, paddingInline: 1.5, paddingBottom: 1.5, minWidth: 0 }),
-  bareEntry: css.class({ paddingBlock: 0.5, paddingInline: 1.5, minWidth: 0 }),
+  entry: css.class({
+    paddingTop: 1,
+    paddingInline: 1.5,
+    paddingBottom: 1.5,
+    minWidth: 0,
+    contentVisibility: 'auto',
+    containIntrinsicSize: 'auto 180px',
+    _focusVisible: { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: 'focus', outlineOffset: '-2px' },
+  }),
+  entryFocus: css.class({
+    minWidth: 0,
+    contentVisibility: 'auto',
+    containIntrinsicSize: 'auto 180px',
+    _focusVisible: { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: 'focus', outlineOffset: '-2px' },
+  }),
+  bareEntry: css.class({
+    paddingBlock: 0.5,
+    paddingInline: 1.5,
+    minWidth: 0,
+    contentVisibility: 'auto',
+    containIntrinsicSize: 'auto 120px',
+    _focusVisible: { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: 'focus', outlineOffset: '-2px' },
+  }),
   lost: css.class({
     display: 'flex',
     flexDirection: 'column',
@@ -65,6 +99,7 @@ const styles = {
     paddingInline: 1.5,
     color: 'fg-muted',
     fontSize: 'sm',
+    _focusVisible: { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: 'focus', outlineOffset: '-2px' },
   }),
 }
 
@@ -79,7 +114,10 @@ const Entry = (h: ReviewH, entry: ConversationEntry, context: ReviewContext) => 
   switch (entry._tag) {
     case 'Comment':
       return h.div
-        .key(`comment:${entry.comment.id}`)
+        .key(conversationEntryKeyOf(entry))
+        .ref(ConversationRemarkRef.at(entry.comment.id))
+        .attr('data-pr-conversation-entry', conversationEntryKeyOf(entry))
+        .attr('tabindex', '-1')
         .class(`${reviewCardClasses.card} ${styles.entry}`)
         .children(Remark(h, { remark: entry.comment, context, place: 'conversation', said: 'commented', fixable: true }))
     case 'Review': {
@@ -87,7 +125,10 @@ const Entry = (h: ReviewH, entry: ConversationEntry, context: ReviewContext) => 
       const said = `${reviewTexts[entry.review.state]}${freshness === 'before-latest-commits' ? BEFORE_LATEST_COMMITS : ''}`
       const bare = entry.review.body.trim() === '' && entry.review.reactions.length === 0 && !remarkHasHandoffFeedback(context, entry.review.id)
       return h.div
-        .key(`review:${entry.review.id}`)
+        .key(conversationEntryKeyOf(entry))
+        .ref(ConversationRemarkRef.at(entry.review.id))
+        .attr('data-pr-conversation-entry', conversationEntryKeyOf(entry))
+        .attr('tabindex', '-1')
         .class(bare ? styles.bareEntry : `${freshness === 'before-latest-commits' ? reviewCardClasses.dashedCard : reviewCardClasses.card} ${styles.entry}`)
         .attr('data-pr-verdict', entry.review.state)
         .attr('data-pr-verdict-freshness', freshness ?? undefined)
@@ -103,8 +144,33 @@ const Entry = (h: ReviewH, entry: ConversationEntry, context: ReviewContext) => 
         )
     }
     case 'Thread':
-      return ThreadCard(h, { thread: entry.thread, context, onItsLine: false })
+      return h.div
+        .key(conversationEntryKeyOf(entry))
+        .ref(ConversationRemarkRef.at(entry.thread.id))
+        .attr('data-pr-conversation-entry', conversationEntryKeyOf(entry))
+        .attr('tabindex', '-1')
+        .class(styles.entryFocus)
+        .children(ThreadCard(h, { thread: entry.thread, context, onItsLine: false }))
   }
+}
+
+interface MemoizedEntryInput {
+  readonly entry: ConversationEntry
+  readonly context: ReviewContext
+}
+
+const renderMemoizedEntry = (h: ReviewH, input: MemoizedEntryInput) => Entry(h, input.entry, input.context)
+const entryMemo = new WeakMap<ConversationEntry, { readonly key: string; readonly input: MemoizedEntryInput }>()
+
+const MemoizedEntry = (h: ReviewH, entry: ConversationEntry, context: ReviewContext, sharedKey: string) => {
+  const key = `${sharedKey}|${conversationEntryDependencyKey(entry, context.review)}`
+  const held = entryMemo.get(entry)
+  if (held !== undefined && held.key === key) {
+    return h.lazy(renderMemoizedEntry, held.input)
+  }
+  const input: MemoizedEntryInput = { entry, context }
+  entryMemo.set(entry, { key, input })
+  return h.lazy(renderMemoizedEntry, input)
 }
 
 const comment: ReviewField = { _tag: 'Comment' }
@@ -182,6 +248,8 @@ const HiddenRemarks = (h: ReviewH, hidden: ConversationHiddenCounts, showAll: bo
     ? null
     : h.div
         .class(styles.hiddenLine)
+        .ref(ConversationHiddenLineRef)
+        .attr('tabindex', '-1')
         .attr('data-pr-conversation-hidden', '')
         .children(
           h.span.attr('data-pr-hidden-sentence', '').children(hiddenRemarksSentence(hidden, showAll)),
@@ -232,8 +300,14 @@ export const Conversation = (
   context: ReviewContext,
   conversation: ConversationState,
   timelineOptions: ConversationTimelineOptions,
+  load: ConversationLoadState,
+  depth: number,
 ) => {
-  const section = h.section.class(styles.conversation).attr('aria-label', 'Conversation')
+  const base = h.section.class(styles.conversation).attr('aria-label', 'Conversation')
+  const section =
+    display._tag === 'Found' && typeof document !== 'undefined'
+      ? base.onMount(ConversationScrollAnchor({ activity: display.activity, layout: conversationScrollLayoutKey(conversation), depth }))
+      : base
   if (display._tag === 'Loading') {
     return section.children(PanelParts.loading(h, { label: 'Loading the conversation', rows: 6, marker: 'data-pr-conversation-loading' }))
   }
@@ -241,7 +315,7 @@ export const Conversation = (
     return section.children(PanelParts.error(h, { message: `The conversation could not be read: ${display.message}` }))
   }
   const { activity } = display
-  const entries = conversationEntriesOf(activity)
+  const entries = cachedConversationEntries(activity)
   const filtered = filterConversationEntries(entries, {
     filters: conversation.choice.filters,
     showAll: conversation.showAll,
@@ -266,27 +340,40 @@ export const Conversation = (
         ? rows.findLastIndex(row => row._tag !== 'Remark' && !isOpenedRow(row))
         : rows.findIndex(row => row._tag !== 'Remark' && !isOpenedRow(row))
   const controlItem = h.li.key('load-earlier').class(styles.listItem).attr('data-pr-conversation-row', 'load-earlier').children(control)
+  const sharedKey = sharedEntryContextKey(context)
+  const moreIndex = conversationMissingIndex(activity, rows, conversation.choice.order)
+  const moreLine = moreIndex === null ? null : ConversationLoadMore(h, { activity, load, depth, pullRequestUrl: context.pullRequestUrl })
+  const moreItem = moreLine === null ? null : h.li.key('load-more').class(styles.listItem).attr('data-pr-conversation-row', 'load-more').children(moreLine)
   const rowItems = rows.flatMap((row, index) => {
     const content =
-      row._tag === 'Remark' ? Entry(h, row.entry, context) : TimelineRow(h, row, context, { startAtIcon: index === 0, endAtIcon: index === rows.length - 1 })
+      row._tag === 'Remark'
+        ? MemoizedEntry(h, row.entry, context, sharedKey)
+        : TimelineRow(h, row, context, { startAtIcon: index === 0, endAtIcon: index === rows.length - 1 })
     const item = h.li
       .key(rowKeyOf(row, index))
       .class(styles.listItem)
       .attr('data-pr-conversation-row', row._tag === 'Event' ? row.event._tag : row._tag)
       .children(content)
-    return [...(!newestFirst && insertionIndex === index ? [controlItem] : []), item, ...(newestFirst && insertionIndex === index ? [controlItem] : [])]
+    return [
+      ...(!newestFirst && insertionIndex === index ? [controlItem] : []),
+      ...(moreItem !== null && moreIndex === index ? [moreItem] : []),
+      item,
+      ...(newestFirst && insertionIndex === index ? [controlItem] : []),
+    ]
   })
-  const allRowItems = control !== null && insertionIndex < 0 ? [...rowItems, controlItem] : rowItems
+  const allRowItems = [
+    ...rowItems,
+    ...(control !== null && insertionIndex < 0 ? [controlItem] : []),
+    ...(moreItem !== null && moreIndex !== null && moreIndex >= rows.length ? [moreItem] : []),
+  ]
   return section.children(
     display.refetchFailure !== null && PanelParts.error(h, { message: `The conversation could not be read again: ${display.refetchFailure}` }),
     showToolbar && ConversationToolbar(h, { state: conversation }),
     readFailure !== null && !eventsHidden && TimelineFailureLine(h, { message: readFailure }),
     ReactionBar(h, { subjectId: null, reactions: activity.reactions, context }),
-    activity.truncated &&
-      h.p.class(panelClasses.note).children('This conversation is longer than PR Cockpit reads. Open the pull request on its forge to see the rest.'),
     newestFirst && Composer(h, context),
     HiddenRemarks(h, filtered.hidden, conversation.showAll),
-    entries.length === 0 && h.p.class(panelClasses.note).children('Nobody has commented yet.'),
+    entries.length === 0 && moreItem === null && h.p.class(panelClasses.note).children('Nobody has commented yet.'),
     allRowItems.length > 0 && h.ol.class(styles.list).attr('aria-label', 'Conversation timeline').children(allRowItems),
     LostReplies(h, activity, context),
     !newestFirst && Composer(h, context),

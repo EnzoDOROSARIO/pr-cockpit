@@ -175,6 +175,35 @@ describe('Pull request conversation timeline', () => {
     }),
   )
 
+  it.effect('keeps Load more inside the timeline list among rows by time, with events hidden and with no row at all', () =>
+    Effect.gen(function* () {
+      const truncated = makePullRequestActivity({
+        comments: [makePullRequestComment({ id: 'comment-1', createdAt: '2026-12-10T09:20:00Z' })],
+        truncated: true,
+        commentsTruncated: true,
+        commentsTotalCount: 2,
+      })
+      const timeline = makePullRequestTimeline({ events: [labeled('label-1', '2026-12-10T09:30:00Z', 'ada', 'bug')] })
+      const visible = yield* conversationScene(truncated, timeline)
+      expect(rowKinds(visible)).toEqual(['Opened', 'Remark', 'load-more', 'Labels'])
+      const hiddenChoice: ConversationChoice = {
+        filters: { ...defaultConversationChoice.filters, events: true },
+        order: 'oldest',
+      }
+      const hidden = yield* panelScene(truncated, detail, { choice: hiddenChoice })
+      hidden
+        .click(button('Conversation'))
+        .resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(truncated) }))
+      expect(rowKinds(hidden)).toEqual(['Remark', 'load-more'])
+      const empty = makePullRequestActivity({ truncated: true, commentsTruncated: true, commentsTotalCount: 2, comments: [] })
+      const none = yield* panelScene(empty, detail, { choice: hiddenChoice })
+      none
+        .click(button('Conversation'))
+        .resolve(ReadPullRequestActivity, PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(empty) }))
+      expect(rowKinds(none)).toEqual(['load-more'])
+    }),
+  )
+
   it.effect('keeps the conversation when the timeline read fails, says so with Try again, and reads it again', () =>
     Effect.gen(function* () {
       const activity = makePullRequestActivity({ comments: [makePullRequestComment({ id: 'comment-1' })] })

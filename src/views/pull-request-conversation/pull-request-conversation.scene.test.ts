@@ -257,10 +257,14 @@ describe('Pull request panel: filter and order the conversation', () => {
         ],
         threads: [thread],
         truncated: true,
+        commentsTruncated: true,
+        commentsTotalCount: 12,
       })
       const s = yield* conversationScene(activity)
-      const note = Locator.text('This conversation is longer than PR Cockpit reads. Open the pull request on its forge to see the rest.')
-      s.expect(note).toExist()
+      const moreNote = Locator.text('2 of 12 comments read.')
+      const loadMore = Locator.attr('data-pr-load-more')
+      s.expect(moreNote).toExist()
+      s.expect(loadMore).toExist()
       const box = textbox('Comment on the pull request')
       s.type(box, 'Half written')
 
@@ -283,13 +287,13 @@ describe('Pull request panel: filter and order the conversation', () => {
       expect(commentIds(s)).toEqual(['thread-old', 'thread-new', 'second', 'first'])
       s.expect(inThread('thread-1', Locator.attr('data-pr-remark', 'thread-old'))).toExist()
       s.expect(box).toHaveValue('Half written')
-      s.expect(note).toExist()
+      s.expect(moreNote).toExist()
       switchOrder(s, 'oldest')
       s.expect(orderButton).toHaveAttribute('data-pr-conversation-order', 'oldest')
       s.expect(orderButton).toHaveText('Oldest first')
       expect(commentIds(s)).toEqual(orderedOldest)
       s.expect(box).toHaveValue('Half written')
-      s.expect(note).toExist()
+      s.expect(moreNote).toExist()
     }),
   )
 

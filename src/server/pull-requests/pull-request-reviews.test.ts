@@ -53,6 +53,20 @@ describe('PullRequestDetails.activity', () => {
       expect(forge.activityReads()).toHaveLength(2)
     }),
   )
+  it.effect('reads the conversation again in every depth after somebody writes to it', () =>
+    Effect.gen(function* () {
+      const { server, forge } = yield* serverWith()
+      yield* server.details.activity(target)
+      yield* server.details.activity({ ...target, depth: 2 })
+      expect(forge.activityReads()).toHaveLength(2)
+
+      yield* server.reviews.write({ pullRequest: target, write: { _tag: 'Comment', body: 'Hello' } })
+
+      yield* server.details.activity(target)
+      yield* server.details.activity({ ...target, depth: 2 })
+      expect(forge.activityReads()).toHaveLength(4)
+    }),
+  )
 })
 
 describe('PullRequestReviews.write', () => {
