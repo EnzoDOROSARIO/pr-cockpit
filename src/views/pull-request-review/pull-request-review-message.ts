@@ -8,7 +8,8 @@ import { ReactionContent, ReviewVerdict } from '../../domain/pull-request-activi
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { CloseReopenAction } from './close-reopen.ts'
 import { DraftReviewComment, PullRequestReviewWrite, ReviewAnchor, reviewAnchorKey, ReviewerRef } from '../../domain/pull-request-review.ts'
-import { WritingMode } from './writing-state.ts'
+import { MentionSuggestion, WritingCompletion } from '../../domain/writing-completion.ts'
+import { WritingCompletionRequest, WritingMode } from './writing-state.ts'
 
 export const ReviewField = Schema.TaggedUnion({
   Comment: {},
@@ -59,10 +60,37 @@ export const ReviewDialog = Schema.Literals(['submit', 'reviewers'])
 export type ReviewDialog = typeof ReviewDialog.Type
 
 export const ReviewMessage = UiSchema.TaggedEnum({
-  TypedText: { field: ReviewField, text: Schema.String },
+  TypedText: {
+    field: ReviewField,
+    text: Schema.String,
+    selectionStart: Schema.optionalKey(Schema.NullOr(Schema.Int)),
+    selectionEnd: Schema.optionalKey(Schema.NullOr(Schema.Int)),
+    composing: Schema.optionalKey(Schema.Boolean),
+    localPeople: Schema.optionalKey(Schema.Array(MentionSuggestion)),
+  },
   SelectedWritingMode: { field: ReviewField, mode: WritingMode, focusTextarea: Schema.Boolean },
   MovedWritingTab: { field: ReviewField, mode: WritingMode },
   WritingFocused: { field: ReviewField },
+  WritingBlurred: { fieldKey: Schema.String },
+  WritingComposed: { field: ReviewField, text: Schema.String, localPeople: Schema.Array(MentionSuggestion) },
+  WritingCaretMoved: {
+    fieldKey: Schema.String,
+    caret: Schema.Int,
+    selectionEnd: Schema.optionalKey(Schema.Int),
+    composing: Schema.optionalKey(Schema.Boolean),
+    localPeople: Schema.Array(MentionSuggestion),
+  },
+  WritingCaretProbed: { fieldKey: Schema.String, localPeople: Schema.Array(MentionSuggestion) },
+  WritingCompletionReady: { fieldKey: Schema.String, request: WritingCompletionRequest },
+  WritingCompletionFound: { fieldKey: Schema.String, request: WritingCompletionRequest, completion: Schema.NullOr(WritingCompletion) },
+  WritingCompletionMoved: { fieldKey: Schema.String, delta: Schema.Int },
+  WritingCompletionActivated: { fieldKey: Schema.String, index: Schema.Int },
+  WritingCompletionPointer: { fieldKey: Schema.String, x: Schema.Finite, y: Schema.Finite },
+  WritingCompletionHovered: { fieldKey: Schema.String, index: Schema.Int, x: Schema.Finite, y: Schema.Finite },
+  WritingCompletionDismissed: { fieldKey: Schema.String },
+  WritingCompletionChosen: { fieldKey: Schema.String, index: Schema.NullOr(Schema.Int) },
+  WritingCompletionKeptFocus: {},
+  CompletedWritingInsertion: { fieldKey: Schema.String },
   OpenedField: { field: ReviewField, text: Schema.String },
   ClosedField: { field: ReviewField },
   DiscardedFieldText: { field: ReviewField },

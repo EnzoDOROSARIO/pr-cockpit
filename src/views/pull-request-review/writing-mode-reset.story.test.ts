@@ -6,7 +6,9 @@ import { makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-
 import { PullRequestDetailPanel, ReadPullRequestPanelParams } from '../pull-request-detail/pull-request-detail-panel.ts'
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
+import { FindWritingCompletion, WaitWritingCompletion } from './writing-completion-commands.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
+import { reviewing } from './review-context.ts'
 import { writingModeOf } from './writing-state.ts'
 
 const target = makePullRequestTarget(7)
@@ -47,6 +49,65 @@ describe('writing fields on a moving panel', () => {
       expect(s.model.target?.number).toBe(8)
       expect(s.model.review.writing).toEqual({})
       settleDetailReads(s, { detail: makeFoundDetailPage(otherDetail), linkedThreads: [] })
+    }),
+  )
+
+  it.effect('keeps request ids unique across pull requests so one repository’s answers never serve another', () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      const firstRequest = { id: 1, kind: 'mention' as const, query: 'gr' }
+      s.send(
+        PullRequestDetailPanelMessage.GotReviewMessage({
+          message: ReviewMessage.TypedText({ field: { _tag: 'Comment' }, text: '@gr', localPeople: [] }),
+        }),
+      )
+      s.expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request: firstRequest }))
+      s.resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request: firstRequest })))
+      s.resolve(
+        FindWritingCompletion,
+        reviewing(
+          ReviewMessage.WritingCompletionFound({
+            fieldKey: 'comment',
+            request: firstRequest,
+            completion: { _tag: 'Mention', candidates: [{ login: 'grace', name: null }], truncated: false },
+          }),
+        ),
+      )
+
+      s.send(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(otherTarget) }))
+      settleDetailReads(s, { detail: makeFoundDetailPage(otherDetail), linkedThreads: [] })
+      s.send(
+        PullRequestDetailPanelMessage.GotReviewMessage({
+          message: ReviewMessage.WritingCompletionFound({
+            fieldKey: 'comment',
+            request: firstRequest,
+            completion: { _tag: 'Mention', candidates: [{ login: 'old-repository', name: null }], truncated: false },
+          }),
+        }),
+      )
+      expect(s.model.review.writing).toEqual({})
+
+      const secondRequest = { id: 2, kind: 'mention' as const, query: 'gr' }
+      s.send(
+        PullRequestDetailPanelMessage.GotReviewMessage({
+          message: ReviewMessage.TypedText({ field: { _tag: 'Comment' }, text: '@gr', localPeople: [] }),
+        }),
+      )
+      s.expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request: secondRequest }))
+      s.resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request: secondRequest })))
+      s.resolve(
+        FindWritingCompletion,
+        reviewing(
+          ReviewMessage.WritingCompletionFound({
+            fieldKey: 'comment',
+            request: secondRequest,
+            completion: { _tag: 'Mention', candidates: [{ login: 'new-repository', name: null }], truncated: false },
+          }),
+        ),
+      )
+      expect(s.model.review.writing.comment?.answers).toEqual([
+        { _tag: 'Mention', query: 'gr', candidates: [{ login: 'new-repository', name: null }], truncated: false },
+      ])
     }),
   )
 })

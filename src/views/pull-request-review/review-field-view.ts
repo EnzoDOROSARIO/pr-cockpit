@@ -12,7 +12,7 @@ import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
 import type { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { MaybeSentNotice } from './review-notices.ts'
-import { writingModeOf } from './writing-state.ts'
+import { writingFieldOf } from './writing-state.ts'
 import { WritingFieldSurface } from './writing-field.ts'
 
 export { ReviewFieldRef } from './writing-field.ts'
@@ -98,6 +98,7 @@ export const ReviewTextArea = (
   const { field, text } = options
   const key = reviewFieldKey(field)
   const { context } = options
+  const writing = writingFieldOf(context.review.writing, key)
   const field$ = WritingFieldSurface(h, {
     field,
     text,
@@ -107,7 +108,9 @@ export const ReviewTextArea = (
     choosingLines: options.context.review.choosingLines !== null,
     pullRequest: context.pullRequest,
     pullRequestUrl: context.pullRequestUrl,
-    mode: writingModeOf(context.review.writing, key),
+    mode: writing.mode,
+    writing,
+    people: context.writingPeople ?? [],
     finalFocus: options.finalFocusOnClose ?? (options.context.review.fieldToFocusOnClose === key ? SUBMIT_REVIEW_DIALOG_ID : null),
   })
   return options.framed === false ? field$ : h.div.class(`${styles.card} ${styles.summaryFrame}`).children(field$)

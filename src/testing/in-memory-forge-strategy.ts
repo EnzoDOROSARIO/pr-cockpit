@@ -38,6 +38,8 @@ import type {
 } from '../domain/pull-request-image.ts'
 import { pullRequestReviewWriteRefusal } from '../domain/pull-request-review.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidate } from '../domain/pull-request-review.ts'
+import { matchesMention, referenceNumberFor, withoutGitHubSearchSyntax } from '../domain/writing-completion.ts'
+import type { CompletionKind, MentionSuggestion, ReferenceSuggestion, WritingCompletion } from '../domain/writing-completion.ts'
 import type { PullRequestTimeline } from '../domain/pull-request-timeline.ts'
 import type { PullRequestFileViewedWrite, ViewedFileState } from '../domain/pull-request-viewed-files.ts'
 import { PullRequestTarget as PullRequestTargetSchema, pullRequestTargetKey, pullRequestTargetOf, repositoryOfTarget } from '../domain/pull-request-target.ts'
@@ -123,6 +125,9 @@ export interface InMemoryForgeOptions {
     readonly mergeBaseSha: string | null
   }>
   readonly reviewerCandidates?: ReadonlyArray<ReviewerCandidate>
+  readonly writingPeople?: ReadonlyArray<MentionSuggestion>
+  readonly writingReferences?: ReadonlyArray<ReferenceSuggestion & { readonly updatedAt?: number }>
+  readonly failWritingCompletion?: (request: { readonly kind: CompletionKind; readonly search: string }) => ForgeError | undefined
   readonly filterOptions?: ReadonlyArray<{
     readonly repository: RepositoryRef
     readonly authors?: ReadonlyArray<PullRequestAuthor>
@@ -838,6 +843,40 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       truncated: false,
     }))
 
+  const writingCompletion = (pullRequest: PullRequestTarget, request: { readonly kind: CompletionKind; readonly search: string }) =>
+    Effect.gen(function* () {
+      const failure = options.failWritingCompletion?.(request)
+      if (failure !== undefined) {
+        return yield* failure
+      }
+      yield* findDetail(pullRequest)
+      if (request.kind === 'mention') {
+        const wanted = withoutGitHubSearchSyntax(request.search)
+        const matches = (options.writingPeople ?? []).filter(candidate => matchesMention(candidate, wanted))
+        const completion: WritingCompletion = {
+          _tag: 'Mention',
+          candidates: matches.slice(0, 8),
+          truncated: matches.length > 8,
+        }
+        return completion
+      }
+      const safe = withoutGitHubSearchSyntax(request.search)
+      const all = options.writingReferences ?? []
+      const ranked =
+        safe === ''
+          ? [...all].sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0))
+          : all.filter(candidate => candidate.title.toLowerCase().includes(safe.trim().toLowerCase()))
+      const exactNumber = referenceNumberFor(request.search)
+      const exact = exactNumber === null ? undefined : all.find(candidate => candidate.number === exactNumber)
+      const ordered = exact === undefined ? ranked : [exact, ...ranked.filter(candidate => candidate.number !== exact.number)]
+      const completion: WritingCompletion = {
+        _tag: 'Reference',
+        candidates: ordered.slice(0, 8).map(({ number, title, state }) => ({ number, title, state })),
+        truncated: ordered.length > 8,
+      }
+      return completion
+    })
+
   const applyReviewWrite = Effect.fnUntraced(function* (detail: PullRequestDetail, write: PullRequestReviewWrite) {
     const activity = activityOf(detail)
     const refusal = pullRequestReviewWriteRefusal(write, { permissions: activity.permissions, forgeName, number: detail.number })
@@ -908,6 +947,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     pullRequestFileText,
     pullRequestFileDiff,
     reviewerCandidates,
+    writingCompletion,
     runReviewWrite,
   }
   return {

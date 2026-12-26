@@ -18,6 +18,7 @@ import type { PullRequestTimelineState } from '../pull-request-timeline/timeline
 import type { ChecksState } from '../../domain/pull-request.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
+import { localMentionSuggestions } from '../../domain/writing-completion.ts'
 import { ForgeSignInState } from '../components/forge-sign-in-state.ts'
 import { Markdown, parseMarkdown } from '../components/markdown.ts'
 import { PullRequestBranches } from '../components/pull-request-branches.ts'
@@ -640,6 +641,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
     refusalNamesLoadedCommit: refusalNamesLoadedCommit(taskOf(review, 'summary')?.failure ?? null, loadedHeadShaOf(options.reviewFacts)),
     closeReopen: closeReopenOfferOf(detail.state, facts.permitted.actions),
     actionRunning: options.action.running !== null,
+    writingPeople: localMentionSuggestions(detail.author, activity._tag === 'Found' ? activity.activity : null),
   }
   return [
     PanelParts.header(h, {

@@ -1,18 +1,132 @@
 import { Html } from '@effect/ui/html'
 import { phoneTargets } from '@notrecode/web-plugin/design'
-import { Schema } from 'effect'
 import { COMMENT_MAX_LENGTH } from '../../domain/pull-request-review.ts'
-import { PullRequestTarget as PullRequestTargetSchema } from '../../domain/pull-request-target.ts'
+import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
+import type { MentionSuggestion } from '../../domain/writing-completion.ts'
 import { Markdown, parseMarkdown } from '../components/markdown.ts'
 import { remarkLinkMessageFor } from '../pull-request-detail/remark-link-press.ts'
 import { css } from '../design/css.ts'
-import { ReviewField, ReviewMessage, reviewFieldKey } from './pull-request-review-message.ts'
+import { ReviewMessage, reviewFieldKey } from './pull-request-review-message.ts'
+import type { ReviewField } from './pull-request-review-message.ts'
 import { reviewing } from './review-context.ts'
 import type { ReviewH } from './review-context.ts'
-import type { WritingMode } from './writing-state.ts'
+import { completionRowsOf } from './writing-state.ts'
+import type { WritingFieldState, WritingMode } from './writing-state.ts'
+
+declare module '@effect/ui/html' {
+  namespace Html {
+    interface Events {
+      readonly mousemove: Record<never, never>
+    }
+  }
+}
 
 export const ReviewFieldRef = Html.ref('ReviewField', 'textarea')
 const WritingTabRef = Html.ref('WritingTab', 'button')
+
+export const WRITING_COMPLETION_MAX_HEIGHT = 320
+export const WRITING_COMPLETION_GAP = 4
+
+export type WritingCompletionSide = 'above' | 'below'
+
+export interface WritingCompletionPlacement {
+  readonly side: WritingCompletionSide
+  readonly maxHeight: number
+}
+
+export const writingCompletionPlacementOf = (input: {
+  readonly fieldTop: number
+  readonly fieldBottom: number
+  readonly viewportHeight: number
+  readonly maxHeight?: number
+  readonly gap?: number
+}): WritingCompletionPlacement => {
+  const maxHeight = input.maxHeight ?? WRITING_COMPLETION_MAX_HEIGHT
+  const gap = input.gap ?? WRITING_COMPLETION_GAP
+  const below = input.viewportHeight - input.fieldBottom - gap
+  const above = input.fieldTop - gap
+  const side: WritingCompletionSide = below >= maxHeight ? 'below' : above >= maxHeight ? 'above' : above > below ? 'above' : 'below'
+  const available = side === 'below' ? below : above
+  const fitted = Math.max(0, Math.min(maxHeight, Math.floor(available)))
+  return { side, maxHeight: Number.isFinite(fitted) ? fitted : maxHeight }
+}
+
+export const writingCompletionPlacementFor = (base: string): WritingCompletionPlacement => {
+  const document = globalThis.document
+  if (document === undefined) {
+    return { side: 'below', maxHeight: WRITING_COMPLETION_MAX_HEIGHT }
+  }
+  const root = document.querySelector(`[data-pr-writing-field="${base}"]`)
+  const existing = root?.querySelector('[data-pr-writing-completions]')
+  const keptSide = existing?.getAttribute('data-pr-writing-side')
+  const keptMax = Number(existing?.getAttribute('data-pr-writing-max-height') ?? '')
+  if ((keptSide === 'above' || keptSide === 'below') && Number.isFinite(keptMax) && keptMax > 0) {
+    return { side: keptSide, maxHeight: keptMax }
+  }
+  const viewportHeight = globalThis.innerHeight ?? document.documentElement?.clientHeight ?? 0
+  const rect = root?.getBoundingClientRect?.()
+  if (rect === undefined || viewportHeight <= 0) {
+    return { side: 'below', maxHeight: WRITING_COMPLETION_MAX_HEIGHT }
+  }
+  return writingCompletionPlacementOf({ fieldTop: rect.top, fieldBottom: rect.bottom, viewportHeight })
+}
+
+export const writingListScrollTopForRow = (input: {
+  readonly listTop: number
+  readonly listBottom: number
+  readonly rowTop: number
+  readonly rowBottom: number
+  readonly scrollTop: number
+}): number => {
+  if (input.rowTop < input.listTop) {
+    return Math.max(0, input.scrollTop - (input.listTop - input.rowTop))
+  }
+  if (input.rowBottom > input.listBottom) {
+    return input.scrollTop + (input.rowBottom - input.listBottom)
+  }
+  return input.scrollTop
+}
+
+const writingListScrollbarHit = (listId: string, x: number, y: number): boolean => {
+  const document = globalThis.document
+  if (document === undefined) {
+    return false
+  }
+  const list = document.getElementById(listId)
+  if (list === null) {
+    return false
+  }
+  const gutter = list.offsetWidth - list.clientWidth
+  if (gutter <= 0) {
+    return false
+  }
+  const rect = list.getBoundingClientRect()
+  return x >= rect.right - gutter && x <= rect.right && y >= rect.top && y <= rect.bottom
+}
+
+const scrollWritingOptionIntoList = (listId: string, optionId: string): void => {
+  const document = globalThis.document
+  if (document === undefined) {
+    return
+  }
+  const list = document.getElementById(listId)
+  const option = document.getElementById(optionId)
+  if (list === null || option === null) {
+    return
+  }
+  const listBox = list.getBoundingClientRect()
+  const optionBox = option.getBoundingClientRect()
+  const next = writingListScrollTopForRow({
+    listTop: listBox.top,
+    listBottom: listBox.bottom,
+    rowTop: optionBox.top,
+    rowBottom: optionBox.bottom,
+    scrollTop: list.scrollTop,
+  })
+  if (next !== list.scrollTop) {
+    list.scrollTop = next
+  }
+}
 
 export const writingTabRefAt = (field: ReviewField, mode: WritingMode) => WritingTabRef.at(`${reviewFieldKey(field)}:${mode}`)
 
@@ -97,21 +211,99 @@ const styles = {
     phone: { fontSize: 'field' },
   }),
   previewEmpty: css.class({ margin: 0, color: 'fg-muted', fontSize: 'sm' }),
+  completion: css.class({
+    boxSizing: 'border-box',
+    padding: 0,
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'border-strong',
+    borderRadius: 'md',
+    backgroundColor: 'bg-raised',
+    color: 'fg',
+    boxShadow: '0 8px 24px rgb(0 0 0 / 0.18)',
+    fontFamily: 'sans',
+    fontSize: 'sm',
+    zIndex: 50,
+    '&:is(:root:has(#phone-nav) *)[popover]:popover-open::backdrop': { backgroundColor: 'transparent', backdropFilter: 'none' },
+  }),
+  completionMention: css.class({
+    width: 'min(anchor-size(width), 320px)',
+    maxWidth: 'anchor-size(width)',
+    phone: { width: 'anchor-size(width)', maxWidth: 'anchor-size(width)' },
+  }),
+  completionReference: css.class({
+    width: 'min(anchor-size(width), 480px)',
+    maxWidth: 'anchor-size(width)',
+    phone: { width: 'anchor-size(width)', maxWidth: 'anchor-size(width)' },
+  }),
+  completionScroll: css.class({
+    boxSizing: 'border-box',
+    minWidth: 0,
+    maxHeight: 'var(--pr-writing-max-height, 320px)',
+    padding: 0.25,
+    overflowY: 'auto',
+    borderRadius: 'md',
+  }),
+  option: css.class({
+    display: 'flex',
+    alignItems: 'center',
+    gap: 0.5,
+    minWidth: 0,
+    minHeight: '32px',
+    paddingBlock: 0.5,
+    paddingInline: 0.75,
+    borderRadius: 'sm',
+    cursor: 'pointer',
+    phone: { minHeight: '44px' },
+  }),
+  optionSelected: css.class({ backgroundColor: 'accent-subtle', color: 'accent-ink', '& span': { color: 'inherit' } }),
+  optionAvatar: css.class({
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flex: 'none',
+    width: '20px',
+    height: '20px',
+    borderRadius: 'full',
+    backgroundColor: 'bg-muted',
+    color: 'fg-muted',
+    fontSize: '3xs',
+    fontWeight: 'medium',
+    lineHeight: 'none',
+    textTransform: 'uppercase',
+  }),
+  optionLogin: css.class({ flex: 'none', fontWeight: 'semibold', color: 'fg' }),
+  optionName: css.class({ flex: '0 1 auto', minWidth: 0, color: 'fg-muted', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
+  optionNumber: css.class({ flex: 'none', color: 'fg-muted', fontFamily: 'mono', fontSize: 'xs' }),
+  optionTitle: css.class({ flex: '1 1 0', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
+  optionState: css.class({ flex: 'none', color: 'fg-muted', fontSize: 'xs' }),
+  searching: css.class({ margin: 0, paddingBlock: 0.5, paddingInline: 0.75, color: 'fg-muted', fontSize: 'xs' }),
+  srOnly: css.class({
+    position: 'absolute',
+    width: '1px',
+    height: '1px',
+    padding: 0,
+    overflow: 'hidden',
+    clipPath: 'inset(50%)',
+    whiteSpace: 'nowrap',
+    borderWidth: '0',
+  }),
 }
 
-export const WritingFieldProps = Schema.Struct({
-  field: ReviewField,
-  text: Schema.String,
-  label: Schema.String,
-  placeholder: Schema.String,
-  closes: Schema.Boolean,
-  choosingLines: Schema.Boolean,
-  pullRequestUrl: Schema.String,
-  pullRequest: PullRequestTargetSchema,
-  mode: Schema.Literals(['write', 'preview']),
-  finalFocus: Schema.NullOr(Schema.String),
-})
-export type WritingFieldProps = typeof WritingFieldProps.Type
+export interface WritingFieldProps {
+  readonly field: ReviewField
+  readonly text: string
+  readonly label: string
+  readonly placeholder: string
+  readonly closes: boolean
+  readonly choosingLines: boolean
+  readonly pullRequestUrl: string
+  readonly pullRequest: PullRequestTarget
+  readonly mode: WritingMode
+  readonly writing: WritingFieldState
+  readonly people: ReadonlyArray<MentionSuggestion>
+  readonly finalFocus: string | null
+}
 
 export const WritingFieldSurface = (h: ReviewH, props: WritingFieldProps) => {
   const key = reviewFieldKey(props.field)
@@ -121,6 +313,8 @@ export const WritingFieldSurface = (h: ReviewH, props: WritingFieldProps) => {
     previewTab: `${base}-preview-tab`,
     writePanel: `${base}-write-panel`,
     previewPanel: `${base}-preview-panel`,
+    list: `${base}-completions`,
+    option: (index: number) => `${base}-option-${index}`,
   }
   const fieldKeyboardAction = (key: string, ctrl: boolean, meta: boolean): ReviewMessage | undefined => {
     if (key === 'Enter' && (ctrl || meta)) {
@@ -135,6 +329,19 @@ export const WritingFieldSurface = (h: ReviewH, props: WritingFieldProps) => {
     }
     return undefined
   }
+  const completion = props.writing.completion
+  const rows = completion === null ? [] : completionRowsOf(props.writing, completion)
+  const selected = rows.length === 0 ? -1 : Math.max(0, Math.min(rows.length - 1, completion?.selected ?? 0))
+  const listOpen = completion !== null && !(completion.status === 'failed' && rows.length === 0)
+  const optionId = (index: number) => ids.option(index)
+  const liveText = listOpen
+    ? completion.status === 'searching' && rows.length === 0
+      ? 'Searching…'
+      : `${rows.length} ${rows.length === 1 ? 'result' : 'results'}`
+    : ''
+  const placement = listOpen ? writingCompletionPlacementFor(base) : null
+  const side = placement?.side ?? 'below'
+  const maxHeight = placement?.maxHeight ?? WRITING_COMPLETION_MAX_HEIGHT
   const tab = (which: WritingMode, id: string, panelId: string, label: string) =>
     h.button
       .key(`tab:${which}`)
@@ -176,20 +383,93 @@ export const WritingFieldSurface = (h: ReviewH, props: WritingFieldProps) => {
     .attr('placeholder', props.placeholder)
     .attr('rows', '3')
     .attr('maxlength', String(COMMENT_MAX_LENGTH))
+    .attr('aria-autocomplete', 'list')
+    .attr('aria-controls', listOpen ? ids.list : undefined)
+    .attr('aria-expanded', String(listOpen))
+    .attr('aria-activedescendant', listOpen && selected >= 0 ? optionId(selected) : undefined)
     .attr('tabIndex', props.mode === 'preview' ? '-1' : undefined)
     .attr('aria-hidden', props.mode === 'preview' ? 'true' : undefined)
     .value(props.text)
-    .on('input', payload => reviewing(ReviewMessage.TypedText({ field: props.field, text: payload.value })))
-    .on('keydown', payload => {
-      if (payload.composing || payload.repeat) {
+    .on('input', payload => {
+      const selection = selectionOfPayload(payload)
+      return reviewing(
+        ReviewMessage.TypedText({
+          field: props.field,
+          text: payload.value,
+          ...(selection ?? null),
+          composing: payload.composing,
+          localPeople: [...props.people],
+        }),
+      )
+    })
+    .on('compositionend', ({ value }) =>
+      reviewing(
+        ReviewMessage.WritingComposed({
+          field: props.field,
+          text: value,
+          localPeople: [...props.people],
+        }),
+      ),
+    )
+    .on(
+      'keydown',
+      payload => {
+        if (payload.composing) {
+          return undefined
+        }
+        const listHasRows = listOpen && rows.length > 0
+        const fieldAction = () => {
+          const action = fieldKeyboardAction(payload.key, payload.ctrl, payload.meta)
+          return action === undefined ? undefined : reviewing(action)
+        }
+        if (payload.key === 'Enter' && (payload.ctrl || payload.meta)) {
+          return payload.repeat ? undefined : fieldAction()
+        }
+        if (listOpen) {
+          if (payload.key === 'Escape') {
+            return payload.repeat ? undefined : reviewing(ReviewMessage.WritingCompletionDismissed({ fieldKey: key }))
+          }
+          const noModifiers = !payload.shift && !payload.meta && !payload.ctrl && !payload.alt
+          if (listHasRows && noModifiers) {
+            if (payload.key === 'ArrowDown') {
+              const next = (selected + 1) % rows.length
+              scrollWritingOptionIntoList(ids.list, ids.option(next))
+              return reviewing(ReviewMessage.WritingCompletionMoved({ fieldKey: key, delta: 1 }))
+            }
+            if (payload.key === 'ArrowUp') {
+              const next = (selected - 1 + rows.length) % rows.length
+              scrollWritingOptionIntoList(ids.list, ids.option(next))
+              return reviewing(ReviewMessage.WritingCompletionMoved({ fieldKey: key, delta: -1 }))
+            }
+            if (payload.key === 'Enter' && !payload.repeat) {
+              return reviewing(ReviewMessage.WritingCompletionChosen({ fieldKey: key, index: null }))
+            }
+            if (payload.key === 'Tab' && !payload.repeat) {
+              return reviewing(ReviewMessage.WritingCompletionChosen({ fieldKey: key, index: null }))
+            }
+          }
+        }
+        return payload.repeat ? undefined : fieldAction()
+      },
+      { preventDefault: true },
+    )
+    .on('keyup', payload => {
+      if (payload.composing) {
         return undefined
       }
-      const action = fieldKeyboardAction(payload.key, payload.ctrl, payload.meta)
-      if (action !== undefined) {
-        return reviewing(action)
-      }
-      return undefined
+      const caret = payload.selectionStart ?? payload.selectionEnd ?? props.text.length
+      const selectionEnd = payload.selectionEnd ?? caret
+      return reviewing(
+        ReviewMessage.WritingCaretMoved({
+          fieldKey: key,
+          caret,
+          selectionEnd,
+          localPeople: [...props.people],
+        }),
+      )
     })
+    .on('blur', () => reviewing(ReviewMessage.WritingBlurred({ fieldKey: key })))
+    .on('click', () => reviewing(ReviewMessage.WritingCaretProbed({ fieldKey: key, localPeople: [...props.people] })))
     .on('focus', () => reviewing(ReviewMessage.WritingFocused({ field: props.field })))
   const previewBody =
     props.text.trim() === ''
@@ -204,6 +484,8 @@ export const WritingFieldSurface = (h: ReviewH, props: WritingFieldProps) => {
   return h.div
     .key(`writing:${key}`)
     .class(styles.root)
+    .attr('data-pr-writing-field', base)
+    .attr('style', `anchor-name: --wf-${base};`)
     .children(
       h.div.class(styles.tabsRow).children(
         h.div
@@ -228,5 +510,84 @@ export const WritingFieldSurface = (h: ReviewH, props: WritingFieldProps) => {
           .attr('hidden', props.mode === 'write' ? '' : undefined)
           .children(props.mode === 'preview' && h.div.class(styles.preview).attr('data-pr-writing-preview', '').children(previewBody)),
       ),
+      h.p
+        .class(styles.srOnly)
+        .attr('role', listOpen ? 'status' : undefined)
+        .attr('aria-live', 'polite')
+        .attr('data-pr-writing-results', String(rows.length))
+        .children(liveText),
+      listOpen &&
+        completion !== null &&
+        h.div
+          .key('completion')
+          .class(`${styles.completion} ${completion.word.kind === 'mention' ? styles.completionMention : styles.completionReference}`)
+          .attr('data-pr-writing-completions', completion.word.kind)
+          .attr('data-pr-writing-side', side)
+          .attr('data-pr-writing-max-height', String(maxHeight))
+          .attr(
+            'style',
+            `position-anchor: --wf-${base}; inset: auto; left: anchor(left); margin: 4px 0; --pr-writing-max-height: ${maxHeight}px; ${
+              side === 'above' ? 'bottom: anchor(top); top: auto;' : 'top: anchor(bottom);'
+            }`,
+          )
+          .popover('manual', true)
+          .on('mousedown', ({ x, y }) => (writingListScrollbarHit(ids.list, x, y) ? undefined : reviewing(ReviewMessage.WritingCompletionKeptFocus())), {
+            preventDefault: true,
+          })
+          .children(
+            h.div
+              .class(styles.completionScroll)
+              .attr('id', ids.list)
+              .attr('role', 'listbox')
+              .attr('aria-label', completion.word.kind === 'mention' ? 'People' : 'Issues and pull requests')
+              .on('mouseenter', ({ x, y }) => (rows.length === 0 ? reviewing(ReviewMessage.WritingCompletionPointer({ fieldKey: key, x, y })) : undefined))
+              .on('mousedown', ({ x, y }) => (writingListScrollbarHit(ids.list, x, y) ? undefined : reviewing(ReviewMessage.WritingCompletionKeptFocus())), {
+                preventDefault: true,
+              })
+              .children(
+                rows.map((row, index) => {
+                  const option = optionId(index)
+                  return h.div
+                    .key(option)
+                    .class(`${styles.option} ${index === selected ? styles.optionSelected : ''} ${phoneTargets}`)
+                    .attr('id', option)
+                    .attr('role', 'option')
+                    .attr('aria-selected', String(index === selected))
+                    .attr('data-pr-writing-option', row._tag === 'Mention' ? row.mention.login : String(row.reference.number))
+                    .on('mousedown', () => reviewing(ReviewMessage.WritingCompletionKeptFocus()), { preventDefault: true })
+                    .on('mouseenter', ({ x, y }) => reviewing(ReviewMessage.WritingCompletionHovered({ fieldKey: key, index, x, y })))
+                    .on('mousemove', () => reviewing(ReviewMessage.WritingCompletionActivated({ fieldKey: key, index })))
+                    .on('click', () => reviewing(ReviewMessage.WritingCompletionChosen({ fieldKey: key, index })))
+                    .children(
+                      row._tag === 'Mention'
+                        ? [
+                            h.span.class(styles.optionAvatar).attr('aria-hidden', 'true').children(row.mention.login.slice(0, 1)),
+                            h.span.class(styles.optionLogin).children(row.mention.login),
+                            row.mention.name !== null && row.mention.name !== '' && h.span.class(styles.optionName).children(row.mention.name),
+                          ]
+                        : [
+                            h.span.class(styles.optionNumber).children(`#${row.reference.number}`),
+                            h.span.class(styles.optionTitle).children(row.reference.title),
+                            h.span
+                              .class(styles.optionState)
+                              .children(row.reference.state === 'open' ? 'Open' : row.reference.state === 'merged' ? 'Merged' : 'Closed'),
+                          ],
+                    )
+                }),
+                completion.status === 'searching' && h.p.class(styles.searching).attr('data-pr-writing-searching', '').children('Searching…'),
+                rows.length === 0 && completion.status !== 'searching' && h.p.class(styles.searching).children('No matches'),
+              ),
+          ),
     )
+}
+
+const selectionOfPayload = (payload: object): { readonly selectionStart: number | null; readonly selectionEnd: number | null } | null => {
+  if ('selectionStart' in payload && 'selectionEnd' in payload) {
+    const start: unknown = payload.selectionStart
+    const end: unknown = payload.selectionEnd
+    if (typeof start === 'number' || typeof end === 'number') {
+      return { selectionStart: typeof start === 'number' ? start : null, selectionEnd: typeof end === 'number' ? end : null }
+    }
+  }
+  return null
 }

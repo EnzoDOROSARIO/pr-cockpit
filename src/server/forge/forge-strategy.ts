@@ -15,6 +15,7 @@ import type { PullRequestFiles, PullRequestFilesReadRequest } from '../../domain
 import type { PullRequestFilterOptionKind, PullRequestFilterOptions } from '../../domain/pull-request-filter-options.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidates } from '../../domain/pull-request-review.ts'
+import type { CompletionKind, WritingCompletion } from '../../domain/writing-completion.ts'
 import type { PullRequestTimeline } from '../../domain/pull-request-timeline.ts'
 import type {
   PullRequestFileViewedResult,
@@ -199,6 +200,10 @@ export interface ForgeStrategy {
   readonly pullRequestFileText: (pullRequest: PullRequestTarget, request: PullRequestFileTextRequest) => Effect.Effect<PullRequestFileText, ForgeError>
   readonly pullRequestFileDiff: (pullRequest: PullRequestTarget, request: PullRequestFileDiffRequest) => Effect.Effect<PullRequestFileDiff, ForgeError>
   readonly reviewerCandidates: (pullRequest: PullRequestTarget, search: string) => Effect.Effect<ReviewerCandidates, ForgeError | ForgePullRequestNotFound>
+  readonly writingCompletion: (
+    pullRequest: PullRequestTarget,
+    request: { readonly kind: CompletionKind; readonly search: string },
+  ) => Effect.Effect<WritingCompletion, ForgeError | ForgePullRequestNotFound>
   readonly runReviewWrite: (
     pullRequest: PullRequestTarget,
     write: PullRequestReviewWrite,

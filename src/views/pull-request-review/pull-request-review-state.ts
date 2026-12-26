@@ -15,6 +15,7 @@ import {
   ReviewerCandidates,
 } from '../../domain/pull-request-review.ts'
 import type { ReviewAnchor, ReviewSubmission } from '../../domain/pull-request-review.ts'
+import type { MentionSuggestion } from '../../domain/writing-completion.ts'
 import { PullRequestWriteFailure, writeFailureOf } from '../pull-request-actions/pull-request-action-state.ts'
 import { closeReopenClickAccepted, CloseReopenState, closeReopenIsRunning } from './close-reopen.ts'
 import type { CloseReopenAction } from './close-reopen.ts'
@@ -36,7 +37,28 @@ import {
 import { reactionTaskKey, threadCommentsTaskKey, writeTaskKey } from './review-task-keys.ts'
 import { closedTextOf, keptCommentAt, withClosedText, withOpenFieldText, withoutClosedText, withoutFieldText } from './review-closed-texts.ts'
 import type { ReviewField, ReviewMessage } from './pull-request-review-message.ts'
-import { noWritingState, withWritingMode, withoutWritingField, writingAfterTexts, WritingState } from './writing-state.ts'
+import {
+  caretAfterTextEdit,
+  noWritingState,
+  resetWritingField,
+  withWritingMode,
+  withoutWritingField,
+  writingAfterTexts,
+  writingCaretMoved,
+  writingCompletionActivated,
+  writingCompletionAnswered,
+  writingCompletionBlurred,
+  writingCompletionChosen,
+  writingCompletionDismissed,
+  writingCompletionHovered,
+  writingCompletionMoved,
+  writingCompletionPointerSeen,
+  writingCompletionProbed,
+  writingCompletionReady,
+  writingFieldOf,
+  WritingState,
+} from './writing-state.ts'
+import type { WritingCompletionRequest } from './writing-state.ts'
 import { acceptedReviewAfterWrite, cancelQuickApprovalArmed, quickApprovalClickOf, quickApprovalWriteAccepted, settleQuickApproval } from './quick-approval.ts'
 
 const AcceptedReview = Schema.Struct({
@@ -100,6 +122,7 @@ export const PullRequestReviewState = Schema.Struct({
   allReviewersShown: Schema.Boolean,
   discardQuestion: Schema.NullOr(Schema.Struct({ asked: Schema.Array(KeptComment), open: Schema.Boolean })),
   writing: WritingState,
+  writingRequestId: Schema.Int,
   closeReopen: Schema.NullOr(CloseReopenState),
 })
 export type PullRequestReviewState = typeof PullRequestReviewState.Type
@@ -137,6 +160,7 @@ export const initialReviewState: PullRequestReviewState = {
   allReviewersShown: false,
   discardQuestion: null,
   writing: noWritingState,
+  writingRequestId: 1,
   closeReopen: null,
 }
 
@@ -168,6 +192,18 @@ export type ReviewAsk =
   | { readonly _tag: 'FindReviewers'; readonly query: string }
   | { readonly _tag: 'FocusField'; readonly field: ReviewField }
   | { readonly _tag: 'FocusWritingTab'; readonly field: ReviewField; readonly mode: 'write' | 'preview' }
+  | { readonly _tag: 'WaitWritingCompletion'; readonly fieldKey: string; readonly request: WritingCompletionRequest }
+  | { readonly _tag: 'FindWritingCompletion'; readonly fieldKey: string; readonly request: WritingCompletionRequest }
+  | { readonly _tag: 'ReadWritingCaret'; readonly fieldKey: string; readonly localPeople: ReadonlyArray<MentionSuggestion> }
+  | {
+      readonly _tag: 'InsertWritingCompletion'
+      readonly fieldKey: string
+      readonly start: number
+      readonly end: number
+      readonly replacement: string
+      readonly expected: string
+      readonly composing?: boolean
+    }
   | { readonly _tag: 'FocusLineButton'; readonly field: ReviewField; readonly direction: 'above' | 'below' }
   | { readonly _tag: 'FocusAfterDiscard'; readonly field: ReviewField }
   | { readonly _tag: 'FocusViewButton' }
@@ -546,7 +582,7 @@ const openedField = (review: PullRequestReviewState, field: ReviewField, text: s
       choosing: null,
       fieldStarts: { ...review.fieldStarts, [key]: baseline },
       drafts: withFieldText(review.drafts, field, started, baseline),
-      writing: withWritingMode(review.writing, key, 'write'),
+      writing: withWritingMode(resetWritingField(review.writing, key), key, 'write'),
     },
     { _tag: 'FocusField', field },
   )
@@ -856,8 +892,21 @@ const toggledChooseLines = (review: PullRequestReviewState, field: ReviewField):
 
 const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessage, facts: ReviewFacts): ReviewStep => {
   switch (message._tag) {
-    case 'TypedText':
-      return step({ ...review, drafts: withFieldText(review.drafts, message.field, message.text) })
+    case 'TypedText': {
+      const key = reviewFieldKey(message.field)
+      const previous = review.drafts.texts.find(entry => reviewFieldKey(entry.field) === key)?.text ?? ''
+      const caret = message.selectionStart ?? message.selectionEnd ?? caretAfterTextEdit(previous, message.text)
+      const people = message.localPeople ?? writingFieldOf(review.writing, key).localPeople
+      const written = writingCaretMoved(review.writing, key, {
+        text: message.text,
+        caret,
+        people,
+        requestId: review.writingRequestId ?? 1,
+        ...(message.composing === undefined ? null : { composing: message.composing }),
+        ...(message.selectionEnd === undefined || message.selectionEnd === null ? null : { selectionEnd: message.selectionEnd }),
+      })
+      return step({ ...review, drafts: withFieldText(review.drafts, message.field, message.text), writing: written.writing }, ...written.asks)
+    }
     case 'SelectedWritingMode': {
       const key = reviewFieldKey(message.field)
       const written = { ...review, writing: withWritingMode(review.writing, key, message.mode) }
@@ -874,6 +923,73 @@ const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessa
       const key = reviewFieldKey(message.field)
       return step({ ...review, writing: withWritingMode(review.writing, key, 'write') })
     }
+    case 'WritingBlurred': {
+      const writing = writingCompletionBlurred(review.writing, message.fieldKey)
+      return writing === review.writing ? step(review) : step({ ...review, writing })
+    }
+    case 'WritingComposed': {
+      const key = reviewFieldKey(message.field)
+      return step(
+        {
+          ...review,
+          drafts: withFieldText(review.drafts, message.field, message.text),
+          writing: resetWritingField(review.writing, key),
+        },
+        { _tag: 'ReadWritingCaret', fieldKey: key, localPeople: message.localPeople },
+      )
+    }
+    case 'WritingCaretMoved': {
+      const text = review.drafts.texts.find(entry => reviewFieldKey(entry.field) === message.fieldKey)?.text ?? ''
+      const written = writingCaretMoved(review.writing, message.fieldKey, {
+        text,
+        caret: message.caret,
+        people: message.localPeople,
+        requestId: review.writingRequestId ?? 1,
+        ...(message.composing === undefined ? null : { composing: message.composing }),
+        ...(message.selectionEnd === undefined ? null : { selectionEnd: message.selectionEnd }),
+      })
+      return written.writing === review.writing ? step(review) : step({ ...review, writing: written.writing }, ...written.asks)
+    }
+    case 'WritingCaretProbed': {
+      const probed = writingCompletionProbed(review.writing, message.fieldKey, message.localPeople)
+      return step(review, ...probed.asks)
+    }
+    case 'WritingCompletionReady': {
+      const written = writingCompletionReady(review.writing, message.fieldKey, message.request)
+      return written.writing === review.writing ? step(review) : step({ ...review, writing: written.writing }, ...written.asks)
+    }
+    case 'WritingCompletionFound': {
+      const written = writingCompletionAnswered(review.writing, message.fieldKey, message.request, message.completion)
+      return written.writing === review.writing ? step(review) : step({ ...review, writing: written.writing }, ...written.asks)
+    }
+    case 'WritingCompletionMoved': {
+      const writing = writingCompletionMoved(review.writing, message.fieldKey, message.delta)
+      return writing === review.writing ? step(review) : step({ ...review, writing })
+    }
+    case 'WritingCompletionDismissed': {
+      const writing = writingCompletionDismissed(review.writing, message.fieldKey)
+      return writing === review.writing ? step(review) : step({ ...review, writing })
+    }
+    case 'WritingCompletionActivated': {
+      const writing = writingCompletionActivated(review.writing, message.fieldKey, message.index)
+      return writing === review.writing ? step(review) : step({ ...review, writing })
+    }
+    case 'WritingCompletionPointer': {
+      const writing = writingCompletionPointerSeen(review.writing, message.fieldKey, message.x, message.y)
+      return writing === review.writing ? step(review) : step({ ...review, writing })
+    }
+    case 'WritingCompletionHovered': {
+      const writing = writingCompletionHovered(review.writing, message.fieldKey, message.index, message.x, message.y)
+      return writing === review.writing ? step(review) : step({ ...review, writing })
+    }
+    case 'WritingCompletionChosen': {
+      const text = review.drafts.texts.find(entry => reviewFieldKey(entry.field) === message.fieldKey)?.text ?? ''
+      const written = writingCompletionChosen(review.writing, message.fieldKey, message.index, text)
+      return written.writing === review.writing ? step(review) : step({ ...review, writing: written.writing }, ...written.asks)
+    }
+    case 'WritingCompletionKeptFocus':
+    case 'CompletedWritingInsertion':
+      return step(review)
     case 'OpenedField':
       return openedField(closedChoosingLines(review, reviewFieldKey(message.field)), message.field, message.text)
     case 'ClosedField': {
@@ -929,7 +1045,7 @@ const reviewMessageAfter = (review: PullRequestReviewState, message: ReviewMessa
     }
     case 'SubmittedField': {
       const key = reviewFieldKey(message.field)
-      const submitted = submittedField(review, message.field, facts)
+      const submitted = submittedField({ ...review, writing: resetWritingField(review.writing, key) }, message.field, facts)
       return message.field._tag === 'Line' ? { ...submitted, review: closedChoosingLines(submitted.review, key) } : submitted
     }
     case 'StretchedLines':
@@ -1224,15 +1340,19 @@ const withoutMissingChoosingLines = (review: PullRequestReviewState): PullReques
 export const reviewAfter = (review: PullRequestReviewState, message: ReviewMessage, facts: ReviewFacts): ReviewStep => {
   const current = message._tag === 'ClickedQuickApproval' ? review : settleQuickApproval(review, facts)
   const result = reviewMessageAfter(current, message, facts)
+  const waited = result.asks.find(ask => ask._tag === 'WaitWritingCompletion')
+  const counted =
+    waited === undefined ? result.review : { ...result.review, writingRequestId: Math.max(result.review.writingRequestId ?? 1, waited.request.id + 1) }
   const focused = result.asks.find(ask => ask._tag === 'FocusField')
   const textsKept = writingAfterTexts(
-    result.review.writing,
+    counted.writing,
     review.drafts.texts.map(({ field, text }) => ({ fieldKey: reviewFieldKey(field), text })),
-    result.review.drafts.texts.map(({ field, text }) => ({ fieldKey: reviewFieldKey(field), text })),
+    counted.drafts.texts.map(({ field, text }) => ({ fieldKey: reviewFieldKey(field), text })),
+    message._tag === 'TypedText' ? reviewFieldKey(message.field) : null,
   )
   const keptWriting =
-    review.dialog === 'submit' && result.review.dialog !== 'submit' ? withoutWritingField(textsKept, reviewFieldKey({ _tag: 'Summary' })) : textsKept
+    review.dialog === 'submit' && counted.dialog !== 'submit' ? withoutWritingField(textsKept, reviewFieldKey({ _tag: 'Summary' })) : textsKept
   const writing = focused === undefined ? keptWriting : withWritingMode(keptWriting, reviewFieldKey(focused.field), 'write')
-  const settled = withoutMissingChoosingLines(settleQuickApproval(result.review, facts))
+  const settled = withoutMissingChoosingLines(settleQuickApproval(counted, facts))
   return { review: writing === settled.writing ? settled : { ...settled, writing }, asks: result.asks }
 }

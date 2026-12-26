@@ -135,4 +135,5 @@ export const sharedEntryContextKey = (context: ReviewContext): string =>
     reactionPicker: context.review.reactionPicker,
     handedOff: context.review.handedOff,
     choosingLines: context.review.choosingLines,
+    writingPeople: context.writingPeople ?? [],
   })

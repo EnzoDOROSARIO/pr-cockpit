@@ -25,6 +25,7 @@ import { prCockpitPullRequestsLinkedThreads } from './contracts/pull-request-lin
 import { prCockpitPullRequestsList } from './contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
 import { prCockpitPullRequestsReviewerCandidates, prCockpitPullRequestsWriteReview } from './contracts/pull-request-review-contracts.ts'
+import { prCockpitPullRequestsWritingCompletion } from './contracts/writing-completion-contract.ts'
 import { prCockpitPullRequestsStartThread } from './contracts/pull-request-start-thread-contract.ts'
 import { prCockpitPullRequestsSetFileViewed, prCockpitPullRequestsViewedFiles } from './contracts/pull-request-viewed-files-contract.ts'
 import { prCockpitReviewRequestCount } from './contracts/review-request-count-contract.ts'
@@ -47,6 +48,7 @@ import { readPullRequestChangedImage } from './server/pull-requests/pull-request
 import { readPullRequestFileText } from './server/pull-requests/pull-request-file-text.ts'
 import { readPullRequestFileDiff } from './server/pull-requests/pull-request-file-diff.ts'
 import { readPullRequestImage } from './server/pull-requests/pull-request-image.ts'
+import { readWritingCompletion } from './server/pull-requests/writing-completion.ts'
 import { PullRequestList } from './server/pull-requests/pull-request-list.ts'
 import { PullRequestReviews } from './server/pull-requests/pull-request-reviews.ts'
 import { PullRequestThreadStart } from './server/pull-requests/pull-request-thread-start.ts'
@@ -140,6 +142,7 @@ export default definePlugin({
       contribute(prCockpitPullRequestsFileText).impl({ name: 'pr-cockpit', run: input => readPullRequestFileText(registry, input) }),
       contribute(prCockpitPullRequestsFileDiff).impl({ name: 'pr-cockpit', run: input => readPullRequestFileDiff(registry, input) }),
       contribute(prCockpitPullRequestsReviewerCandidates).impl({ name: 'pr-cockpit', run: input => pullRequestReviews.reviewerCandidates(input) }),
+      contribute(prCockpitPullRequestsWritingCompletion).impl({ name: 'pr-cockpit', run: input => readWritingCompletion(registry, input) }),
       contribute(prCockpitPullRequestsWriteReview).impl({ name: 'pr-cockpit', run: input => pullRequestReviews.write(input) }),
       contribute(prCockpitPullRequestsRunAction).impl({ name: 'pr-cockpit', run: input => pullRequestActions.run(input) }),
       contribute(prCockpitPullRequestsLinkedThreads).impl({

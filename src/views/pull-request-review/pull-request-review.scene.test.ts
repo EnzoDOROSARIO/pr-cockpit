@@ -68,7 +68,7 @@ import {
 import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
 import { useBrowserPage } from '../testing/browser-page.ts'
 import { noReviewDrafts } from './review-drafts-change.ts'
-import { ReviewMessage } from './pull-request-review-message.ts'
+import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
 import type { ReviewDrafts, ReviewField } from './pull-request-review-message.ts'
 import { reviewing } from './review-context.ts'
 import { ViewButtonRef } from './closed-text-view.ts'
@@ -76,6 +76,7 @@ import { keepReviewDrafts, readReviewDrafts } from './review-drafts-storage.ts'
 import { findingOf } from './review-finding.ts'
 import { initialReviewState } from './pull-request-review-state.ts'
 import { LineCommentButton } from './line-comment-button.ts'
+import { FindWritingCompletion, InsertWritingCompletion, ReadWritingCaret, WaitWritingCompletion } from './writing-completion-commands.ts'
 import { PullRequestImageProps } from '../components/pull-request-image.ts'
 
 afterEach(() => {
@@ -83,6 +84,8 @@ afterEach(() => {
 })
 
 const target = makePullRequestTarget(7)
+const line2Field: ReviewField = { _tag: 'Line', anchor: { path: 'src/queue.ts', start: null, end: { side: 'new', line: 2 } }, quote: '' }
+const line2Key = reviewFieldKey(line2Field)
 const seenHead = FIXTURE_HEAD_SHA
 const pushedHead = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567'
 const detail = makePullRequestDetail({ number: 7, title: 'Add the merge queue', headSha: seenHead })
@@ -191,6 +194,37 @@ const verdictSentenceClassOf = (s: PanelScene, id: string) => {
 
 const conversationScene = (activity: PullRequestActivity, threads: ReadonlyArray<LinkedThread> = []) =>
   Effect.map(panelScene(threads, { activity }), s => settleActivityRead(s.click(button('Conversation')), activity))
+
+const openReferenceCompletionAtOpening = () =>
+  Effect.gen(function* () {
+    const s = yield* conversationScene(makePullRequestActivity())
+    const box = textbox('Comment on the pull request')
+    const request = { id: 1, kind: 'reference', query: 're' } as const
+    s.type(box, '#re')
+      .expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request }))
+      .resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request })))
+      .expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'comment', request }))
+      .resolve(
+        FindWritingCompletion,
+        reviewing(
+          ReviewMessage.WritingCompletionFound({
+            fieldKey: 'comment',
+            request,
+            completion: {
+              _tag: 'Reference',
+              candidates: [
+                { number: 21, title: 'Retry storm', state: 'open' },
+                { number: 22, title: 'Retry cap', state: 'closed' },
+                { number: 23, title: 'Queue ledger', state: 'merged' },
+                { number: 24, title: 'Retry dashboard', state: 'open' },
+              ],
+              truncated: false,
+            },
+          }),
+        ),
+      )
+    return { s, box }
+  })
 
 const filesReadAt = (headSha: string, files: ReadonlyArray<PullRequestFile>) => {
   const output: PullRequestFilesOutput = { _tag: 'Found', files: { headSha, files, truncated: false }, fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT) }
@@ -5593,6 +5627,772 @@ describe('Pull request panel: loaded activity reaches Fix all and Files changed'
       line.expect(button('Choose lines')).toHaveAttribute('aria-pressed', 'false')
     }),
   )
+  it.effect('offers local people at once, then puts the forge answer after them', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity())
+      const box = textbox('Comment on the pull request')
+      const request = { id: 1, kind: 'mention', query: 'some' } as const
+      s.type(box, '@some')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request }))
+        .expect(Locator.attr('data-pr-writing-option', 'someone-else'))
+        .toExist()
+      s.expect(Locator.attr('data-pr-writing-option', 'someone-else')).toHaveAttribute('aria-selected', 'true')
+      s.expect(Locator.inside(Locator.attr('data-pr-review-form', 'Comment'), Locator.attr('role', 'status'))).toHaveText('1 result')
+      s.resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request })))
+      s.expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'comment', request }))
+      s.resolve(
+        FindWritingCompletion,
+        reviewing(
+          ReviewMessage.WritingCompletionFound({
+            fieldKey: 'comment',
+            request,
+            completion: {
+              _tag: 'Mention',
+              candidates: [
+                { login: 'someone-else', name: 'Someone Else' },
+                { login: 'grace', name: 'Grace Hopper' },
+              ],
+              truncated: false,
+            },
+          }),
+        ),
+      )
+      const options = s.all(Locator.attr('data-pr-writing-option')).map(node => node.attrs?.['data-pr-writing-option'])
+      expect(options).toEqual(['someone-else', 'grace'])
+      s.expect(Locator.attr('data-pr-writing-option', 'someone-else')).toHaveAttribute('aria-selected', 'true')
+      s.expect(Locator.inside(Locator.attr('data-pr-review-form', 'Comment'), Locator.attr('role', 'status'))).toHaveText('2 results')
+    }),
+  )
+
+  it.effect('completes a reference with listbox roles, arrow keys, Enter and a polite result count', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity())
+      const box = textbox('Comment on the pull request')
+      const request = { id: 1, kind: 'reference', query: 're' } as const
+      const answer = {
+        _tag: 'Reference' as const,
+        candidates: [
+          { number: 21, title: 'Retry storm', state: 'open' as const },
+          { number: 22, title: 'Retry cap', state: 'closed' as const },
+          { number: 23, title: 'Queue ledger', state: 'merged' as const },
+        ],
+        truncated: false,
+      }
+      s.type(box, '#re')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request }))
+        .resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request })))
+        .expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'comment', request }))
+        .resolve(FindWritingCompletion, reviewing(ReviewMessage.WritingCompletionFound({ fieldKey: 'comment', request, completion: answer })))
+        .expectNone()
+      const list = s.current.get(HtmlLocator.role('listbox'))
+      const listId = list.attrs?.['id']
+      const boxNode = s.current.get(box)
+      expect(boxNode.attrs?.['aria-autocomplete']).toBe('list')
+      expect(boxNode.attrs?.['aria-expanded']).toBe('true')
+      expect(boxNode.attrs?.['aria-controls']).toBe(listId)
+      expect(boxNode.attrs?.['aria-activedescendant']).toBe(s.current.get(Locator.attr('data-pr-writing-option', '21')).attrs?.['id'])
+      expect(list.attrs?.['aria-label']).toBe('Issues and pull requests')
+      s.expect(Locator.attr('data-pr-writing-option', '21')).toHaveAttribute('aria-selected', 'true')
+      s.expect(Locator.inside(Locator.attr('data-pr-review-form', 'Comment'), Locator.attr('role', 'status'))).toHaveText('3 results')
+
+      s.keydown(box, 'ArrowDown')
+      s.expectDefaultPrevented(true)
+      s.expect(Locator.attr('data-pr-writing-option', '22')).toHaveAttribute('aria-selected', 'true')
+      s.keydown(box, 'ArrowUp')
+      s.expectDefaultPrevented(true)
+      s.expect(Locator.attr('data-pr-writing-option', '21')).toHaveAttribute('aria-selected', 'true')
+      const insert = InsertWritingCompletion.make({ fieldKey: 'comment', start: 0, end: 3, replacement: '#21 ', expected: '#re' })
+      s.keydown(box, 'Enter')
+      s.expectDefaultPrevented(true)
+      s.expectExact(insert).resolve(InsertWritingCompletion, reviewing(ReviewMessage.CompletedWritingInsertion({ fieldKey: 'comment' })))
+      s.expect(HtmlLocator.role('listbox')).toBeAbsent()
+      s.expect(box).toHaveAttribute('aria-expanded', 'false')
+    }),
+  )
+
+  it.effect('inserts with Tab and submits with Ctrl+Enter while the completion list is open', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity())
+      const box = textbox('Comment on the pull request')
+      const request = { id: 1, kind: 'reference', query: 're' } as const
+      const answer = {
+        _tag: 'Reference' as const,
+        candidates: [{ number: 22, title: 'Retry cap', state: 'closed' as const }],
+        truncated: false,
+      }
+      s.type(box, '#re')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request }))
+        .resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request })))
+        .expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'comment', request }))
+        .resolve(FindWritingCompletion, reviewing(ReviewMessage.WritingCompletionFound({ fieldKey: 'comment', request, completion: answer })))
+      const insert = InsertWritingCompletion.make({ fieldKey: 'comment', start: 0, end: 3, replacement: '#22 ', expected: '#re' })
+      s.keydown(box, 'Tab')
+      s.expectDefaultPrevented(true)
+      s.expectExact(insert).resolve(InsertWritingCompletion, reviewing(ReviewMessage.CompletedWritingInsertion({ fieldKey: 'comment' })))
+      s.expect(HtmlLocator.role('listbox')).toBeAbsent()
+
+      const submit = yield* conversationScene(makePullRequestActivity())
+      const submitBox = textbox('Comment on the pull request')
+      const write = { _tag: 'Comment', body: '#re' } as const
+      submit
+        .type(submitBox, '#re')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request }))
+        .resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request })))
+        .expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'comment', request }))
+        .resolve(FindWritingCompletion, reviewing(ReviewMessage.WritingCompletionFound({ fieldKey: 'comment', request, completion: answer })))
+      submit.keydown(submitBox, 'Enter', { ctrl: true })
+      submit.expectDefaultPrevented(true)
+      submit.expectExact(written(write)).resolve(WritePullRequestReview, accepted(write))
+      settleConversationAgain(submit, makePullRequestActivity({ comments: [makePullRequestComment({ body: '#re' })] }))
+    }),
+  )
+
+  it.effect('closes the list with Escape and keeps it closed for the same word while closed-list keys stay native', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity())
+      const box = textbox('Comment on the pull request')
+      const request = { id: 1, kind: 'reference', query: 're' } as const
+      s.type(box, '#re')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request }))
+        .resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request })))
+        .expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'comment', request }))
+        .resolve(
+          FindWritingCompletion,
+          reviewing(
+            ReviewMessage.WritingCompletionFound({
+              fieldKey: 'comment',
+              request,
+              completion: { _tag: 'Reference', candidates: [{ number: 21, title: 'Retry storm', state: 'open' }], truncated: false },
+            }),
+          ),
+        )
+      s.keydown(box, 'Escape')
+      s.expectDefaultPrevented(true)
+      s.expect(HtmlLocator.role('listbox')).toBeAbsent()
+      s.expect(box).toHaveAttribute('aria-expanded', 'false')
+      s.expect(box).toHaveValue('#re')
+      s.type(box, '#ret').expectNone()
+      s.expect(HtmlLocator.role('listbox')).toBeAbsent()
+
+      const closed = yield* conversationScene(makePullRequestActivity())
+      const closedBox = textbox('Comment on the pull request')
+      closed.type(closedBox, 'hello').expectNone()
+      closed.keydown(closedBox, 'ArrowDown').expectIgnored().expectDefaultPrevented(false)
+      closed.keydown(closedBox, 'ArrowUp').expectIgnored().expectDefaultPrevented(false)
+      closed.keydown(closedBox, 'Tab').expectIgnored().expectDefaultPrevented(false)
+      closed.keydown(closedBox, 'Enter').expectIgnored().expectDefaultPrevented(false)
+    }),
+  )
+
+  it.effect('replaces the word in the middle when its row is clicked and keeps the rest of the text', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity())
+      const box = textbox('Comment on the pull request')
+      const request = { id: 1, kind: 'reference', query: 're' } as const
+      s.type(box, 'say #re now').expectNone()
+      s.fire(box, 'keyup', {
+        key: 'e',
+        shift: false,
+        ctrl: false,
+        alt: false,
+        meta: false,
+        composing: false,
+        repeat: false,
+        editable: true,
+        selectionStart: 7,
+        selectionEnd: 7,
+      })
+      s.expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request }))
+      s.resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request })))
+      s.expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'comment', request }))
+      s.resolve(
+        FindWritingCompletion,
+        reviewing(
+          ReviewMessage.WritingCompletionFound({
+            fieldKey: 'comment',
+            request,
+            completion: {
+              _tag: 'Reference',
+              candidates: [{ number: 22, title: 'Retry cap', state: 'closed' }],
+              truncated: false,
+            },
+          }),
+        ),
+      )
+      const insert = InsertWritingCompletion.make({ fieldKey: 'comment', start: 4, end: 7, replacement: '#22 ', expected: '#re' })
+      s.click(Locator.attr('data-pr-writing-option', '22'))
+      s.expectExact(insert).resolve(InsertWritingCompletion, reviewing(ReviewMessage.CompletedWritingInsertion({ fieldKey: 'comment' })))
+      s.type(box, 'say #22  now')
+      s.expect(box).toHaveValue('say #22  now')
+      s.expect(HtmlLocator.role('listbox')).toBeAbsent()
+    }),
+  )
+
+  it.effect('closes the list when the forge fails without showing an error, while local people remain', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity())
+      const box = textbox('Comment on the pull request')
+      const request = { id: 1, kind: 'reference', query: 're' } as const
+      s.type(box, '#re')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request }))
+        .resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request })))
+        .expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'comment', request }))
+        .resolve(FindWritingCompletion, reviewing(ReviewMessage.WritingCompletionFound({ fieldKey: 'comment', request, completion: null })))
+        .expectNone()
+      s.expect(HtmlLocator.role('listbox')).toBeAbsent()
+      s.expect(box).toHaveAttribute('aria-expanded', 'false')
+      s.expect(box).toHaveValue('#re')
+      s.expect(Locator.inside(Locator.attr('data-pr-review-form', 'Comment'), Locator.attr('role', 'alert'))).toBeAbsent()
+
+      const mention = yield* conversationScene(makePullRequestActivity())
+      const mentionBox = textbox('Comment on the pull request')
+      const mentionRequest = { id: 1, kind: 'mention', query: 'some' } as const
+      mention
+        .type(mentionBox, '@some')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request: mentionRequest }))
+        .resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request: mentionRequest })))
+        .expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'comment', request: mentionRequest }))
+        .resolve(FindWritingCompletion, reviewing(ReviewMessage.WritingCompletionFound({ fieldKey: 'comment', request: mentionRequest, completion: null })))
+        .expectNone()
+      mention.expect(Locator.attr('data-pr-writing-option', 'someone-else')).toExist()
+      mention.expect(Locator.inside(Locator.attr('data-pr-review-form', 'Comment'), Locator.attr('role', 'alert'))).toBeAbsent()
+      mention.expect(Locator.attr('data-pr-writing-searching')).toBeAbsent()
+    }),
+  )
+
+  it.effect('closes the completion list with Escape inside the Submit review dialog', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene()
+      const summaryBox = inSubmitDialog('textbox', 'Review summary')
+      const request = { id: 1, kind: 'reference', query: 're' } as const
+      s.click(button('Submit review'))
+        .type(summaryBox, '#re')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: 'summary', request }))
+        .resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'summary', request })))
+        .expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'summary', request }))
+        .resolve(
+          FindWritingCompletion,
+          reviewing(
+            ReviewMessage.WritingCompletionFound({
+              fieldKey: 'summary',
+              request,
+              completion: { _tag: 'Reference', candidates: [{ number: 21, title: 'Retry storm', state: 'open' }], truncated: false },
+            }),
+          ),
+        )
+      const hiddenListbox = HtmlLocator.role('listbox', { hidden: true })
+      s.expect(hiddenListbox).toExist()
+      s.keydown(summaryBox, 'Escape')
+      s.expectDefaultPrevented(true)
+      s.expect(hiddenListbox).toBeAbsent()
+      s.expect(Locator.attr('data-pr-submit-review')).toExist()
+      s.expect(summaryBox).toHaveValue('#re')
+      s.type(summaryBox, '#ret').expectNone()
+      s.expect(hiddenListbox).toBeAbsent()
+      s.expect(Locator.attr('data-pr-submit-review')).toExist()
+    }),
+  )
+  it.effect('redraws a memoized Reply entry when its completion list opens and receives an answer', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity({ threads: [makeReviewThread()] }))
+      const box = textbox('Reply to the thread on src/queue.ts, line 2')
+      const request = { id: 1, kind: 'reference', query: 're' } as const
+      s.click(button('Reply'))
+        .resolve(...focused)
+        .type(box, '#re')
+      s.expectExact(WaitWritingCompletion.make({ fieldKey: 'reply:thread-1', request }))
+      s.resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'reply:thread-1', request })))
+      s.expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'reply:thread-1', request }))
+      s.resolve(
+        FindWritingCompletion,
+        reviewing(
+          ReviewMessage.WritingCompletionFound({
+            fieldKey: 'reply:thread-1',
+            request,
+            completion: {
+              _tag: 'Reference',
+              candidates: [{ number: 21, title: 'Retry storm', state: 'open' }],
+              truncated: false,
+            },
+          }),
+        ),
+      )
+      s.expect(inThread('thread-1', Locator.attr('data-pr-writing-option', '21'))).toExist()
+      s.expect(inThread('thread-1', HtmlLocator.role('listbox'))).toExist()
+    }),
+  )
+  it.effect('keeps Enter, Tab and arrows native while the open list has no row, and closes it with Escape', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity())
+      const box = textbox('Comment on the pull request')
+      const request = { id: 1, kind: 'reference', query: 'zz' } as const
+      s.type(box, '#zz').expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request }))
+      s.expect(HtmlLocator.role('listbox')).toExist()
+      s.expect(Locator.attr('data-pr-writing-searching')).toExist()
+      s.keydown(box, 'ArrowDown').expectIgnored().expectDefaultPrevented(false)
+      s.keydown(box, 'Enter').expectIgnored().expectDefaultPrevented(false)
+      s.keydown(box, 'Tab').expectIgnored().expectDefaultPrevented(false)
+      s.keydown(box, 'Escape').expectDefaultPrevented(true)
+      s.expect(HtmlLocator.role('listbox')).toBeAbsent()
+      s.expect(box).toHaveValue('#zz')
+      s.resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request }))).expectNone()
+      s.expect(HtmlLocator.role('listbox')).toBeAbsent()
+
+      const noMatches = yield* conversationScene(makePullRequestActivity())
+      const noMatchesBox = textbox('Comment on the pull request')
+      const noMatchesRequest = { id: 1, kind: 'reference', query: 're' } as const
+      noMatches
+        .type(noMatchesBox, '#re')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request: noMatchesRequest }))
+        .resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request: noMatchesRequest })))
+        .expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'comment', request: noMatchesRequest }))
+        .resolve(
+          FindWritingCompletion,
+          reviewing(
+            ReviewMessage.WritingCompletionFound({
+              fieldKey: 'comment',
+              request: noMatchesRequest,
+              completion: { _tag: 'Reference', candidates: [], truncated: false },
+            }),
+          ),
+        )
+      noMatches.expect(HtmlLocator.role('listbox')).toExist()
+      noMatches.expect(Locator.text('No matches')).toExist()
+      noMatches.keydown(noMatchesBox, 'Escape').expectDefaultPrevented(true)
+      noMatches.expect(HtmlLocator.role('listbox')).toBeAbsent()
+      noMatches.expect(noMatchesBox).toHaveValue('#re')
+
+      const line = yield* filesScene()
+      line.click(button('Comment on line 2')).resolve(...focused)
+      line.click(button('Choose lines')).expect(button('Choose lines')).toHaveAttribute('aria-pressed', 'true')
+      const lineBox = textbox('Comment on line 2')
+      const lineRequest = { id: 1, kind: 'reference', query: 'zz' } as const
+      line
+        .type(lineBox, '#zz')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: line2Key, request: lineRequest }))
+        .resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: line2Key, request: lineRequest })))
+        .expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: line2Key, request: lineRequest }))
+        .resolve(FindWritingCompletion, reviewing(ReviewMessage.WritingCompletionFound({ fieldKey: line2Key, request: lineRequest, completion: null })))
+      line.expect(HtmlLocator.role('listbox')).toBeAbsent()
+      line.keydown(lineBox, 'Escape').expectDefaultPrevented(true)
+      line.expect(button('Choose lines')).toHaveAttribute('aria-pressed', 'false')
+      line.expect(lineBox).toHaveValue('#zz')
+    }),
+  )
+
+  it.effect('does not let the document Escape listener cancel Choose lines when the open list took Escape', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene()
+      s.click(button('Comment on line 2')).resolve(...focused)
+      s.click(button('Choose lines')).expect(button('Choose lines')).toHaveAttribute('aria-pressed', 'true')
+      const box = textbox('Comment on line 2')
+      const request = { id: 1, kind: 'reference', query: 're' } as const
+      s.type(box, '#re')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: line2Key, request }))
+        .resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: line2Key, request })))
+        .expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: line2Key, request }))
+        .resolve(
+          FindWritingCompletion,
+          reviewing(
+            ReviewMessage.WritingCompletionFound({
+              fieldKey: line2Key,
+              request,
+              completion: {
+                _tag: 'Reference',
+                candidates: [{ number: 21, title: 'Retry storm', state: 'open' }],
+                truncated: false,
+              },
+            }),
+          ),
+        )
+      s.expect(HtmlLocator.role('listbox')).toExist()
+      s.keydown(box, 'Escape').expectDefaultPrevented(true)
+      s.expect(HtmlLocator.role('listbox')).toBeAbsent()
+      s.expect(button('Choose lines')).toHaveAttribute('aria-pressed', 'true')
+      s.expect(Locator.attr('data-pr-review-form', 'Line')).toExist()
+      s.fireDocument('keydown', { key: 'Escape', defaultPrevented: true }).expectIgnored()
+      s.expect(button('Choose lines')).toHaveAttribute('aria-pressed', 'true')
+      s.fireDocument('keydown', { key: 'Escape' }).expectNone()
+      s.expect(button('Choose lines')).toHaveAttribute('aria-pressed', 'false')
+    }),
+  )
+
+  it.effect('closes the list on blur, drops its waiting request and reopens it with a click back in the word', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity())
+      const box = textbox('Comment on the pull request')
+      const first = { id: 1, kind: 'reference', query: 're' } as const
+      s.type(box, '#re').expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request: first }))
+      s.expect(HtmlLocator.role('listbox')).toExist()
+      s.blur(box)
+      s.expect(HtmlLocator.role('listbox')).toBeAbsent()
+      s.expect(box).toHaveValue('#re')
+      s.resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request: first }))).expectNone()
+      s.expect(HtmlLocator.role('listbox')).toBeAbsent()
+
+      s.click(box)
+      s.resolve(ReadWritingCaret, reviewing(ReviewMessage.WritingCaretMoved({ fieldKey: 'comment', caret: 3, selectionEnd: 3, localPeople: [] })))
+      const second = { id: 2, kind: 'reference', query: 're' } as const
+      s.expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request: second }))
+      s.expect(HtmlLocator.role('listbox')).toExist()
+      s.resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request: second })))
+      s.expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'comment', request: second }))
+      s.resolve(
+        FindWritingCompletion,
+        reviewing(
+          ReviewMessage.WritingCompletionFound({
+            fieldKey: 'comment',
+            request: second,
+            completion: { _tag: 'Reference', candidates: [{ number: 21, title: 'Retry storm', state: 'open' }], truncated: false },
+          }),
+        ),
+      )
+      s.expect(HtmlLocator.role('listbox')).toExist()
+    }),
+  )
+
+  it.effect('keeps only one completion list open when typing in a second field, and groups waits by field', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity({ threads: [makeReviewThread()] }))
+      const commentBox = textbox('Comment on the pull request')
+      const replyBox = textbox('Reply to the thread on src/queue.ts, line 2')
+      s.click(button('Reply')).resolve(...focused)
+      const first = { id: 1, kind: 'mention', query: 's' } as const
+      const second = { id: 2, kind: 'mention', query: 'r' } as const
+      s.type(commentBox, '@s').expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request: first }))
+      s.expect(Locator.inside(Locator.attr('data-pr-review-form', 'Comment'), HtmlLocator.role('listbox'))).toExist()
+      s.type(replyBox, '@r')
+      s.expect(HtmlLocator.role('listbox')).toExist()
+      s.expect(Locator.inside(Locator.attr('data-pr-review-form', 'Comment'), HtmlLocator.role('listbox'))).toBeAbsent()
+      s.expect(Locator.inside(Locator.attr('data-pr-review-form', 'Reply'), HtmlLocator.role('listbox'))).toExist()
+      const waits = s.current.pending.filter(entry => entry.command.name === 'pr-cockpit/WaitWritingCompletion')
+      expect(waits).toHaveLength(2)
+      expect(waits.map(entry => entry.command.args)).toContainEqual({ fieldKey: 'reply:thread-1', request: second })
+      expect(new Set(waits.map(entry => entry.command.groupKey)).size).toBe(2)
+      s.resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request: first })))
+      s.resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'reply:thread-1', request: second })))
+      s.expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'reply:thread-1', request: second }))
+      s.resolve(FindWritingCompletion, reviewing(ReviewMessage.WritingCompletionFound({ fieldKey: 'reply:thread-1', request: second, completion: null })))
+    }),
+  )
+
+  it.effect('uses the real field selection after compositionend instead of guessing the end of the text', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity()
+      const drafts: ReviewDrafts = { ...noReviewDrafts, texts: [{ field: { _tag: 'Comment' }, text: 'caf here, cc @ali' }] }
+      const s = settleActivityRead((yield* panelSceneOf(detail, [], { drafts })).click(button('Conversation')), activity)
+      const box = textbox('Comment on the pull request')
+      s.expect(box).toHaveValue('caf here, cc @ali')
+      s.fire(box, 'keyup', {
+        key: 'f',
+        shift: false,
+        ctrl: false,
+        alt: false,
+        meta: false,
+        composing: false,
+        repeat: false,
+        editable: true,
+        selectionStart: 3,
+        selectionEnd: 3,
+      }).expectNone()
+      s.fire(box, 'input', { value: 'café here, cc @ali', composing: true, inputType: 'insertCompositionText' })
+      s.expect(box).toHaveValue('café here, cc @ali')
+      s.expect(HtmlLocator.role('listbox')).toBeAbsent()
+      s.compositionEnd(box, 'café here, cc @ali')
+      expect(s.current.pending.filter(entry => entry.command.name === 'pr-cockpit/ReadWritingCaret')).toHaveLength(1)
+      expect(s.current.pending.filter(entry => entry.command.name === 'pr-cockpit/WaitWritingCompletion')).toHaveLength(0)
+      s.resolve(ReadWritingCaret, reviewing(ReviewMessage.WritingCaretMoved({ fieldKey: 'comment', caret: 4, selectionEnd: 4, localPeople: [] })))
+      s.expect(HtmlLocator.role('listbox')).toBeAbsent()
+      s.expect(box).toHaveValue('café here, cc @ali')
+      s.keydown(box, 'Enter').expectIgnored().expectDefaultPrevented(false)
+      expect(s.current.pending).toHaveLength(0)
+    }),
+  )
+
+  it.effect('follows composing input and filters the list while composing, ignoring composing keys and inserting the word once on a row tap', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({
+        comments: [makePullRequestComment({ id: 'alice-comment', author: { login: 'alice', avatarUrl: '' } })],
+      })
+      const s = yield* conversationScene(activity)
+      const box = textbox('Comment on the pull request')
+      const request = { id: 1, kind: 'mention', query: '' } as const
+      s.type(box, '@', { composing: true }).expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request }))
+      s.expect(HtmlLocator.role('listbox')).toExist()
+      s.resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request })))
+      s.expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'comment', request }))
+      s.resolve(
+        FindWritingCompletion,
+        reviewing(
+          ReviewMessage.WritingCompletionFound({
+            fieldKey: 'comment',
+            request,
+            completion: { _tag: 'Mention', candidates: [], truncated: false },
+          }),
+        ),
+      )
+      s.type(box, '@a', { composing: true })
+      s.expect(HtmlLocator.role('listbox')).toExist()
+      s.type(box, '@al', { composing: true })
+      s.expect(HtmlLocator.role('listbox')).toExist()
+      s.expect(Locator.attr('data-pr-writing-option', 'alice')).toExist()
+      s.expect(Locator.attr('data-pr-writing-option', 'grace')).toBeAbsent()
+      s.keydown(box, 'Enter', { composing: true }).expectIgnored().expectDefaultPrevented(false)
+      s.expect(box).toHaveValue('@al')
+      s.fire(box, 'keyup', {
+        key: 'l',
+        shift: false,
+        ctrl: false,
+        alt: false,
+        meta: false,
+        composing: true,
+        repeat: false,
+        editable: true,
+        selectionStart: 3,
+        selectionEnd: 3,
+      }).expectIgnored()
+      expect(s.current.pending).toHaveLength(0)
+      s.click(Locator.attr('data-pr-writing-option', 'alice'))
+      s.expectExact(InsertWritingCompletion.make({ fieldKey: 'comment', start: 0, end: 3, replacement: '@alice ', expected: '@al', composing: true }))
+      s.resolve(InsertWritingCompletion, reviewing(ReviewMessage.CompletedWritingInsertion({ fieldKey: 'comment' })))
+      s.expect(HtmlLocator.role('listbox')).toBeAbsent()
+    }),
+  )
+
+  it.effect('keeps the first pointer position at opening as a reference so a resting pointer cannot choose a row, and selects on a real move', () =>
+    Effect.gen(function* () {
+      const resting = yield* openReferenceCompletionAtOpening()
+      resting.s.fire(Locator.attr('data-pr-writing-option', '24'), 'mouseenter', { x: 40, y: 50 })
+      resting.s.expect(Locator.attr('data-pr-writing-option', '21')).toHaveAttribute('aria-selected', 'true')
+      resting.s.expect(Locator.attr('data-pr-writing-option', '24')).toHaveAttribute('aria-selected', 'false')
+      resting.s.keydown(resting.box, 'Enter').expectDefaultPrevented(true)
+      resting.s
+        .expectExact(InsertWritingCompletion.make({ fieldKey: 'comment', start: 0, end: 3, replacement: '#21 ', expected: '#re' }))
+        .resolve(InsertWritingCompletion, reviewing(ReviewMessage.CompletedWritingInsertion({ fieldKey: 'comment' })))
+      resting.s.expect(HtmlLocator.role('listbox')).toBeAbsent()
+
+      const moved = yield* openReferenceCompletionAtOpening()
+      moved.s.fire(Locator.attr('data-pr-writing-option', '24'), 'mousemove', {})
+      moved.s.expect(Locator.attr('data-pr-writing-option', '24')).toHaveAttribute('aria-selected', 'true')
+      moved.s.expect(Locator.attr('data-pr-writing-option', '21')).toHaveAttribute('aria-selected', 'false')
+    }),
+  )
+
+  it.effect('prevents mousedown on the whole list outside rows so the list stays open and focus stays in the field', () =>
+    Effect.gen(function* () {
+      const pointer = { button: 0, x: 10, y: 10, ctrl: false, shift: false, alt: false, meta: false, pointerType: 'mouse' }
+      const s = yield* conversationScene(makePullRequestActivity())
+      const box = textbox('Comment on the pull request')
+      const request = { id: 1, kind: 'reference', query: 're' } as const
+      s.type(box, '#re')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request }))
+        .resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request })))
+        .expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'comment', request }))
+        .resolve(
+          FindWritingCompletion,
+          reviewing(
+            ReviewMessage.WritingCompletionFound({
+              fieldKey: 'comment',
+              request,
+              completion: { _tag: 'Reference', candidates: [], truncated: false },
+            }),
+          ),
+        )
+      s.expect(Locator.text('No matches')).toExist()
+      s.fire(Locator.text('No matches'), 'mousedown', pointer).expectDefaultPrevented(true).expectNone()
+      s.expect(HtmlLocator.role('listbox')).toExist()
+      s.fire(HtmlLocator.role('listbox'), 'mousedown', pointer).expectDefaultPrevented(true).expectNone()
+      s.expect(HtmlLocator.role('listbox')).toExist()
+
+      const searching = yield* conversationScene(makePullRequestActivity())
+      const searchingBox = textbox('Comment on the pull request')
+      const searchingRequest = { id: 1, kind: 'reference', query: 'zz' } as const
+      searching
+        .type(searchingBox, '#zz')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request: searchingRequest }))
+        .expect(HtmlLocator.role('listbox'))
+        .toExist()
+      const searchingText = Locator.inside(HtmlLocator.role('listbox'), Locator.text('Searching…'))
+      searching.expect(searchingText).toExist()
+      searching.fire(searchingText, 'mousedown', pointer).expectDefaultPrevented(true)
+      searching.expect(HtmlLocator.role('listbox')).toExist()
+      searching.resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request: searchingRequest })))
+      searching.expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'comment', request: searchingRequest }))
+      searching.resolve(
+        FindWritingCompletion,
+        reviewing(
+          ReviewMessage.WritingCompletionFound({
+            fieldKey: 'comment',
+            request: searchingRequest,
+            completion: { _tag: 'Reference', candidates: [], truncated: false },
+          }),
+        ),
+      )
+    }),
+  )
+
+  it.effect('moves selection on repeated arrow keys while repeated submit, insert and close stay stopped', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity())
+      const box = textbox('Comment on the pull request')
+      const request = { id: 1, kind: 'reference', query: 're' } as const
+      s.type(box, '#re')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request }))
+        .resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request })))
+        .expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'comment', request }))
+        .resolve(
+          FindWritingCompletion,
+          reviewing(
+            ReviewMessage.WritingCompletionFound({
+              fieldKey: 'comment',
+              request,
+              completion: {
+                _tag: 'Reference',
+                candidates: [
+                  { number: 21, title: 'Retry storm', state: 'open' },
+                  { number: 22, title: 'Retry cap', state: 'closed' },
+                  { number: 23, title: 'Queue ledger', state: 'merged' },
+                ],
+                truncated: false,
+              },
+            }),
+          ),
+        )
+      s.keydown(box, 'ArrowDown', { repeat: true }).expectDefaultPrevented(true)
+      s.expect(Locator.attr('data-pr-writing-option', '22')).toHaveAttribute('aria-selected', 'true')
+      s.keydown(box, 'ArrowDown', { repeat: true }).expectDefaultPrevented(true)
+      s.expect(Locator.attr('data-pr-writing-option', '23')).toHaveAttribute('aria-selected', 'true')
+      s.keydown(box, 'Enter', { repeat: true }).expectIgnored().expectDefaultPrevented(false)
+      s.keydown(box, 'Tab', { repeat: true }).expectIgnored().expectDefaultPrevented(false)
+      s.keydown(box, 'Escape', { repeat: true }).expectIgnored().expectDefaultPrevented(false)
+      s.expect(HtmlLocator.role('listbox')).toExist()
+      s.expect(Locator.attr('data-pr-writing-option', '23')).toHaveAttribute('aria-selected', 'true')
+      expect(s.current.pending).toHaveLength(0)
+    }),
+  )
+
+  it.effect('leaves arrows with Shift, Cmd, Ctrl or Alt to the text', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity())
+      const box = textbox('Comment on the pull request')
+      const request = { id: 1, kind: 'reference', query: 're' } as const
+      s.type(box, '#re')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request }))
+        .resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request })))
+        .expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'comment', request }))
+        .resolve(
+          FindWritingCompletion,
+          reviewing(
+            ReviewMessage.WritingCompletionFound({
+              fieldKey: 'comment',
+              request,
+              completion: {
+                _tag: 'Reference',
+                candidates: [
+                  { number: 21, title: 'Retry storm', state: 'open' },
+                  { number: 22, title: 'Retry cap', state: 'closed' },
+                ],
+                truncated: false,
+              },
+            }),
+          ),
+        )
+      for (const modifier of ['shift', 'ctrl', 'meta', 'alt'] as const) {
+        s.keydown(box, 'ArrowDown', { [modifier]: true })
+          .expectIgnored()
+          .expectDefaultPrevented(false)
+        s.expect(Locator.attr('data-pr-writing-option', '21')).toHaveAttribute('aria-selected', 'true')
+        s.expect(Locator.attr('data-pr-writing-option', '22')).toHaveAttribute('aria-selected', 'false')
+        s.expect(HtmlLocator.role('listbox')).toExist()
+      }
+    }),
+  )
+
+  it.effect('closes the list when a selection is not an empty caret', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity())
+      const box = textbox('Comment on the pull request')
+      const request = { id: 1, kind: 'reference', query: 're' } as const
+      s.type(box, '#re')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request }))
+        .resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request })))
+        .expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'comment', request }))
+        .resolve(
+          FindWritingCompletion,
+          reviewing(
+            ReviewMessage.WritingCompletionFound({
+              fieldKey: 'comment',
+              request,
+              completion: {
+                _tag: 'Reference',
+                candidates: [{ number: 21, title: 'Retry storm', state: 'open' }],
+                truncated: false,
+              },
+            }),
+          ),
+        )
+      s.expect(HtmlLocator.role('listbox')).toExist()
+      s.fire(box, 'keyup', {
+        key: 'ArrowRight',
+        shift: true,
+        ctrl: false,
+        alt: false,
+        meta: false,
+        composing: false,
+        repeat: false,
+        editable: true,
+        selectionStart: 0,
+        selectionEnd: 3,
+      })
+      s.expect(HtmlLocator.role('listbox')).toBeAbsent()
+      s.expect(box).toHaveAttribute('aria-expanded', 'false')
+      s.keydown(box, 'Enter').expectIgnored().expectDefaultPrevented(false)
+      s.keydown(box, 'Tab').expectIgnored().expectDefaultPrevented(false)
+      expect(s.current.pending).toHaveLength(0)
+    }),
+  )
+
+  it.effect('treats the first pointer position as a reference and moves the active row on a real mouse move', () =>
+    Effect.gen(function* () {
+      const s = yield* conversationScene(makePullRequestActivity())
+      const box = textbox('Comment on the pull request')
+      const request = { id: 1, kind: 'reference', query: 're' } as const
+      s.type(box, '#re')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: 'comment', request }))
+        .resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request })))
+        .expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: 'comment', request }))
+        .resolve(
+          FindWritingCompletion,
+          reviewing(
+            ReviewMessage.WritingCompletionFound({
+              fieldKey: 'comment',
+              request,
+              completion: {
+                _tag: 'Reference',
+                candidates: [
+                  { number: 21, title: 'Retry storm', state: 'open' },
+                  { number: 22, title: 'Retry cap', state: 'closed' },
+                  { number: 23, title: 'Queue ledger', state: 'merged' },
+                ],
+                truncated: false,
+              },
+            }),
+          ),
+        )
+      s.fire(Locator.attr('data-pr-writing-option', '22'), 'mouseenter', { x: 10, y: 20 })
+      s.expect(Locator.attr('data-pr-writing-option', '21')).toHaveAttribute('aria-selected', 'true')
+      s.expect(Locator.attr('data-pr-writing-option', '22')).toHaveAttribute('aria-selected', 'false')
+      s.fire(Locator.attr('data-pr-writing-option', '22'), 'mousemove', {})
+      s.expect(Locator.attr('data-pr-writing-option', '22')).toHaveAttribute('aria-selected', 'true')
+      s.expect(Locator.attr('data-pr-writing-option', '21')).toHaveAttribute('aria-selected', 'false')
+      s.fire(Locator.attr('data-pr-writing-option', '23'), 'mouseenter', { x: 10, y: 20 })
+      s.expect(Locator.attr('data-pr-writing-option', '22')).toHaveAttribute('aria-selected', 'true')
+      s.expect(Locator.attr('data-pr-writing-option', '23')).toHaveAttribute('aria-selected', 'false')
+      s.fire(Locator.attr('data-pr-writing-option', '23'), 'mouseenter', { x: 12, y: 20 })
+      s.expect(Locator.attr('data-pr-writing-option', '23')).toHaveAttribute('aria-selected', 'true')
+      s.expect(Locator.attr('data-pr-writing-option', '22')).toHaveAttribute('aria-selected', 'false')
+    }),
+  )
 })
 
 describe('Pull request panel: cancelled fields keep their text', () => {
@@ -5636,6 +6436,37 @@ describe('Pull request panel: cancelled fields keep their text', () => {
         .toBeAbsent()
         .expect(box)
         .toBeAbsent()
+    }),
+  )
+
+  it.effect('closes an open completion list on Cancel and reopens the kept text with no list', () =>
+    Effect.gen(function* () {
+      const activity = makePullRequestActivity({ threads: [makeReviewThread()] })
+      const s = yield* conversationScene(activity)
+      const box = textbox('Reply to the thread on src/queue.ts, line 2')
+      const request = { id: 1, kind: 'mention', query: '' } as const
+      s.click(inThread('thread-1', button('Reply')))
+        .resolve(...focused)
+        .type(box, '@')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: 'reply:thread-1', request }))
+      s.expect(HtmlLocator.role('listbox')).toExist()
+      s.click(Locator.inside(Locator.attr('data-pr-review-form', 'Reply'), button('Cancel')))
+        .expect(box)
+        .toBeAbsent()
+        .expect(inThread('thread-1', Locator.attr('data-pr-closed-text', 'reply')))
+        .toHaveText(/Unfinished reply.*@/u)
+        .expect(HtmlLocator.role('listbox'))
+        .toBeAbsent()
+      s.resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: 'reply:thread-1', request }))).expectNone()
+      s.click(inThread('thread-1', button('Continue')))
+        .resolve(...focused)
+        .expect(box)
+        .toHaveValue('@')
+        .expect(Locator.inside(Locator.attr('data-pr-review-form', 'Reply'), HtmlLocator.role('listbox')))
+        .toBeAbsent()
+        .expect(box)
+        .toHaveAttribute('aria-expanded', 'false')
+        .expectNone()
     }),
   )
 

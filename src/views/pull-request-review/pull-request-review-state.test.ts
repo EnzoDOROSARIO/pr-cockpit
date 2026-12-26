@@ -29,7 +29,7 @@ import {
 } from './pull-request-review-state.ts'
 import type { PullRequestReviewState, ReviewAsk, ReviewFacts } from './pull-request-review-state.ts'
 import { cancelQuickApprovalArmed, quickApprovalStandingOf, settleQuickApproval } from './quick-approval.ts'
-import { writingModeOf } from './writing-state.ts'
+import { writingFieldOf, writingModeOf } from './writing-state.ts'
 
 const target = makePullRequestTarget(7)
 const facts: ReviewFacts = {
@@ -1662,5 +1662,68 @@ describe('writing modes follow the text and the dialog', () => {
     expect(writingModeOf(closed.review.writing, reviewFieldKey(summary))).toBe('write')
     const reopened = after(closed.review, ReviewMessage.OpenedDialog({ dialog: 'submit' }))
     expect(writingModeOf(reopened.review.writing, reviewFieldKey(summary))).toBe('write')
+  })
+})
+
+const waitAskOf = (step: { readonly asks: ReadonlyArray<ReviewAsk> }) => {
+  const ask = step.asks.find(each => each._tag === 'WaitWritingCompletion')
+  if (ask === undefined || ask._tag !== 'WaitWritingCompletion') {
+    throw new Error('expected WaitWritingCompletion')
+  }
+  return ask
+}
+const findAskOf = (step: { readonly asks: ReadonlyArray<ReviewAsk> }) => {
+  const ask = step.asks.find(each => each._tag === 'FindWritingCompletion')
+  if (ask === undefined || ask._tag !== 'FindWritingCompletion') {
+    throw new Error('expected FindWritingCompletion')
+  }
+  return ask
+}
+
+describe('reviewAfter: writing completion requests and other windows', () => {
+  it('keeps request ids unique when the field state is dropped and accepts only the matching request’s answer', () => {
+    const first = reviewAfter(initialReviewState, ReviewMessage.TypedText({ field: comment, text: '@gr', localPeople: [] }), facts)
+    const firstWait = waitAskOf(first)
+    expect(firstWait.request).toEqual({ id: 1, kind: 'mention', query: 'gr' })
+    const cleared = reviewAfter(first.review, ReviewMessage.TypedText({ field: comment, text: '', localPeople: [] }), facts)
+    expect(fieldTextOf(cleared.review, comment)).toBe('')
+    const second = reviewAfter(cleared.review, ReviewMessage.TypedText({ field: comment, text: '@gr', localPeople: [] }), facts)
+    const secondWait = waitAskOf(second)
+    expect(secondWait.request.id).toBe(2)
+
+    const staleReady = reviewAfter(second.review, ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request: firstWait.request }), facts)
+    expect(staleReady.review.writing).toBe(second.review.writing)
+    expect(staleReady.asks).toEqual([])
+
+    const ready = reviewAfter(second.review, ReviewMessage.WritingCompletionReady({ fieldKey: 'comment', request: secondWait.request }), facts)
+    expect(findAskOf(ready).request).toEqual(secondWait.request)
+    const completion = { _tag: 'Mention' as const, candidates: [{ login: 'grace', name: null }], truncated: false }
+    const wrongQuery = reviewAfter(
+      ready.review,
+      ReviewMessage.WritingCompletionFound({
+        fieldKey: 'comment',
+        request: { ...secondWait.request, query: 'other' },
+        completion,
+      }),
+      facts,
+    )
+    expect(wrongQuery.review.writing).toBe(ready.review.writing)
+    const answered = reviewAfter(ready.review, ReviewMessage.WritingCompletionFound({ fieldKey: 'comment', request: secondWait.request, completion }), facts)
+    expect(writingFieldOf(answered.review.writing, 'comment').answers).toEqual([
+      { _tag: 'Mention', query: 'gr', candidates: [{ login: 'grace', name: null }], truncated: false },
+    ])
+  })
+
+  it('closes the list and drops the wait when another window changes the text, while own typing keeps it', () => {
+    const typed = reviewAfter(initialReviewState, ReviewMessage.TypedText({ field: comment, text: '@gr', localPeople: [] }), facts)
+    const before = typed.review.drafts
+    const afterDraft: ReviewDrafts = { ...noReviewDrafts, texts: [{ field: comment, text: 'hello @gr world' }] }
+    const external = reviewAfter(typed.review, ReviewMessage.ChangedKeptDrafts({ change: { before, after: afterDraft } }), facts)
+    expect(fieldTextOf(external.review, comment)).toBe('hello @gr world')
+    expect(writingFieldOf(external.review.writing, 'comment')).toMatchObject({ completion: null, wait: null, queued: null })
+
+    const own = reviewAfter(typed.review, ReviewMessage.TypedText({ field: comment, text: '@grx', localPeople: [] }), facts)
+    expect(fieldTextOf(own.review, comment)).toBe('@grx')
+    expect(writingFieldOf(own.review.writing, 'comment').completion).not.toBeNull()
   })
 })

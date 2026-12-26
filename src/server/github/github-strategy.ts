@@ -21,6 +21,8 @@ import type { PullRequestCommitFilesReadRequest } from '../../domain/pull-reques
 import { pullRequestTargetKey, pullRequestTargetOf, repositoryOfTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
+import { gitHubReferenceSearchQuery } from '../../domain/writing-completion.ts'
+import type { CompletionKind } from '../../domain/writing-completion.ts'
 import { ForgePullRequestNotFound, ForgeRepositoryNotFound, ForgeRequestFailed, ForgeSignInRequired } from '../forge/forge-strategy.ts'
 import type {
   BranchPullRequestAnswer,
@@ -133,6 +135,19 @@ import {
 import { batchRepositoriesForGitHubSearch, gitHubSearchCanMatch, gitHubSearchQueryFor } from './github-search-query.ts'
 import { readGitHubViewedFiles, setGitHubFileViewed } from './github-viewed-files.ts'
 import type { GitHubViewedFilesContext } from './github-viewed-files.ts'
+import {
+  GITHUB_MENTION_CANDIDATES_QUERY,
+  GITHUB_WRITING_REFERENCE_NUMBER_QUERY,
+  GITHUB_WRITING_REFERENCES_QUERY,
+  GitHubWritingMentionsData,
+  GitHubWritingReferenceNumberData,
+  GitHubWritingReferencesData,
+  referenceNumberFor,
+  safeMentionSearch,
+  toMentionCandidates,
+  toReferenceCandidates,
+  toReferenceNumberCandidates,
+} from './github-writing-completion.ts'
 
 const GITHUB_FORGE_NAME = 'GitHub'
 
@@ -215,6 +230,9 @@ const decodeThreadCommentsData = Schema.decodeUnknownEffect(GitHubReviewThreadCo
 const decodeReactorsData = Schema.decodeUnknownEffect(GitHubPullRequestReactorsData)
 const decodeRemarkReactorsData = Schema.decodeUnknownEffect(GitHubPullRequestRemarkReactorsData)
 const decodeReviewerCandidatesData = Schema.decodeUnknownEffect(GitHubReviewerCandidatesData)
+const decodeWritingMentionsData = Schema.decodeUnknownEffect(GitHubWritingMentionsData)
+const decodeWritingReferencesData = Schema.decodeUnknownEffect(GitHubWritingReferencesData)
+const decodeWritingReferenceNumberData = Schema.decodeUnknownEffect(GitHubWritingReferenceNumberData)
 const decodeReviewTargetData = Schema.decodeUnknownEffect(GitHubReviewTargetData)
 const decodeRenderedTextData = Schema.decodeUnknownEffect(GitHubRenderedTextData)
 const decodeSearchCursor = Schema.decodeEffect(GitHubSearchCursor)
@@ -965,6 +983,58 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     return toReviewerCandidates(repository.assignableUsers, repository.pullRequest, search)
   })
 
+  const writingCompletion = Effect.fn('GitHubStrategy.writingCompletion')(function* (
+    pullRequest: PullRequestTarget,
+    request: { readonly kind: CompletionKind; readonly search: string },
+  ) {
+    const { owner, name } = repositoryOfTarget(pullRequest)
+    if (request.kind === 'mention') {
+      const response = yield* runReadQuery(GITHUB_MENTION_CANDIDATES_QUERY, {
+        owner,
+        name,
+        number: pullRequest.number,
+        search: safeMentionSearch(request.search),
+      })
+      const data = yield* decodeWritingMentionsData(response.data).pipe(Effect.mapError(error => unreadableAnswer('people', response, error.message)))
+      const repository = data.repository
+      if (repository === null || repository.pullRequest === null) {
+        return yield* missingPullRequest(pullRequest, response)
+      }
+      return toMentionCandidates(repository.mentionableUsers)
+    }
+    const query = gitHubReferenceSearchQuery(pullRequest.repository, request.search)
+    const exact = referenceNumberFor(request.search)
+    if (exact !== null) {
+      const response = yield* runReadQuery(GITHUB_WRITING_REFERENCE_NUMBER_QUERY, {
+        owner,
+        name,
+        number: pullRequest.number,
+        exact,
+        query,
+      })
+      const data = yield* decodeWritingReferenceNumberData(response.data).pipe(
+        Effect.mapError(error => unreadableAnswer('references', response, error.message)),
+      )
+      const repository = data.repository
+      if (repository === null || repository.pullRequest === null) {
+        return yield* missingPullRequest(pullRequest, response)
+      }
+      return toReferenceNumberCandidates(repository.issueOrPullRequest, data.search)
+    }
+    const response = yield* runReadQuery(GITHUB_WRITING_REFERENCES_QUERY, {
+      owner,
+      name,
+      number: pullRequest.number,
+      query,
+    })
+    const data = yield* decodeWritingReferencesData(response.data).pipe(Effect.mapError(error => unreadableAnswer('references', response, error.message)))
+    const repository = data.repository
+    if (repository === null || repository.pullRequest === null) {
+      return yield* missingPullRequest(pullRequest, response)
+    }
+    return toReferenceCandidates(data.search)
+  })
+
   const readReviewTarget = Effect.fnUntraced(function* (pullRequest: PullRequestTarget, subjectId: string | null) {
     const { owner, name } = repositoryOfTarget(pullRequest)
     const variables = { owner, name, number: pullRequest.number }
@@ -1082,6 +1152,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     pullRequestFileText,
     pullRequestFileDiff,
     reviewerCandidates,
+    writingCompletion,
     runReviewWrite,
   }
   return strategy

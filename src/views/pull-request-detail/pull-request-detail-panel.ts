@@ -199,6 +199,7 @@ import { keepReviewDrafts, readReviewDrafts, reviewDraftsChanges } from '../pull
 import { FocusQuickApprovalIfFree } from '../pull-request-review/focus-quick-approval.ts'
 import { LineAboveRef, LineBelowRef, ReviewFieldRef } from '../pull-request-review/review-field-view.ts'
 import { writingTabRefAt } from '../pull-request-review/writing-field.ts'
+import { FindWritingCompletion, InsertWritingCompletion, ReadWritingCaret, WaitWritingCompletion } from '../pull-request-review/writing-completion-commands.ts'
 import { noWritingState } from '../pull-request-review/writing-state.ts'
 import { ViewButtonRef, ThreadReplyButtonRef } from '../pull-request-review/closed-text-view.ts'
 import { LineCommentButtonRef } from '../pull-request-review/line-comment-button.ts'
@@ -782,6 +783,10 @@ type PullRequestPanelCommands =
   | WritePullRequestReview
   | ReadReviewThreadComments
   | FindPullRequestReviewers
+  | WaitWritingCompletion
+  | FindWritingCompletion
+  | ReadWritingCaret
+  | InsertWritingCompletion
   | RefreshPullRequest
   | HighlightPullRequestFiles
   | HighlightPullRequestCommitFiles
@@ -2848,6 +2853,23 @@ const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullReque
       return step.run(ReadReviewThreadComments.make({ pullRequest, threadId: ask.threadId, cursor: ask.cursor }))
     case 'FindReviewers':
       return step.run(FindPullRequestReviewers.make({ pullRequest, query: ask.query }))
+    case 'WaitWritingCompletion':
+      return step.run(WaitWritingCompletion.make({ fieldKey: ask.fieldKey, request: ask.request }))
+    case 'FindWritingCompletion':
+      return step.run(FindWritingCompletion.make({ pullRequest, fieldKey: ask.fieldKey, request: ask.request }))
+    case 'ReadWritingCaret':
+      return step.run(ReadWritingCaret.make({ fieldKey: ask.fieldKey, localPeople: [...ask.localPeople] }))
+    case 'InsertWritingCompletion':
+      return step.run(
+        InsertWritingCompletion.make({
+          fieldKey: ask.fieldKey,
+          start: ask.start,
+          end: ask.end,
+          replacement: ask.replacement,
+          expected: ask.expected,
+          ...(ask.composing === true ? { composing: true } : null),
+        }),
+      )
     case 'FocusField': {
       const revealed = ask.field._tag === 'Line' ? revealAnchorLines(step, ask.field.anchor) : step
       return revealed.run(HtmlCommand.focus(ReviewFieldRef.at(reviewFieldKey(ask.field)), () => reviewing(ReviewMessage.CompletedFocusField())))
@@ -3762,8 +3784,8 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       armedOn === null && choosingLines === null
         ? []
         : [
-            HtmlSubscription.onDocument('keydown', ({ key: pressed }) =>
-              pressed !== 'Escape'
+            HtmlSubscription.onDocument('keydown', ({ key: pressed, defaultPrevented }) =>
+              pressed !== 'Escape' || defaultPrevented
                 ? undefined
                 : armedOn !== null
                   ? reviewing(ReviewMessage.CancelledQuickApproval())
@@ -4094,6 +4116,10 @@ export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
       WritePullRequestReview.layer,
       ReadReviewThreadComments.layer,
       FindPullRequestReviewers.layer,
+      WaitWritingCompletion.layer,
+      FindWritingCompletion.layer,
+      ReadWritingCaret.layer,
+      InsertWritingCompletion.layer,
       HighlightPullRequestFiles.layer,
       HighlightPullRequestCommitFiles.layer,
       ReadPullRequestLinkedThreads.layer,

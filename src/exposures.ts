@@ -17,6 +17,7 @@ import { prCockpitPullRequestsList } from './contracts/pull-request-list-contrac
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
 import { prCockpitPullRequestsReactors } from './contracts/pull-request-reactors-contract.ts'
 import { prCockpitPullRequestsReviewerCandidates, prCockpitPullRequestsWriteReview } from './contracts/pull-request-review-contracts.ts'
+import { prCockpitPullRequestsWritingCompletion } from './contracts/writing-completion-contract.ts'
 import { prCockpitPullRequestsStartThread } from './contracts/pull-request-start-thread-contract.ts'
 import { prCockpitPullRequestsSetFileViewed, prCockpitPullRequestsViewedFiles } from './contracts/pull-request-viewed-files-contract.ts'
 import { prCockpitReviewRequestCount } from './contracts/review-request-count-contract.ts'
@@ -67,6 +68,11 @@ export const prCockpitViewExposures: ReadonlyArray<ViewExposure> = [
     reason: 'The PR Cockpit Files changed list loads the diff of a file that was too large to show.',
   },
   { _tag: 'View', operation: prCockpitPullRequestsReviewerCandidates.id, reason: 'The PR Cockpit Pull request panel’s reviewer picker searches with it.' },
+  {
+    _tag: 'View',
+    operation: prCockpitPullRequestsWritingCompletion.id,
+    reason: 'The PR Cockpit writing fields complete @people and #issues with it.',
+  },
   {
     _tag: 'View',
     operation: prCockpitPullRequestsWriteReview.id,

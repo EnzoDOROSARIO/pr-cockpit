@@ -1,6 +1,7 @@
 import type { Html } from '@effect/ui/html'
 import type { PullRequestActivity, ReviewPermissions } from '../../domain/pull-request-activity.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
+import type { MentionSuggestion } from '../../domain/writing-completion.ts'
 import type { CloseReopenAction } from './close-reopen.ts'
 import type { ShownDiff } from '../../domain/shown-diff.ts'
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
@@ -40,6 +41,7 @@ export interface ReviewContext {
   readonly refusalNamesLoadedCommit: boolean
   readonly closeReopen?: CloseReopenAction | null
   readonly actionRunning?: boolean
+  readonly writingPeople?: ReadonlyArray<MentionSuggestion> | undefined
 }
 
 export type ActivityDisplay =
