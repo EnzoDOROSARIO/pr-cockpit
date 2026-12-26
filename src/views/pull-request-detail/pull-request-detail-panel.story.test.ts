@@ -108,21 +108,29 @@ describe('PullRequestDetailPanel story', () => {
       const s = yield* Story.make(PullRequestDetailPanel, {})
       s.resolve(
         ReadPullRequestPanelParams,
-        PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: {}, diffSettings: { wrapLines: false, hideTestFiles: false } }),
+        PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({
+          params: {},
+          diffSettings: { wrapLines: false, hideTestFiles: false, hideWhitespaceChanges: true },
+        }),
       )
-      expect(s.model.diffSettings).toEqual({ wrapLines: false, hideTestFiles: false })
-      s.send(PullRequestDetailPanelMessage.ChangedDiffSettings({ settings: { wrapLines: true, hideTestFiles: false } }))
-      expect(s.model.diffSettings).toEqual({ wrapLines: true, hideTestFiles: false })
+      expect(s.model.diffSettings).toEqual({ wrapLines: false, hideTestFiles: false, hideWhitespaceChanges: true })
+      s.send(PullRequestDetailPanelMessage.ChangedDiffSettings({ settings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true } }))
+      expect(s.model.diffSettings).toEqual({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true })
       expect(s.pending.map(entry => [entry.command.name, entry.command.args])).toContainEqual([
         'pr-cockpit/KeepDiffSettings',
-        { settings: { wrapLines: true, hideTestFiles: false } },
+        { settings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true } },
       ])
       s.resolve(KeepDiffSettings, Component.noop)
       const writes = s.pending.filter(entry => entry.command.name === 'pr-cockpit/KeepDiffSettings').length
-      s.send(PullRequestDetailPanelMessage.ChangedDiffSettings({ settings: { wrapLines: true, hideTestFiles: false } }))
+      s.send(PullRequestDetailPanelMessage.ChangedDiffSettings({ settings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true } }))
       expect(s.pending.filter(entry => entry.command.name === 'pr-cockpit/KeepDiffSettings')).toHaveLength(writes)
-      s.send(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: {}, diffSettings: { wrapLines: false, hideTestFiles: true } }))
-      expect(s.model.diffSettings).toEqual({ wrapLines: true, hideTestFiles: false })
+      s.send(
+        PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({
+          params: {},
+          diffSettings: { wrapLines: false, hideTestFiles: true, hideWhitespaceChanges: false },
+        }),
+      )
+      expect(s.model.diffSettings).toEqual({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true })
     }),
   )
 

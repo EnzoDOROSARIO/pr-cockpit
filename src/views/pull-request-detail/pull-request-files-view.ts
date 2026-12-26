@@ -2,7 +2,6 @@ import type { View } from '@effect/ui'
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { iconMasks } from '@notrecode/web-plugin/icons'
 import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
-import { anchorInHunks, diffLineRefOf } from '../../domain/diff-placement.ts'
 import { initiallyOpenPaths, missingPatchReasonOf } from '../../domain/pull-request-files.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import { isImagePath } from '../../domain/pull-request-image.ts'
@@ -10,9 +9,8 @@ import { patchBlocksOf } from '../../domain/patch-expansion.ts'
 import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
 import { LineCounts } from '../components/pull-request-meta.ts'
 import { css } from '../design/css.ts'
-import { DraftsOffTheDiff, FileReviewLeftovers, fileReviewOf, hasFileReview, UnderLine } from '../pull-request-review/file-review-view.ts'
+import { DraftsOffTheDiff, FileReviewLeftovers, fileReviewOf, hasFileReview } from '../pull-request-review/file-review-view.ts'
 import type { FileReview } from '../pull-request-review/file-review-view.ts'
-import { LineCommentButton } from '../pull-request-review/line-comment-button.ts'
 import { phoneTargets } from '@notrecode/web-plugin/design'
 import { isTestFilePath } from '../../domain/test-file.ts'
 import { DiffOptionsMenu } from './diff-options-menu.ts'
@@ -21,7 +19,6 @@ import type { DiffSettings } from './diff-settings-storage.ts'
 import { drawnDiffFiles, hiddenTestFilesOf, keptTestFilePathsOf, missingDraftPathsOf } from './diff-visibility.ts'
 import { headerOffersLoadNewCommits, quickApprovalShowsLoadFailure } from '../pull-request-review/quick-approval.ts'
 import { NewCommitsNotice } from '../pull-request-review/review-notices.ts'
-import { ChosenLinesBar, ChooseLineButton } from '../pull-request-handoff/chosen-lines-view.ts'
 import { chosenLinesInFileOf, shownCommitOf, visibleChosenLinesOf } from '../pull-request-handoff/chosen-lines-state.ts'
 import type { ActivityDisplay, ReviewContext, ReviewH } from '../pull-request-review/review-context.ts'
 import { commentCountLabel } from '../pull-request-review/review-thread-view.ts'
@@ -34,7 +31,6 @@ import {
 } from '../pull-request-viewed-files/viewed-files-view.ts'
 import type { ViewedFilesHere } from '../pull-request-viewed-files/viewed-files-state.ts'
 import type { ReviewThread } from '../../domain/pull-request-activity.ts'
-import { DiffRow } from './diff-row.ts'
 import { ChangedImageArea } from './changed-image-view.ts'
 import { changedImageEntryOf, changedImagesKeyOf } from './changed-images-state.ts'
 import { PatchGapRow, PatchOpenedLines } from './patch-expansion-view.ts'
@@ -44,7 +40,11 @@ import type { PatchExpansionFile, PatchExpansionState } from './patch-expansion-
 import type { ChangedImagesState } from './changed-images-state.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { parsedHunksOf } from './parsed-patch-hunks.ts'
-import { tokensOfLine } from './pull-request-file-tones.ts'
+import { realRowsOf } from '../../domain/whitespace-changes.ts'
+import { HunkBlock } from './whitespace-diff-view.ts'
+import { hunkHoldsOutline, isWhitespaceShown, whitespaceHunksOf, whitespaceRowsOf, whitespaceShownFor } from './whitespace-hunks.ts'
+import { WhitespaceOnlyRow } from './whitespace-quiet-row.ts'
+import { FileHeadRef } from './diff-focus-refs.ts'
 import type { FileTones, PullRequestFileTones } from './pull-request-file-tones.ts'
 
 export interface FilesListing {
@@ -256,6 +256,8 @@ const FilePatch = (
   dragActive: boolean,
   choosingLinesActive: boolean,
   wrapLines: boolean,
+  hideWhitespaceChanges: boolean,
+  revealedWhitespace: string,
   patchEntry: PatchExpansionFile,
   diffKey: string,
   pullRequest: ReviewContext['pullRequest'],
@@ -274,6 +276,8 @@ const FilePatch = (
     dragActive,
     choosingLinesActive,
     wrapLines,
+    hideWhitespaceChanges,
+    revealedWhitespace,
     patchExpansion: {
       entry: patchEntry,
       request: {
@@ -298,6 +302,8 @@ const DrawnPatch = (
     readonly dragActive?: boolean
     readonly choosingLinesActive?: boolean
     readonly wrapLines: boolean
+    readonly hideWhitespaceChanges: boolean
+    readonly revealedWhitespace: string
     readonly patchExpansion: {
       readonly entry: PatchExpansionFile
       readonly request: PatchExpansionRequestFields
@@ -324,8 +330,17 @@ const DrawnPatch = (
   const picking = state?.choosingLines ?? null
   const dragActive = options.dragActive === true || choosing !== null
   const choosingLinesActive = options.choosingLinesActive === true || picking !== null
-  const pickingHere = picking !== null && picking.path === file.path
-  const dragging = choosing !== null && choosing.path === file.path
+  const whitespaceHunks = options.hideWhitespaceChanges ? whitespaceHunksOf(file, file.patch) : []
+  const fileShown = options.hideWhitespaceChanges && isWhitespaceShown(options.revealedWhitespace, null)
+  const hunkStates = hunks.map((hunk, hunkIndex) => {
+    const whitespace = whitespaceHunks[hunkIndex]
+    const whitespaceOnly = whitespace?.whitespaceOnly === true
+    const shown = fileShown || isWhitespaceShown(options.revealedWhitespace, hunkIndex)
+    const holds = options.hideWhitespaceChanges && hunkHoldsOutline(hunk, review, choiceAnchor)
+    const quiet = options.hideWhitespaceChanges && whitespaceOnly && !shown && !holds
+    return { hunk, hunkIndex, whitespace, whitespaceOnly, shown, holds, quiet }
+  })
+  const whollyQuiet = options.hideWhitespaceChanges && hunkStates.length > 0 && hunkStates.every(each => each.quiet)
   return h.div
     .class(options.wrapLines ? styles.patch : `${styles.patch} ${styles.patchUnwrapped}`)
     .attr('data-diff-patch', '')
@@ -336,64 +351,58 @@ const DrawnPatch = (
         .class(styles.patchContent)
         .attr('data-diff-content', '')
         .children(
-          blocks.map(block => {
-            if (block._tag === 'Gap') {
-              return PatchGapRow(h, { request: options.patchExpansion.request, gap: block.gap, entry })
-            }
-            if (block._tag === 'OpenedLines') {
-              return PatchOpenedLines(h, {
-                path: file.path,
-                gapIndex: block.gapIndex,
-                side: block.side,
-                lines: block.lines,
-                tones: ready?.tones,
-              })
-            }
-            const { hunk, hunkIndex } = block
-            const span = choiceAnchor === null ? null : anchorInHunks([hunk], choiceAnchor)
-            return h.div
-              .key(`hunk:${hunkIndex}`)
-              .attr('data-diff-hunk-block', '')
-              .children(
-                !block.hideHeader && h.div.class(styles.hunkHeader).attr('data-diff-hunk', '').children(hunk.header),
-                hunk.lines.flatMap((line, lineIndex) => {
-                  const ref = diffLineRefOf(line)
-                  const chosen = span !== null && lineIndex >= span.first && lineIndex <= span.last
-                  const bar =
-                    span !== null && lineIndex === span.last && context !== null && choiceAnchor !== null
-                      ? ChosenLinesBar(h, { context, hunk, anchor: choiceAnchor, lines: span.lines.slice(span.first, span.last + 1) })
-                      : null
-                  const gutter = commentable
-                    ? LineCommentButton(h, {
-                        path: file.path,
+          whollyQuiet
+            ? WhitespaceOnlyRow(h, { key: `whitespace:${file.path}:file`, path: file.path, hunkIndex: null })
+            : blocks.map(block => {
+                if (block._tag === 'Gap') {
+                  return PatchGapRow(h, { request: options.patchExpansion.request, gap: block.gap, entry })
+                }
+                if (block._tag === 'OpenedLines') {
+                  return PatchOpenedLines(h, {
+                    path: file.path,
+                    gapIndex: block.gapIndex,
+                    side: block.side,
+                    lines: block.lines,
+                    tones: ready?.tones,
+                  })
+                }
+                const { hunk, hunkIndex, hideHeader } = block
+                const hunkState = hunkStates[hunkIndex]
+                if (hunkState?.quiet === true) {
+                  return h.div
+                    .key(`hunk:${hunkIndex}`)
+                    .attr('data-diff-hunk-block', '')
+                    .children(
+                      !hideHeader && h.div.class(styles.hunkHeader).attr('data-diff-hunk', '').children(hunk.header),
+                      WhitespaceOnlyRow(h, { key: `whitespace:${file.path}:${hunkIndex}`, path: file.path, hunkIndex }),
+                    )
+                }
+                const rows =
+                  hunkState === undefined
+                    ? realRowsOf(hunk)
+                    : whitespaceRowsOf(
                         hunk,
-                        hunks,
-                        line,
-                        writing: review?.writing ?? [],
-                        kept: review?.context.review.drafts.comments.map(comment => comment.anchor) ?? [],
-                        dragTarget: dragging && ref !== null && choosing !== null && choosing.to.side === ref.side && choosing.to.line === ref.line,
-                        picking: pickingHere,
-                        pickingFieldKey: pickingHere && picking !== null ? picking.fieldKey : null,
-                        choosingLines: choosingLinesActive,
-                      })
-                    : chooseLines
-                      ? ChooseLineButton(h, { path: file.path, line, chosen })
-                      : null
-                  return [
-                    DiffRow(h, {
-                      line,
-                      tokens: tokensOfLine(tones, line),
-                      commented: (review?.commented.has(line) ?? false) || chosen,
-                      gutter,
-                      dragging: dragActive,
-                      picking: pickingHere,
-                    }).key(String(lineIndex)),
-                    ...(bar === null ? [] : [bar]),
-                    review !== null && UnderLine(h, review, line),
-                  ]
-                }),
-              )
-          }),
+                        hunkState.whitespace,
+                        options.hideWhitespaceChanges,
+                        hunkState.shown || (hunkState.whitespaceOnly && hunkState.holds),
+                      )
+                return HunkBlock(h, {
+                  hunk,
+                  hunkIndex,
+                  hunks,
+                  rows,
+                  hideHeader,
+                  filePath: file.path,
+                  tones,
+                  commentable,
+                  chooseLines,
+                  review,
+                  context,
+                  choiceAnchor,
+                  dragActive,
+                  choosingLinesActive,
+                })
+              }),
         ),
     )
 }
@@ -419,6 +428,8 @@ const ChangedFile = (
     readonly commentable: boolean
     readonly chooseLines: boolean
     readonly wrapLines: boolean
+    readonly hideWhitespaceChanges: boolean
+    readonly revealedWhitespace: string
     readonly viewed: ViewedFilesHere | undefined
     readonly changedImages: ChangedImagesState
     readonly changedImageDiffKey: string
@@ -463,9 +474,33 @@ const ChangedFile = (
   }
   const patchContent = () =>
     holdsChoice
-      ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor, wrapLines, patchExpansion })
+      ? DrawnPatch(h, {
+          file,
+          tones,
+          commentable,
+          chooseLines,
+          review: fileReview,
+          context,
+          choiceAnchor,
+          wrapLines,
+          hideWhitespaceChanges: options.hideWhitespaceChanges,
+          revealedWhitespace: options.revealedWhitespace,
+          patchExpansion,
+        })
       : fileReview !== null && (hasFileReview(fileReview) || liveHere)
-        ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor: null, wrapLines, patchExpansion })
+        ? DrawnPatch(h, {
+            file,
+            tones,
+            commentable,
+            chooseLines,
+            review: fileReview,
+            context,
+            choiceAnchor: null,
+            wrapLines,
+            hideWhitespaceChanges: options.hideWhitespaceChanges,
+            revealedWhitespace: options.revealedWhitespace,
+            patchExpansion,
+          })
         : h.lazy(
             FilePatch,
             file,
@@ -475,6 +510,8 @@ const ChangedFile = (
             dragActive,
             choosingLinesActive,
             wrapLines,
+            options.hideWhitespaceChanges,
+            options.revealedWhitespace,
             patchEntry,
             options.changedImageDiffKey,
             context.pullRequest,
@@ -492,6 +529,7 @@ const ChangedFile = (
         h.button
           .attr('type', 'button')
           .class(styles.fileHead)
+          .ref(FileHeadRef.at(file.path))
           .attr('aria-expanded', open ? 'true' : 'false')
           .on('click', options.toggleFile(file.path, !open))
           .children(
@@ -554,6 +592,7 @@ const FilesList = (
     readonly diffSettings: DiffSettings
     readonly diffOptionsOpen: boolean
     readonly revealedFiles: ReadonlyArray<string>
+    readonly revealedWhitespace: ReadonlyArray<string>
     readonly viewed?: ViewedFilesHere
     readonly changedImages: ChangedImagesState
     readonly patchExpansion: PatchExpansionState
@@ -639,6 +678,8 @@ const FilesList = (
         commentable,
         chooseLines,
         wrapLines: diffSettings.wrapLines,
+        hideWhitespaceChanges: diffSettings.hideWhitespaceChanges,
+        revealedWhitespace: whitespaceShownFor(options.revealedWhitespace, file.path),
         viewed,
         changedImages,
         changedImageDiffKey,
@@ -657,6 +698,7 @@ export interface FilesChangedOptions {
   readonly diffSettings?: DiffSettings
   readonly diffOptionsOpen?: boolean
   readonly revealedFiles?: ReadonlyArray<string>
+  readonly revealedWhitespace: ReadonlyArray<string>
   readonly activity: ActivityDisplay
   readonly context: ReviewContext
   readonly viewed?: ViewedFilesHere
@@ -743,6 +785,7 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
               diffSettings,
               diffOptionsOpen: options.diffOptionsOpen ?? false,
               revealedFiles: options.revealedFiles ?? [],
+              revealedWhitespace: options.revealedWhitespace,
               review,
               context,
               commentable,

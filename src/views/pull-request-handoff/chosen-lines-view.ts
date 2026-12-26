@@ -6,6 +6,7 @@ import { iconMasks } from '@notrecode/web-plugin/icons'
 import { diffLineRefOf, quotedLinesAt } from '../../domain/diff-placement.ts'
 import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
 import type { PatchHunk, PatchLine } from '../../domain/unified-patch.ts'
+import type { WhitespaceLine } from '../../domain/whitespace-changes.ts'
 import { css } from '../design/css.ts'
 import { lineGutterStyles } from '../pull-request-review/line-gutter-style.ts'
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
@@ -78,6 +79,7 @@ interface ChosenLinesActionOptions {
   readonly lines: ReadonlyArray<PatchLine>
   readonly mode: 'field' | 'bar'
   readonly refKey: string
+  readonly rows: ReadonlyArray<WhitespaceLine>
   readonly before?: View.Input<PullRequestDetailPanelMessage>
   readonly after?: View.Input<PullRequestDetailPanelMessage>
 }
@@ -91,12 +93,13 @@ const StretchButton = (
     readonly mode: 'field' | 'bar'
     readonly refKey: string
     readonly direction: ChosenLinesDirection
+    readonly rows: ReadonlyArray<WhitespaceLine>
   },
 ) => {
-  const { context, anchor, hunk, mode, refKey, direction } = options
+  const { context, anchor, hunk, mode, refKey, direction, rows } = options
   const label = direction === 'above' ? 'Line above' : 'Line below'
   const marker = direction === 'above' ? 'data-pr-line-above' : 'data-pr-line-below'
-  const to = neighbourAnchorOf(hunk, anchor, direction)
+  const to = neighbourAnchorOf(hunk, anchor, direction, rows)
   if (mode === 'field' && (keptCommentAt(context.review, anchor) || (to !== null && stretchedAnchorTaken(context.review, to)))) {
     return null
   }
@@ -189,7 +192,13 @@ export const ChosenLinesFieldFeedback = (
 
 export const ChosenLinesBar = (
   h: ReviewH,
-  options: { readonly context: ReviewContext; readonly hunk: PatchHunk; readonly anchor: ReviewAnchor; readonly lines: ReadonlyArray<PatchLine> },
+  options: {
+    readonly context: ReviewContext
+    readonly hunk: PatchHunk
+    readonly anchor: ReviewAnchor
+    readonly lines: ReadonlyArray<PatchLine>
+    readonly rows: ReadonlyArray<WhitespaceLine>
+  },
 ) => {
   const clear = h.button
     .attr('type', 'button')
@@ -204,6 +213,7 @@ export const ChosenLinesBar = (
     lines: options.lines,
     mode: 'bar',
     refKey: CHOSEN_LINES_BAR_KEY,
+    rows: options.rows,
     before: h.span.class(styles.barLabel).attr('data-pr-chosen-lines-label', '').children(chosenLinesLabelOf(options.anchor)),
     after: clear,
   })

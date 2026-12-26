@@ -1,3 +1,4 @@
+import { Html } from '@effect/ui/html'
 import { iconMasks } from '@notrecode/web-plugin/icons'
 import { anchorLabel, anchorStretchedWithinHunk, anchorSpanIn, diffLineKey, diffLineRefOf, quotedLinesAt } from '../../domain/diff-placement.ts'
 import { reviewAnchorKey } from '../../domain/pull-request-review.ts'
@@ -9,6 +10,8 @@ import { reviewing } from './review-context.ts'
 import type { ReviewH } from './review-context.ts'
 import { lineGutterStyles } from './line-gutter-style.ts'
 import { rememberLineDragStart } from './line-drag.ts'
+
+export const LineCommentButtonRef = Html.ref('DiffLineCommentButton', 'button')
 
 const stretchTo = (hunks: ReadonlyArray<PatchHunk>, path: string, field: LineField, ref: ReviewAnchor['end']): ReviewMessage | null => {
   const reached = anchorStretchedWithinHunk(hunks, path, field.anchor, ref)
@@ -65,6 +68,7 @@ export const LineCommentButton = (
   return h.button
     .attr('type', 'button')
     .class(lineGutterStyles.button)
+    .ref(LineCommentButtonRef.at(key))
     .attr('data-pr-line-button', key)
     .attr('data-line-button-wide', options.picking === true ? '' : undefined)
     .attr('data-drag-target', options.dragTarget === true ? '' : undefined)

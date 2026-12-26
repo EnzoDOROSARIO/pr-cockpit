@@ -37,6 +37,7 @@ import { PatchExpansionMessage } from './patch-expansion-message.ts'
 import { patchTextToneSourceOf } from './patch-expansion-state.ts'
 import { highlightToneSources, toneSourcesOf } from './pull-request-file-tones.ts'
 import type { PullRequestFileTones } from './pull-request-file-tones.ts'
+import type { DiffSettings } from './diff-settings-storage.ts'
 import {
   HighlightPullRequestFiles,
   PullRequestDetailPanel,
@@ -104,13 +105,22 @@ const foundFiles = (files: ReadonlyArray<PullRequestFile>, headSha = head): Pull
   fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
 })
 
-const summaryScene = Effect.gen(function* () {
-  const s = yield* HtmlScene.make(PullRequestDetailPanel, {})
-  s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
-  return settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: activityAt() })
-})
+const summaryScene = (diffSettings?: DiffSettings) =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(PullRequestDetailPanel, {})
+    s.resolve(
+      ReadPullRequestPanelParams,
+      PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({
+        params: writePullRequestPanelParams(target),
+        ...(diffSettings === undefined ? null : { diffSettings }),
+      }),
+    )
+    return settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: activityAt() })
+  })
 
-const settleViewed = (s: Effect.Success<typeof summaryScene>, headSha = head, readSeq = 1) =>
+type SummaryScene = Effect.Success<ReturnType<typeof summaryScene>>
+
+const settleViewed = (s: SummaryScene, headSha = head, readSeq = 1) =>
   s.resolve(
     ReadPullRequestViewedFiles,
     gotViewedFilesMessage(
@@ -123,9 +133,9 @@ const settleViewed = (s: Effect.Success<typeof summaryScene>, headSha = head, re
     ),
   )
 
-const filesScene = (files: ReadonlyArray<PullRequestFile>, headSha = head) =>
+const filesScene = (files: ReadonlyArray<PullRequestFile>, headSha = head, diffSettings?: DiffSettings) =>
   Effect.gen(function* () {
-    const s = yield* summaryScene
+    const s = yield* summaryScene(diffSettings)
     s.click(HtmlLocator.role('button', { name: /^Files changed/u }))
     settleActivityRead(s, activityAt(headSha))
     s.resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output: foundFiles(files, headSha) }))
@@ -710,6 +720,107 @@ describe('Pull request panel: unchanged lines around hunks', () => {
         '910const f10 = 10',
         '1011const f11 = 11',
       ])
+    }),
+  )
+
+  it.effect('shows a wholly whitespace-only file as one row and no gap rows until Show', () =>
+    Effect.gen(function* () {
+      const quietPatch = [
+        '@@ -3,7 +3,7 @@',
+        ' const a = 3',
+        '-  const pair = false',
+        '+const pair = false',
+        ' const b = 4',
+        ' const c = 5',
+        ' const d = 6',
+        ' const e = 7',
+      ].join('\n')
+      const file = makePullRequestFile({ path: 'src/quiet-pair.ts', patch: quietPatch, additions: 1, deletions: 1 })
+      const s = yield* filesScene([file], head, { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true })
+      const quiet = inFile(file.path, Locator.attr('data-diff-whitespace-only', 'file'))
+      s.expect(quiet).toHaveText(/Only whitespace changes here/)
+      s.expect(inFile(file.path, Locator.attr('data-diff-gap'))).toHaveCount(0)
+      s.expect(inFile(file.path, Locator.attr('data-diff-hunk-block'))).toHaveCount(0)
+      s.click(Locator.inside(quiet, button('Show'))).resolve(...focused)
+      s.expect(quiet).toBeAbsent()
+      s.expect(inFile(file.path, Locator.attr('data-diff-gap'))).toHaveCount(2)
+      s.expect(inFile(file.path, Locator.attr('data-diff-line', 'removed'))).toHaveText(/const pair = false/)
+      s.expect(inFile(file.path, Locator.attr('data-diff-line', 'added'))).toHaveText(/const pair = false/)
+    }),
+  )
+
+  it.effect('keeps gap rows and opened context lines working while hiding whitespace changes in a hunk with a matched pair', () =>
+    Effect.gen(function* () {
+      const hiddenPatch = [
+        '@@ -3,7 +3,7 @@',
+        ' const a = 3',
+        '-  const pair = false',
+        '+const pair = false',
+        ' const b = 4',
+        '-const flag = true',
+        '+const flag = false',
+        ' const c = 5',
+        ' const d = 6',
+        ' const e = 7',
+      ].join('\n')
+      const hiddenText = Array.from({ length: 12 }, (_, index) => {
+        const line = index + 1
+        if (line === 3) {
+          return 'const a = 3'
+        }
+        if (line === 4) {
+          return 'const pair = false'
+        }
+        if (line === 5) {
+          return 'const b = 4'
+        }
+        if (line === 6) {
+          return 'const flag = false'
+        }
+        if (line === 7) {
+          return 'const c = 5'
+        }
+        if (line === 8) {
+          return 'const d = 6'
+        }
+        if (line === 9) {
+          return 'const e = 7'
+        }
+        return `const line${line} = ${line}`
+      }).join('\n')
+      const file = makePullRequestFile({ path: 'src/hidden-pairs.ts', patch: hiddenPatch, additions: 2, deletions: 2 })
+      const s = yield* filesScene([file], head, { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true })
+      const rowsOf = (kind: string) => s.all(inFile(file.path, Locator.attr('data-diff-line', kind))).map(Locator.textOf)
+      expect(rowsOf('context')).toContain('44const pair = false')
+      expect(rowsOf('removed')).toEqual(['6−const flag = true'])
+      expect(rowsOf('added')).toEqual(['6+const flag = false'])
+      s.expect(gapRow(file.path, 0)).toHaveText(/^2 unchanged lines hidden/u)
+      s.expect(gapOpen(file.path, 0, 'all')).toHaveAttribute('aria-label', 'Show 2 lines above line 3')
+      s.expect(gapOpen(file.path, 1, 'top')).toHaveAttribute('aria-label', 'Show 20 lines below line 9')
+
+      pressGap(s, file.path, 0, 'all')
+      answerText(s, file.path, { _tag: 'Found', text: hiddenText })
+      settleFocus(s)
+      settleHighlight(s, file.path)
+      expect(s.all(openedLines(file.path, 0, 'all')).map(Locator.textOf)).toEqual(['11const line1 = 1', '22const line2 = 2'])
+      expect(
+        s.all(Locator.inside(Locator.attr('data-diff-opened-lines', JSON.stringify([file.path, 0, 'all'])), Locator.attr('data-diff-commented'))),
+      ).toHaveLength(0)
+      expect(
+        s.all(Locator.inside(Locator.attr('data-diff-opened-lines', JSON.stringify([file.path, 0, 'all'])), Locator.attr('data-diff-line', 'removed'))),
+      ).toHaveLength(0)
+      expect(rowsOf('context')).toContain('44const pair = false')
+      expect(rowsOf('removed')).toEqual(['6−const flag = true'])
+
+      pressGap(s, file.path, 1, 'all')
+      settleFocus(s)
+      expect(s.all(openedLines(file.path, 1, 'all')).map(Locator.textOf)).toEqual(['1010const line10 = 10', '1111const line11 = 11', '1212const line12 = 12'])
+      expect(
+        s.all(Locator.inside(Locator.attr('data-diff-opened-lines', JSON.stringify([file.path, 1, 'all'])), Locator.attr('data-diff-commented'))),
+      ).toHaveLength(0)
+      expect(rowsOf('context')).toContain('44const pair = false')
+      expect(rowsOf('removed')).toEqual(['6−const flag = true'])
+      expect(s.all(inFile(file.path, Locator.attr('data-diff-gap')))).toHaveLength(0)
     }),
   )
 })

@@ -8,10 +8,11 @@ const DIFF_SETTINGS_CHANGED_EVENT = 'pr-cockpit:diff-settings-changed'
 export const DiffSettings = Schema.Struct({
   wrapLines: Schema.Boolean,
   hideTestFiles: Schema.Boolean,
+  hideWhitespaceChanges: Schema.Boolean,
 })
 export type DiffSettings = typeof DiffSettings.Type
 
-export const defaultDiffSettings: DiffSettings = { wrapLines: true, hideTestFiles: false }
+export const defaultDiffSettings: DiffSettings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }
 
 const DecodedSettings = Schema.Record(Schema.String, Schema.Unknown)
 const decodeStoredSettings = Schema.decodeUnknownOption(Schema.fromJsonString(DecodedSettings))
@@ -27,6 +28,7 @@ export const readDiffSettingsFrom = (stored: string | null): DiffSettings => {
     onSome: values => ({
       wrapLines: booleanOrDefault(values.wrapLines, defaultDiffSettings.wrapLines),
       hideTestFiles: booleanOrDefault(values.hideTestFiles, defaultDiffSettings.hideTestFiles),
+      hideWhitespaceChanges: booleanOrDefault(values.hideWhitespaceChanges, defaultDiffSettings.hideWhitespaceChanges),
     }),
   })
 }

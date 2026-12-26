@@ -14,6 +14,8 @@ import {
 import type { DraftStanding } from '../../domain/diff-placement.ts'
 import type { ReviewThread } from '../../domain/pull-request-activity.ts'
 import { reviewAnchorKey } from '../../domain/pull-request-review.ts'
+import { lastMarkedRowOf, realRowsOf, rowMarkedInSpan } from '../../domain/whitespace-changes.ts'
+import type { WhitespaceLine } from '../../domain/whitespace-changes.ts'
 import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
 import type { PatchHunk, PatchLine } from '../../domain/unified-patch.ts'
 import { css } from '../design/css.ts'
@@ -27,6 +29,7 @@ import { reviewing } from './review-context.ts'
 import type { ReviewContext, ReviewH } from './review-context.ts'
 import { LineAboveRef, LineBelowRef, ReviewFieldForm } from './review-field-view.ts'
 import { ThreadCard } from './review-thread-view.ts'
+import { rowsOfFileHunk } from '../pull-request-detail/whitespace-hunks.ts'
 
 const styles = {
   under: css.class({
@@ -112,7 +115,7 @@ const styles = {
   warning: css.class({ margin: 0, paddingInline: 1.5, color: 'warning-ink', fontSize: 'xs', overflowWrap: 'anywhere' }),
 }
 
-interface ReviewSpot {
+export interface ReviewSpot {
   readonly threads: ReadonlyArray<ReviewThread>
   readonly kept: ReadonlyArray<{ readonly comment: KeptComment; readonly standing: DraftStanding }>
   readonly writing: ReadonlyArray<{ readonly field: LineField; readonly text: string }>
@@ -134,6 +137,82 @@ export interface FileReview {
   readonly writing: ReadonlyArray<LineField>
   readonly commentCount: number
   readonly hasMoreComments: boolean
+  readonly threads: ReadonlyArray<ReviewThread>
+}
+
+export interface HunkRowsReview {
+  readonly spots: ReadonlyMap<number, ReviewSpot>
+  readonly commented: ReadonlySet<number>
+}
+
+export const hunkRowsReviewOf = (options: {
+  readonly review: FileReview
+  readonly path: string
+  readonly hunk: PatchHunk
+  readonly hunks: ReadonlyArray<PatchHunk>
+  readonly rows: ReadonlyArray<WhitespaceLine>
+}): HunkRowsReview => {
+  const { review, path, hunk, hunks, rows } = options
+  const { context } = review
+  const spots = new Map<number, ReviewSpot>()
+  const commented = new Set<number>()
+  const put = (rowIndex: number, spot: ReviewSpot) => {
+    spots.set(rowIndex, mergedSpots(spots.get(rowIndex) ?? nothing, spot))
+  }
+  const spanOf = (anchor: ReviewAnchor) => anchorInHunks([hunk], anchor)
+  const markRows = (anchor: ReviewAnchor, target: Set<number>) => {
+    const span = spanOf(anchor)
+    if (span === null) {
+      return
+    }
+    const endsOnOld = anchor.end.side === 'old'
+    rows.forEach((row, index) => {
+      if (rowMarkedInSpan(row, span, endsOnOld)) {
+        target.add(index)
+      }
+    })
+  }
+  const lastRowFor = (anchor: ReviewAnchor): number | null => {
+    const span = spanOf(anchor)
+    return span === null ? null : lastMarkedRowOf(rows, span, anchor.end.side === 'old')
+  }
+  for (const thread of review.threads) {
+    if (thread.line === null || thread.isOutdated) {
+      continue
+    }
+    const lineNumber = thread.line
+    const rowIndex = rows.findIndex(row => row.hunkLines.some(({ line }) => isDiffLineAt(line, thread.side, lineNumber)))
+    if (rowIndex !== -1) {
+      put(rowIndex, { ...nothing, threads: [thread] })
+    }
+  }
+  const writing = lineFieldsOf(context).filter(({ field }) => field.anchor.path === path)
+  const openKeys = new Set(writing.map(({ field }) => reviewAnchorKey(field.anchor)))
+  const kept = context.review.drafts.comments.filter(comment => comment.anchor.path === path)
+  for (const comment of kept) {
+    if (openKeys.has(reviewAnchorKey(comment.anchor))) {
+      continue
+    }
+    const rowIndex = lastRowFor(comment.anchor)
+    if (rowIndex !== null) {
+      put(rowIndex, { ...nothing, kept: [{ comment, standing: draftStandingAmong(hunks, comment) }] })
+    }
+  }
+  for (const entry of writing) {
+    const rowIndex = lastRowFor(entry.field.anchor)
+    if (rowIndex !== null) {
+      put(rowIndex, { ...nothing, writing: [entry] })
+    }
+    markRows(entry.field.anchor, commented)
+  }
+  const choosing = context.review.choosing
+  if (choosing !== null && choosing.path === path) {
+    const found = anchorBetweenWithinHunk(hunks, path, choosing.from, choosing.to)
+    if (found !== null) {
+      markRows(found.anchor, commented)
+    }
+  }
+  return { spots, commented }
 }
 
 const lineFieldsOf = ({ review }: ReviewContext) => review.drafts.texts.flatMap(({ field, text }) => (field._tag === 'Line' ? [{ field, text }] : []))
@@ -200,6 +279,7 @@ export const fileReviewOf = (options: {
     writing: writing.flatMap(({ field }) => (keptKeys.has(reviewAnchorKey(field.anchor)) ? [] : [field])),
     commentCount: kept.length + read.reduce((count, { comments }) => count + comments.length, 0),
     hasMoreComments: !options.allThreadsRead || read.some(({ nextCommentsCursor }) => nextCommentsCursor !== null),
+    threads,
   }
 }
 
@@ -287,7 +367,12 @@ const LineCommentForm = (h: ReviewH, context: ReviewContext, field: LineField, t
     if (chosen === null) {
       return null
     }
-    const target = neighbourAnchorOf(chosen.hunk, field.anchor, direction)
+    const file = context.facts.diff._tag === 'Read' ? context.facts.diff.files.find(each => each.path === field.anchor.path) : undefined
+    const rows =
+      file === undefined || file.patch === null
+        ? realRowsOf(chosen.hunk)
+        : rowsOfFileHunk(file, chosen.hunk, context.diffSettings.hideWhitespaceChanges, context.revealedWhitespace)
+    const target = neighbourAnchorOf(chosen.hunk, field.anchor, direction, rows)
     if (target === null || stretchedAnchorTaken(context.review, target)) {
       return null
     }
@@ -343,17 +428,12 @@ const Spot = (h: ReviewH, context: ReviewContext, options: { readonly spot: Revi
   ]
 }
 
-export const UnderLine = (h: ReviewH, review: FileReview, line: PatchLine) => {
-  const spot = review.byLine.get(line)
-  return (
-    spot !== undefined &&
-    h.div
-      .key(`under:${line.oldLine ?? ''}:${line.newLine ?? ''}`)
-      .class(styles.under)
-      .attr('data-diff-under-line', '')
-      .children(Spot(h, review.context, { spot, onItsLine: true }))
-  )
-}
+export const HunkSpotUnder = (h: ReviewH, options: { readonly review: FileReview; readonly spot: ReviewSpot; readonly key: string }) =>
+  h.div
+    .key(options.key)
+    .class(styles.under)
+    .attr('data-diff-under-line', '')
+    .children(Spot(h, options.review.context, { spot: options.spot, onItsLine: true }))
 
 export const FileReviewLeftovers = (h: ReviewH, review: FileReview) =>
   !isEmptySpot(review.leftovers) &&

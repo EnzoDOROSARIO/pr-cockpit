@@ -3391,7 +3391,7 @@
     {
       "id": "pull-request-diff-options",
       "title": "Choose how the files of a pull request show",
-      "summary": "In Files changed, Diff options opens a menu with Wrap long lines and, when the diff has a test file or hiding is on, Hide test files; each choice is kept in this browser, applies to every pull request and to one-commit diffs, and other open panels follow a change made in one of them. With wrapping off a long line stays on one row and its file scrolls sideways inside its own frame, while its line numbers, signs and comment buttons stay in view and threads, drafts and comment boxes keep the visible width. Test and mock paths from common conventions are hidden from the drawn list only, at the last moment: the count, viewed count, drafts, review submission and hand-off keep every file. Beside the count the hidden test files are named, with how many hold discussions or comments not sent, and a Show button turns hiding off; when every file is a test file the list says so with the same button. A draft on a hidden file is never announced as missing and is sent as usual; a comment box open on a test file keeps it shown, and asking for a hidden file opens, reveals and reaches it while the setting stays on and other tests stay hidden. Collapse and Expand all act on the files drawn and changing either setting keeps the folds.",
+      "summary": "In Files changed, Diff options opens a menu with Wrap long lines, Hide whitespace changes, and, when the diff has a test file or hiding is on, Hide test files; each choice is kept in this browser, applies to every pull request and to one-commit diffs, and other open panels follow a change made in one of them. With wrapping off a long line stays on one row and its file scrolls sideways inside its own frame, while its line numbers, signs and comment buttons stay in view and threads, drafts and comment boxes keep the visible width. Test and mock paths from common conventions are hidden from the drawn list only, at the last moment: the count, viewed count, drafts, review submission and hand-off keep every file. Beside the count the hidden test files are named, with how many hold discussions or comments not sent, and a Show button turns hiding off; when every file is a test file the list says so with the same button. A draft on a hidden file is never announced as missing and is sent as usual; a comment box open on a test file keeps it shown, and asking for a hidden file opens, reveals and reaches it while the setting stays on and other tests stay hidden. With Hide whitespace changes on, a run of removed and added lines equal without any whitespace is matched in order, the equal pairs are drawn as unchanged with the new text and both numbers, and unmatched lines stay changed; over the comparison bound only equal lines at the start and end are matched. A whitespace-only hunk becomes a quiet Only whitespace changes here row with Show, and a file where every hunk is so says it once with Show, never an empty file, and shows no gap rows until Show. Show draws the real removed and added lines of that hunk or file and focuses the first line button of what was shown, or the file's heading when there is none. Hunks holding a thread, kept draft, open comment box, chosen lines or a drag stay drawn \u2014 a whitespace-only hunk so held is drawn as the real change and stays shown after the box or choice closes \u2014 and gap rows around them keep working with opened lines as context. Ranges mark the pairs they cover by their new side, or by their old side only when the range ends on the old side, and the chosen bar, comment box and kept comment sit under the last marked row as drawn; Line above and Line below step over the drawn rows without stopping on the hidden half of a pair, while what is sent and quoted still uses the real hunks. What was shown is forgotten when the diff is replaced, hiding changes, or one commit goes back to all changes, each file gets only its own stable revealed value, and one commit keeps only its own chosen lines shown while all-changes threads, boxes, kept comments and drags do not reveal its hunks; Show and the option survive one-commit diffs, and Collapse and Expand all act on the files drawn and changing a setting keeps the folds.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.files"],
       "proof": [
@@ -3474,6 +3474,151 @@
           "kind": "story",
           "file": "src/views/pull-request-detail/pull-request-detail-panel.story.test.ts",
           "test": "keeps the diff settings it was opened with, writes each change and keeps them when another pull request opens"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/whitespace-changes.test.ts",
+          "test": "draws an indentation change as one unchanged line with the new text and both numbers"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/whitespace-changes.test.ts",
+          "test": "keeps the new side text and numbers rising in generated hunks with the option on"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/whitespace-changes.test.ts",
+          "test": "matches only the equal start and end of a run above the comparison bound"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "offers Hide whitespace changes for every diff and remembers the toggled choice"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "toggles Hide whitespace changes from the keyboard"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "follows a whitespace hiding change from another panel, clears Show and never writes back"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "keeps an open comment box and chosen lines when whitespace hiding turns on"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "reduces a whitespace-only hunk and a whitespace-only file to quiet rows with Show"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "draws threads on the old and new side of a hidden pair under the line that stands for it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "draws a kept draft on a hidden pair under the line that stands for it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "sends the same comment for one line and for several lines with hiding whitespace on and off"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-commits/pull-request-commits.scene.test.ts",
+          "test": "hides whitespace changes in one commit and reveals them with Show"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/whitespace-changes.test.ts",
+          "test": "draws every line of a real hunk as its own row"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/whitespace-changes.test.ts",
+          "test": "marks a pair by its new side, or by its old side only when the range ends on the old side"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/whitespace-changes.test.ts",
+          "test": "finds the last marked row as drawn, never the row holding the last real line when later rows are marked"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "shows the real removed and added lines on Show and focuses the first line button, or the file heading when there is none"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "marks only the pairs a range covers by their new side, or by their old side when the range ends there"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "puts the chosen bar, the comment box and the kept comment under the last marked row as drawn"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "steps Line above and Line below over drawn rows while hiding whitespace, never over the hidden half of a pair"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "keeps a whitespace-only hunk shown after closing the box or clearing the choice that held it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-patch-expansion.scene.test.ts",
+          "test": "keeps gap rows and opened context lines working while hiding whitespace changes in a hunk with a matched pair"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-patch-expansion.scene.test.ts",
+          "test": "shows a wholly whitespace-only file as one row and no gap rows until Show"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-commits/pull-request-commits.scene.test.ts",
+          "test": "forgets shown whitespace when new commits load, keeping the hiding setting on"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/chosen-lines-state.test.ts",
+          "test": "reaches the removed line of a matched pair beside an old-side anchor, both above and below"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "reaches the removed line of the next matched pair from an old-side box or choice, above and below"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-commits/commits.story.test.ts",
+          "test": "does not reveal a commit whitespace-only hunk from all-changes threads, boxes, kept comments or a drag"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-commits/commits.story.test.ts",
+          "test": "forgets revealed whitespace when a commit goes back to all changes by See the changes, then keeps held hunks shown"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-commits/commits.story.test.ts",
+          "test": "forgets revealed whitespace when Go to the comment goes back to all changes, then keeps held hunks shown"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-handoff/chosen-lines-state.test.ts",
+          "test": "focuses the drawn pair row when Clear maps an old-side end to the visible button"
         }
       ]
     },

@@ -1241,7 +1241,7 @@ describe('Pull request panel: commits of a pull request', () => {
       const normal = makePullRequestFile({ path: 'src/commit-change.ts' })
       const testFile = makePullRequestFile({ path: 'src/commit-change.test.ts' })
       const s = yield* filesScene({
-        diffSettings: { wrapLines: false, hideTestFiles: true },
+        diffSettings: { wrapLines: false, hideTestFiles: true, hideWhitespaceChanges: false },
         files: [makePullRequestFile(), makePullRequestFile({ path: 'src/queue.test.ts' })],
       })
       s.expect(Locator.attr('data-diff-file', 'src/queue.ts'))
@@ -1278,14 +1278,17 @@ describe('Pull request panel: commits of a pull request', () => {
     Effect.gen(function* () {
       const testFile = makePullRequestFile({ path: 'src/queue.test.ts' })
       const s = yield* filesScene({
-        diffSettings: { wrapLines: true, hideTestFiles: false },
+        diffSettings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false },
         files: [makePullRequestFile(), testFile],
       })
       openWithList(s)
       yield* pickCommit(s, sha2, commitFilesFound(sha2, { files: [makePullRequestFile(), testFile] }))
       s.expect(Locator.attr('data-diff-file', 'src/queue.test.ts')).toExist()
       s.click(Locator.inside(Locator.attr('data-diff-file', 'src/queue.test.ts'), button('Choose line 2'))).resolve(...focused)
-      s.subscription('diff-settings-changes', PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings: { wrapLines: true, hideTestFiles: true } }))
+      s.subscription(
+        'diff-settings-changes',
+        PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings: { wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false } }),
+      )
       s.expect(Locator.attr('data-diff-file', 'src/queue.test.ts')).toExist()
       s.click(button('All changes')).expectHas(ReadPullRequestViewedFiles.make({ pullRequest: target, readSeq: 2, afterWrite: 0 }))
       settleViewedRead(s)
@@ -1293,6 +1296,91 @@ describe('Pull request panel: commits of a pull request', () => {
         .toBeAbsent()
         .expect(Locator.attr('data-pr-test-files-hidden'))
         .toHaveText(', 1 test file hidden')
+    }),
+  )
+
+  it.effect('hides whitespace changes in one commit and reveals them with Show', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile({ path: 'src/queue.ts', patch: '@@ -1 +1 @@\n-  const open = false\n+const open = false' })
+      const s = yield* filesScene({
+        diffSettings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true },
+        files: [file],
+      })
+      const quiet = Locator.attr('data-diff-whitespace-only', 'file')
+      s.expect(quiet).toExist()
+      openWithList(s)
+      yield* pickCommit(s, sha2, commitFilesFound(sha2, { files: [file] }))
+      s.expect(Locator.attr('data-diff-file', 'src/queue.ts')).toExist().expect(quiet).toExist().expect(Locator.attr('data-diff-line', 'context')).toBeAbsent()
+      s.click(Locator.inside(quiet, HtmlLocator.role('button', { name: 'Show' })))
+        .expect(quiet)
+        .toBeAbsent()
+        .expect(Locator.attr('data-diff-line', 'removed'))
+        .toHaveText(/const open = false/)
+        .expect(Locator.attr('data-diff-line', 'added'))
+        .toHaveText(/const open = false/)
+        .resolve(...focused)
+      s.click(button('All changes')).expectHas(ReadPullRequestViewedFiles.make({ pullRequest: target, readSeq: 2, afterWrite: 0 }))
+      settleViewedRead(s)
+      s.expect(quiet).toExist()
+    }),
+  )
+
+  it.effect('forgets shown whitespace when new commits load, keeping the hiding setting on', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile({ path: 'src/queue.ts', patch: '@@ -1 +1 @@\n-  const open = false\n+const open = false' })
+      const s = yield* filesScene({
+        diffSettings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true },
+        files: [file],
+      })
+      const quiet = Locator.attr('data-diff-whitespace-only', 'file')
+      s.expect(quiet).toExist()
+      s.click(Locator.inside(quiet, button('Show'))).resolve(...focused)
+      s.expect(quiet).toBeAbsent()
+      s.expect(Locator.attr('data-diff-line', 'removed')).toHaveText(/const open = false/)
+      s.subscription('pull-request-detail-timer:"github.com/octo-org/octo-repo#7"', PullRequestDetailPanelMessage.TickedDetailTimer())
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000) }),
+      )
+      settleActivityRead(s, pushedActivity)
+      s.click(button('Load new commits')).expectExact(RefreshPullRequest.make({ pullRequest: target }))
+      s.resolve(RefreshPullRequest, PullRequestDetailPanelMessage.SucceededRefreshPullRequest())
+      settleDetailReads(s, { detail: makeFoundDetailPage(pushedDetail, PAGE_RECEIVED_AT + 1000), activity: pushedActivity })
+      s.resolve(
+        ReadPullRequestFiles,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({
+          output: {
+            _tag: 'Found',
+            files: { headSha: pushedHead, files: [file], truncated: false },
+            fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
+          },
+        }),
+      )
+      if (hasPending(s, 'pr-cockpit/HighlightPullRequestFiles')) {
+        s.resolve(
+          HighlightPullRequestFiles,
+          PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones: yield* highlightToneSources(toneSourcesOf([file])) }),
+        )
+      }
+      if (hasPending(s, 'pr-cockpit/ReadPullRequestViewedFiles')) {
+        s.resolve(
+          ReadPullRequestViewedFiles,
+          gotViewedFilesMessage(
+            ViewedFilesMessage.LoadedViewedFiles({
+              pullRequest: target,
+              readSeq: 2,
+              afterWrite: 0,
+              output: {
+                _tag: 'Found',
+                viewedFiles: { headSha: pushedHead, states: {}, truncated: false },
+                fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
+              },
+            }),
+          ),
+        )
+      }
+      s.expect(quiet).toExist()
+      s.expect(Locator.attr('data-diff-line', 'removed')).toBeAbsent()
     }),
   )
 })

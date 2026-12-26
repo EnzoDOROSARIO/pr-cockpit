@@ -174,6 +174,7 @@ export interface FilesChangedWithCommitsOptions {
   readonly diffSettings: DiffSettings
   readonly diffOptionsOpen: boolean
   readonly revealedFiles: ReadonlyArray<string>
+  readonly revealedWhitespace: ReadonlyArray<string>
   readonly activity: ActivityDisplay
   readonly context: ReviewContext
   readonly viewedFiles: ViewedFilesState
@@ -235,6 +236,7 @@ export const FilesChangedWithCommits = (h: ReviewH, options: FilesChangedWithCom
     diffSettings: options.diffSettings,
     diffOptionsOpen: options.diffOptionsOpen,
     revealedFiles: options.revealedFiles,
+    revealedWhitespace: options.revealedWhitespace,
     activity: options.activity,
     context,
     changedImages: options.changedImages,

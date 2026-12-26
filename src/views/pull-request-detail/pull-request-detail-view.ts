@@ -467,6 +467,7 @@ export interface FoundPullRequestOptions {
   readonly diffSettings: DiffSettings
   readonly diffOptionsOpen: boolean
   readonly revealedFiles: ReadonlyArray<string>
+  readonly revealedWhitespace: ReadonlyArray<string>
   readonly viewedFiles: ViewedFilesState
   readonly changedImages: ChangedImagesState
   readonly patchExpansion: PatchExpansionState
@@ -551,6 +552,7 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
           diffSettings: options.diffSettings,
           diffOptionsOpen: options.diffOptionsOpen,
           revealedFiles: options.revealedFiles,
+          revealedWhitespace: options.revealedWhitespace,
           activity: options.activity,
           context,
           commits: options.commits,
@@ -574,6 +576,8 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
     facts: options.reviewFacts,
     shownDiff: shownDiffOf(options.commits.chosen, options.reviewFacts.headSha),
     chosenLines: options.chosenLines,
+    diffSettings: options.diffSettings,
+    revealedWhitespace: options.revealedWhitespace,
     pullRequest: options.openedPullRequest,
     pullRequestUrl: detail.url,
     baseBranch: detail.baseBranch,

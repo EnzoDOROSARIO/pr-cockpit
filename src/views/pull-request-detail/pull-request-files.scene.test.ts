@@ -6,9 +6,10 @@ import { Dialog, DialogEvents } from '@effect/ui-kit'
 import { describe, expect, it } from '@effect/vitest'
 import { DateTime, Effect, Schema } from 'effect'
 import type { PullRequestFilesOutput } from '../../contracts/pull-request-files-contract.ts'
-import { quotedLinesAt } from '../../domain/diff-placement.ts'
+import { diffLineKey, quotedLinesAt } from '../../domain/diff-placement.ts'
 import { ForgeHost } from '../../domain/forge-repository.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
+import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { parseUnifiedPatch } from '../../domain/unified-patch.ts'
 import {
@@ -28,7 +29,11 @@ import { DIFF_OPTIONS_MENU_ID } from './diff-options-menu.ts'
 import { KeepDiffSettings } from './diff-settings-commands.ts'
 import type { DiffSettings } from './diff-settings-storage.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
+import { LineCommentButtonRef } from '../pull-request-review/line-comment-button.ts'
+import { FileHeadRef } from './diff-focus-refs.ts'
+import { ChosenLineButtonRef } from '../pull-request-handoff/chosen-lines-view.ts'
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
+import { reviewing } from '../pull-request-review/review-context.ts'
 import type { ReviewDrafts } from '../pull-request-review/pull-request-review-message.ts'
 import {
   HighlightPullRequestFiles,
@@ -53,6 +58,7 @@ const foundFiles = (files: ReadonlyArray<PullRequestFile>, truncated = false): P
 })
 
 interface SceneReads {
+  readonly detail?: PullRequestDetail | undefined
   readonly activity?: ReturnType<typeof makePullRequestActivity> | undefined
   readonly drafts?: ReviewDrafts | undefined
 }
@@ -67,7 +73,7 @@ const summarySceneWith = (diffSettings?: DiffSettings, reads: SceneReads = {}) =
         ...(diffSettings === undefined ? null : { diffSettings }),
       }),
     )
-    return settleDetailReads(s, { detail: makeFoundDetailPage(detail), ...reads })
+    return settleDetailReads(s, { ...reads, detail: makeFoundDetailPage(reads.detail ?? detail) })
   })
 
 const summaryScene = summarySceneWith()
@@ -127,6 +133,39 @@ const hideTestFilesBox = () =>
   Locator.inside(Locator.attr('data-pr-diff-options-menu'), HtmlLocator.role('checkbox', { name: 'Hide test files', hidden: true }))
 const expandedOf = (path: string) => inFile(path, Locator.attr('aria-expanded'))
 const focused = [HtmlCommand.Focus, { found: true }] as const
+const pairOnlyPatch = '@@ -1 +1 @@\n-  const open = false\n+const open = false'
+const twoPairsPatch =
+  '@@ -1,5 +1,5 @@\n const above = 1\n-  const one = 1\n+const one = 1\n-  const two = 2\n+const two = 2\n const keep = 1\n-const flag = true\n+const flag = false'
+const reorderedPatch = '@@ -1,3 +1,3 @@\n const above = 1\n-  alpha\n-beta\n+gamma\n+alpha'
+const oldPairPatch = '@@ -1,5 +1,5 @@\n const top = 1\n-  r1\n-  r2\n+ r1\n+ r2\n const keep = 1\n-const flag = true\n+const flag = false'
+const stepPatch = '@@ -1,4 +1,4 @@\n const above = 1\n-  const pair = false\n+const pair = false\n const keep = 1\n-const old = 1\n+const next = 2'
+const noReviewRights = makePullRequestActivity({ permissions: { comment: false, verdicts: [], requestReviewers: false, approvalCounts: false } })
+const isBetaRow = (node: Parameters<typeof Locator.textOf>[0]) => node.attrs?.['data-diff-line'] === 'removed' && Locator.textOf(node).includes('beta')
+const mixedPairPatch = '@@ -1,3 +1,3 @@\n-  const open = false\n+const open = false\n const keep = 1\n-const flag = true\n+const flag = false'
+const quietBox = (kind: 'file' | 'hunk') => Locator.attr('data-diff-whitespace-only', kind)
+const hideWhitespaceBox = () =>
+  Locator.inside(Locator.attr('data-pr-diff-options-menu'), HtmlLocator.role('checkbox', { name: 'Hide whitespace changes', hidden: true }))
+const shiftClick = { button: 0, x: 0, y: 0, shift: true, ctrl: false, alt: false, meta: false, pointerType: 'mouse' } as const
+const textbox = (name: string | RegExp) => HtmlLocator.role('textbox', { name })
+const focusKeyOf = (s: Scene): string | undefined => {
+  const entry = s.current.pending.find(each => each.command.name === 'HtmlCommand.focus')
+  const args = entry?.command.args
+  if (typeof args !== 'object' || args === null || !('ref' in args)) {
+    return undefined
+  }
+  const ref = args.ref
+  if (typeof ref !== 'object' || ref === null || !('key' in ref)) {
+    return undefined
+  }
+  return typeof ref.key === 'string' ? ref.key : undefined
+}
+const elementOrder = (s: Scene, matches: (node: Parameters<typeof Locator.textOf>[0]) => boolean): number =>
+  Locator.elements(s.root).findIndex(node => matches(node))
+const receivedDiffSettings = (s: Scene) => (hideWhitespaceChanges: boolean) =>
+  s.subscription(
+    'diff-settings-changes',
+    PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges } }),
+  )
 
 describe('Pull request panel: files changed', () => {
   it.effect('reads the diffs only once Files changed is pressed, and shows them in place of the summary', () =>
@@ -311,7 +350,7 @@ describe('Pull request panel: files changed', () => {
       s.click(wrapBox).expect(patch).toHaveAttribute('data-diff-wrap', 'off')
       expect(s.pending.map(entry => [entry.command.name, entry.command.args])).toContainEqual([
         'pr-cockpit/KeepDiffSettings',
-        { settings: { wrapLines: false, hideTestFiles: false } },
+        { settings: { wrapLines: false, hideTestFiles: false, hideWhitespaceChanges: false } },
       ])
       s.resolve(KeepDiffSettings, Component.noop).expect(wrapBox).toBeChecked(false)
       s.click(wrapBox).expect(patch).toHaveAttribute('data-diff-wrap', 'on')
@@ -325,7 +364,7 @@ describe('Pull request panel: files changed', () => {
 
   it.effect('starts with the wrap choice it was opened with', () =>
     Effect.gen(function* () {
-      const s = yield* filesSceneWith({ wrapLines: false, hideTestFiles: false }, [makePullRequestFile()])
+      const s = yield* filesSceneWith({ wrapLines: false, hideTestFiles: false, hideWhitespaceChanges: false }, [makePullRequestFile()])
       s.expect(inFile('src/queue.ts', Locator.attr('data-diff-patch'))).toHaveAttribute('data-diff-wrap', 'off')
     }),
   )
@@ -333,13 +372,13 @@ describe('Pull request panel: files changed', () => {
     Effect.gen(function* () {
       const s = yield* filesScene([makePullRequestFile(), makePullRequestFile({ path: 'src/queue.test.ts' })])
       const received = (settings: DiffSettings) => s.subscription('diff-settings-changes', PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings }))
-      received({ wrapLines: false, hideTestFiles: false })
+      received({ wrapLines: false, hideTestFiles: false, hideWhitespaceChanges: false })
         .expect(inFile('src/queue.ts', Locator.attr('data-diff-patch')))
         .toHaveAttribute('data-diff-wrap', 'off')
       expect(s.pending.some(entry => entry.command.name === 'pr-cockpit/KeepDiffSettings')).toBe(false)
-      received({ wrapLines: false, hideTestFiles: true }).expect(Locator.attr('data-diff-file', 'src/queue.test.ts')).toBeAbsent()
+      received({ wrapLines: false, hideTestFiles: true, hideWhitespaceChanges: false }).expect(Locator.attr('data-diff-file', 'src/queue.test.ts')).toBeAbsent()
       expect(s.pending.some(entry => entry.command.name === 'pr-cockpit/KeepDiffSettings')).toBe(false)
-      received({ wrapLines: true, hideTestFiles: false })
+      received({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false })
         .expect(Locator.attr('data-diff-file', 'src/queue.test.ts'))
         .toExist()
         .expect(inFile('src/queue.ts', Locator.attr('data-diff-patch')))
@@ -347,11 +386,41 @@ describe('Pull request panel: files changed', () => {
     }),
   )
 
+  it.effect('follows a whitespace hiding change from another panel, clears Show and never writes back', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile({ path: 'src/queue.ts', patch: pairOnlyPatch })
+      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file])
+      const received = (hideWhitespaceChanges: boolean) =>
+        s.subscription(
+          'diff-settings-changes',
+          PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges } }),
+        )
+      received(true).expect(quietBox('file')).toExist()
+      expect(s.pending.some(entry => entry.command.name === 'pr-cockpit/KeepDiffSettings')).toBe(false)
+      s.click(Locator.inside(quietBox('file'), HtmlLocator.role('button', { name: 'Show' }))).resolve(...focused)
+      s.expect(inFile(file.path, Locator.attr('data-diff-line', 'removed'))).toHaveText(/const open = false/)
+      s.expect(inFile(file.path, Locator.attr('data-diff-line', 'added'))).toHaveText(/const open = false/)
+      received(true)
+      s.expect(inFile(file.path, Locator.attr('data-diff-line', 'removed'))).toExist()
+      received(false)
+        .expect(quietBox('file'))
+        .toBeAbsent()
+        .expect(inFile(file.path, Locator.attr('data-diff-line', 'removed')))
+        .toExist()
+      expect(s.pending.some(entry => entry.command.name === 'pr-cockpit/KeepDiffSettings')).toBe(false)
+      received(true)
+        .expect(quietBox('file'))
+        .toExist()
+        .expect(inFile(file.path, Locator.attr('data-diff-line', 'removed')))
+        .toBeAbsent()
+    }),
+  )
+
   it.effect('hides test files, counts the hidden ones with discussions, keeps counts full and Show turns the setting off', () =>
     Effect.gen(function* () {
       const files = [makePullRequestFile(), makePullRequestFile({ path: 'src/queue.test.ts' }), makePullRequestFile({ path: 'src/__mocks__/queue.ts' })]
       const thread = makeReviewThread({ id: 'thread-test', path: 'src/queue.test.ts' })
-      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true }, files, false, {
+      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false }, files, false, {
         activity: makePullRequestActivity({ threads: [thread] }),
       })
       const hidden = Locator.attr('data-pr-test-files-hidden')
@@ -378,7 +447,7 @@ describe('Pull request panel: files changed', () => {
         .toBeAbsent()
       expect(s.pending.map(entry => [entry.command.name, entry.command.args])).toContainEqual([
         'pr-cockpit/KeepDiffSettings',
-        { settings: { wrapLines: true, hideTestFiles: false } },
+        { settings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false } },
       ])
       s.resolve(KeepDiffSettings, Component.noop)
     }),
@@ -390,7 +459,7 @@ describe('Pull request panel: files changed', () => {
       openDiffOptionsMenu(plain)
       expect(hideTestFilesBox().all(plain.root)).toHaveLength(0)
 
-      const plainKept = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true }, [makePullRequestFile()])
+      const plainKept = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false }, [makePullRequestFile()])
       openDiffOptionsMenu(plainKept)
       plainKept.expect(hideTestFilesBox()).toBeChecked()
 
@@ -423,7 +492,7 @@ describe('Pull request panel: files changed', () => {
       } as const
       const submittedWith = (hideTestFiles: boolean) =>
         Effect.gen(function* () {
-          const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles }, files, false, { drafts })
+          const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles, hideWhitespaceChanges: false }, files, false, { drafts })
           if (hideTestFiles) {
             s.expect(Locator.attr('data-diff-file', 'src/queue.test.ts'))
               .toBeAbsent()
@@ -456,7 +525,9 @@ describe('Pull request panel: files changed', () => {
       const quote = quotedLinesAt(parseUnifiedPatch(testFile.patch ?? ''), anchor) ?? ''
       const field = { _tag: 'Line' as const, anchor, quote }
       const drafts: ReviewDrafts = { comments: [], texts: [{ field, text: 'A comment being typed.' }], unanswered: [] }
-      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true }, [makePullRequestFile(), testFile], false, { drafts })
+      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false }, [makePullRequestFile(), testFile], false, {
+        drafts,
+      })
       s.expect(Locator.attr('data-diff-file', 'src/queue.test.ts')).toExist().expect(Locator.attr('data-pr-test-files-hidden')).toBeAbsent()
       s.click(
         Locator.inside(
@@ -480,7 +551,7 @@ describe('Pull request panel: files changed', () => {
         comments: [makePullRequestComment({ id: 'first' })],
         nextCommentsCursor: 'c1',
       })
-      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false }, [makePullRequestFile(), testFile], false, {
+      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [makePullRequestFile(), testFile], false, {
         activity: makePullRequestActivity({ threads: [thread] }),
       })
       const later = makePullRequestComment({ id: 'later', body: 'It drains hourly.', viewerCanEdit: true })
@@ -499,7 +570,10 @@ describe('Pull request panel: files changed', () => {
       s.click(Locator.inside(Locator.attr('data-pr-remark', 'later'), HtmlLocator.role('button', { name: 'Edit' }))).resolve(...focused)
       const editBox = Locator.inside(Locator.attr('data-diff-file', testFile.path), HtmlLocator.role('textbox', { name: 'Edit your comment' }))
       s.expect(editBox).toHaveValue('It drains hourly.')
-      s.subscription('diff-settings-changes', PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings: { wrapLines: true, hideTestFiles: true } }))
+      s.subscription(
+        'diff-settings-changes',
+        PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings: { wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false } }),
+      )
       s.expect(Locator.attr('data-diff-file', testFile.path)).toExist().expect(editBox).toHaveValue('It drains hourly.')
       s.expect(Locator.attr('data-pr-test-files-hidden')).toBeAbsent()
     }),
@@ -519,7 +593,7 @@ describe('Pull request panel: files changed', () => {
         texts: [],
         unanswered: [{ _tag: 'EditComment', commentId: 'later', place: 'thread', body: 'Edited' }],
       }
-      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false }, [makePullRequestFile(), testFile], false, {
+      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [makePullRequestFile(), testFile], false, {
         activity: makePullRequestActivity({ threads: [thread] }),
         drafts,
       })
@@ -536,7 +610,10 @@ describe('Pull request panel: files changed', () => {
             }),
           }),
         )
-      s.subscription('diff-settings-changes', PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings: { wrapLines: true, hideTestFiles: true } }))
+      s.subscription(
+        'diff-settings-changes',
+        PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings: { wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false } }),
+      )
       s.expect(Locator.attr('data-diff-file', testFile.path))
         .toBeAbsent()
         .expect(Locator.attr('data-pr-test-files-hidden'))
@@ -555,7 +632,9 @@ describe('Pull request panel: files changed', () => {
         texts: [],
         unanswered: [],
       }
-      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true }, [makePullRequestFile(), testFile], false, { drafts })
+      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false }, [makePullRequestFile(), testFile], false, {
+        drafts,
+      })
       const card = Locator.inside(Locator.attr('data-diff-file', testFile.path), Locator.attr('data-pr-kept-comment', 'missing'))
       const remove = Locator.inside(card, HtmlLocator.role('button', { name: 'Remove' }))
       const submit = Locator.inside(Locator.attr('data-pr-submit-review'), HtmlLocator.role('button', { name: 'Submit review', hidden: true }))
@@ -607,7 +686,9 @@ describe('Pull request panel: files changed', () => {
         texts: [{ field, text: 'Why open by default?' }],
         unanswered: [],
       }
-      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true }, [makePullRequestFile(), first, second], false, { drafts })
+      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false }, [makePullRequestFile(), first, second], false, {
+        drafts,
+      })
       const focused = [HtmlCommand.Focus, { found: true }] as const
       s.expect(Locator.attr('data-diff-file', first.path)).toExist().expect(Locator.attr('data-diff-file', second.path)).toBeAbsent()
       s.click(HtmlLocator.role('button', { name: 'Submit review (1)' }))
@@ -662,7 +743,7 @@ describe('Pull request panel: files changed', () => {
   it.effect('says when every changed file is a test file, with a Show button and never an empty list', () =>
     Effect.gen(function* () {
       const files = [makePullRequestFile({ path: 'src/a.test.ts' }), makePullRequestFile({ path: 'tests/b.spec.ts' })]
-      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true }, files)
+      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false }, files)
       s.expect(Locator.attr('data-pr-test-files-all-hidden'))
         .toHaveText('All 2 changed files are test files, hidden.Show')
         .expect(Locator.attr('data-pr-files-empty'))
@@ -677,6 +758,414 @@ describe('Pull request panel: files changed', () => {
         .expect(Locator.attr('data-diff-file', 'tests/b.spec.ts'))
         .toExist()
       s.resolve(KeepDiffSettings, Component.noop)
+    }),
+  )
+
+  it.effect('offers Hide whitespace changes for every diff and remembers the toggled choice', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile({ path: 'src/queue.ts', patch: pairOnlyPatch })
+      const s = yield* filesScene([file])
+      openDiffOptionsMenu(s)
+      const box = hideWhitespaceBox()
+      s.expect(box).toExist()
+      s.expect(box).toBeChecked(false)
+      s.expect(inFile(file.path, Locator.attr('data-diff-line', 'removed'))).toExist()
+      s.click(box)
+      s.expect(quietBox('file')).toExist()
+      s.expect(quietBox('file')).toHaveText(/Only whitespace changes here/)
+      s.expect(inFile(file.path, Locator.attr('data-diff-line', 'removed'))).toBeAbsent()
+      expect(s.pending.map(entry => [entry.command.name, entry.command.args])).toContainEqual([
+        'pr-cockpit/KeepDiffSettings',
+        { settings: { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true } },
+      ])
+      s.resolve(KeepDiffSettings, Component.noop).expect(box).toBeChecked(true)
+      s.click(Locator.inside(quietBox('file'), HtmlLocator.role('button', { name: 'Show' })))
+        .expect(quietBox('file'))
+        .toBeAbsent()
+        .expect(inFile(file.path, Locator.attr('data-diff-line', 'removed')))
+        .toHaveText(/const open = false/)
+        .expect(inFile(file.path, Locator.attr('data-diff-line', 'added')))
+        .toHaveText(/const open = false/)
+        .resolve(...focused)
+      s.click(box)
+      s.resolve(KeepDiffSettings, Component.noop).expect(box).toBeChecked(false)
+      s.click(box)
+      s.resolve(KeepDiffSettings, Component.noop).expect(box).toBeChecked(true)
+      s.expect(quietBox('file')).toExist()
+      s.expect(inFile(file.path, Locator.attr('data-diff-line', 'removed'))).toBeAbsent()
+      closeDiffOptionsMenu(s)
+    }),
+  )
+
+  it.effect('toggles Hide whitespace changes from the keyboard', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile({ path: 'src/queue.ts', patch: pairOnlyPatch })
+      const s = yield* filesScene([file])
+      openDiffOptionsMenu(s)
+      const box = hideWhitespaceBox()
+      s.change(box, { checked: true }).expect(quietBox('file')).toExist()
+      s.resolve(KeepDiffSettings, Component.noop)
+      s.expect(box).toBeChecked(true)
+      closeDiffOptionsMenu(s)
+    }),
+  )
+
+  it.effect('reduces a whitespace-only hunk and a whitespace-only file to quiet rows with Show', () =>
+    Effect.gen(function* () {
+      const mixed = makePullRequestFile({
+        path: 'src/mixed.ts',
+        patch: `${pairOnlyPatch}\n@@ -10 +10 @@\n-const old = 1\n+const next = 2`,
+      })
+      const mixedScene = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true }, [mixed])
+      const quietHunk = quietBox('hunk')
+      mixedScene.expect(Locator.attr('data-diff-hunk-block')).toExist()
+      mixedScene.expect(quietHunk).toHaveText(/Only whitespace changes here/)
+      mixedScene.expect(inFile(mixed.path, Locator.attr('data-diff-line', 'context'))).toBeAbsent()
+      mixedScene.expect(inFile(mixed.path, Locator.attr('data-diff-line', 'removed'))).toHaveText(/const old = 1/)
+      mixedScene.click(Locator.inside(quietHunk, HtmlLocator.role('button', { name: 'Show' }))).resolve(...focused)
+      mixedScene.expect(quietHunk).toBeAbsent()
+      expect(
+        mixedScene
+          .all(inFile(mixed.path, Locator.attr('data-diff-line', 'removed')))
+          .map(Locator.textOf)
+          .join('\n'),
+      ).toContain('const open = false')
+      expect(
+        mixedScene
+          .all(inFile(mixed.path, Locator.attr('data-diff-line', 'added')))
+          .map(Locator.textOf)
+          .join('\n'),
+      ).toContain('const open = false')
+      expect(mixedScene.pending.some(entry => entry.command.name === 'pr-cockpit/KeepDiffSettings')).toBe(false)
+
+      const whole = makePullRequestFile({
+        path: 'src/whole.ts',
+        patch: '@@ -1 +1 @@\n-  a\n+a\n@@ -10 +10 @@\n-\tb\n+b',
+      })
+      const wholeScene = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true }, [whole])
+      const quietFile = quietBox('file')
+      wholeScene.expect(quietFile).toHaveText(/Only whitespace changes here/)
+      wholeScene.expect(Locator.attr('data-diff-hunk-block')).toBeAbsent()
+      wholeScene.expect(Locator.attr('data-diff-missing')).toBeAbsent()
+      wholeScene.expect(Locator.attr('data-pr-files-empty')).toBeAbsent()
+      wholeScene.click(Locator.inside(quietFile, HtmlLocator.role('button', { name: 'Show' }))).resolve(...focused)
+      wholeScene.expect(quietFile).toBeAbsent()
+      wholeScene.expect(Locator.attr('data-diff-hunk-block')).toHaveCount(2)
+      wholeScene.expect(Locator.attr('data-diff-line', 'removed')).toHaveCount(2)
+      wholeScene.expect(Locator.attr('data-diff-line', 'added')).toHaveCount(2)
+    }),
+  )
+
+  it.effect('keeps an open comment box and chosen lines when whitespace hiding turns on', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile({ path: 'src/pair.ts', patch: pairOnlyPatch })
+      const boxed = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file])
+      boxed.click(HtmlLocator.role('button', { name: 'Comment on removed line 1' })).resolve(...focused)
+      boxed.type(textbox('Comment on removed line 1'), 'Why old?')
+      receivedDiffSettings(boxed)(true)
+      boxed.expect(quietBox('file')).toBeAbsent()
+      boxed.expect(inFile(file.path, Locator.attr('data-diff-line', 'removed'))).toHaveText(/const open = false/)
+      boxed.expect(inFile(file.path, Locator.attr('data-diff-line', 'added'))).toHaveText(/const open = false/)
+      boxed.expect(inFile(file.path, Locator.attr('data-pr-review-form', 'Line'))).toExist()
+      boxed.expect(textbox('Comment on removed line 1')).toHaveValue('Why old?')
+      boxed.expect(Locator.attr('data-diff-commented')).toHaveCount(1)
+
+      const noReview = makePullRequestActivity({
+        permissions: { comment: false, verdicts: [], requestReviewers: false, approvalCounts: false },
+      })
+      const chosen = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file], false, {
+        activity: noReview,
+      })
+      chosen.click(HtmlLocator.role('button', { name: 'Choose line 1' })).resolve(...focused)
+      const bar = Locator.attr('data-pr-chosen-lines-bar')
+      chosen.expect(bar).toExist()
+      receivedDiffSettings(chosen)(true)
+      chosen.expect(quietBox('file')).toBeAbsent()
+      chosen.expect(inFile(file.path, Locator.attr('data-diff-line', 'removed'))).toHaveText(/const open = false/)
+      chosen.expect(inFile(file.path, Locator.attr('data-diff-line', 'added'))).toHaveText(/const open = false/)
+      chosen.expect(bar).toExist()
+      chosen.expect(inFile(file.path, Locator.attr('data-diff-line', 'added'))).toHaveAttribute('data-diff-commented', '')
+    }),
+  )
+
+  it.effect('draws threads on the old and new side of a hidden pair under the line that stands for it', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile({ path: 'src/pair.ts', patch: pairOnlyPatch })
+      const thread = (id: string, side: 'old' | 'new', body: string) =>
+        makeReviewThread({ id, path: file.path, side, line: 1, comments: [makePullRequestComment({ id: `${id}-comment`, body })] })
+      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true }, [file], false, {
+        activity: makePullRequestActivity({ threads: [thread('thread-old', 'old', 'The old side?'), thread('thread-new', 'new', 'The new side?')] }),
+      })
+      s.expect(quietBox('file')).toBeAbsent()
+      s.expect(inFile(file.path, Locator.attr('data-diff-line', 'removed'))).toHaveText(/const open = false/)
+      s.expect(inFile(file.path, Locator.attr('data-diff-line', 'added'))).toHaveText(/const open = false/)
+      s.expect(inFile(file.path, Locator.attr('data-pr-thread', 'thread-old'))).toHaveText(/The old side\?/)
+      s.expect(inFile(file.path, Locator.attr('data-pr-thread', 'thread-new'))).toHaveText(/The new side\?/)
+      s.expect(Locator.attr('data-diff-under-line')).toHaveCount(2)
+    }),
+  )
+
+  it.effect('draws a kept draft on a hidden pair under the line that stands for it', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile({ path: 'src/pair.ts', patch: pairOnlyPatch })
+      const anchor = { path: file.path, start: null, end: { side: 'old' as const, line: 1 } }
+      const quote = quotedLinesAt(parseUnifiedPatch(pairOnlyPatch), anchor) ?? ''
+      const drafts: ReviewDrafts = { comments: [{ anchor, quote, body: 'Why was this removed?' }], texts: [], unanswered: [] }
+      const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true }, [file], false, { drafts })
+      s.expect(quietBox('file')).toBeAbsent()
+      s.expect(inFile(file.path, Locator.attr('data-diff-line', 'removed'))).toHaveText(/const open = false/)
+      s.expect(inFile(file.path, Locator.attr('data-pr-kept-comment', 'placed'))).toHaveText(/Why was this removed\?/)
+    }),
+  )
+
+  it.effect('sends the same comment for one line and for several lines with hiding whitespace on and off', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile({ path: 'src/queue.ts', patch: mixedPairPatch })
+      const submitted = (hideWhitespaceChanges: boolean, several: boolean) =>
+        Effect.gen(function* () {
+          const s = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges }, [file])
+          s.click(HtmlLocator.role('button', { name: 'Comment on line 1' })).resolve(...focused)
+          s.type(textbox('Comment on line 1'), 'Why open?')
+          if (several) {
+            s.fire(HtmlLocator.role('button', { name: 'Comment on line 2' }), 'click', shiftClick).resolve(...focused)
+            s.expect(textbox('Comment on lines 1 to 2')).toHaveValue('Why open?')
+          }
+          s.click(HtmlLocator.role('button', { name: 'Add to review' }))
+          s.click(HtmlLocator.role('button', { name: 'Submit review (1)' }))
+          s.submit(Locator.inside(Locator.attr('data-pr-submit-review'), Locator.tag('form')))
+          const args = s.current.pending.find(entry => entry.command.name === 'pr-cockpit/WritePullRequestReview')?.command.args
+          const write = {
+            _tag: 'SubmitReview',
+            verdict: 'comment',
+            body: '',
+            comments: [
+              {
+                anchor: several
+                  ? { path: file.path, start: { side: 'new' as const, line: 1 }, end: { side: 'new' as const, line: 2 } }
+                  : { path: file.path, start: null, end: { side: 'new' as const, line: 1 } },
+                body: 'Why open?',
+              },
+            ],
+            expectedHeadSha: detail.headSha,
+          } as const
+          expect(args).toEqual({ pullRequest: target, write })
+          s.resolve(
+            WritePullRequestReview,
+            PullRequestDetailPanelMessage.GotReviewMessage({
+              message: ReviewMessage.SucceededWriteReview({ write, output: { _tag: 'Unconfirmed', message: 'Not confirmed' } }),
+            }),
+          )
+          return args
+        })
+      expect(yield* submitted(true, false)).toEqual(yield* submitted(false, false))
+      expect(yield* submitted(true, true)).toEqual(yield* submitted(false, true))
+    }),
+  )
+
+  it.effect('shows the real removed and added lines on Show and focuses the first line button, or the file heading when there is none', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile({ path: 'src/queue.ts', patch: pairOnlyPatch })
+      const settings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true }
+      const s = yield* filesSceneWith(settings, [file])
+      s.expect(quietBox('file')).toExist()
+      s.click(Locator.inside(quietBox('file'), HtmlLocator.role('button', { name: 'Show' })))
+      s.expect(quietBox('file')).toBeAbsent()
+      s.expect(inFile(file.path, Locator.attr('data-diff-line', 'removed'))).toHaveText(/const open = false/)
+      s.expect(inFile(file.path, Locator.attr('data-diff-line', 'added'))).toHaveText(/const open = false/)
+      expect(focusKeyOf(s)).toBe(LineCommentButtonRef.at(diffLineKey(file.path, { side: 'old', line: 1 })).key)
+      s.resolve(HtmlCommand.Focus, { found: false })
+      expect(focusKeyOf(s)).toBe(FileHeadRef.at(file.path).key)
+      s.resolve(...focused)
+
+      const merged = makePullRequestDetail({
+        number: 7,
+        state: 'merged',
+        mergedAt: '2026-12-14T00:00:00Z',
+        changeSize: { additions: 120, deletions: 8, changedFiles: 5 },
+      })
+      const plain = yield* filesSceneWith(settings, [file], false, { detail: merged, activity: noReviewRights })
+      plain.click(Locator.inside(quietBox('file'), HtmlLocator.role('button', { name: 'Show' })))
+      plain.expect(inFile(file.path, Locator.attr('data-diff-line', 'removed'))).toHaveText(/const open = false/)
+      expect(focusKeyOf(plain)).toBe(FileHeadRef.at(file.path).key)
+      plain.resolve(...focused)
+    }),
+  )
+
+  it.effect('marks only the pairs a range covers by their new side, or by their old side when the range ends there', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile({ path: 'src/mixed.ts', patch: twoPairsPatch })
+      const settings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true }
+      const boxed = yield* filesSceneWith(settings, [file])
+      boxed.click(HtmlLocator.role('button', { name: 'Comment on line 1' })).resolve(...focused)
+      boxed.fire(HtmlLocator.role('button', { name: 'Comment on line 2' }), 'click', shiftClick).resolve(...focused)
+      const boxMarked = boxed
+        .all(inFile(file.path, Locator.attr('data-diff-commented')))
+        .map(Locator.textOf)
+        .join('\n')
+      expect(boxed.all(inFile(file.path, Locator.attr('data-diff-commented')))).toHaveLength(2)
+      expect(boxMarked).toContain('const above = 1')
+      expect(boxMarked).toContain('const one = 1')
+      expect(boxMarked).not.toContain('const two = 2')
+
+      const chosen = yield* filesSceneWith(settings, [file], false, { activity: noReviewRights })
+      chosen.click(HtmlLocator.role('button', { name: 'Choose line 1' })).resolve(...focused)
+      chosen.fire(HtmlLocator.role('button', { name: 'Choose line 2' }), 'click', shiftClick).resolve(...focused)
+      const chosenMarked = chosen
+        .all(inFile(file.path, Locator.attr('data-diff-commented')))
+        .map(Locator.textOf)
+        .join('\n')
+      expect(chosen.all(inFile(file.path, Locator.attr('data-diff-commented')))).toHaveLength(2)
+      expect(chosenMarked).toContain('const above = 1')
+      expect(chosenMarked).toContain('const one = 1')
+      expect(chosenMarked).not.toContain('const two = 2')
+
+      const dragged = yield* filesSceneWith(settings, [file])
+      const dragKey = `line-drag:"${file.path}",${JSON.stringify('new')},1`
+      dragged
+        .fire(HtmlLocator.role('button', { name: 'Comment on line 1' }), 'pointerdown', { ...shiftClick, shift: false })
+        .expect(Locator.attr('data-diff-dragging'))
+        .toExist()
+      dragged.subscription(dragKey, reviewing(ReviewMessage.MovedLineDrag({ ref: { side: 'new', line: 2 } })))
+      const dragMarked = dragged
+        .all(inFile(file.path, Locator.attr('data-diff-commented')))
+        .map(Locator.textOf)
+        .join('\n')
+      expect(dragged.all(inFile(file.path, Locator.attr('data-diff-commented')))).toHaveLength(2)
+      expect(dragMarked).toContain('const above = 1')
+      expect(dragMarked).toContain('const one = 1')
+      expect(dragMarked).not.toContain('const two = 2')
+      dragged.expect(inFile(file.path, Locator.attr('data-drag-target'))).toExist()
+    }),
+  )
+
+  it.effect('puts the chosen bar, the comment box and the kept comment under the last marked row as drawn', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile({ path: 'src/order.ts', patch: reorderedPatch })
+      const settings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true }
+      const chosen = yield* filesSceneWith(settings, [file], false, { activity: noReviewRights })
+      chosen.click(HtmlLocator.role('button', { name: 'Choose line 1' })).resolve(...focused)
+      chosen.fire(HtmlLocator.role('button', { name: 'Choose line 3' }), 'click', shiftClick).resolve(...focused)
+      const betaAt = elementOrder(chosen, isBetaRow)
+      const barAt = elementOrder(chosen, node => node.attrs?.['data-pr-chosen-lines-bar'] !== undefined)
+      expect(betaAt).toBeGreaterThanOrEqual(0)
+      expect(barAt).toBeGreaterThan(betaAt)
+
+      const boxed = yield* filesSceneWith(settings, [file])
+      boxed.click(HtmlLocator.role('button', { name: 'Comment on line 1' })).resolve(...focused)
+      boxed.fire(HtmlLocator.role('button', { name: 'Comment on line 3' }), 'click', shiftClick).resolve(...focused)
+      expect(elementOrder(boxed, node => node.attrs?.['data-pr-review-form'] === 'Line')).toBeGreaterThan(elementOrder(boxed, isBetaRow))
+
+      const anchor = { path: file.path, start: { side: 'new' as const, line: 1 }, end: { side: 'new' as const, line: 3 } }
+      const quote = quotedLinesAt(parseUnifiedPatch(reorderedPatch), anchor) ?? ''
+      const drafts: ReviewDrafts = { comments: [{ anchor, quote, body: 'Why reorder?' }], texts: [], unanswered: [] }
+      const kept = yield* filesSceneWith(settings, [file], false, { drafts })
+      expect(elementOrder(kept, node => node.attrs?.['data-pr-kept-comment'] !== undefined)).toBeGreaterThan(elementOrder(kept, isBetaRow))
+    }),
+  )
+
+  it.effect('steps Line above and Line below over drawn rows while hiding whitespace, never over the hidden half of a pair', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile({ path: 'src/step.ts', patch: stepPatch })
+      const settings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true }
+      const below = yield* filesSceneWith(settings, [file])
+      below.click(HtmlLocator.role('button', { name: 'Comment on line 1' })).resolve(...focused)
+      below.click(HtmlLocator.role('button', { name: 'Line below' })).resolve(...focused)
+      below.expect(Locator.attr('data-pr-review-label')).toHaveText('Lines 1 to 2')
+
+      const above = yield* filesSceneWith(settings, [file])
+      above.click(HtmlLocator.role('button', { name: 'Comment on line 2' })).resolve(...focused)
+      above.click(HtmlLocator.role('button', { name: 'Line above' })).resolve(...focused)
+      above.expect(Locator.attr('data-pr-review-label')).toHaveText('Lines 1 to 2')
+
+      const chosen = yield* filesSceneWith(settings, [file], false, { activity: noReviewRights })
+      chosen.click(HtmlLocator.role('button', { name: 'Choose line 1' })).resolve(...focused)
+      chosen.click(Locator.inside(Locator.attr('data-pr-chosen-lines-bar'), HtmlLocator.role('button', { name: 'Line below' }))).resolve(...focused)
+      chosen.expect(Locator.inside(Locator.attr('data-pr-chosen-lines-bar'), Locator.attr('data-pr-chosen-lines-label'))).toHaveText('Lines 1 to 2')
+    }),
+  )
+
+  it.effect('keeps a whitespace-only hunk shown after closing the box or clearing the choice that held it', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile({ path: 'src/pair.ts', patch: pairOnlyPatch })
+      const boxed = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file])
+      boxed.click(HtmlLocator.role('button', { name: 'Comment on removed line 1' })).resolve(...focused)
+      boxed.type(textbox('Comment on removed line 1'), 'Why old?')
+      receivedDiffSettings(boxed)(true)
+      boxed.expect(Locator.attr('data-pr-review-form', 'Line')).toExist()
+      boxed.click(Locator.inside(Locator.attr('data-pr-review-form', 'Line'), HtmlLocator.role('button', { name: 'Cancel' })))
+      boxed.expect(Locator.attr('data-pr-review-form', 'Line')).toBeAbsent()
+      boxed.expect(quietBox('file')).toBeAbsent()
+      boxed.expect(inFile(file.path, Locator.attr('data-diff-line', 'removed'))).toHaveText(/const open = false/)
+      boxed.expect(inFile(file.path, Locator.attr('data-diff-line', 'added'))).toHaveText(/const open = false/)
+
+      const chosen = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file], false, {
+        activity: noReviewRights,
+      })
+      chosen.click(HtmlLocator.role('button', { name: 'Choose line 1' })).resolve(...focused)
+      receivedDiffSettings(chosen)(true)
+      chosen.expect(Locator.attr('data-pr-chosen-lines-bar')).toExist()
+      chosen.click(Locator.inside(Locator.attr('data-pr-chosen-lines-bar'), HtmlLocator.role('button', { name: 'Clear' }))).resolve(...focused)
+      chosen.expect(Locator.attr('data-pr-chosen-lines-bar')).toBeAbsent()
+      chosen.expect(quietBox('file')).toBeAbsent()
+      chosen.expect(inFile(file.path, Locator.attr('data-diff-line', 'removed'))).toHaveText(/const open = false/)
+      chosen.expect(inFile(file.path, Locator.attr('data-diff-line', 'added'))).toHaveText(/const open = false/)
+    }),
+  )
+
+  it.effect('reaches the removed line of the next matched pair from an old-side box or choice, above and below', () =>
+    Effect.gen(function* () {
+      const file = makePullRequestFile({ path: 'src/pairs.ts', patch: oldPairPatch })
+      const boxedBelow = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file])
+      boxedBelow.click(HtmlLocator.role('button', { name: 'Comment on removed line 2' })).resolve(...focused)
+      receivedDiffSettings(boxedBelow)(true)
+      boxedBelow.click(HtmlLocator.role('button', { name: 'Line below' })).resolve(...focused)
+      boxedBelow.expect(Locator.attr('data-pr-review-label')).toHaveText('Removed lines 2 to 3')
+      const belowOrder = Locator.elements(boxedBelow.root)
+      const pair2At = belowOrder.findIndex(node => node.attrs?.['data-diff-row-line'] === '3' && node.attrs?.['data-diff-line'] === 'context')
+      const formAt = belowOrder.findIndex(node => node.attrs?.['data-pr-review-form'] === 'Line')
+      expect(pair2At).toBeGreaterThanOrEqual(0)
+      expect(formAt).toBeGreaterThan(pair2At)
+
+      const boxedAbove = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file])
+      boxedAbove.click(HtmlLocator.role('button', { name: 'Comment on removed line 3' })).resolve(...focused)
+      receivedDiffSettings(boxedAbove)(true)
+      boxedAbove.click(HtmlLocator.role('button', { name: 'Line above' })).resolve(...focused)
+      boxedAbove.expect(Locator.attr('data-pr-review-label')).toHaveText('Removed lines 2 to 3')
+      const aboveOrder = Locator.elements(boxedAbove.root)
+      expect(aboveOrder.findIndex(node => node.attrs?.['data-pr-review-form'] === 'Line')).toBeGreaterThan(
+        aboveOrder.findIndex(node => node.attrs?.['data-diff-row-line'] === '3' && node.attrs?.['data-diff-line'] === 'context'),
+      )
+
+      const chosenBelow = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file], false, {
+        activity: noReviewRights,
+      })
+      chosenBelow.click(HtmlLocator.role('button', { name: 'Choose removed line 2' })).resolve(...focused)
+      receivedDiffSettings(chosenBelow)(true)
+      chosenBelow.click(Locator.inside(Locator.attr('data-pr-chosen-lines-bar'), HtmlLocator.role('button', { name: 'Line below' }))).resolve(...focused)
+      chosenBelow
+        .expect(Locator.inside(Locator.attr('data-pr-chosen-lines-bar'), Locator.attr('data-pr-chosen-lines-label')))
+        .toHaveText('Removed lines 2 to 3')
+
+      const chosenAbove = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file], false, {
+        activity: noReviewRights,
+      })
+      chosenAbove.click(HtmlLocator.role('button', { name: 'Choose removed line 3' })).resolve(...focused)
+      receivedDiffSettings(chosenAbove)(true)
+      chosenAbove.click(Locator.inside(Locator.attr('data-pr-chosen-lines-bar'), HtmlLocator.role('button', { name: 'Line above' }))).resolve(...focused)
+      chosenAbove
+        .expect(Locator.inside(Locator.attr('data-pr-chosen-lines-bar'), Locator.attr('data-pr-chosen-lines-label')))
+        .toHaveText('Removed lines 2 to 3')
+
+      const cleared = yield* filesSceneWith({ wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: false }, [file], false, {
+        activity: noReviewRights,
+      })
+      cleared.click(HtmlLocator.role('button', { name: 'Choose removed line 2' })).resolve(...focused)
+      receivedDiffSettings(cleared)(true)
+      cleared.click(Locator.inside(Locator.attr('data-pr-chosen-lines-bar'), HtmlLocator.role('button', { name: 'Line below' }))).resolve(...focused)
+      cleared.expect(Locator.inside(Locator.attr('data-pr-chosen-lines-bar'), Locator.attr('data-pr-chosen-lines-label'))).toHaveText('Removed lines 2 to 3')
+      cleared.click(Locator.inside(Locator.attr('data-pr-chosen-lines-bar'), HtmlLocator.role('button', { name: 'Clear' })))
+      expect(focusKeyOf(cleared)).toBe(ChosenLineButtonRef.at(diffLineKey(file.path, { side: 'new', line: 3 })).key)
+      cleared.resolve(...focused)
     }),
   )
 })

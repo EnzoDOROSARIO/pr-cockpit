@@ -3,6 +3,7 @@ import { DateTime } from 'effect'
 import type { ReviewAnchor } from '../../domain/pull-request-review.ts'
 import { parseUnifiedPatch } from '../../domain/unified-patch.ts'
 import type { PatchHunk, PatchLine } from '../../domain/unified-patch.ts'
+import { whitespaceHunkOf } from '../../domain/whitespace-changes.ts'
 import { ThreadId } from '../../domain/thread-pull-request-link.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
 import { makePullRequestFile } from '../../testing/pull-request-fixtures.ts'
@@ -127,6 +128,53 @@ describe('chosen lines state', () => {
     expect(neighbourAnchorOf(trailingNote, trailingAnchor, 'below')).toBeNull()
   })
 
+  it('reaches the removed line of a matched pair beside an old-side anchor, both above and below', () => {
+    const pairHunk = hunkOf('@@ -1,6 +1,6 @@\n const top = 1\n-  r1\n-  r2\n+ r1\n+ r2\n const keep = 1\n-const flag = true\n+const flag = false')
+    const rows = whitespaceHunkOf(pairHunk).lines.filter(row => row.matched)
+    const oldR1: ReviewAnchor = { path, start: null, end: { side: 'old', line: 2 } }
+    const oldR2: ReviewAnchor = { path, start: null, end: { side: 'old', line: 3 } }
+    expect(neighbourAnchorOf(pairHunk, oldR2, 'above', rows)).toEqual({ path, start: { side: 'old', line: 2 }, end: { side: 'old', line: 3 } })
+    expect(neighbourAnchorOf(pairHunk, oldR1, 'below', rows)).toEqual({ path, start: { side: 'old', line: 2 }, end: { side: 'old', line: 3 } })
+    expect(rows.map(row => row.drawnLine.text)).toEqual([' r1', ' r2'])
+    expect(rows.map(row => row.hunkLines.map(({ line }) => [line.kind, line.oldLine, line.newLine]))).toEqual([
+      [
+        ['removed', 2, null],
+        ['added', null, 2],
+      ],
+      [
+        ['removed', 3, null],
+        ['added', null, 3],
+      ],
+    ])
+    const state = { selection: { anchor: oldR2, commit, wholePullRequest: false } }
+    expect(stretchChosenLines(state, pairHunk, 'above', whitespaceHunkOf(pairHunk).lines)?.selection?.anchor).toEqual({
+      path,
+      start: { side: 'old', line: 2 },
+      end: { side: 'old', line: 3 },
+    })
+  })
+
+  it('focuses the drawn pair row when Clear maps an old-side end to the visible button', () => {
+    const pairPatch = '@@ -1,5 +1,5 @@\n const top = 1\n-  r1\n-  r2\n+ r1\n+ r2\n const keep = 1\n-const flag = true\n+const flag = false'
+    const pairHunk = hunkOf(pairPatch)
+    const pairFile = makePullRequestFile({ path, patch: pairPatch })
+    const shown = { _tag: 'OneCommit' as const, sha: commit, parentSha: parent }
+    const fileFacts = { shownDiff: shown, files: [pairFile], hideWhitespaceChanges: true, revealedWhitespace: [] }
+    const initial = pickChosenLine(initialChosenLinesState, {
+      commit,
+      wholePullRequest: false,
+      path,
+      hunk: pairHunk,
+      ref: { side: 'old', line: 2 },
+      shift: false,
+    })
+    const stretched = chosenLinesTransition(initial, ChosenLinesMessage.LineBelow(), fileFacts)
+    expect(stretched.state.selection?.anchor).toEqual({ path, start: { side: 'old', line: 2 }, end: { side: 'old', line: 3 } })
+    const cleared = chosenLinesTransition(stretched.state, ChosenLinesMessage.Cleared(), fileFacts)
+    expect(cleared.state).toEqual(initialChosenLinesState)
+    expect(cleared.focus).toEqual({ _tag: 'ChooseLine', path, ref: { side: 'new', line: 3 } })
+  })
+
   it('clears the choice and leaves an empty state', () => {
     expect(clearChosenLines(single(1))).toEqual(initialChosenLinesState)
     expect(clearChosenLines(initialChosenLinesState)).toEqual(initialChosenLinesState)
@@ -179,16 +227,28 @@ describe('chosen lines state', () => {
     const first = chosenLinesTransition(initialChosenLinesState, ChosenLinesMessage.PickedLine({ path, ref: firstRef, shift: false }), {
       shownDiff: shown,
       files,
+      hideWhitespaceChanges: false,
+      revealedWhitespace: [],
     })
     expect(first.focus).toEqual({ _tag: 'ChooseLine', path, ref: firstRef })
 
     const downRef = refAt(4)
-    const down = chosenLinesTransition(first.state, ChosenLinesMessage.PickedLine({ path, ref: downRef, shift: true }), { shownDiff: shown, files })
+    const down = chosenLinesTransition(first.state, ChosenLinesMessage.PickedLine({ path, ref: downRef, shift: true }), {
+      shownDiff: shown,
+      files,
+      hideWhitespaceChanges: false,
+      revealedWhitespace: [],
+    })
     expect(down.state.selection?.anchor).toEqual({ path, start: firstRef, end: downRef })
     expect(down.focus).toEqual({ _tag: 'ChooseLine', path, ref: downRef })
 
     const upRef = refAt(0)
-    const up = chosenLinesTransition(down.state, ChosenLinesMessage.PickedLine({ path, ref: upRef, shift: true }), { shownDiff: shown, files })
+    const up = chosenLinesTransition(down.state, ChosenLinesMessage.PickedLine({ path, ref: upRef, shift: true }), {
+      shownDiff: shown,
+      files,
+      hideWhitespaceChanges: false,
+      revealedWhitespace: [],
+    })
     expect(up.state.selection?.anchor).toEqual({ path, start: upRef, end: downRef })
     expect(up.focus).toEqual({ _tag: 'ChooseLine', path, ref: upRef })
 
@@ -196,6 +256,8 @@ describe('chosen lines state', () => {
     const other = chosenLinesTransition(up.state, ChosenLinesMessage.PickedLine({ path: otherPath, ref: otherRef, shift: false }), {
       shownDiff: shown,
       files,
+      hideWhitespaceChanges: false,
+      revealedWhitespace: [],
     })
     expect(other.state.selection?.anchor).toEqual({ path: otherPath, start: null, end: otherRef })
     expect(other.focus).toEqual({ _tag: 'ChooseLine', path: otherPath, ref: otherRef })
@@ -214,13 +276,28 @@ describe('chosen lines state', () => {
     ]
     const shown = { _tag: 'OneCommit' as const, sha: commit, parentSha: parent }
     const chosen = single(1)
-    const toLast = chosenLinesTransition(chosen, ChosenLinesMessage.LineBelow(), { shownDiff: shown, files })
+    const toLast = chosenLinesTransition(chosen, ChosenLinesMessage.LineBelow(), {
+      shownDiff: shown,
+      files,
+      hideWhitespaceChanges: false,
+      revealedWhitespace: [],
+    })
     expect(toLast.state.selection?.anchor.end).toEqual({ side: 'new', line: 2 })
     expect(toLast.focus).toEqual({ _tag: 'Below' })
-    const atLast = chosenLinesTransition(toLast.state, ChosenLinesMessage.LineBelow(), { shownDiff: shown, files })
+    const atLast = chosenLinesTransition(toLast.state, ChosenLinesMessage.LineBelow(), {
+      shownDiff: shown,
+      files,
+      hideWhitespaceChanges: false,
+      revealedWhitespace: [],
+    })
     expect(atLast.state.selection?.anchor).toEqual({ path, start: { side: 'old', line: 2 }, end: { side: 'new', line: 3 } })
     expect(atLast.focus).toEqual({ _tag: 'Action' })
-    const cleared = chosenLinesTransition(chosen, ChosenLinesMessage.Cleared(), { shownDiff: shown, files })
+    const cleared = chosenLinesTransition(chosen, ChosenLinesMessage.Cleared(), {
+      shownDiff: shown,
+      files,
+      hideWhitespaceChanges: false,
+      revealedWhitespace: [],
+    })
     expect(cleared.state).toEqual(initialChosenLinesState)
     expect(cleared.focus).toEqual({ _tag: 'ChooseLine', path, ref: { side: 'old', line: 2 } })
   })

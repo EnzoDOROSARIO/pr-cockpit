@@ -174,7 +174,7 @@ describe('Pull request panel: changed images', () => {
   it.effect('hides a test image and shows it again with its image still read', () =>
     Effect.gen(function* () {
       const file = imageFile({ path: 'tests/__snapshots__/a.png', status: 'added' })
-      const s = yield* filesScene([makePullRequestFile(), file], head, { wrapLines: true, hideTestFiles: true })
+      const s = yield* filesScene([makePullRequestFile(), file], head, { wrapLines: true, hideTestFiles: true, hideWhitespaceChanges: false })
       s.expect(Locator.attr('data-diff-file', file.path)).toBeAbsent().expect(Locator.attr('data-pr-test-files-hidden')).toHaveText(', 1 test file hidden')
       expect(hasPending(s, 'pr-cockpit/ReadPullRequestChangedImage')).toBe(false)
 

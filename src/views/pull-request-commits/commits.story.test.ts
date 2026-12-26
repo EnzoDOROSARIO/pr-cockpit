@@ -1,7 +1,12 @@
+import { HtmlCommand } from '@effect/ui/html'
 import { Story } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
 import { DateTime, Effect } from 'effect'
 import type { PullRequestCommitFiles } from '../../domain/pull-request-commits.ts'
+import type { PullRequestActivity } from '../../domain/pull-request-activity.ts'
+import { quotedLinesAt } from '../../domain/diff-placement.ts'
+import { parseUnifiedPatch } from '../../domain/unified-patch.ts'
+import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import {
   FIXTURE_HEAD_SHA,
   makePullRequestActivity,
@@ -9,6 +14,7 @@ import {
   makePullRequestDetail,
   makePullRequestFile,
   makePullRequestTarget,
+  makeReviewThread,
 } from '../../testing/pull-request-fixtures.ts'
 import {
   HighlightPullRequestFiles,
@@ -22,6 +28,8 @@ import { gotViewedFilesMessage, PullRequestDetailPanelMessage } from '../pull-re
 import { ReadPullRequestViewedFiles } from '../pull-request-viewed-files/viewed-files-commands.ts'
 import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
+import type { DiffSettings } from '../pull-request-detail/diff-settings-storage.ts'
+import { whitespaceShownFileKey, whitespaceShownHunkKey } from '../pull-request-detail/whitespace-hunks.ts'
 import { highlightToneSources, toneSourcesOf } from '../pull-request-detail/pull-request-file-tones.ts'
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
 import { makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
@@ -66,19 +74,28 @@ const loadedCommitsMessage = () =>
     }),
   )
 
-const filesStory = () =>
+const filesStory = (
+  options: { readonly files?: ReadonlyArray<PullRequestFile>; readonly diffSettings?: DiffSettings; readonly activity?: PullRequestActivity } = {},
+) =>
   Effect.gen(function* () {
     const s = yield* Story.make(PullRequestDetailPanel, {})
-    s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
-    settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity })
+    s.resolve(
+      ReadPullRequestPanelParams,
+      PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({
+        params: writePullRequestPanelParams(target),
+        ...(options.diffSettings === undefined ? null : { diffSettings: options.diffSettings }),
+      }),
+    )
+    const shownActivity = options.activity ?? activity
+    settleDetailReads(s, { detail: makeFoundDetailPage(detail), activity: shownActivity })
     s.send(PullRequestDetailPanelMessage.SelectedView({ view: 'files' }))
     s.resolve(
       ReadPullRequestActivity,
       PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({
-        page: { answer: { _tag: 'Found', activity, fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT) }, receivedAtMillis: PAGE_RECEIVED_AT },
+        page: { answer: { _tag: 'Found', activity: shownActivity, fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT) }, receivedAtMillis: PAGE_RECEIVED_AT },
       }),
     )
-    const files = [makePullRequestFile()]
+    const files = options.files ?? [makePullRequestFile()]
     s.resolve(ReadPullRequestFiles, filesMessage(files))
     const sources = toneSourcesOf(files)
     if (sources.length > 0) {
@@ -130,6 +147,41 @@ const commitFiles = (sha: string, files: ReadonlyArray<ReturnType<typeof makePul
   files,
   truncated: false,
 })
+
+const pairPatch = '@@ -1 +1 @@\n-  const open = false\n+const open = false'
+const pairFile = () => makePullRequestFile({ path: 'src/queue.ts', patch: pairPatch })
+const hideWhitespaceSettings: DiffSettings = { wrapLines: true, hideTestFiles: false, hideWhitespaceChanges: true }
+const settleFocusIfPending = <
+  S extends {
+    readonly pending: ReadonlyArray<{ readonly command: { readonly name: string } }>
+    resolve: (command: typeof HtmlCommand.Focus, result: { readonly found: boolean }) => S
+  },
+>(
+  s: S,
+): S => (s.pending.some(entry => entry.command.name === 'HtmlCommand.focus') ? s.resolve(HtmlCommand.Focus, { found: true }) : s)
+const openOldLineBox = (s: Effect.Success<ReturnType<typeof filesStory>>, path: string) => {
+  const anchor = { path, start: null, end: { side: 'old' as const, line: 1 } }
+  const quote = quotedLinesAt(parseUnifiedPatch(pairPatch), anchor) ?? ''
+  s.send(
+    PullRequestDetailPanelMessage.GotReviewMessage({
+      message: ReviewMessage.OpenedField({ field: { _tag: 'Line', anchor, quote }, text: 'Why?' }),
+    }),
+  )
+  return settleFocusIfPending(s)
+}
+const viewedReadMessage = (readSeq: number) =>
+  gotViewedFilesMessage(
+    ViewedFilesMessage.LoadedViewedFiles({
+      pullRequest: target,
+      readSeq,
+      afterWrite: 0,
+      output: {
+        _tag: 'Found',
+        viewedFiles: { headSha: shaHead, states: {}, truncated: false },
+        fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
+      },
+    }),
+  )
 
 describe('Pull request panel: commit choice story', () => {
   it.effect('never puts the chosen commit sha into the review state and keeps the chosen diff off the review', () =>
@@ -228,6 +280,65 @@ describe('Pull request panel: commit choice story', () => {
       expect(s.model.commits.chosen).toEqual({ _tag: 'AllChanges' })
       expect(s.model.commits.dialogOpen).toBe(false)
       expect(s.model.commits.notice).toBeNull()
+    }),
+  )
+
+  it.effect('does not reveal a commit whitespace-only hunk from all-changes threads, boxes, kept comments or a drag', () =>
+    Effect.gen(function* () {
+      const file = pairFile()
+      const anchor = { path: file.path, start: null, end: { side: 'old' as const, line: 1 } }
+      const quote = quotedLinesAt(parseUnifiedPatch(pairPatch), anchor) ?? ''
+      const field = { _tag: 'Line' as const, anchor, quote }
+      const thread = makeReviewThread({ id: 'thread-tree', path: file.path, side: 'old', line: 1, diffHunk: pairPatch })
+      const s = yield* filesStory({
+        files: [file],
+        diffSettings: hideWhitespaceSettings,
+        activity: makePullRequestActivity({ headSha: shaHead, threads: [thread] }),
+      })
+      s.send(PullRequestDetailPanelMessage.GotReviewMessage({ message: ReviewMessage.OpenedField({ field, text: 'Why?' }) }))
+      settleFocusIfPending(s)
+      s.send(PullRequestDetailPanelMessage.GotReviewMessage({ message: ReviewMessage.TypedText({ field, text: 'Why?' }) }))
+      s.send(PullRequestDetailPanelMessage.GotReviewMessage({ message: ReviewMessage.SubmittedField({ field }) }))
+      s.send(PullRequestDetailPanelMessage.GotReviewMessage({ message: ReviewMessage.StartedLineDrag({ path: file.path, ref: { side: 'old', line: 1 } }) }))
+      expect(s.model.revealedWhitespace).toEqual([whitespaceShownHunkKey(file.path, 0)])
+      yield* chooseCommit(s, sha2, commitFiles(sha2, [file]))
+      expect(s.model.revealedWhitespace).toEqual([])
+    }),
+  )
+
+  it.effect('forgets revealed whitespace when a commit goes back to all changes by See the changes, then keeps held hunks shown', () =>
+    Effect.gen(function* () {
+      const file = pairFile()
+      const s = yield* filesStory({ files: [file], diffSettings: hideWhitespaceSettings })
+      openOldLineBox(s, file.path)
+      yield* chooseCommit(s, sha2, commitFiles(sha2, [file]))
+      s.send(PullRequestDetailPanelMessage.ShowedWhitespace({ path: file.path, hunkIndex: null }))
+      settleFocusIfPending(s)
+      expect(s.model.revealedWhitespace).toEqual([whitespaceShownFileKey(file.path)])
+      s.send(PullRequestDetailPanelMessage.GotReviewMessage({ message: ReviewMessage.ClickedSeeChanges() }))
+      s.resolve(ReadPullRequestViewedFiles, viewedReadMessage(2))
+      expect(s.model.commits.chosen).toEqual({ _tag: 'AllChanges' })
+      expect(s.model.revealedWhitespace).toEqual([whitespaceShownHunkKey(file.path, 0)])
+    }),
+  )
+
+  it.effect('forgets revealed whitespace when Go to the comment goes back to all changes, then keeps held hunks shown', () =>
+    Effect.gen(function* () {
+      const file = pairFile()
+      const s = yield* filesStory({ files: [file], diffSettings: hideWhitespaceSettings })
+      openOldLineBox(s, file.path)
+      yield* chooseCommit(s, sha2, commitFiles(sha2, [file]))
+      s.send(PullRequestDetailPanelMessage.ShowedWhitespace({ path: file.path, hunkIndex: null }))
+      settleFocusIfPending(s)
+      expect(s.model.revealedWhitespace).toEqual([whitespaceShownFileKey(file.path)])
+      const anchor = { path: file.path, start: null, end: { side: 'old' as const, line: 1 } }
+      s.send(PullRequestDetailPanelMessage.GotReviewMessage({ message: ReviewMessage.ClickedGoToComment({ anchor }) }))
+      s.resolve(ReadPullRequestViewedFiles, viewedReadMessage(2))
+      if (s.pending.some(entry => entry.command.name === 'HtmlCommand.focus')) {
+        s.resolve(HtmlCommand.Focus, { found: true })
+      }
+      expect(s.model.commits.chosen).toEqual({ _tag: 'AllChanges' })
+      expect(s.model.revealedWhitespace).toEqual([whitespaceShownHunkKey(file.path, 0)])
     }),
   )
 })

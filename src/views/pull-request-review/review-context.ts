@@ -3,6 +3,7 @@ import type { PullRequestActivity, ReviewPermissions } from '../../domain/pull-r
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { ShownDiff } from '../../domain/shown-diff.ts'
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
+import type { DiffSettings } from '../pull-request-detail/diff-settings-storage.ts'
 import type { ChosenLinesState } from '../pull-request-handoff/chosen-lines-state.ts'
 import type { HandoffView } from '../pull-request-handoff/handoff-state.ts'
 import type { PullRequestActivityPage, PullRequestActivityUnreadable } from '../queries/get-pull-request-activity.ts'
@@ -21,6 +22,8 @@ export interface ReviewContext {
   readonly facts: ReviewFacts
   readonly shownDiff: ShownDiff
   readonly chosenLines: ChosenLinesState
+  readonly diffSettings: DiffSettings
+  readonly revealedWhitespace: ReadonlyArray<string>
   readonly pullRequest: PullRequestTarget
   readonly pullRequestUrl: string
   readonly baseBranch?: string | null

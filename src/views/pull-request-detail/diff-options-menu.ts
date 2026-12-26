@@ -14,7 +14,13 @@ export const DIFF_OPTIONS_BUTTON_ID = 'pull-request-diff-options-button'
 const styles = {
   anchor: css.class({ position: 'relative', flex: 'none' }),
   trigger: css.class({ flex: 'none' }),
-  place: css.class({ position: 'absolute', top: 'calc(100% + 4px)', right: 0, zIndex: 10 }),
+  place: css.class({
+    position: 'absolute',
+    top: 'calc(100% + 4px)',
+    right: 0,
+    zIndex: 10,
+    phone: { position: 'fixed', top: 'auto', bottom: '4px', left: '4px', right: '4px', width: 'auto', maxWidth: 'none' },
+  }),
   sheet: css.class({
     display: 'flex',
     flexDirection: 'column',
@@ -22,6 +28,8 @@ const styles = {
     boxSizing: 'border-box',
     width: '240px',
     maxWidth: 'calc(100vw - 24px)',
+    maxHeight: 'calc(100dvh - 16px)',
+    overflowY: 'auto',
     padding: 0.5,
     borderWidth: '1px',
     borderStyle: 'solid',
@@ -31,6 +39,7 @@ const styles = {
     color: 'fg',
     boxShadow: '0 8px 24px rgb(0 0 0 / 0.16)',
     outline: 'none',
+    phone: { width: '100%', maxWidth: 'none' },
   }),
   options: css.class({ display: 'flex', flexDirection: 'column', gap: 0.25, margin: 0, padding: 0, listStyle: 'none' }),
   checkbox: css.class({ flex: 'none', margin: 0 }),
@@ -98,6 +107,14 @@ export const DiffOptionsMenu = (
                           settings: { ...settings, hideTestFiles: !settings.hideTestFiles },
                         }),
                     }),
+                  OptionRow(h, {
+                    label: 'Hide whitespace changes',
+                    checked: settings.hideWhitespaceChanges,
+                    onChange: () =>
+                      PullRequestDetailPanelMessage.ChangedDiffSettings({
+                        settings: { ...settings, hideWhitespaceChanges: !settings.hideWhitespaceChanges },
+                      }),
+                  }),
                 ),
             ),
           ),

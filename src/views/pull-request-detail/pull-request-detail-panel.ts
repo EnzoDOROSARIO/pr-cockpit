@@ -19,8 +19,11 @@ import type { RefetchReason } from '../../contracts/pull-request-refresh-contrac
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import { PullRequestActivityDepth } from '../../domain/pull-request-activity.ts'
 import { headBranchLabelOf } from '../../domain/pull-request-branch-checkout.ts'
+import { diffLineKey, diffLineRefOf } from '../../domain/diff-placement.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
 import { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
+import type { DiffLineRef } from '../../domain/pull-request-review.ts'
+import type { PatchHunk } from '../../domain/unified-patch.ts'
 import { PullRequestTarget, pullRequestTargetKey, samePullRequestTarget } from '../../domain/pull-request-target.ts'
 import { copyTextToClipboard } from '../components/copy-to-clipboard.ts'
 import {
@@ -55,7 +58,14 @@ import {
 } from '../pull-request-handoff/handoff-state.ts'
 import type { HandoffProblem, HandoffSubject } from '../pull-request-handoff/handoff-state.ts'
 import type { ChosenLinesMessage } from '../pull-request-handoff/chosen-lines-message.ts'
-import { chosenLinesTransition, chosenLineButtonKey, ChosenLinesState, initialChosenLinesState } from '../pull-request-handoff/chosen-lines-state.ts'
+import {
+  chosenLinesTransition,
+  chosenLineButtonKey,
+  ChosenLinesState,
+  initialChosenLinesState,
+  shownCommitOf,
+  visibleChosenLinesOf,
+} from '../pull-request-handoff/chosen-lines-state.ts'
 import {
   CHOSEN_LINES_BAR_KEY,
   ChosenLineButtonRef,
@@ -104,6 +114,7 @@ import {
 } from '../pull-request-commits/commits-state.ts'
 import { KeepDiffSettings } from './diff-settings-commands.ts'
 import { defaultDiffSettings, DiffSettings, diffSettingsChanges, readDiffSettings } from './diff-settings-storage.ts'
+import { heldWhitespaceKeysOf, whitespaceShownFileKey, whitespaceShownHunkKey } from './whitespace-hunks.ts'
 import { reviewFieldKey, ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
 import {
   afterActivityRead,
@@ -121,6 +132,7 @@ import { missingDraftsFromKept, noReviewDrafts, unansweredMissingFromKept } from
 import { keepReviewDrafts, readReviewDrafts, reviewDraftsChanges } from '../pull-request-review/review-drafts-storage.ts'
 import { FocusQuickApprovalIfFree } from '../pull-request-review/focus-quick-approval.ts'
 import { LineAboveRef, LineBelowRef, ReviewFieldRef } from '../pull-request-review/review-field-view.ts'
+import { LineCommentButtonRef } from '../pull-request-review/line-comment-button.ts'
 import { lineDragSubscription } from '../pull-request-review/line-drag.ts'
 import { findingOf } from '../pull-request-review/review-finding.ts'
 import {
@@ -193,6 +205,7 @@ import type { PatchExpansionFocusTarget } from './patch-expansion-view.ts'
 import { parsedHunksOf } from './parsed-patch-hunks.ts'
 import { ReadPullRequestChangedImage } from './changed-image-commands.ts'
 import { ChangedImageAreaRef } from './changed-image-view.ts'
+import { FileHeadRef } from './diff-focus-refs.ts'
 import {
   ChangedImagesState,
   changedImageUrlLifetime,
@@ -559,6 +572,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   diffSettings: DiffSettings,
   diffOptionsOpen: Schema.Boolean,
   revealedFiles: Schema.Array(Schema.String),
+  revealedWhitespace: Schema.Array(Schema.String),
   viewedFiles: ViewedFilesState,
   changedImages: ChangedImagesState,
   patchExpansion: PatchExpansionState,
@@ -675,6 +689,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     diffSettings: $.model.restored ? $.model.diffSettings : (diffSettings ?? defaultDiffSettings),
     diffOptionsOpen: false,
     revealedFiles: [],
+    revealedWhitespace: [],
     viewedFiles: forgottenViewedFilesState($.model.viewedFiles),
     changedImages: forgetChangedImages($.model.changedImages),
     patchExpansion: forgetPatchExpansion($.model.patchExpansion),
@@ -1026,6 +1041,12 @@ const selectedView = PullRequestDetailPanelDef.update('SelectedView', ($, { view
 const settleFilesRead = (next: PullRequestDetailPanelStep): PullRequestDetailPanelStep =>
   settleQuickApprovalIn(allChangesOnScreen(next.model) ? next.evolve({ review: review => settleReviewShownShas(review, true) }) : next)
 
+const forgetShownDiff = (model: Pick<PullRequestDetailPanelModel, 'changedImages' | 'patchExpansion'>) => ({
+  changedImages: forgetChangedImages(model.changedImages),
+  patchExpansion: forgetPatchExpansion(model.patchExpansion),
+  revealedWhitespace: [],
+})
+
 const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFiles', ($, { output }) => {
   const { model } = $
   const shown = shownFilesOf(model)
@@ -1072,7 +1093,7 @@ const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFile
     loadingNewCommits,
     loadFailure,
     review,
-    ...(replacedDiff ? { changedImages: forgetChangedImages(model.changedImages), patchExpansion: forgetPatchExpansion(model.patchExpansion) } : null),
+    ...(replacedDiff ? forgetShownDiff(model) : null),
   })
   const sources = toneSourcesOf(output.files.files)
   const finished = settled(readingDetail(sources.length === 0 ? answered : answered.run(HighlightPullRequestFiles.make({ sources }))))
@@ -1109,25 +1130,114 @@ const closedDiffOptions = PullRequestDetailPanelDef.update('ClosedDiffOptions', 
 
 const changedDiffSettings = PullRequestDetailPanelDef.update('ChangedDiffSettings', ($, { settings }) => {
   const previous = $.model.diffSettings
-  if (previous.wrapLines === settings.wrapLines && previous.hideTestFiles === settings.hideTestFiles) {
-    return $.model
+  if (
+    previous.wrapLines === settings.wrapLines &&
+    previous.hideTestFiles === settings.hideTestFiles &&
+    previous.hideWhitespaceChanges === settings.hideWhitespaceChanges
+  ) {
+    return $.evolve({})
   }
   return $.evolve({
     diffSettings: settings,
     ...(previous.hideTestFiles === settings.hideTestFiles ? null : { revealedFiles: [] }),
+    ...(previous.hideWhitespaceChanges === settings.hideWhitespaceChanges ? null : { revealedWhitespace: [] }),
   }).run(KeepDiffSettings.make({ settings }))
 })
 
 const receivedDiffSettings = PullRequestDetailPanelDef.update('ReceivedDiffSettings', ($, { settings }) => {
   const previous = $.model.diffSettings
-  if (previous.wrapLines === settings.wrapLines && previous.hideTestFiles === settings.hideTestFiles) {
-    return $.model
+  if (
+    previous.wrapLines === settings.wrapLines &&
+    previous.hideTestFiles === settings.hideTestFiles &&
+    previous.hideWhitespaceChanges === settings.hideWhitespaceChanges
+  ) {
+    return $.evolve({})
   }
   return $.evolve({
     diffSettings: settings,
     ...(previous.hideTestFiles === settings.hideTestFiles ? null : { revealedFiles: [] }),
+    ...(previous.hideWhitespaceChanges === settings.hideWhitespaceChanges ? null : { revealedWhitespace: [] }),
   })
 })
+
+const firstLineRefOfHunks = (hunks: ReadonlyArray<PatchHunk>, hunkIndex: number | null): DiffLineRef | null => {
+  const chosen = hunkIndex === null ? hunks : hunks.slice(hunkIndex, hunkIndex + 1)
+  for (const hunk of chosen) {
+    for (const line of hunk.lines) {
+      const ref = diffLineRefOf(line)
+      if (ref !== null) {
+        return ref
+      }
+    }
+  }
+  return null
+}
+
+const focusFileHead = (step: PullRequestDetailPanelStep, path: string): PullRequestDetailPanelStep =>
+  step.run(HtmlCommand.focus(FileHeadRef.at(path), () => PullRequestDetailPanelMessage.CompletedFocusFileHead()))
+
+const focusDiffLine = (step: PullRequestDetailPanelStep, path: string, ref: DiffLineRef): PullRequestDetailPanelStep => {
+  const { model } = step
+  const showReview = model.commits.chosen._tag === 'AllChanges'
+  const activity = displayPullRequestActivity(model.activity)
+  const commentable = showReview && activity._tag === 'Found' && activity.activity.permissions.verdicts.length > 0
+  const detail = foundDetailOf(latestValueOf(model.detail))
+  const handoffView = detail?.state === 'open' ? handoffViewOf(model.handoff, handoffTargetsOf(model.linkedThreads), model.threadStart.starting) : null
+  const chooseLines = !commentable && handoffView !== null && shownCommitOf(shownDiffInModel(model)) !== null && (!showReview || activity._tag !== 'Loading')
+  const key = diffLineKey(path, ref)
+  if (commentable) {
+    return step.run(HtmlCommand.focus(LineCommentButtonRef.at(key), ({ found }) => PullRequestDetailPanelMessage.CompletedFocusDiffLine({ path, found })))
+  }
+  if (chooseLines) {
+    return step.run(HtmlCommand.focus(ChosenLineButtonRef.at(key), ({ found }) => PullRequestDetailPanelMessage.CompletedFocusDiffLine({ path, found })))
+  }
+  return focusFileHead(step, path)
+}
+
+const showedWhitespace = PullRequestDetailPanelDef.update('ShowedWhitespace', ($, { path, hunkIndex }) => {
+  const key = hunkIndex === null ? whitespaceShownFileKey(path) : whitespaceShownHunkKey(path, hunkIndex)
+  const shown = $.model.revealedWhitespace.includes(key)
+  const step = shown ? $.evolve({}) : $.evolve({ revealedWhitespace: [...$.model.revealedWhitespace, key] })
+  const file = chosenLinesFilesOf(step.model).find(each => each.path === path)
+  if (file === undefined || file.patch === null) {
+    return focusFileHead(step, path)
+  }
+  const ref = firstLineRefOfHunks(parsedHunksOf(file, file.patch), hunkIndex)
+  return ref === null ? focusFileHead(step, path) : focusDiffLine(step, path, ref)
+})
+
+const completedFocusDiffLine = PullRequestDetailPanelDef.update('CompletedFocusDiffLine', ($, { path, found }) =>
+  found ? $.model : focusFileHead($.evolve({}), path),
+)
+
+const completedFocusFileHead = PullRequestDetailPanelDef.update('CompletedFocusFileHead', $ => $.model)
+
+const withHeldWhitespaceShown = (
+  result: PullRequestDetailPanelModel | PullRequestDetailPanelStep,
+): PullRequestDetailPanelModel | PullRequestDetailPanelStep => {
+  if (!('model' in result)) {
+    return result
+  }
+  const step = result
+  const { model } = step
+  if (!model.diffSettings.hideWhitespaceChanges) {
+    return step
+  }
+  const allChanges = model.commits.chosen._tag === 'AllChanges'
+  const activity = displayPullRequestActivity(model.activity)
+  const threads = allChanges && activity._tag === 'Found' ? activity.activity.threads : []
+  const selection = visibleChosenLinesOf(model.chosenLines, shownDiffInModel(model))
+  const keys = heldWhitespaceKeysOf({
+    files: chosenLinesFilesOf(model),
+    boxes: allChanges ? model.review.drafts.texts.flatMap(({ field }) => (field._tag === 'Line' ? [field.anchor] : [])) : [],
+    comments: allChanges ? model.review.drafts.comments.map(({ anchor }) => anchor) : [],
+    threads,
+    choosing: allChanges ? model.review.choosing : null,
+    chosen: selection?.anchor ?? null,
+  })
+  const missing = keys.filter(key => !model.revealedWhitespace.includes(key))
+  return missing.length === 0 ? step : step.evolve({ revealedWhitespace: [...model.revealedWhitespace, ...missing] })
+}
 
 const actionFactsOf = (model: PullRequestDetailPanelModel) => {
   const display = displayPullRequestDetail({ restored: true, openedPullRequest: model.target, result: model.detail })
@@ -1575,6 +1685,8 @@ const chosenLinesStepped = ($: PullRequestDetailPanelUpdate, message: ChosenLine
   const transition = chosenLinesTransition($.model.chosenLines, message, {
     shownDiff: shownDiffInModel($.model),
     files: chosenLinesFilesOf($.model),
+    hideWhitespaceChanges: $.model.diffSettings.hideWhitespaceChanges,
+    revealedWhitespace: $.model.revealedWhitespace,
   })
   const next = $.evolve({ chosenLines: transition.state })
   const focus = transition.focus
@@ -1583,7 +1695,11 @@ const chosenLinesStepped = ($: PullRequestDetailPanelUpdate, message: ChosenLine
   }
   switch (focus._tag) {
     case 'ChooseLine':
-      return next.run(HtmlCommand.focus(ChosenLineButtonRef.at(chosenLineButtonKey(focus.path, focus.ref)), focusDone))
+      return next.run(
+        HtmlCommand.focus(ChosenLineButtonRef.at(chosenLineButtonKey(focus.path, focus.ref)), ({ found }) =>
+          PullRequestDetailPanelMessage.CompletedFocusDiffLine({ path: focus.path, found }),
+        ),
+      )
     case 'Action':
       return next.run(HtmlCommand.focus(ChosenLinesActionRef.at(CHOSEN_LINES_BAR_KEY), focusDone))
     case 'Above':
@@ -1612,9 +1728,7 @@ const applyCommitsMessage = (
     changedImagesKeyOf(target, shownDiffOf(transition.state.chosen, shownFilesOf(source.model)?.files.headSha ?? null), baseBranch)
   const updated = source.evolve({
     commits: transition.state,
-    ...(diffKeyChanged
-      ? { changedImages: forgetChangedImages(source.model.changedImages), patchExpansion: forgetPatchExpansion(source.model.patchExpansion) }
-      : null),
+    ...(diffKeyChanged ? forgetShownDiff(source.model) : null),
     ...(opened || returnedToAll ? { review: cancelQuickApprovalArmed(source.model.review) } : null),
   })
   const settledReview = chosenChanged ? updated.evolve({ review: review => settleReviewShownShas(review, allChangesOnScreen(updated.model)) }) : updated
@@ -1757,9 +1871,11 @@ const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullReque
       )
     case 'ShowFile': {
       const entered = step.model.view !== 'files' || step.model.commits.chosen._tag !== 'AllChanges'
+      const fromCommit = step.model.commits.chosen._tag !== 'AllChanges'
       const shown = step.evolve({
         view: 'files',
         commits: commits => showAllChanges(commits),
+        ...(fromCommit ? forgetShownDiff(step.model) : null),
         fileFolds: folds => ({ ...folds, [ask.path]: true }),
         revealedFiles: paths => (paths.includes(ask.path) ? paths : [...paths, ask.path]),
         diffOptionsOpen: false,
@@ -1773,7 +1889,12 @@ const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullReque
         : step.evolve({ files: readingAnswer }).run(ReadPullRequestFiles.make({ pullRequest }))
     case 'ShowFiles': {
       const entered = step.model.view !== 'files' || step.model.commits.chosen._tag !== 'AllChanges'
-      const shown = step.evolve({ view: 'files', commits: commits => showAllChanges(commits) })
+      const fromCommit = step.model.commits.chosen._tag !== 'AllChanges'
+      const shown = step.evolve({
+        view: 'files',
+        commits: commits => showAllChanges(commits),
+        ...(fromCommit ? forgetShownDiff(step.model) : null),
+      })
       const settled = allChangesOnScreen(shown.model) ? shown.evolve({ review: review => settleReviewShownShas(review, true) }) : shown
       return seedViewedFolds(entered ? startViewedReadWhenShown(settled, pullRequest) : settled)
     }
@@ -2193,6 +2314,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       diffSettings: defaultDiffSettings,
       diffOptionsOpen: false,
       revealedFiles: [],
+      revealedWhitespace: [],
       viewedFiles: initialViewedFilesState,
       changedImages: initialChangedImagesState,
       patchExpansion: initialPatchExpansionState,
@@ -2315,8 +2437,8 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     SucceededReadPullRequestLinkedThreads: ($, { output }) => settleQuickApprovalIn(linkedThreadsRead($, output)),
     FailedReadPullRequestLinkedThreads: ($, { failure }) => linkedThreadsReadFailed($, failure),
     SelectedView: selectedView,
-    SucceededReadPullRequestFiles: filesRead,
-    SucceededReadPullRequestActivity: activityRead,
+    SucceededReadPullRequestFiles: ($, message) => withHeldWhitespaceShown(filesRead($, message)),
+    SucceededReadPullRequestActivity: ($, message) => withHeldWhitespaceShown(activityRead($, message)),
     FailedReadPullRequestActivity: ($, { failure, depth }) => {
       const wantedDepth = depth ?? 1
       if (wantedDepth < $.model.activityDepth) {
@@ -2327,10 +2449,10 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       }
       return settleQuickApprovalIn($.evolve({ activity: answer => failedWith(answer, failure) }))
     },
-    GotReviewMessage: gotReviewMessage,
+    GotReviewMessage: ($, message) => withHeldWhitespaceShown(gotReviewMessage($, message)),
     GotHandoffMessage: ($, { message }) => gotHandoffMessage($, message),
-    GotChosenLinesMessage: ($, { message }) => chosenLinesStepped($, message),
-    GotCommitsMessage: ($, { message }) => gotCommitsMessage($, message),
+    GotChosenLinesMessage: ($, message) => withHeldWhitespaceShown(chosenLinesStepped($, message.message)),
+    GotCommitsMessage: ($, message) => withHeldWhitespaceShown(gotCommitsMessage($, message.message)),
     GotConversationMessage: ($, { message }) => receivedConversationMessage($, message),
     GotViewedFilesMessage: ($, { message }) => viewedFilesMessageReceived($, message),
     GotChangedImageMessage: ($, { message }) => changedImageMessageReceived($, message),
@@ -2350,8 +2472,11 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     ToggledAllFiles: toggledAllFiles,
     OpenedDiffOptions: openedDiffOptions,
     ClosedDiffOptions: closedDiffOptions,
-    ChangedDiffSettings: changedDiffSettings,
-    ReceivedDiffSettings: receivedDiffSettings,
+    ChangedDiffSettings: ($, message) => withHeldWhitespaceShown(changedDiffSettings($, message)),
+    ReceivedDiffSettings: ($, message) => withHeldWhitespaceShown(receivedDiffSettings($, message)),
+    ShowedWhitespace: showedWhitespace,
+    CompletedFocusDiffLine: completedFocusDiffLine,
+    CompletedFocusFileHead: completedFocusFileHead,
     TickedDetailTimer: detailTimerTicked,
     TickedChecksTimer: checksTimerTicked,
     ClickedRefresh: refreshRequested,
@@ -2423,6 +2548,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           diffSettings: model.diffSettings,
           diffOptionsOpen: model.diffOptionsOpen,
           revealedFiles: model.revealedFiles,
+          revealedWhitespace: model.revealedWhitespace,
           viewedFiles: model.viewedFiles,
           changedImages: model.changedImages,
           patchExpansion: model.patchExpansion,

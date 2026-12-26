@@ -6,7 +6,10 @@ import type { DiffLineRef } from '../../domain/pull-request-review.ts'
 import { commitsOfShownDiff } from '../../domain/shown-diff.ts'
 import type { ShownDiff } from '../../domain/shown-diff.ts'
 import { parsedHunksOf } from '../pull-request-detail/parsed-patch-hunks.ts'
+import { rowsOfFileHunk } from '../pull-request-detail/whitespace-hunks.ts'
 import type { PatchHunk, PatchLine } from '../../domain/unified-patch.ts'
+import { realRowsOf, rowMarkedInSpan } from '../../domain/whitespace-changes.ts'
+import type { WhitespaceLine } from '../../domain/whitespace-changes.ts'
 import type { PullRequestReviewState } from '../pull-request-review/pull-request-review-state.ts'
 import { handoffThreadLabelOf } from './handoff-state.ts'
 import type { HandoffButtonWords, HandoffSubject, HandoffTargets } from './handoff-state.ts'
@@ -100,16 +103,35 @@ export const pickChosenLine = (
     : { selection: { anchor: stretched, commit: options.commit, wholePullRequest: options.wholePullRequest } }
 }
 
-export const neighbourAnchorOf = (hunk: PatchHunk, anchor: ReviewAnchor, direction: ChosenLinesDirection): ReviewAnchor | null => {
+export const neighbourAnchorOf = (
+  hunk: PatchHunk,
+  anchor: ReviewAnchor,
+  direction: ChosenLinesDirection,
+  rows: ReadonlyArray<WhitespaceLine> = realRowsOf(hunk),
+): ReviewAnchor | null => {
   const found = anchorInHunks([hunk], anchor)
   if (found === null) {
     return null
   }
+  const endsOnOld = anchor.end.side === 'old'
+  let firstRow: number | null = null
+  let lastRow: number | null = null
+  rows.forEach((row, index) => {
+    if (rowMarkedInSpan(row, found, endsOnOld)) {
+      if (firstRow === null) {
+        firstRow = index
+      }
+      lastRow = index
+    }
+  })
+  if (firstRow === null || lastRow === null) {
+    return null
+  }
   const step = direction === 'above' ? -1 : 1
-  let index = direction === 'above' ? found.first - 1 : found.last + 1
-  while (index >= 0 && index < hunk.lines.length) {
-    const line = hunk.lines[index]
-    const ref = line === undefined ? null : diffLineRefOf(line)
+  let index = direction === 'above' ? firstRow - 1 : lastRow + 1
+  while (index >= 0 && index < rows.length) {
+    const row = rows[index]
+    const ref = row === undefined ? null : endsOnOld && row.matched ? diffLineRefOf(row.hunkLines[0].line) : diffLineRefOf(row.drawnLine)
     if (ref !== null) {
       return anchorReaching(hunk.lines, anchor, ref)
     }
@@ -118,12 +140,17 @@ export const neighbourAnchorOf = (hunk: PatchHunk, anchor: ReviewAnchor, directi
   return null
 }
 
-export const stretchChosenLines = (state: ChosenLinesState, hunk: PatchHunk, direction: ChosenLinesDirection): ChosenLinesState => {
+export const stretchChosenLines = (
+  state: ChosenLinesState,
+  hunk: PatchHunk,
+  direction: ChosenLinesDirection,
+  rows: ReadonlyArray<WhitespaceLine> = realRowsOf(hunk),
+): ChosenLinesState => {
   const selection = state.selection
   if (selection === null) {
     return state
   }
-  const anchor = neighbourAnchorOf(hunk, selection.anchor, direction)
+  const anchor = neighbourAnchorOf(hunk, selection.anchor, direction, rows)
   return anchor === null ? state : { selection: { ...selection, anchor } }
 }
 
@@ -205,11 +232,14 @@ export interface ChosenLinesTransition {
   readonly focus: ChosenLinesFocus | null
 }
 
-export const chosenLinesTransition = (
-  state: ChosenLinesState,
-  message: ChosenLinesMessage,
-  facts: { readonly shownDiff: ShownDiff; readonly files: ReadonlyArray<PullRequestFile> },
-): ChosenLinesTransition => {
+export interface ChosenLinesFacts {
+  readonly shownDiff: ShownDiff
+  readonly files: ReadonlyArray<PullRequestFile>
+  readonly hideWhitespaceChanges: boolean
+  readonly revealedWhitespace: ReadonlyArray<string>
+}
+
+export const chosenLinesTransition = (state: ChosenLinesState, message: ChosenLinesMessage, facts: ChosenLinesFacts): ChosenLinesTransition => {
   const commit = shownCommitOf(facts.shownDiff)
   switch (message._tag) {
     case 'PickedLine': {
@@ -244,19 +274,25 @@ export const chosenLinesTransition = (
         return { state, focus: null }
       }
       const file = facts.files.find(each => each.path === selection.anchor.path)
-      const place = file === undefined ? null : chosenLinesInFileOf(file, selection.anchor)
+      if (file === undefined) {
+        return { state, focus: null }
+      }
+      const place = chosenLinesInFileOf(file, selection.anchor)
       if (place === null) {
         return { state, focus: null }
       }
       const direction: ChosenLinesDirection = message._tag === 'LineAbove' ? 'above' : 'below'
-      const next = stretchChosenLines(state, place.hunk, direction)
+      const rows = rowsOfFileHunk(file, place.hunk, facts.hideWhitespaceChanges, facts.revealedWhitespace)
+      const next = stretchChosenLines(state, place.hunk, direction, rows)
       if (next === state || next.selection === null) {
         return { state, focus: null }
       }
       return {
         state: next,
         focus:
-          neighbourAnchorOf(place.hunk, next.selection.anchor, direction) === null ? { _tag: 'Action' } : { _tag: direction === 'above' ? 'Above' : 'Below' },
+          neighbourAnchorOf(place.hunk, next.selection.anchor, direction, rows) === null
+            ? { _tag: 'Action' }
+            : { _tag: direction === 'above' ? 'Above' : 'Below' },
       }
     }
     case 'Cleared': {
@@ -264,9 +300,18 @@ export const chosenLinesTransition = (
       if (selection === null) {
         return { state: clearChosenLines(state), focus: null }
       }
+      const file = facts.files.find(each => each.path === selection.anchor.path)
+      const place = file === undefined ? null : chosenLinesInFileOf(file, selection.anchor)
+      const row =
+        file === undefined || place === null
+          ? undefined
+          : rowsOfFileHunk(file, place.hunk, facts.hideWhitespaceChanges, facts.revealedWhitespace).find(candidate =>
+              candidate.hunkLines.some(({ line }) => isDiffLineAt(line, selection.anchor.end.side, selection.anchor.end.line)),
+            )
+      const ref = row === undefined ? selection.anchor.end : (diffLineRefOf(row.drawnLine) ?? selection.anchor.end)
       return {
         state: clearChosenLines(state),
-        focus: { _tag: 'ChooseLine', path: selection.anchor.path, ref: selection.anchor.end },
+        focus: { _tag: 'ChooseLine', path: selection.anchor.path, ref },
       }
     }
   }
