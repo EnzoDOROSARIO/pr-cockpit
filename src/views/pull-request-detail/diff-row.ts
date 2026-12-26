@@ -78,12 +78,14 @@ export const DiffRow = <M>(
       h.span
         .class(styles.lineNumber)
         .attr('data-diff-number', '')
+        .attr('data-diff-number-side', 'old')
         .children(line.oldLine === null ? '' : String(line.oldLine)),
       h.span
         .class(styles.lineNumber)
         .attr('data-diff-number', '')
+        .attr('data-diff-number-side', 'new')
         .children(line.newLine === null ? '' : String(line.newLine)),
-      h.span.class(styles.sign).children(signs[line.kind]),
+      h.span.class(styles.sign).attr('data-diff-sign', '').children(signs[line.kind]),
       h.span
         .class(styles.text)
         .attr('data-diff-text', '')

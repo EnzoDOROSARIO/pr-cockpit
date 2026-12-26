@@ -12,6 +12,7 @@ import { css } from '../design/css.ts'
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { FilesChanged } from '../pull-request-detail/pull-request-files-view.ts'
 import type { FileFolds, FilesDisplay } from '../pull-request-detail/pull-request-files-view.ts'
+import type { DiffSettings } from '../pull-request-detail/diff-settings-storage.ts'
 import type { PullRequestFileTones } from '../pull-request-detail/pull-request-file-tones.ts'
 import { choiceListClasses } from '../pull-requests/choice-list.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
@@ -168,6 +169,8 @@ export interface FilesChangedWithCommitsOptions {
   readonly display: FilesDisplay
   readonly folds: FileFolds
   readonly tones: PullRequestFileTones
+  readonly diffSettings: DiffSettings
+  readonly diffOptionsOpen: boolean
   readonly activity: ActivityDisplay
   readonly context: ReviewContext
   readonly viewedFiles: ViewedFilesState
@@ -224,6 +227,8 @@ export const FilesChangedWithCommits = (h: ReviewH, options: FilesChangedWithCom
     display,
     folds: allChanges ? options.folds : chosen._tag === 'Found' ? chosen.folds : {},
     tones: allChanges ? options.tones : chosen._tag === 'Found' ? chosen.tones : {},
+    diffSettings: options.diffSettings,
+    diffOptionsOpen: options.diffOptionsOpen,
     activity: options.activity,
     context,
     ...(viewed === null ? null : { viewed }),

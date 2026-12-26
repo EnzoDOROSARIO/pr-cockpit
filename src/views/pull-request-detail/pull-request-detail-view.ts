@@ -68,6 +68,7 @@ import { MaybeSentNotice, DraftStorageNotices } from '../pull-request-review/rev
 import { SubmitReviewDialog } from '../pull-request-review/submit-review-dialog.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import type { PullRequestPanelView } from './pull-request-detail-panel-message.ts'
+import type { DiffSettings } from './diff-settings-storage.ts'
 import type { PullRequestFileTones } from './pull-request-file-tones.ts'
 import type { FileFolds, FilesDisplay } from './pull-request-files-view.ts'
 
@@ -496,6 +497,8 @@ export interface FoundPullRequestOptions {
   readonly files: FilesDisplay
   readonly fileFolds: FileFolds
   readonly fileTones: PullRequestFileTones
+  readonly diffSettings: DiffSettings
+  readonly diffOptionsOpen: boolean
   readonly viewedFiles: ViewedFilesState
   readonly activity: ActivityDisplay
   readonly review: PullRequestReviewState
@@ -558,6 +561,8 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
           display: options.files,
           folds: options.fileFolds,
           tones: options.fileTones,
+          diffSettings: options.diffSettings,
+          diffOptionsOpen: options.diffOptionsOpen,
           activity: options.activity,
           context,
           commits: options.commits,

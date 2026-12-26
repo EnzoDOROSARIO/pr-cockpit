@@ -17,13 +17,14 @@ import { PullRequestChecksPage, PullRequestChecksUnreadable } from '../queries/g
 import { PullRequestDetailPage, PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import { PullRequestFilesUnreadable } from '../queries/get-pull-request-files.ts'
 import { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-request-linked-threads.ts'
+import { DiffSettings } from './diff-settings-storage.ts'
 import { PullRequestFileTones } from './pull-request-file-tones.ts'
 
 export const PullRequestPanelView = Schema.Literals(['summary', 'conversation', 'files'])
 export type PullRequestPanelView = typeof PullRequestPanelView.Type
 
 export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
-  CompletedReadPullRequestPanelParams: { params: Schema.Record(Schema.String, Schema.String) },
+  CompletedReadPullRequestPanelParams: { params: Schema.Record(Schema.String, Schema.String), diffSettings: Schema.optionalKey(DiffSettings) },
   SucceededReadPullRequestDetail: { page: PullRequestDetailPage },
   FailedReadPullRequestDetail: { failure: PullRequestDetailUnreadable },
   SucceededReadPullRequestChecks: { page: PullRequestChecksPage },
@@ -43,6 +44,10 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   CompletedHighlightPullRequestFiles: { tones: PullRequestFileTones },
   ToggledFile: { path: Schema.String, open: Schema.Boolean },
   ToggledAllFiles: { open: Schema.Boolean },
+  OpenedDiffOptions: {},
+  ClosedDiffOptions: {},
+  ChangedDiffSettings: { settings: DiffSettings },
+  ReceivedDiffSettings: { settings: DiffSettings },
   TickedDetailTimer: {},
   TickedChecksTimer: {},
   ClickedRefresh: {},

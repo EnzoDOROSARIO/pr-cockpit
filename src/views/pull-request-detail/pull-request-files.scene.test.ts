@@ -1,5 +1,7 @@
+import { Component } from '@effect/ui'
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Locator } from '@effect/ui/testing'
+import { Dialog, DialogEvents } from '@effect/ui-kit'
 import { describe, expect, it } from '@effect/vitest'
 import { DateTime, Effect, Schema } from 'effect'
 import type { PullRequestFilesOutput } from '../../contracts/pull-request-files-contract.ts'
@@ -12,6 +14,10 @@ import { ReadPullRequestViewedFiles } from '../pull-request-viewed-files/viewed-
 import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
 import { makeFoundDetailPage, settleActivityRead, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
 import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
+import { DIFF_OPTIONS_MENU_ID } from './diff-options-menu.ts'
+import { KeepDiffSettings } from './diff-settings-commands.ts'
+import type { DiffSettings } from './diff-settings-storage.ts'
+import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import {
   HighlightPullRequestFiles,
   PullRequestDetailPanel,
@@ -32,11 +38,20 @@ const foundFiles = (files: ReadonlyArray<PullRequestFile>, truncated = false): P
   fetchedAt: DateTime.makeUnsafe(PAGE_RECEIVED_AT),
 })
 
-const summaryScene = Effect.gen(function* () {
-  const s = yield* HtmlScene.make(PullRequestDetailPanel, {})
-  s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
-  return settleDetailReads(s, { detail: makeFoundDetailPage(detail) })
-})
+const summarySceneWith = (diffSettings?: DiffSettings) =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(PullRequestDetailPanel, {})
+    s.resolve(
+      ReadPullRequestPanelParams,
+      PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({
+        params: writePullRequestPanelParams(target),
+        ...(diffSettings === undefined ? null : { diffSettings }),
+      }),
+    )
+    return settleDetailReads(s, { detail: makeFoundDetailPage(detail) })
+  })
+
+const summaryScene = summarySceneWith()
 
 const filesButton = HtmlLocator.role('button', { name: 'Files changed (5)' })
 
@@ -71,14 +86,19 @@ const settleViewedRead = (s: Scene) => {
 const tonedFiles = (files: ReadonlyArray<PullRequestFile>) =>
   Effect.map(highlightToneSources(toneSourcesOf(files)), tones => PullRequestDetailPanelMessage.CompletedHighlightPullRequestFiles({ tones }))
 
-const openedFilesScene = Effect.map(summaryScene, s => settleViewedRead(settleActivityRead(s.click(filesButton))))
+const openedFilesSceneWith = (diffSettings?: DiffSettings) =>
+  Effect.map(summarySceneWith(diffSettings), s => settleViewedRead(settleActivityRead(s.click(filesButton))))
 
-const filesScene = (files: ReadonlyArray<PullRequestFile>, truncated = false) =>
+const filesSceneWith = (diffSettings: DiffSettings | undefined, files: ReadonlyArray<PullRequestFile>, truncated = false) =>
   Effect.gen(function* () {
-    const s = yield* openedFilesScene
+    const s = yield* openedFilesSceneWith(diffSettings)
     const read = s.resolve(ReadPullRequestFiles, PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output: foundFiles(files, truncated) }))
     return toneSourcesOf(files).length === 0 ? read : read.resolve(HighlightPullRequestFiles, yield* tonedFiles(files))
   })
+
+const filesScene = (files: ReadonlyArray<PullRequestFile>, truncated = false) => filesSceneWith(undefined, files, truncated)
+
+const openedFilesScene = openedFilesSceneWith()
 
 const inFile = (path: string, locator: Locator.Locator) => Locator.inside(Locator.attr('data-diff-file', path), locator)
 
@@ -235,6 +255,65 @@ describe('Pull request panel: files changed', () => {
       )
         .expect(HtmlLocator.role('alert'))
         .toHaveText('The changed files could not be read: GitHub could not be read: answered 502')
+    }),
+  )
+
+  it.effect('offers Diff options before Collapse all, opens its menu and toggles Wrap long lines', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene([makePullRequestFile()])
+      const diffButton = HtmlLocator.role('button', { name: 'Diff options' })
+      const collapseButton = HtmlLocator.role('button', { name: 'Collapse all' })
+      const diffNode = diffButton.all(s.root)[0]
+      const collapseNode = collapseButton.all(s.root)[0]
+      if (diffNode === undefined || collapseNode === undefined) {
+        throw new Error('expected both toolbar buttons')
+      }
+      expect(Locator.elements(s.root).indexOf(diffNode)).toBeLessThan(Locator.elements(s.root).indexOf(collapseNode))
+
+      const patch = inFile('src/queue.ts', Locator.attr('data-diff-patch'))
+      const menu = Locator.attr('data-pr-diff-options-menu')
+      const wrapBox = Locator.inside(menu, HtmlLocator.role('checkbox', { name: 'Wrap long lines', hidden: true }))
+      s.expect(patch).toHaveAttribute('data-diff-wrap', 'on')
+      s.childEmit(Dialog, DIFF_OPTIONS_MENU_ID, DialogEvents.RequestedOpen({ triggerId: null })).expectMount(MoveFocusWithArrows({}))
+      s.expect(menu)
+        .toExist()
+        .expect(wrapBox)
+        .toBeChecked()
+        .expect(HtmlLocator.role('checkbox', { name: 'Hide test files', hidden: true }))
+        .toBeAbsent()
+
+      s.click(wrapBox).expect(patch).toHaveAttribute('data-diff-wrap', 'off')
+      expect(s.pending.map(entry => [entry.command.name, entry.command.args])).toContainEqual([
+        'pr-cockpit/KeepDiffSettings',
+        { settings: { wrapLines: false } },
+      ])
+      s.resolve(KeepDiffSettings, Component.noop).expect(wrapBox).toBeChecked(false)
+      s.click(wrapBox).expect(patch).toHaveAttribute('data-diff-wrap', 'on')
+      s.resolve(KeepDiffSettings, Component.noop)
+
+      s.childEmit(Dialog, DIFF_OPTIONS_MENU_ID, DialogEvents.RequestedClose({ reason: 'escape-key' }))
+        .expect(menu)
+        .toBeAbsent()
+    }),
+  )
+
+  it.effect('starts with the wrap choice it was opened with', () =>
+    Effect.gen(function* () {
+      const s = yield* filesSceneWith({ wrapLines: false }, [makePullRequestFile()])
+      s.expect(inFile('src/queue.ts', Locator.attr('data-diff-patch'))).toHaveAttribute('data-diff-wrap', 'off')
+    }),
+  )
+
+  it.effect('follows a wrap change from another panel without writing it back', () =>
+    Effect.gen(function* () {
+      const s = yield* filesScene([makePullRequestFile()])
+      s.subscription('diff-settings-changes', PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings: { wrapLines: false } }))
+        .expect(inFile('src/queue.ts', Locator.attr('data-diff-patch')))
+        .toHaveAttribute('data-diff-wrap', 'off')
+      expect(s.pending.some(entry => entry.command.name === 'pr-cockpit/KeepDiffSettings')).toBe(false)
+      s.subscription('diff-settings-changes', PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings: { wrapLines: true } }))
+        .expect(inFile('src/queue.ts', Locator.attr('data-diff-patch')))
+        .toHaveAttribute('data-diff-wrap', 'on')
     }),
   )
 })

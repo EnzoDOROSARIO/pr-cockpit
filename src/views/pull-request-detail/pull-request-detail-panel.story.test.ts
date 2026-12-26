@@ -1,3 +1,4 @@
+import { Component } from '@effect/ui'
 import { Story } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
 import { IslandEvents } from '@notrecode/web-plugin'
@@ -29,6 +30,7 @@ import {
   RestoreReviewDrafts,
 } from './pull-request-detail-panel.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
+import { KeepDiffSettings } from './diff-settings-commands.ts'
 import { highlightToneSources, toneSourcesOf } from './pull-request-file-tones.ts'
 import { ReadPullRequestViewedFiles } from '../pull-request-viewed-files/viewed-files-commands.ts'
 import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
@@ -49,6 +51,7 @@ const openedReads = [...reads, RestoreReviewDrafts.make({ pullRequest: target })
 
 const subscriptionsOn = (checksEveryMillis: number) => [
   'refetch-signals',
+  'diff-settings-changes',
   '@effect/ui/html/window:"focus"',
   'pull-request-detail-timer:"github.com/octo-org/octo-repo#7"',
   `pull-request-checks-timer:"github.com/octo-org/octo-repo#7",${checksEveryMillis}`,
@@ -96,6 +99,29 @@ describe('PullRequestDetailPanel story', () => {
       expect(s.model.detail).toEqual({ _tag: 'Success', value: makeFoundDetailPage(detail), waiting: false })
       expect(s.model.linkedThreads).toEqual({ _tag: 'Success', value: { threads: [] }, waiting: false })
       s.expectNone()
+    }),
+  )
+
+  it.effect('keeps the diff settings it was opened with, writes each change and keeps them when another pull request opens', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(PullRequestDetailPanel, {})
+      s.resolve(
+        ReadPullRequestPanelParams,
+        PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: {}, diffSettings: { wrapLines: false } }),
+      )
+      expect(s.model.diffSettings).toEqual({ wrapLines: false })
+      s.send(PullRequestDetailPanelMessage.ChangedDiffSettings({ settings: { wrapLines: true } }))
+      expect(s.model.diffSettings).toEqual({ wrapLines: true })
+      expect(s.pending.map(entry => [entry.command.name, entry.command.args])).toContainEqual([
+        'pr-cockpit/KeepDiffSettings',
+        { settings: { wrapLines: true } },
+      ])
+      s.resolve(KeepDiffSettings, Component.noop)
+      const writes = s.pending.filter(entry => entry.command.name === 'pr-cockpit/KeepDiffSettings').length
+      s.send(PullRequestDetailPanelMessage.ChangedDiffSettings({ settings: { wrapLines: true } }))
+      expect(s.pending.filter(entry => entry.command.name === 'pr-cockpit/KeepDiffSettings')).toHaveLength(writes)
+      s.send(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: {}, diffSettings: { wrapLines: false } }))
+      expect(s.model.diffSettings).toEqual({ wrapLines: true })
     }),
   )
 

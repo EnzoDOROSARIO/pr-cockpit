@@ -11,6 +11,10 @@ import { css } from '../design/css.ts'
 import { DraftsOffTheDiff, FileReviewLeftovers, fileReviewOf, hasFileReview, UnderLine } from '../pull-request-review/file-review-view.ts'
 import type { FileReview } from '../pull-request-review/file-review-view.ts'
 import { LineCommentButton } from '../pull-request-review/line-comment-button.ts'
+import { phoneTargets } from '@notrecode/web-plugin/design'
+import { DiffOptionsMenu } from './diff-options-menu.ts'
+import { defaultDiffSettings } from './diff-settings-storage.ts'
+import type { DiffSettings } from './diff-settings-storage.ts'
 import { headerOffersLoadNewCommits, quickApprovalShowsLoadFailure } from '../pull-request-review/quick-approval.ts'
 import { NewCommitsNotice } from '../pull-request-review/review-notices.ts'
 import { ChosenLinesBar, ChooseLineButton } from '../pull-request-handoff/chosen-lines-view.ts'
@@ -47,7 +51,17 @@ export type FileFolds = Readonly<Record<string, boolean>>
 
 const styles = {
   files: css.class({ display: 'flex', flexDirection: 'column', gap: 1.5, minWidth: 0 }),
-  toolbar: css.class({ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, color: 'fg-muted', fontSize: 'sm' }),
+  toolbar: css.class({
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 1,
+    color: 'fg-muted',
+    fontSize: 'sm',
+  }),
+  toolbarInfo: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, minWidth: 0 }),
+  toolbarActions: css.class({ display: 'flex', alignItems: 'center', gap: 1, flex: 'none', marginInlineStart: 'auto' }),
   file: css.class({
     minWidth: 0,
     borderWidth: '1px',
@@ -90,6 +104,109 @@ const styles = {
     lineHeight: 'code',
     '&[data-diff-dragging]': { userSelect: 'none' },
   }),
+  patchContent: css.class({ minWidth: 0 }),
+  patchUnwrapped: css.class({
+    overflowX: 'auto',
+    containerType: 'inline-size',
+    '& [data-diff-content]': {
+      width: 'max-content',
+      minWidth: '100%',
+    },
+    '& [data-diff-content] > [data-diff-hunk-block]': {
+      width: '100%',
+      minWidth: 0,
+    },
+    '& [data-diff-hunk-block] > [data-diff-line]': {
+      width: '100%',
+      gridTemplateColumns: '5ch 5ch 2ch minmax(max-content, 1fr)',
+    },
+    '& [data-diff-hunk-block] > [data-diff-line] > [data-diff-text]': {
+      gridColumn: '4',
+      gridRow: '1',
+      whiteSpace: 'pre',
+      overflowWrap: 'normal',
+    },
+    '& [data-diff-hunk-block] > [data-diff-line] > [data-diff-number-side="old"]': {
+      position: 'sticky',
+      left: 0,
+      gridColumn: '1',
+      gridRow: '1',
+      zIndex: 2,
+      backgroundColor: 'bg',
+    },
+    '& [data-diff-hunk-block] > [data-diff-line] > [data-diff-number-side="new"]': {
+      position: 'sticky',
+      left: '5ch',
+      gridColumn: '2',
+      gridRow: '1',
+      zIndex: 2,
+      backgroundColor: 'bg',
+    },
+    '& [data-diff-hunk-block] > [data-diff-line] > [data-diff-sign]': {
+      position: 'sticky',
+      left: '10ch',
+      gridColumn: '3',
+      gridRow: '1',
+      zIndex: 2,
+      backgroundColor: 'bg',
+    },
+    '& [data-diff-hunk-block] > [data-diff-line="added"][data-diff-row] > [data-diff-number-side], & [data-diff-hunk-block] > [data-diff-line="added"][data-diff-row] > [data-diff-sign]':
+      {
+        backgroundColor: 'success-subtle',
+      },
+    '& [data-diff-hunk-block] > [data-diff-line="removed"][data-diff-row] > [data-diff-number-side], & [data-diff-hunk-block] > [data-diff-line="removed"][data-diff-row] > [data-diff-sign]':
+      {
+        backgroundColor: 'danger-subtle',
+      },
+    '& [data-diff-hunk-block] > [data-diff-line][data-diff-row][data-diff-picking] > [data-diff-number-side="old"], & [data-diff-hunk-block] > [data-diff-line][data-diff-row][data-diff-picking] > [data-diff-number-side="new"]':
+      {
+        backgroundColor: 'accent-subtle',
+      },
+    '& [data-diff-hunk-block] > [data-diff-commented]::after': { display: 'none' },
+    '& [data-diff-hunk-block] > [data-diff-commented] > [data-diff-number-side="old"]': {
+      boxShadow: 'inset 3px 0 0 var(--notre-color-accent)',
+    },
+    '& [data-diff-hunk-block] > [data-diff-line="context"][data-diff-commented]::before, & [data-diff-hunk-block] > [data-diff-line="note"][data-diff-commented]::before':
+      {
+        zIndex: 4,
+      },
+    '& [data-diff-hunk-block] > [data-diff-line="added"][data-diff-commented]::before, & [data-diff-hunk-block] > [data-diff-line="removed"][data-diff-commented]::before':
+      {
+        display: 'none',
+      },
+    '& [data-diff-hunk-block] > [data-diff-line="added"][data-diff-commented] > [data-diff-number-side], & [data-diff-hunk-block] > [data-diff-line="removed"][data-diff-commented] > [data-diff-number-side]':
+      {
+        backgroundImage:
+          'linear-gradient(color-mix(in srgb, var(--notre-color-accent) 10%, transparent), color-mix(in srgb, var(--notre-color-accent) 10%, transparent))',
+      },
+    '& [data-diff-hunk-block] > [data-diff-line] > [data-pr-line-button]:not([data-line-button-wide])': {
+      position: 'sticky',
+      insetBlock: 'auto',
+      insetInlineStart: 0,
+      gridColumn: '1 / 4',
+      gridRow: '1',
+      width: '12ch',
+      zIndex: 3,
+    },
+    '& [data-diff-hunk-block] > [data-diff-line] > [data-pr-line-button][data-line-button-wide]': {
+      position: 'sticky',
+      insetBlock: 'auto',
+      insetInlineStart: 0,
+      insetInlineEnd: 'auto',
+      gridColumn: '1 / -1',
+      gridRow: '1',
+      width: '100cqi',
+      zIndex: 5,
+    },
+    '& [data-diff-hunk-block] > [data-diff-under-line], & [data-diff-hunk-block] > [data-pr-chosen-lines-bar], & [data-diff-hunk-block] > [data-diff-hunk]': {
+      position: 'sticky',
+      left: 0,
+      width: '100cqi',
+      maxWidth: '100cqi',
+      boxSizing: 'border-box',
+      zIndex: 1,
+    },
+  }),
   hunkHeader: css.class({ paddingBlock: 0.25, paddingInline: 1, backgroundColor: 'accent-subtle', color: 'fg-muted', overflowWrap: 'anywhere' }),
   note: css.class({ margin: 0, paddingBlock: 1, paddingInline: 1.25, color: 'fg-muted', fontSize: 'sm' }),
   chooseHint: css.class({ margin: 0, color: 'fg-muted', fontSize: 'sm' }),
@@ -109,6 +226,7 @@ const FilePatch = (
   chooseLines: boolean,
   dragActive: boolean,
   choosingLinesActive: boolean,
+  wrapLines: boolean,
 ) =>
   DrawnPatch(h, {
     file,
@@ -120,6 +238,7 @@ const FilePatch = (
     choiceAnchor: null,
     dragActive,
     choosingLinesActive,
+    wrapLines,
   })
 
 const DrawnPatch = (
@@ -134,6 +253,7 @@ const DrawnPatch = (
     readonly choiceAnchor: ReviewAnchor | null
     readonly dragActive?: boolean
     readonly choosingLinesActive?: boolean
+    readonly wrapLines: boolean
   },
 ) => {
   const { file, tones, commentable, chooseLines, review, context, choiceAnchor } = options
@@ -149,55 +269,61 @@ const DrawnPatch = (
   const pickingHere = picking !== null && picking.path === file.path
   const dragging = choosing !== null && choosing.path === file.path
   return h.div
-    .class(styles.patch)
+    .class(options.wrapLines ? styles.patch : `${styles.patch} ${styles.patchUnwrapped}`)
     .attr('data-diff-patch', '')
+    .attr('data-diff-wrap', options.wrapLines ? 'on' : 'off')
     .attr('data-diff-dragging', dragActive ? '' : undefined)
     .children(
-      hunks.map((hunk, index) => {
-        const span = choiceAnchor === null ? null : anchorInHunks([hunk], choiceAnchor)
-        return h.div
-          .key(String(index))
-          .attr('data-diff-hunk-block', '')
-          .children(
-            h.div.class(styles.hunkHeader).attr('data-diff-hunk', '').children(hunk.header),
-            hunk.lines.flatMap((line, lineIndex) => {
-              const ref = diffLineRefOf(line)
-              const chosen = span !== null && lineIndex >= span.first && lineIndex <= span.last
-              const bar =
-                span !== null && lineIndex === span.last && context !== null && choiceAnchor !== null
-                  ? ChosenLinesBar(h, { context, hunk, anchor: choiceAnchor, lines: span.lines.slice(span.first, span.last + 1) })
-                  : null
-              const gutter = commentable
-                ? LineCommentButton(h, {
-                    path: file.path,
-                    hunk,
-                    hunks,
-                    line,
-                    writing: review?.writing ?? [],
-                    kept: review?.context.review.drafts.comments.map(comment => comment.anchor) ?? [],
-                    dragTarget: dragging && ref !== null && choosing !== null && choosing.to.side === ref.side && choosing.to.line === ref.line,
-                    picking: pickingHere,
-                    pickingFieldKey: pickingHere && picking !== null ? picking.fieldKey : null,
-                    choosingLines: choosingLinesActive,
-                  })
-                : chooseLines
-                  ? ChooseLineButton(h, { path: file.path, line, chosen })
-                  : null
-              return [
-                DiffRow(h, {
-                  line,
-                  tokens: tokensOfLine(tones, line),
-                  commented: (review?.commented.has(line) ?? false) || chosen,
-                  gutter,
-                  dragging: dragActive,
-                  picking: pickingHere,
-                }).key(String(lineIndex)),
-                ...(bar === null ? [] : [bar]),
-                review !== null && UnderLine(h, review, line),
-              ]
-            }),
-          )
-      }),
+      h.div
+        .class(styles.patchContent)
+        .attr('data-diff-content', '')
+        .children(
+          hunks.map((hunk, index) => {
+            const span = choiceAnchor === null ? null : anchorInHunks([hunk], choiceAnchor)
+            return h.div
+              .key(String(index))
+              .attr('data-diff-hunk-block', '')
+              .children(
+                h.div.class(styles.hunkHeader).attr('data-diff-hunk', '').children(hunk.header),
+                hunk.lines.flatMap((line, lineIndex) => {
+                  const ref = diffLineRefOf(line)
+                  const chosen = span !== null && lineIndex >= span.first && lineIndex <= span.last
+                  const bar =
+                    span !== null && lineIndex === span.last && context !== null && choiceAnchor !== null
+                      ? ChosenLinesBar(h, { context, hunk, anchor: choiceAnchor, lines: span.lines.slice(span.first, span.last + 1) })
+                      : null
+                  const gutter = commentable
+                    ? LineCommentButton(h, {
+                        path: file.path,
+                        hunk,
+                        hunks,
+                        line,
+                        writing: review?.writing ?? [],
+                        kept: review?.context.review.drafts.comments.map(comment => comment.anchor) ?? [],
+                        dragTarget: dragging && ref !== null && choosing !== null && choosing.to.side === ref.side && choosing.to.line === ref.line,
+                        picking: pickingHere,
+                        pickingFieldKey: pickingHere && picking !== null ? picking.fieldKey : null,
+                        choosingLines: choosingLinesActive,
+                      })
+                    : chooseLines
+                      ? ChooseLineButton(h, { path: file.path, line, chosen })
+                      : null
+                  return [
+                    DiffRow(h, {
+                      line,
+                      tokens: tokensOfLine(tones, line),
+                      commented: (review?.commented.has(line) ?? false) || chosen,
+                      gutter,
+                      dragging: dragActive,
+                      picking: pickingHere,
+                    }).key(String(lineIndex)),
+                    ...(bar === null ? [] : [bar]),
+                    review !== null && UnderLine(h, review, line),
+                  ]
+                }),
+              )
+          }),
+        ),
     )
 }
 
@@ -221,11 +347,12 @@ const ChangedFile = (
     readonly context: ReviewContext
     readonly commentable: boolean
     readonly chooseLines: boolean
+    readonly wrapLines: boolean
     readonly viewed: ViewedFilesHere | undefined
     readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
   },
 ) => {
-  const { file, open, tones, review, context, commentable, chooseLines, viewed } = options
+  const { file, open, tones, review, context, commentable, chooseLines, wrapLines, viewed } = options
   const visibleChoice = chooseLines ? visibleChosenLinesOf(context.chosenLines, context.shownDiff) : null
   const holdsChoice = visibleChoice !== null && visibleChoice.anchor.path === file.path && chosenLinesInFileOf(file, visibleChoice.anchor) !== null
   const choiceAnchor = holdsChoice && visibleChoice !== null ? visibleChoice.anchor : null
@@ -259,10 +386,10 @@ const ChangedFile = (
       ViewedFileAside(h, { file, viewed }),
       open &&
         (holdsChoice
-          ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor })
+          ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor, wrapLines })
           : fileReview !== null && (hasFileReview(fileReview) || liveHere)
-            ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor: null })
-            : h.lazy(FilePatch, file, tones, commentable, chooseLines, dragActive, choosingLinesActive)),
+            ? DrawnPatch(h, { file, tones, commentable, chooseLines, review: fileReview, context, choiceAnchor: null, wrapLines })
+            : h.lazy(FilePatch, file, tones, commentable, chooseLines, dragActive, choosingLinesActive, wrapLines)),
       open && fileReview !== null && FileReviewLeftovers(h, fileReview),
     )
 }
@@ -294,31 +421,40 @@ const FilesList = (
     readonly context: ReviewContext
     readonly commentable: boolean
     readonly chooseLines: boolean
+    readonly diffSettings: DiffSettings
+    readonly diffOptionsOpen: boolean
     readonly viewed?: ViewedFilesHere
     readonly toggleFile: (path: string, open: boolean) => PullRequestDetailPanelMessage
     readonly toggleAllFiles: (open: boolean) => PullRequestDetailPanelMessage
     readonly truncatedText?: string
   },
 ) => {
-  const { files, folds, tones, review, context, commentable, chooseLines, viewed } = options
+  const { files, folds, tones, review, context, commentable, chooseLines, diffSettings, viewed } = options
   const initiallyOpen = initiallyOpenPaths(files.files)
   const isOpen = (path: string) => folds[path] ?? initiallyOpen.has(path)
   const anyOpen = files.files.some(file => isOpen(file.path))
   return [
     h.div.class(styles.toolbar).children(
-      h.span
-        .attr('data-pr-files-listed', String(files.files.length))
+      h.div
+        .class(styles.toolbarInfo)
         .children(
-          files.truncated
-            ? (options.truncatedText ?? `The first ${files.files.length} files. Open the pull request on its forge to see the rest.`)
-            : `${files.files.length} ${files.files.length === 1 ? 'file' : 'files'}`,
+          h.span
+            .attr('data-pr-files-listed', String(files.files.length))
+            .children(
+              files.truncated
+                ? (options.truncatedText ?? `The first ${files.files.length} files. Open the pull request on its forge to see the rest.`)
+                : `${files.files.length} ${files.files.length === 1 ? 'file' : 'files'}`,
+            ),
+          viewed !== undefined && ViewedFilesCount(h, { files: files.files, viewed }),
         ),
-      viewed !== undefined && ViewedFilesCount(h, { files: files.files, viewed }),
-      h.button
-        .attr('type', 'button')
-        .class(buttonClasses.ghostSm)
-        .on('click', options.toggleAllFiles(!anyOpen))
-        .children(anyOpen ? 'Collapse all' : 'Expand all'),
+      h.div.class(styles.toolbarActions).children(
+        DiffOptionsMenu(h, { open: options.diffOptionsOpen, settings: diffSettings }),
+        h.button
+          .attr('type', 'button')
+          .class(`${buttonClasses.ghostSm} ${phoneTargets}`)
+          .on('click', options.toggleAllFiles(!anyOpen))
+          .children(anyOpen ? 'Collapse all' : 'Expand all'),
+      ),
     ),
     viewed !== undefined && ViewedFilesTruncatedNote(h, { viewed }),
     ...files.files.map(file =>
@@ -330,6 +466,7 @@ const FilesList = (
         context,
         commentable,
         chooseLines,
+        wrapLines: diffSettings.wrapLines,
         viewed,
         toggleFile: options.toggleFile,
       }),
@@ -342,6 +479,8 @@ export interface FilesChangedOptions {
   readonly display: FilesDisplay
   readonly folds: FileFolds
   readonly tones: PullRequestFileTones
+  readonly diffSettings?: DiffSettings
+  readonly diffOptionsOpen?: boolean
   readonly activity: ActivityDisplay
   readonly context: ReviewContext
   readonly viewed?: ViewedFilesHere
@@ -360,6 +499,7 @@ const ONE_COMMIT_NEW_COMMITS_MESSAGE =
 
 export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
   const { display, activity, context } = options
+  const diffSettings = options.diffSettings ?? defaultDiffSettings
   const review: FilesReview | null = !options.showReview
     ? null
     : activity._tag === 'Found'
@@ -422,6 +562,8 @@ export const FilesChanged = (h: ReviewH, options: FilesChangedOptions) => {
               files: display.files,
               folds: options.folds,
               tones: options.tones,
+              diffSettings,
+              diffOptionsOpen: options.diffOptionsOpen ?? false,
               review,
               context,
               commentable,

@@ -73,6 +73,8 @@ import {
   shownDiffOf,
   startCommitsListRead,
 } from '../pull-request-commits/commits-state.ts'
+import { KeepDiffSettings } from './diff-settings-commands.ts'
+import { defaultDiffSettings, DiffSettings, diffSettingsChanges, readDiffSettings } from './diff-settings-storage.ts'
 import { reviewFieldKey, ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
 import {
   afterActivityRead,
@@ -152,7 +154,7 @@ export class ReadPullRequestPanelParams extends Command.Service<ReadPullRequestP
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const params = yield* IslandParams
-      return () => Effect.succeed(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params }))
+      return () => Effect.map(readDiffSettings, diffSettings => PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params, diffSettings }))
     }),
   )
 }
@@ -468,6 +470,8 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   chosenLines: ChosenLinesState,
   fileFolds: Schema.Record(Schema.String, Schema.Boolean),
   fileTones: PullRequestFileTones,
+  diffSettings: DiffSettings,
+  diffOptionsOpen: Schema.Boolean,
   viewedFiles: ViewedFilesState,
   refreshing: Schema.Boolean,
   detailReadAsked: Schema.Boolean,
@@ -519,6 +523,7 @@ type PullRequestPanelCommands =
   | HighlightPullRequestFiles
   | HighlightPullRequestCommitFiles
   | StartPullRequestThread
+  | KeepDiffSettings
 
 type PullRequestDetailPanelStep = Component.Step<PullRequestDetailPanelModel, PullRequestDetailPanelMessage, IslandEvents, PullRequestPanelCommands>
 
@@ -547,7 +552,7 @@ const readPullRequestAgain = (step: PullRequestDetailPanelStep | PullRequestDeta
   return settleQuickApprovalIn(readShownAgain(reading, pullRequest))
 }
 
-const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullRequestPanelParams', ($, { params }) => {
+const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullRequestPanelParams', ($, { params, diffSettings }) => {
   const target = Option.getOrNull(readPullRequestPanelParams(params))
   const restored = $.evolve({
     restored: true,
@@ -555,6 +560,8 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     commits: initialCommitsState,
     chosenLines: initialChosenLinesState,
     fileFolds: {},
+    diffSettings: $.model.restored ? $.model.diffSettings : (diffSettings ?? defaultDiffSettings),
+    diffOptionsOpen: false,
     viewedFiles: forgottenViewedFilesState($.model.viewedFiles),
     loadFailure: null,
     detailReadAsked: false,
@@ -871,7 +878,7 @@ const selectedView = PullRequestDetailPanelDef.update('SelectedView', ($, { view
   if (view === $.model.view) {
     return $.model
   }
-  const chosen = $.evolve({ view, review: cancelQuickApprovalArmed($.model.review) })
+  const chosen = $.evolve({ view, diffOptionsOpen: false, review: cancelQuickApprovalArmed($.model.review) })
   const settled = allChangesOnScreen(chosen.model) ? chosen.evolve({ review: review => settleReviewShownShas(review, true) }) : chosen
   const reading = target === null ? settled : readShownAgain(settled, target, true)
   return settleQuickApprovalIn(seedViewedFolds(startViewedReadWhenShown(reading, target)))
@@ -939,6 +946,24 @@ const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFile
 const toggledAllFiles = PullRequestDetailPanelDef.update('ToggledAllFiles', ($, { open }) => {
   const answer = latestValueOf($.model.files)
   return answer?._tag === 'Found' ? $.evolve({ fileFolds: Object.fromEntries(answer.files.files.map(file => [file.path, open])) }) : $.model
+})
+
+const openedDiffOptions = PullRequestDetailPanelDef.update('OpenedDiffOptions', $ => ($.model.diffOptionsOpen ? $.model : $.evolve({ diffOptionsOpen: true })))
+
+const closedDiffOptions = PullRequestDetailPanelDef.update('ClosedDiffOptions', $ => ($.model.diffOptionsOpen ? $.evolve({ diffOptionsOpen: false }) : $.model))
+
+const changedDiffSettings = PullRequestDetailPanelDef.update('ChangedDiffSettings', ($, { settings }) => {
+  if ($.model.diffSettings.wrapLines === settings.wrapLines) {
+    return $.model
+  }
+  return $.evolve({ diffSettings: settings }).run(KeepDiffSettings.make({ settings }))
+})
+
+const receivedDiffSettings = PullRequestDetailPanelDef.update('ReceivedDiffSettings', ($, { settings }) => {
+  if ($.model.diffSettings.wrapLines === settings.wrapLines) {
+    return $.model
+  }
+  return $.evolve({ diffSettings: settings })
 })
 
 const actionFactsOf = (model: PullRequestDetailPanelModel) => {
@@ -1631,6 +1656,8 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       chosenLines: initialChosenLinesState,
       fileFolds: {},
       fileTones: {},
+      diffSettings: defaultDiffSettings,
+      diffOptionsOpen: false,
       viewedFiles: initialViewedFilesState,
       refreshing: false,
       detailReadAsked: false,
@@ -1689,6 +1716,10 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           ]
     return [
       Subscription.make('refetch-signals', refetchSignals),
+      Subscription.make(
+        'diff-settings-changes',
+        diffSettingsChanges.pipe(Stream.map(settings => PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings }))),
+      ),
       HtmlSubscription.onWindow('focus', () => PullRequestDetailPanelMessage.FocusedWindow()),
       readAgainEvery('pull-request-detail-timer', key, DETAIL_READ_AGAIN_EVERY_MILLIS, () => PullRequestDetailPanelMessage.TickedDetailTimer()),
       readAgainEvery('pull-request-checks-timer', [key, checksEveryMillis], checksEveryMillis, () => PullRequestDetailPanelMessage.TickedChecksTimer()),
@@ -1761,6 +1792,10 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       ),
     ToggledFile: ($, { path, open }) => $.evolve({ fileFolds: folds => ({ ...folds, [path]: open }) }),
     ToggledAllFiles: toggledAllFiles,
+    OpenedDiffOptions: openedDiffOptions,
+    ClosedDiffOptions: closedDiffOptions,
+    ChangedDiffSettings: changedDiffSettings,
+    ReceivedDiffSettings: receivedDiffSettings,
     TickedDetailTimer: detailTimerTicked,
     TickedChecksTimer: checksTimerTicked,
     ClickedRefresh: refreshRequested,
@@ -1821,6 +1856,8 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           files: displayPullRequestFiles(model.files),
           fileFolds: model.fileFolds,
           fileTones: model.fileTones,
+          diffSettings: model.diffSettings,
+          diffOptionsOpen: model.diffOptionsOpen,
           viewedFiles: model.viewedFiles,
           activity: displayPullRequestActivity(model.activity),
           review: model.review,
@@ -1864,6 +1901,7 @@ export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
       CopyPullRequestLink.layer,
       RunPullRequestAction.layer,
       StartPullRequestThread.layer,
+      KeepDiffSettings.layer,
     ],
     { local: true },
   ),

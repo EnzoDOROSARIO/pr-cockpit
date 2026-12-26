@@ -2697,6 +2697,45 @@
           "test": "leaves the review being written alone for Done, while HeadMoved takes the newest and held head and leaves Done quick approval alone"
         }
       ]
+    },
+    {
+      "id": "pull-request-diff-options",
+      "title": "Choose how the files of a pull request show",
+      "summary": "In Files changed, Diff options opens a menu with Wrap long lines; the choice is kept in this browser, applies to every pull request and to one-commit diffs, and other open panels follow a change made in one of them. With wrapping off a long line stays on one row and its file scrolls sideways inside its own frame, while its line numbers, signs and comment buttons stay in view and threads, drafts and comment boxes keep the visible width.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.files"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/diff-settings-storage.test.ts",
+          "test": "keeps a choice and reads it back"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/diff-settings-storage.test.ts",
+          "test": "tells the other panels of the page and hears another window, reading unreadable values as defaults"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "follows a wrap change from another panel without writing it back"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "offers Diff options before Collapse all, opens its menu and toggles Wrap long lines"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-files.scene.test.ts",
+          "test": "starts with the wrap choice it was opened with"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-detail-panel.story.test.ts",
+          "test": "keeps the diff settings it was opened with, writes each change and keeps them when another pull request opens"
+        }
+      ]
     }
   ]
 }
