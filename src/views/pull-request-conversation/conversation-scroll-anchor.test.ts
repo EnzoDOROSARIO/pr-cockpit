@@ -4,6 +4,7 @@ import {
   conversationEntryFocusTarget,
   conversationScrollAction,
   conversationScrollKeyInterrupts,
+  conversationScrollMarginOf,
   conversationScrollParentOf,
   restoreConversationAnchor,
 } from './conversation-scroll-anchor.ts'
@@ -148,6 +149,13 @@ describe('conversation scroll anchor', () => {
     const event = new FakeEntry('event:force-1', 20, 'ForcePushed')
     const eventWorld = fakeWorld([event], new FakeElement())
     expect(captureConversationAnchor(eventWorld.node)).toEqual({ key: 'event:force-1', offset: 20 })
+  })
+
+  it('keeps a target top below the sticky header at either width', () => {
+    expect(conversationScrollMarginOf(0)).toBe(8)
+    expect(conversationScrollMarginOf(56)).toBe(64)
+    expect(conversationScrollMarginOf(104)).toBe(112)
+    expect(conversationScrollMarginOf(56.2)).toBe(65)
   })
 
   it('recognizes a loaded remark as the focus target and the scrolling keys that end a correction', () => {

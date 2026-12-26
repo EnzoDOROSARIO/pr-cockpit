@@ -20,6 +20,7 @@ export const IslandEvents = UiSchema.TaggedEnum({
   },
   TitleChanged: { title: Schema.String },
   ParamsChanged: { params: Schema.Record(Schema.String, Schema.Json) },
+  PanelMoved: { params: Schema.Record(Schema.String, Schema.Json) },
   // oxlint-disable-next-line effecttsgo/schema-number -- copied as the host declares it (`packages/web-plugin/src/island.ts`)
   PressedSource: { kind: Schema.String, params: Schema.Record(Schema.String, Schema.Json), title: Schema.String, x: Schema.Number, y: Schema.Number },
   SendableChanged: { count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) },

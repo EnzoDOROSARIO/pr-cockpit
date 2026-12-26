@@ -135,10 +135,11 @@ export interface ConversationLoadMoreOptions {
   readonly depth: number
   readonly pullRequestUrl: string
   readonly panelKey: string
+  readonly searching?: boolean
 }
 
 export const ConversationLoadMore = (h: ReviewH, options: ConversationLoadMoreOptions) => {
-  const { activity, load, depth, pullRequestUrl, panelKey } = options
+  const { activity, load, depth, pullRequestUrl, panelKey, searching = false } = options
   const sentence = conversationMoreSentence(activity)
   if (depth >= PULL_REQUEST_ACTIVITY_DEPTH_MAX) {
     return h.div
@@ -163,15 +164,16 @@ export const ConversationLoadMore = (h: ReviewH, options: ConversationLoadMoreOp
       )
   }
   const loading = load._tag === 'Loading'
-  const label = loading ? 'Loading more…' : load._tag === 'Failed' ? 'Try again' : 'Load more'
+  const busy = loading || searching
+  const label = searching ? 'Looking for the remark…' : loading ? 'Loading more…' : load._tag === 'Failed' ? 'Try again' : 'Load more'
   const button = h.button
     .attr('type', 'button')
     .class(`${buttonClasses.secondarySm} ${handoffButtonStyle}`)
     .ref(ConversationLoadMoreButtonRef)
     .attr('data-pr-load-more', panelKey)
-    .attr('aria-busy', loading ? 'true' : undefined)
-    .attr('aria-disabled', loading ? 'true' : undefined)
-    .on('click', gotConversationMessage(ConversationMessage.ClickedLoadMoreConversation()))
+    .attr('aria-busy', busy ? 'true' : undefined)
+    .attr('aria-disabled', busy ? 'true' : undefined)
+    .on('click', searching ? () => undefined : gotConversationMessage(ConversationMessage.ClickedLoadMoreConversation()))
     .children(label)
   return h.div
     .key('conversation-load-more')

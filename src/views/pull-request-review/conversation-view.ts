@@ -1,3 +1,4 @@
+import { Mount } from '@effect/ui'
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { phoneTargets } from '@notrecode/web-plugin/design'
 import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
@@ -30,6 +31,8 @@ import { ConversationScrollAnchor, conversationScrollLayoutKey } from '../pull-r
 import { filterConversationEntries, hiddenRemarksSentence } from '../pull-request-conversation/conversation-filter.ts'
 import type { ConversationHiddenCounts } from '../pull-request-conversation/conversation-filter.ts'
 import type { ConversationState } from '../pull-request-conversation/conversation-state.ts'
+import { ConversationArrivalNoticeRef, RemarkMarkTimer } from '../pull-request-conversation/remark-arrival.ts'
+import type { RemarkArrival, RemarkArrivalTarget } from '../pull-request-conversation/remark-arrival.ts'
 import { ConversationToolbar } from '../pull-request-conversation/conversation-toolbar.ts'
 import { gotConversationMessage, PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { reviewFieldKey, ReviewMessage } from './pull-request-review-message.ts'
@@ -60,12 +63,14 @@ const styles = {
     minWidth: 0,
     contentVisibility: 'auto',
     containIntrinsicSize: 'auto 180px',
+    scrollMarginTop: 'var(--pr-conversation-scroll-margin, 96px)',
     _focusVisible: { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: 'focus', outlineOffset: '-2px' },
   }),
   entryFocus: css.class({
     minWidth: 0,
     contentVisibility: 'auto',
     containIntrinsicSize: 'auto 180px',
+    scrollMarginTop: 'var(--pr-conversation-scroll-margin, 96px)',
     _focusVisible: { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: 'focus', outlineOffset: '-2px' },
   }),
   bareEntry: css.class({
@@ -74,6 +79,7 @@ const styles = {
     minWidth: 0,
     contentVisibility: 'auto',
     containIntrinsicSize: 'auto 120px',
+    scrollMarginTop: 'var(--pr-conversation-scroll-margin, 96px)',
     _focusVisible: { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: 'focus', outlineOffset: '-2px' },
   }),
   lost: css.class({
@@ -102,6 +108,26 @@ const styles = {
     fontSize: 'sm',
     _focusVisible: { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: 'focus', outlineOffset: '-2px' },
   }),
+  arrivalNotice: css.class({
+    display: 'flex',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 0.75,
+    minWidth: 0,
+    paddingBlock: 0.75,
+    paddingInline: 1.5,
+    borderRadius: 'md',
+    backgroundColor: 'accent-subtle',
+    color: 'fg',
+    fontSize: 'sm',
+    scrollMarginTop: 'var(--pr-conversation-scroll-margin, 96px)',
+  }),
+  arrivalSentence: css.class({ margin: 0, overflowWrap: 'anywhere' }),
+  arrivalLink: css.class({
+    color: 'accent-ink',
+    textUnderlineOffset: '3px',
+    _focusVisible: { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: 'focus', outlineOffset: '2px' },
+  }),
 }
 
 const reviewTexts: Readonly<Record<SubmittedReviewState, string>> = {
@@ -111,26 +137,45 @@ const reviewTexts: Readonly<Record<SubmittedReviewState, string>> = {
   dismissed: 'left a review that was dismissed',
 }
 
-const Entry = (h: ReviewH, entry: ConversationEntry, context: ReviewContext) => {
+interface RemarkMark {
+  readonly target: RemarkArrivalTarget
+  readonly markSeq: number
+}
+
+const Entry = (h: ReviewH, entry: ConversationEntry, context: ReviewContext, mark: RemarkMark | null) => {
   switch (entry._tag) {
-    case 'Comment':
+    case 'Comment': {
+      const marked = mark !== null && mark.target._tag === 'Entry' && mark.target.entryId === entry.comment.id
       return h.div
         .key(conversationEntryKeyOf(entry))
         .ref(ConversationRemarkRef.at(entry.comment.id))
         .attr('data-pr-conversation-entry', conversationEntryKeyOf(entry))
         .attr('tabindex', '-1')
-        .class(`${reviewCardClasses.card} ${styles.entry}`)
-        .children(Remark(h, { remark: entry.comment, context, place: 'conversation', said: 'commented', fixable: true }))
+        .class(`${reviewCardClasses.card} ${styles.entry} ${reviewCardClasses.markable} ${marked ? reviewCardClasses.marked : ''}`)
+        .children(
+          Remark(h, {
+            remark: entry.comment,
+            context,
+            place: 'conversation',
+            said: 'commented',
+            fixable: true,
+            marked,
+          }),
+        )
+    }
     case 'Review': {
       const freshness = verdictFreshnessOf(entry.review, context.newestHeadSha)
       const said = `${reviewTexts[entry.review.state]}${freshness === 'before-latest-commits' ? BEFORE_LATEST_COMMITS : ''}`
       const bare = entry.review.body.trim() === '' && entry.review.reactions.length === 0 && !remarkHasHandoffFeedback(context, entry.review.id)
+      const marked = mark !== null && mark.target._tag === 'Entry' && mark.target.entryId === entry.review.id
       return h.div
         .key(conversationEntryKeyOf(entry))
         .ref(ConversationRemarkRef.at(entry.review.id))
         .attr('data-pr-conversation-entry', conversationEntryKeyOf(entry))
         .attr('tabindex', '-1')
-        .class(bare ? styles.bareEntry : `${freshness === 'before-latest-commits' ? reviewCardClasses.dashedCard : reviewCardClasses.card} ${styles.entry}`)
+        .class(
+          `${bare ? styles.bareEntry : `${freshness === 'before-latest-commits' ? reviewCardClasses.dashedCard : reviewCardClasses.card} ${styles.entry}`} ${reviewCardClasses.markable} ${marked ? reviewCardClasses.marked : ''}`,
+        )
         .attr('data-pr-verdict', entry.review.state)
         .attr('data-pr-verdict-freshness', freshness ?? undefined)
         .children(
@@ -141,35 +186,50 @@ const Entry = (h: ReviewH, entry: ConversationEntry, context: ReviewContext) => 
             said,
             fixable: true,
             verdict: { state: entry.review.state, freshness },
+            marked,
           }),
         )
     }
-    case 'Thread':
+    case 'Thread': {
+      const comment = mark !== null && mark.target._tag === 'ThreadComment' && mark.target.threadId === entry.thread.id ? mark.target.commentId : null
       return h.div
         .key(conversationEntryKeyOf(entry))
         .ref(ConversationRemarkRef.at(entry.thread.id))
         .attr('data-pr-conversation-entry', conversationEntryKeyOf(entry))
         .attr('tabindex', '-1')
         .class(styles.entryFocus)
-        .children(ThreadCard(h, { thread: entry.thread, context, onItsLine: false }))
+        .children(
+          ThreadCard(h, {
+            thread: entry.thread,
+            context,
+            onItsLine: false,
+            markedCommentId: comment,
+          }),
+        )
+    }
   }
 }
 
 interface MemoizedEntryInput {
   readonly entry: ConversationEntry
   readonly context: ReviewContext
+  readonly mark: RemarkMark | null
 }
 
-const renderMemoizedEntry = (h: ReviewH, input: MemoizedEntryInput) => Entry(h, input.entry, input.context)
+const renderMemoizedEntry = (h: ReviewH, input: MemoizedEntryInput) => Entry(h, input.entry, input.context, input.mark)
 const entryMemo = new WeakMap<ConversationEntry, { readonly key: string; readonly input: MemoizedEntryInput }>()
 
-const MemoizedEntry = (h: ReviewH, entry: ConversationEntry, context: ReviewContext, sharedKey: string) => {
-  const key = `${sharedKey}|${conversationEntryDependencyKey(entry, context.review, context.reactors)}`
+const MemoizedEntry = (h: ReviewH, entry: ConversationEntry, context: ReviewContext, sharedKey: string, mark: RemarkMark | null) => {
+  const markKey =
+    mark === null
+      ? ''
+      : `${mark.markSeq}:${mark.target._tag}:${mark.target._tag === 'Entry' ? mark.target.entryId : `${mark.target.threadId}:${mark.target.commentId}`}`
+  const key = `${sharedKey}|${conversationEntryDependencyKey(entry, context.review, context.reactors)}|${markKey}`
   const held = entryMemo.get(entry)
   if (held !== undefined && held.key === key) {
     return h.lazy(renderMemoizedEntry, held.input)
   }
-  const input: MemoizedEntryInput = { entry, context }
+  const input: MemoizedEntryInput = { entry, context, mark }
   entryMemo.set(entry, { key, input })
   return h.lazy(renderMemoizedEntry, input)
 }
@@ -295,6 +355,47 @@ const rowKeyOf = (row: ConversationTimelineRow): string => {
 
 const isOpenedRow = (row: ConversationTimelineRow): boolean => row._tag === 'Event' && row.event._tag === 'Opened'
 
+const arrivalNoticeOf = (arrival: RemarkArrival) => arrival._tag === 'NotFound' || arrival._tag === 'Failed' || arrival._tag === 'NoText'
+
+const RemarkArrivalNotice = (h: ReviewH, arrival: RemarkArrival, pullRequestUrl: string) => {
+  if (!arrivalNoticeOf(arrival)) {
+    return null
+  }
+  const sentence =
+    arrival._tag === 'NotFound'
+      ? 'This remark was not found in the conversation.'
+      : arrival._tag === 'NoText'
+        ? 'This review has no text of its own. Its remarks are in the discussions below.'
+        : `The conversation could not be read: ${arrival.message}`
+  return h.div
+    .ref(ConversationArrivalNoticeRef)
+    .class(styles.arrivalNotice)
+    .attr('data-pr-remark-arrival', arrival._tag)
+    .children(
+      h.p
+        .class(styles.arrivalSentence)
+        .attr('role', arrival._tag === 'Failed' ? 'alert' : 'status')
+        .children(sentence),
+      h.a
+        .class(styles.arrivalLink)
+        .attr('href', `${pullRequestUrl}#${arrival.anchor}`)
+        .attr('target', '_blank')
+        .attr('rel', 'noreferrer')
+        .children('Open on the forge'),
+      h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', PullRequestDetailPanelMessage.DismissedRemarkArrival()).children('Dismiss'),
+    )
+}
+
+const RemarkMarkTimerMount = (h: ReviewH, arrival: RemarkArrival) => {
+  const placeholder = h.span.key('remark-mark-timer').attr('hidden', '').attr('aria-hidden', 'true')
+  if (arrival._tag !== 'Arrived') {
+    return placeholder
+  }
+  return placeholder.onMount(
+    RemarkMarkTimer({ markSeq: arrival.markSeq }).pipe(Mount.map(seq => gotConversationMessage(ConversationMessage.CompletedRemarkMark({ markSeq: seq })))),
+  )
+}
+
 export const Conversation = (
   h: ReviewH,
   display: ActivityDisplay,
@@ -303,17 +404,32 @@ export const Conversation = (
   timelineOptions: ConversationTimelineOptions,
   load: ConversationLoadState,
   depth: number,
+  arrival: RemarkArrival,
 ) => {
   const base = h.section.class(styles.conversation).attr('aria-label', 'Conversation')
+  const searching = arrival._tag === 'Searching'
+  const markTimer = RemarkMarkTimerMount(h, arrival)
   const section =
     display._tag === 'Found' && typeof document !== 'undefined'
-      ? base.onMount(ConversationScrollAnchor({ activity: display.activity, layout: conversationScrollLayoutKey(conversation), depth }))
+      ? base.onMount(
+          ConversationScrollAnchor({
+            activity: display.activity,
+            layout: conversationScrollLayoutKey(conversation),
+            depth,
+            hold: arrival._tag === 'Arrived' && arrival.scrolled,
+          }),
+        )
       : base
   if (display._tag === 'Loading') {
-    return section.children(PanelParts.loading(h, { label: 'Loading the conversation', rows: 6, marker: 'data-pr-conversation-loading' }))
+    return section.children(markTimer, PanelParts.loading(h, { label: 'Loading the conversation', rows: 6, marker: 'data-pr-conversation-loading' }))
   }
   if (display._tag === 'Failed') {
-    return section.children(PanelParts.error(h, { message: `The conversation could not be read: ${display.message}` }))
+    return section.children(
+      markTimer,
+      arrivalNoticeOf(arrival)
+        ? RemarkArrivalNotice(h, arrival, context.pullRequestUrl)
+        : PanelParts.error(h, { message: `The conversation could not be read: ${display.message}` }),
+    )
   }
   const { activity } = display
   const entries = cachedConversationEntries(activity)
@@ -352,12 +468,14 @@ export const Conversation = (
           depth,
           pullRequestUrl: context.pullRequestUrl,
           panelKey: pullRequestTargetKey(context.pullRequest),
+          searching,
         })
   const moreItem = moreLine === null ? null : h.li.key('load-more').class(styles.listItem).attr('data-pr-conversation-row', 'load-more').children(moreLine)
+  const mark: RemarkMark | null = arrival._tag === 'Arrived' ? { target: arrival.target, markSeq: arrival.markSeq } : null
   const rowItems = rows.flatMap((row, index) => {
     const content =
       row._tag === 'Remark'
-        ? MemoizedEntry(h, row.entry, context, sharedKey)
+        ? MemoizedEntry(h, row.entry, context, sharedKey, mark)
         : TimelineRow(h, row, context, { startAtIcon: index === 0, endAtIcon: index === rows.length - 1 })
     const item = h.li
       .key(rowKeyOf(row))
@@ -378,12 +496,14 @@ export const Conversation = (
     ...(moreItem !== null && moreIndex !== null && moreIndex >= rows.length ? [moreItem] : []),
   ]
   return section.children(
+    markTimer,
     display.refetchFailure !== null && PanelParts.error(h, { message: `The conversation could not be read again: ${display.refetchFailure}` }),
     showToolbar && ConversationToolbar(h, { state: conversation }),
     readFailure !== null && !eventsHidden && TimelineFailureLine(h, { message: readFailure }),
     ReactionBar(h, { subjectId: null, reactions: activity.reactions, context }),
     newestFirst && Composer(h, context),
     HiddenRemarks(h, filtered.hidden, conversation.showAll),
+    RemarkArrivalNotice(h, arrival, context.pullRequestUrl),
     entries.length === 0 && moreItem === null && h.p.class(panelClasses.note).children('Nobody has commented yet.'),
     allRowItems.length > 0 && h.ol.class(styles.list).attr('aria-label', 'Conversation timeline').children(allRowItems),
     LostReplies(h, activity, context),

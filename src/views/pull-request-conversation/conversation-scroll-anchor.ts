@@ -14,6 +14,7 @@ export interface ConversationScrollSnapshot extends ConversationScrollAnchorTarg
 export interface ConversationScrollStep {
   readonly depth: number
   readonly layout: string
+  readonly hold?: boolean | undefined
 }
 
 export interface ConversationScrollBox {
@@ -175,6 +176,10 @@ const scrollKeys: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'PageDo
 
 export const conversationScrollKeyInterrupts = (key: string): boolean => scrollKeys.has(key)
 
+export const conversationScrollMarginOf = (headerHeight: number, gap = 8): number => Math.max(0, Math.ceil(headerHeight)) + gap
+
+const isHtmlElement = (node: Element | null): node is HTMLElement => node !== null && 'style' in node
+
 export const conversationScrollLayoutKey = (conversation: ConversationState): string =>
   JSON.stringify([
     conversation.choice.order,
@@ -188,11 +193,20 @@ export const conversationScrollLayoutKey = (conversation: ConversationState): st
 
 export const ConversationScrollAnchor = Mount.make(
   'ConversationScrollAnchor',
-  { args: { activity: Schema.Any, layout: Schema.String, depth: Schema.Int } },
+  { args: { activity: Schema.Any, layout: Schema.String, depth: Schema.Int, hold: Schema.optionalKey(Schema.Boolean) } },
   (node: HTMLElement, args, changes) =>
     Effect.gen(function* () {
       const document = node.ownerDocument
       const view = document.defaultView
+      const containerNode = node.closest('[data-pr-cockpit]')
+      const headerContainer = isHtmlElement(containerNode) ? containerNode : null
+      const updateScrollMargin = () => {
+        const header = headerContainer?.querySelector<HTMLElement>('[data-panel-header]') ?? null
+        const margin = conversationScrollMarginOf(header?.getBoundingClientRect().height ?? 0)
+        headerContainer?.style.setProperty('--pr-conversation-scroll-margin', `${margin}px`)
+      }
+      updateScrollMargin()
+      view?.addEventListener('resize', updateScrollMargin)
       let snapshot: ConversationScrollSnapshot | null = captureConversationAnchor(node)
       let previous: ConversationScrollStep = { depth: args.depth, layout: args.layout }
       let scanFrame: number | null = null
@@ -325,6 +339,8 @@ export const ConversationScrollAnchor = Mount.make(
           node.removeEventListener('focusin', onFocusIn)
           node.removeEventListener('focusout', onLayoutEvent)
           view?.removeEventListener('resize', onLayoutEvent)
+          view?.removeEventListener('resize', updateScrollMargin)
+          headerContainer?.style.removeProperty('--pr-conversation-scroll-margin')
           cancelScan()
           cancelCorrection()
         }),
@@ -333,6 +349,11 @@ export const ConversationScrollAnchor = Mount.make(
         Effect.sync(() => {
           const action = conversationScrollAction(previous, next)
           previous = { depth: next.depth, layout: next.layout }
+          if (next.hold === true) {
+            cancelCorrection()
+            scanSoon()
+            return
+          }
           if (action === 'restore') {
             startCorrection()
             return

@@ -12,6 +12,8 @@ import { css } from '../design/css.ts'
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { HandoffMessage } from '../pull-request-handoff/handoff-message.ts'
 import { handoffButtonStyle } from '../pull-request-handoff/handoff-button-style.ts'
+import { remarkLinkMessageFor } from '../pull-request-detail/remark-link-press.ts'
+import { ConversationCommentRef } from '../pull-request-conversation/remark-arrival.ts'
 import {
   discussionButtonWordsOf,
   handoffButtonBlockedBy,
@@ -32,7 +34,14 @@ import { reactionTaskKey } from './review-task-keys.ts'
 import { ReactButton, ReactorRow } from '../pull-request-reactors/reactor-view.ts'
 
 const styles = {
-  remark: css.class({ display: 'flex', flexDirection: 'column', minWidth: 0, fontFamily: 'sans', fontSize: 'sm' }),
+  remark: css.class({
+    display: 'flex',
+    flexDirection: 'column',
+    minWidth: 0,
+    fontFamily: 'sans',
+    fontSize: 'sm',
+    scrollMarginTop: 'var(--pr-conversation-scroll-margin, 96px)',
+  }),
   head: css.class({
     display: 'flex',
     alignItems: 'center',
@@ -168,7 +177,13 @@ export const HandoffFeedback = (h: ReviewH, subject: HandoffSubject, marker: str
 export const HandoffNote = (h: ReviewH, subjectId: string, context: ReviewContext) => HandoffFeedbackAt(h, remarkHandoffSubjects(subjectId), subjectId, context)
 
 const RemarkBody = (h: ReviewH, remark: PullRequestComment | SubmittedReview, pullRequest: PullRequestTarget) =>
-  Markdown(h, { document: parseMarkdown(remark.body), baseUrl: remark.url, pullRequest, subjectId: remark.id }).attr('data-pr-remark-body', '')
+  Markdown(h, {
+    document: parseMarkdown(remark.body),
+    baseUrl: remark.url,
+    pullRequest,
+    subjectId: remark.id,
+    onRemarkLink: address => remarkLinkMessageFor(address, pullRequest),
+  }).attr('data-pr-remark-body', '')
 
 export interface RemarkVerdict {
   readonly state: SubmittedReviewState
@@ -182,6 +197,7 @@ export interface RemarkOptions {
   readonly said: string
   readonly fixable: boolean
   readonly verdict?: RemarkVerdict
+  readonly marked?: boolean
 }
 
 const toneOfVerdict = (verdict: RemarkVerdict | undefined): { readonly icon: string | null; readonly className: string } | null => {
@@ -223,10 +239,14 @@ export const Remark = (h: ReviewH, options: RemarkOptions) => {
       : [text, reactionsRow]
   const handoff = options.fixable ? HandoffNote(h, remark.id, context) : null
   const hasContent = editing !== null || written || showReactions || handoff !== null
+  const marked = options.marked === true
   return h.article
     .key(remark.id)
     .class(`${styles.remark} ${phoneTargets}`)
+    .ref(ConversationCommentRef.at(remark.id))
     .attr('data-pr-remark', remark.id)
+    .attr('tabindex', '-1')
+    .attr('data-pr-remark-marked', marked ? '' : undefined)
     .attr('aria-label', `${remark.author?.login ?? 'Deleted account'} ${options.said}`)
     .children(
       h.div.class(styles.head).children(

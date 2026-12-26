@@ -71,6 +71,8 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   GotChosenLinesMessage: { message: ChosenLinesMessage },
   GotCommitsMessage: { message: CommitsMessage },
   GotConversationMessage: { message: ConversationMessage },
+  ClickedRemarkLink: { address: Schema.String },
+  DismissedRemarkArrival: {},
   GotViewedFilesMessage: { message: ViewedFilesMessage },
   GotChangedImageMessage: { message: ChangedImageMessage },
   GotPatchExpansionMessage: { message: PatchExpansionMessage },

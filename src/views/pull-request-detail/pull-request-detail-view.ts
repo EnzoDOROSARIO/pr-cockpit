@@ -58,6 +58,7 @@ import { Conversation } from '../pull-request-review/conversation-view.ts'
 import type { ConversationLoadState } from '../pull-request-conversation/conversation-load-more.ts'
 import type { ConversationState } from '../pull-request-conversation/conversation-state.ts'
 import type { ReactorsState } from '../pull-request-reactors/reactor-state.ts'
+import type { RemarkArrival } from '../pull-request-conversation/remark-arrival.ts'
 import type { PullRequestReviewState, ReviewFacts } from '../pull-request-review/pull-request-review-state.ts'
 import { loadedHeadShaOf, refusalNamesLoadedCommit, taskOf } from '../pull-request-review/pull-request-review-state.ts'
 import { noReviewPermissions } from '../pull-request-review/review-context.ts'
@@ -68,6 +69,7 @@ import { MaybeSentNotice, DraftStorageNotices } from '../pull-request-review/rev
 import { SubmitReviewDialog } from '../pull-request-review/submit-review-dialog.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import type { PullRequestPanelView } from './pull-request-detail-panel-message.ts'
+import { remarkLinkMessageFor } from './remark-link-press.ts'
 import type { DiffSettings } from './diff-settings-storage.ts'
 import type { PullRequestFileTones } from './pull-request-file-tones.ts'
 import { ReviewersLine } from './reviewers-line.ts'
@@ -365,7 +367,13 @@ const DescriptionSection = (h: H, detail: PullRequestDetail, pullRequest: PullRe
     children: [
       detail.body.trim() === ''
         ? h.p.class(styles.quiet).children('No description provided.')
-        : Markdown(h, { document: parsedDescriptionOf(detail), baseUrl: detail.url, pullRequest, subjectId: null }).attr('data-pr-description', ''),
+        : Markdown(h, {
+            document: parsedDescriptionOf(detail),
+            baseUrl: detail.url,
+            pullRequest,
+            subjectId: null,
+            onRemarkLink: address => remarkLinkMessageFor(address, pullRequest),
+          }).attr('data-pr-description', ''),
     ],
   })
 
@@ -464,6 +472,7 @@ export interface FoundPullRequestOptions {
   readonly commits: PullRequestCommitsState
   readonly conversation: ConversationState
   readonly conversationLoad: ConversationLoadState
+  readonly remarkArrival: RemarkArrival
   readonly activityDepth: number
   readonly chosenLines: ChosenLinesState
   readonly checks: ChecksDisplay
@@ -552,6 +561,7 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
           { detail, timeline: options.timeline },
           options.conversationLoad,
           options.activityDepth,
+          options.remarkArrival,
         ),
       ]
     case 'files':

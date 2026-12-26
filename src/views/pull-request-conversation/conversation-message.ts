@@ -14,5 +14,6 @@ export const ConversationMessage = UiSchema.TaggedEnum({
   TouchedRemark: { remarkId: Schema.String },
   ClickedLoadMoreConversation: {},
   CompletedFocusLoadedRemark: {},
+  CompletedRemarkMark: { markSeq: Schema.Int },
 })
 export type ConversationMessage = typeof ConversationMessage.Type

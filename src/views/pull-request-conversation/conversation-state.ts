@@ -48,6 +48,7 @@ export const conversationTransition = (state: ConversationState, message: Conver
       return state.touchedHere.includes(message.remarkId) ? state : { ...state, touchedHere: [...state.touchedHere, message.remarkId] }
     case 'ClickedLoadMoreConversation':
     case 'CompletedFocusLoadedRemark':
+    case 'CompletedRemarkMark':
       return state
   }
 }

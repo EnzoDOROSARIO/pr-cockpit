@@ -13,6 +13,7 @@ import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { css } from '../design/css.ts'
 import { firstAddressOfSrcset, schemeOfMedia } from './image-sources.ts'
 import type { ImageSource } from './image-sources.ts'
+import { isPlainPrimaryClick } from './pull-request-row.ts'
 import { PullRequestImageView } from './pull-request-image.ts'
 
 const cell = css.class({
@@ -185,14 +186,19 @@ export const Markdown = <M>(
     readonly baseUrl: string
     readonly pullRequest: PullRequestTarget
     readonly subjectId: string | null
+    readonly onRemarkLink?: (address: string) => M | undefined
   },
 ) => {
   type Content = View.Children<M, KernelClient>[number]
-  const { document, baseUrl, pullRequest, subjectId } = options
+  const { document, baseUrl, pullRequest, subjectId, onRemarkLink } = options
   let imageCount = 0
 
-  const link = (href: string, children: ReadonlyArray<Content>): Content =>
-    h.a.class(styles.link).attr('href', href).attr('target', '_blank').attr('rel', 'noreferrer').children(children)
+  const link = (href: string, children: ReadonlyArray<Content>): Content => {
+    const anchor = h.a.class(styles.link).attr('href', href).attr('target', '_blank').attr('rel', 'noreferrer').children(children)
+    return onRemarkLink === undefined
+      ? anchor
+      : anchor.on('click', click => (isPlainPrimaryClick(click) ? onRemarkLink(href) : undefined), { preventDefault: true })
+  }
 
   const image = (properties: Properties, place: Place): ReadonlyArray<Content> => {
     const alt = textOf(properties, 'alt') ?? ''

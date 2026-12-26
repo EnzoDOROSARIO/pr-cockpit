@@ -6,7 +6,7 @@ export type PullRequestsPanelParam = (typeof PULL_REQUESTS_PANEL_PARAMS)[number]
 export const PULL_REQUEST_PANEL_KIND = 'pr-cockpit.pull-request'
 
 /** `pullRequest` holds `host`, `repository` and `number` as one value because the layout tells two panels of a kind apart by one param (`PanelKind.instanceKey`). */
-export const PULL_REQUEST_PANEL_PARAMS = ['pullRequest', 'host', 'repository', 'number'] as const
+export const PULL_REQUEST_PANEL_PARAMS = ['pullRequest', 'host', 'repository', 'number', 'remark'] as const
 export type PullRequestPanelParam = (typeof PULL_REQUEST_PANEL_PARAMS)[number]
 
 export const PULL_REQUEST_PANEL_INSTANCE_KEY = 'pullRequest' satisfies PullRequestPanelParam

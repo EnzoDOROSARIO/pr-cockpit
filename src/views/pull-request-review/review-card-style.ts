@@ -19,4 +19,14 @@ export const reviewCardClasses = {
     backgroundColor: 'bg-raised',
     overflow: 'hidden',
   }),
+  markable: css.class({
+    transitionProperty: 'background-color, box-shadow',
+    transitionDuration: 'slow',
+    transitionTimingFunction: 'out',
+    '@media (prefers-reduced-motion: reduce)': { transitionProperty: 'none' },
+  }),
+  marked: css.class({
+    backgroundColor: 'accent-subtle',
+    boxShadow: 'inset 3px 0 0 var(--notre-color-accent)',
+  }),
 }

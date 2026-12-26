@@ -7,6 +7,7 @@ import { explainError } from '@notrecode/web-plugin/errors'
 import { panelClasses } from '@notrecode/web-plugin/panel'
 import { Duration, Effect, Option, Queue, Schema, Stream } from 'effect'
 import type { DateTime } from 'effect'
+import { PULL_REQUEST_PANEL_KIND } from '../../contracts/pr-cockpit-panels.ts'
 import { prCockpitPullRequestsRunAction } from '../../contracts/pull-request-action-contract.ts'
 import { prCockpitPullRequestsThreadComments } from '../../contracts/pull-request-activity-contract.ts'
 import { PullRequestFilesOutput } from '../../contracts/pull-request-files-contract.ts'
@@ -22,6 +23,7 @@ import { headBranchLabelOf } from '../../domain/pull-request-branch-checkout.ts'
 import { diffLineKey, diffLineRefOf } from '../../domain/diff-placement.ts'
 import { mergePullRequestFiles } from '../../domain/pull-request-files.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
+import { parsePullRequestRemarkLink } from '../../domain/pull-request-remark-link.ts'
 import { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import type { DiffLineRef, ReviewAnchor } from '../../domain/pull-request-review.ts'
 import type { PatchHunk } from '../../domain/unified-patch.ts'
@@ -97,6 +99,19 @@ import { ConversationMessage } from '../pull-request-conversation/conversation-m
 import { ConversationChoiceChange } from '../pull-request-conversation/conversation-choice.ts'
 import { ConversationState, conversationTransition, initialConversationState } from '../pull-request-conversation/conversation-state.ts'
 import {
+  ConversationArrivalNoticeRef,
+  ConversationCommentRef,
+  initialRemarkArrival,
+  nextRemarkSearchAction,
+  prefersReducedMotion,
+  RemarkArrival,
+  remarkAnchorKind,
+  remarkFocusIsFree,
+  remarkTargetEntryId,
+  threadCursorKey,
+} from '../pull-request-conversation/remark-arrival.ts'
+import type { RemarkArrivalTarget } from '../pull-request-conversation/remark-arrival.ts'
+import {
   initialTimelineState,
   nextTimelinePageRequest,
   PullRequestTimelineState,
@@ -154,6 +169,7 @@ import {
   refusalNamesLoadedCommit,
   reviewAfter,
   shownShasWithDiffOnScreen,
+  threadCommentsOf,
   unansweredWriteOf,
 } from '../pull-request-review/pull-request-review-state.ts'
 import type { ReviewAsk, ReviewFacts, ReviewStep } from '../pull-request-review/pull-request-review-state.ts'
@@ -297,7 +313,7 @@ import {
   PullRequestDetailContent,
   tabTitleOf,
 } from './pull-request-detail-view.ts'
-import { readPullRequestPanelParams } from './pull-request-panel-params.ts'
+import { readPullRequestPanelParams, readPullRequestPanelRemark, writePullRequestPanelParams } from './pull-request-panel-params.ts'
 
 export class ReadPullRequestPanelParams extends Command.Service<ReadPullRequestPanelParams>()('pr-cockpit/ReadPullRequestPanelParams', {
   args: {},
@@ -665,6 +681,8 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   filePages: FilePagesState,
   conversation: ConversationState,
   conversationLoad: ConversationLoadState,
+  remarkArrival: RemarkArrival,
+  remarkMarkSeq: Schema.Int,
   activityDepth: PullRequestActivityDepth,
   chosenLines: ChosenLinesState,
   fileFolds: Schema.Record(Schema.String, Schema.Boolean),
@@ -695,6 +713,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   heldHead: Schema.NullOr(Schema.String),
   activity: RemoteAnswer(PullRequestActivityPage, PullRequestActivityUnreadable),
   timeline: PullRequestTimelineState,
+  timelineAnswered: Schema.Boolean,
   reactors: ReactorsState,
   review: PullRequestReviewState,
   linkedThreads: RemoteAnswer(PullRequestLinkedThreadsOutput, PullRequestLinkedThreadsUnreadable),
@@ -787,13 +806,19 @@ const readPullRequestAgain = (step: PullRequestDetailPanelStep | PullRequestDeta
 
 const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullRequestPanelParams', ($, { params, diffSettings }) => {
   const target = Option.getOrNull(readPullRequestPanelParams(params))
+  const remark = readPullRequestPanelRemark(params)
+  const arrival: RemarkArrival = remark === null ? initialRemarkArrival : { _tag: 'Searching', anchor: remark, tried: [] }
   const restored = $.evolve({
     restored: true,
     target,
+    ...(remark === null ? null : { view: 'conversation' as const }),
+    timelineAnswered: false,
     commits: initialCommitsState,
     filePages: initialFilePagesState,
     conversation: initialConversationState,
     conversationLoad: initialConversationLoadState,
+    remarkArrival: arrival,
+    remarkMarkSeq: 0,
     activityDepth: 1,
     chosenLines: initialChosenLinesState,
     fileFolds: {},
@@ -813,7 +838,8 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     reactors: initialReactorsState,
     review: resetQuickApproval($.model.review),
   })
-  return target === null ? restored : seedViewedFolds(startViewedReadWhenShown(readPullRequestAgain(restored, target), target))
+  const step = target === null ? restored : seedViewedFolds(startViewedReadWhenShown(readPullRequestAgain(restored, target), target))
+  return target === null || remark === null ? step : step.emit(IslandEvents.PanelMoved({ params: { remark: '' } }))
 })
 
 const newestHeadOf = (known: HeardHead | null, sha: string | null, readAt: DateTime.Utc): HeardHead | null =>
@@ -1176,7 +1202,8 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
   const tabTitle = tabTitleOf(page)
   const titled = tabTitle === null || tabTitle === $.model.tabTitle ? read : read.evolve({ tabTitle }).emit(IslandEvents.TitleChanged({ title: tabTitle }))
   const settled = settleQuickApprovalIn(titled)
-  return changed && target !== null ? rereadCommitsList(settled, target, { force: true }) : settled
+  const normal = changed && target !== null ? rereadCommitsList(settled, target, { force: true }) : settled
+  return advanceRemarkArrival(normal)
 })
 
 const checksRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestChecks', ($, { page }) => {
@@ -1222,13 +1249,27 @@ const checksTimerTicked = PullRequestDetailPanelDef.update('TickedChecksTimer', 
   return target === null || $.model.checks.waiting ? $.model : $.evolve({ checks: readingAnswer }).run(ReadPullRequestChecks.make({ pullRequest: target }))
 })
 
+const enterView = (step: PullRequestDetailPanelStep | PullRequestDetailPanelUpdate, view: PullRequestPanelView): PullRequestDetailPanelStep => {
+  const entered = step.evolve({ view })
+  return view === 'conversation' ? entered : entered.evolve({ remarkArrival: initialRemarkArrival })
+}
+
 const switchToView = (step: PullRequestDetailPanelStep | PullRequestDetailPanelUpdate, view: PullRequestPanelView): PullRequestDetailPanelStep => {
   const { target } = step.model
-  const chosen = step.evolve({ view, diffOptionsOpen: false, review: cancelQuickApprovalArmed(step.model.review) })
+  const chosen = enterView(step, view).evolve({ diffOptionsOpen: false, review: cancelQuickApprovalArmed(step.model.review) })
   const settled = allChangesOnScreen(chosen.model) ? chosen.evolve({ review: review => settleReviewShownShas(review, true) }) : chosen
   const reading = target === null ? settled : readShownAgain(settled, target, true)
   const withTimeline = target === null ? reading : rereadTimelineWhenShown(reading, target, { force: false })
   return startViewedMoreIfNeeded(settleQuickApprovalIn(seedViewedFolds(startViewedReadWhenShown(withTimeline, target))), target)
+}
+
+const enterConversationForRemark = (step: PullRequestDetailPanelStep | PullRequestDetailPanelUpdate): PullRequestDetailPanelStep => {
+  const { target } = step.model
+  const chosen = enterView(step, 'conversation').evolve({
+    diffOptionsOpen: false,
+    review: cancelQuickApprovalArmed(step.model.review),
+  })
+  return target === null ? chosen : rereadTimelineWhenShown(chosen, target, { force: false })
 }
 
 const selectedView = PullRequestDetailPanelDef.update('SelectedView', ($, { view }) => (view === $.model.view ? $.model : switchToView($, view)))
@@ -2369,6 +2410,8 @@ const gotCommitsMessage = ($: PullRequestDetailPanelUpdate, message: CommitsMess
     ? applyMoreCommitFilesMessage($, message, $.model.target)
     : applyCommitsMessage($, message, $.model.target)
 
+const timelineAnswerSeen = (state: PullRequestTimelineState): boolean => state.read._tag === 'Found' || state.read._tag === 'Failed'
+
 const succeededTimeline = (
   $: PullRequestDetailPanelUpdate,
   message: {
@@ -2386,7 +2429,14 @@ const succeededTimeline = (
     return $.model
   }
   const next = nextTimelinePageRequest(timeline)
-  return next === null ? $.evolve({ timeline }) : $.evolve({ timeline }).run(ReadPullRequestTimeline.make({ pullRequest: target, before: next.before }))
+  const answered = timelineAnswerSeen(timeline) && !$.model.timelineAnswered
+  const stepped =
+    next === null
+      ? $.evolve({ timeline, ...(answered ? { timelineAnswered: true } : null) })
+      : $.evolve({ timeline, ...(answered ? { timelineAnswered: true } : null) }).run(
+          ReadPullRequestTimeline.make({ pullRequest: target, before: next.before }),
+        )
+  return advanceRemarkArrival(stepped)
 }
 
 const failedTimeline = (
@@ -2398,7 +2448,11 @@ const failedTimeline = (
     return $.model
   }
   const timeline = receiveTimelineFailure($.model.timeline, message.before, message.failure.message)
-  return timeline === $.model.timeline ? $.model : $.evolve({ timeline })
+  if (timeline === $.model.timeline) {
+    return $.model
+  }
+  const answered = timelineAnswerSeen(timeline) && !$.model.timelineAnswered
+  return advanceRemarkArrival($.evolve({ timeline, ...(answered ? { timelineAnswered: true } : null) }))
 }
 
 const clickedLoadEarlierEvents = ($: PullRequestDetailPanelUpdate) => {
@@ -2440,6 +2494,10 @@ const receivedConversationMessage = ($: PullRequestDetailPanelUpdate, message: C
   if (message._tag === 'ClickedLoadMoreConversation') {
     return clickedConversationLoadMore($)
   }
+  if (message._tag === 'CompletedRemarkMark') {
+    const arrival = $.model.remarkArrival
+    return arrival._tag === 'Arrived' && arrival.markSeq === message.markSeq ? $.evolve({ remarkArrival: initialRemarkArrival }) : $.model
+  }
   const before = $.model.conversation
   const next = conversationTransition(before, message)
   if (next === before) {
@@ -2456,9 +2514,11 @@ const receivedConversationMessage = ($: PullRequestDetailPanelUpdate, message: C
   if (target === null) {
     return saved
   }
-  return next.restored && next.choice.filters.events !== true && $.model.view === 'conversation' && $.model.timeline.read._tag === 'Unread'
-    ? rereadTimelineWhenShown(saved, target, { force: false })
-    : saved
+  const stepped =
+    next.restored && next.choice.filters.events !== true && $.model.view === 'conversation' && $.model.timeline.read._tag === 'Unread'
+      ? rereadTimelineWhenShown(saved, target, { force: false })
+      : saved
+  return stepped.model.remarkArrival._tag === 'Searching' ? advanceRemarkArrival(stepped) : stepped
 }
 
 const rowsThroughAnchor = (file: PullRequestFile | null, anchor: ReviewAnchor): number | null => {
@@ -2501,8 +2561,7 @@ const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullReque
     case 'ShowFile': {
       const entered = step.model.view !== 'files' || step.model.commits.chosen._tag !== 'AllChanges'
       const fromCommit = step.model.commits.chosen._tag !== 'AllChanges'
-      const shown = step.evolve({
-        view: 'files',
+      const shown = enterView(step, 'files').evolve({
         commits: commits => showAllChanges(commits),
         ...(fromCommit ? forgetShownDiff(step.model) : null),
         fileFolds: folds => ({ ...folds, [ask.path]: true }),
@@ -2519,8 +2578,7 @@ const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullReque
     case 'ShowFiles': {
       const entered = step.model.view !== 'files' || step.model.commits.chosen._tag !== 'AllChanges'
       const fromCommit = step.model.commits.chosen._tag !== 'AllChanges'
-      const shown = step.evolve({
-        view: 'files',
+      const shown = enterView(step, 'files').evolve({
         commits: commits => showAllChanges(commits),
         ...(fromCommit ? forgetShownDiff(step.model) : null),
       })
@@ -2828,6 +2886,223 @@ const patchExpansionMessageReceived = ($: PullRequestDetailPanelUpdate, message:
   }
 }
 
+type RemarkAdvanceEvent =
+  | { readonly _tag: 'Other' }
+  | { readonly _tag: 'ActivitySucceeded' }
+  | { readonly _tag: 'ActivityFailed'; readonly message: string }
+  | {
+      readonly _tag: 'ThreadRead'
+      readonly message: Extract<ReviewMessage, { readonly _tag: 'SucceededReadThreadComments' | 'FailedReadThreadComments' }>
+    }
+
+const arrivalNotice = (
+  step: PullRequestDetailPanelStep,
+  arrival: Extract<RemarkArrival, { readonly _tag: 'NotFound' | 'Failed' | 'NoText' }>,
+): PullRequestDetailPanelStep => {
+  const withNotice = step.evolve({ remarkArrival: arrival })
+  if (!remarkFocusIsFree()) {
+    return withNotice
+  }
+  const behavior = prefersReducedMotion() ? ('auto' as const) : ('smooth' as const)
+  return withNotice.run(
+    HtmlCommand.scrollIntoView(ConversationArrivalNoticeRef, () => gotConversationMessage(ConversationMessage.CompletedFocusLoadedRemark()), {
+      behavior,
+      block: 'start',
+    }),
+  )
+}
+
+const focusArrivedRemark = (step: PullRequestDetailPanelStep, target: RemarkArrivalTarget, anchor: string): PullRequestDetailPanelStep => {
+  const markSeq = step.model.remarkMarkSeq + 1
+  const conversation = conversationTransition(step.model.conversation, ConversationMessage.RevealedRemarkId({ remarkId: remarkTargetEntryId(target) }))
+  const review =
+    target._tag === 'ThreadComment' && step.model.review.threadFolds[target.threadId] !== true
+      ? { ...step.model.review, threadFolds: { ...step.model.review.threadFolds, [target.threadId]: true } }
+      : step.model.review
+  const scrolled = remarkFocusIsFree()
+  const arrived = step.evolve({
+    conversation,
+    review,
+    remarkMarkSeq: markSeq,
+    remarkArrival: { _tag: 'Arrived', anchor, target, markSeq, scrolled },
+  })
+  if (!scrolled) {
+    return arrived
+  }
+  const behavior = prefersReducedMotion() ? ('auto' as const) : ('smooth' as const)
+  if (target._tag === 'Entry') {
+    const ref = ConversationRemarkRef.at(target.entryId)
+    return arrived.run(
+      HtmlCommand.focus(ref, () => gotConversationMessage(ConversationMessage.CompletedFocusLoadedRemark()), { preventScroll: true }),
+      HtmlCommand.scrollIntoView(ref, () => gotConversationMessage(ConversationMessage.CompletedFocusLoadedRemark()), {
+        behavior,
+        block: 'start',
+      }),
+    )
+  }
+  const ref = ConversationCommentRef.at(target.commentId)
+  return arrived.run(
+    HtmlCommand.focus(ref, () => gotConversationMessage(ConversationMessage.CompletedFocusLoadedRemark()), { preventScroll: true }),
+    HtmlCommand.scrollIntoView(ref, () => gotConversationMessage(ConversationMessage.CompletedFocusLoadedRemark()), {
+      behavior,
+      block: 'start',
+    }),
+  )
+}
+
+const advanceRemarkArrival = (step: PullRequestDetailPanelStep, event: RemarkAdvanceEvent = { _tag: 'Other' }): PullRequestDetailPanelStep => {
+  const current = step.model.remarkArrival
+  if (current._tag === 'Failed' && event._tag === 'ActivitySucceeded') {
+    const searching: RemarkArrival = { _tag: 'Searching', anchor: current.anchor, tried: [], reread: true }
+    step = step.evolve({ remarkArrival: searching })
+  } else if (current._tag !== 'Searching') {
+    return step
+  }
+  const { target } = step.model
+  if (target === null) {
+    return step
+  }
+  let searching = step.model.remarkArrival
+  if (searching._tag !== 'Searching') {
+    return step
+  }
+  if (event._tag === 'ThreadRead' && remarkAnchorKind(searching.anchor) === 'line') {
+    const message = event.message
+    const failure = message._tag === 'FailedReadThreadComments' ? message.message : message.output._tag === 'Found' ? null : readFailureMessage(message.output)
+    const activity = displayPullRequestActivity(step.model.activity)
+    const thread = activity._tag === 'Found' ? activity.activity.threads.find(each => each.id === message.threadId) : undefined
+    const nextCursor = thread === undefined ? null : threadCommentsOf(thread, step.model.review).nextCommentsCursor
+    if (failure !== null) {
+      if (thread !== undefined && nextCursor === message.cursor) {
+        const key = threadCursorKey(message.threadId, message.cursor)
+        const { threadId: _readingThread, ...rest } = searching
+        searching = {
+          ...rest,
+          tried: searching.tried.includes(key) ? searching.tried : [...searching.tried, key],
+          threadFailure: searching.threadFailure ?? { threadId: message.threadId, message: failure },
+        }
+        step = step.evolve({ remarkArrival: searching })
+      }
+    } else if (searching.threadId === message.threadId) {
+      const { threadId: _readingThread, ...rest } = searching
+      searching = rest
+      step = step.evolve({ remarkArrival: searching })
+    }
+  }
+  const detail = displayPullRequestDetail({ restored: step.model.restored, openedPullRequest: target, result: step.model.detail })
+  const drawn = detail._tag === 'Found' && step.model.view === 'conversation'
+  if (event._tag === 'ActivityFailed') {
+    if (!drawn) {
+      return step.evolve({ remarkArrival: { ...searching, pendingFailure: event.message } })
+    }
+    return arrivalNotice(step, { _tag: 'Failed', anchor: searching.anchor, message: event.message })
+  }
+  if (!drawn) {
+    return step
+  }
+  if (searching.pendingFailure !== undefined) {
+    return arrivalNotice(step, { _tag: 'Failed', anchor: searching.anchor, message: searching.pendingFailure })
+  }
+  if (!step.model.conversation.restored) {
+    return step
+  }
+  if (step.model.conversation.choice.filters.events !== true && !step.model.timelineAnswered) {
+    if (step.model.timeline.read._tag === 'Unread' && timelineReadAllowed(step.model)) {
+      return rereadTimelineWhenShown(step, target, { force: false })
+    }
+    return step
+  }
+  const display = displayPullRequestActivity(step.model.activity)
+  if (display._tag === 'Loading') {
+    return step
+  }
+  if (display._tag === 'Failed') {
+    if (step.model.activity.waiting) {
+      return step
+    }
+    if (searching.reread !== true) {
+      return startActivityRead(step.evolve({ remarkArrival: { ...searching, reread: true } }), target, { depth: step.model.activityDepth })
+    }
+    return arrivalNotice(step, { _tag: 'Failed', anchor: searching.anchor, message: display.message })
+  }
+  const action = nextRemarkSearchAction({
+    activity: display.activity,
+    review: step.model.review,
+    anchor: searching.anchor,
+    depth: step.model.activityDepth,
+    activityLoading: step.model.conversationLoad._tag === 'Loading',
+    tried: searching.tried,
+    threadFailure: searching.threadFailure,
+  })
+  if (step.model.activity.waiting && action._tag !== 'Found') {
+    return step
+  }
+  switch (action._tag) {
+    case 'Found':
+      return focusArrivedRemark(step, action.target, searching.anchor)
+    case 'NoText':
+      return arrivalNotice(step, { _tag: 'NoText', anchor: searching.anchor })
+    case 'ReadDeeper': {
+      const depth = step.model.activityDepth + 1
+      const loading = step.evolve({ conversationLoad: { _tag: 'Loading', depth }, remarkArrival: searching })
+      return startActivityRead(loading, target, { depth, markWaiting: false })
+    }
+    case 'ReadThread': {
+      const tried = [...searching.tried, threadCursorKey(action.threadId, action.cursor)]
+      const withState = step.evolve({
+        remarkArrival: { ...searching, threadId: action.threadId, tried },
+      })
+      const reviewed = reviewAfter(
+        withState.model.review,
+        ReviewMessage.ClickedMoreThreadComments({ threadId: action.threadId, cursor: action.cursor }),
+        reviewFactsOf(withState.model),
+      )
+      return reviewStepped(withState, reviewed, target)
+    }
+    case 'Wait':
+      return step
+    case 'NotFound': {
+      if (searching.reread !== true) {
+        return startActivityRead(step.evolve({ remarkArrival: { ...searching, reread: true } }), target, { depth: step.model.activityDepth })
+      }
+      return arrivalNotice(step, { _tag: 'NotFound', anchor: searching.anchor })
+    }
+    case 'Failed':
+      return arrivalNotice(step, { _tag: 'Failed', anchor: searching.anchor, message: action.message })
+  }
+}
+
+const clickedRemarkLink = ($: PullRequestDetailPanelUpdate, address: string): PullRequestDetailPanelStep => {
+  const { target } = $.model
+  if (target === null) {
+    return $.evolve({})
+  }
+  const link = parsePullRequestRemarkLink(address)
+  if (link === null) {
+    return $.evolve({})
+  }
+  if (!samePullRequestTarget(link.target, target)) {
+    const cleared = $.model.remarkArrival._tag === 'Searching' ? $.evolve({ remarkArrival: initialRemarkArrival }) : $.evolve({})
+    return cleared.emit(
+      IslandEvents.OpenPanel({
+        kind: PULL_REQUEST_PANEL_KIND,
+        params: writePullRequestPanelParams(link.target, link.remark),
+        beside: true,
+        besideSameKind: true,
+      }),
+    )
+  }
+  if (link.remark === null) {
+    return $.evolve({})
+  }
+  const entered = $.model.view === 'conversation' ? $.evolve({}) : enterConversationForRemark($)
+  return advanceRemarkArrival(
+    entered.evolve({
+      remarkArrival: { _tag: 'Searching', anchor: link.remark, tried: [] },
+    }),
+  )
+}
+
 const gotReviewMessage = PullRequestDetailPanelDef.update('GotReviewMessage', ($, { message }) => {
   const { target } = $.model
   if (target === null) {
@@ -2842,10 +3117,14 @@ const gotReviewMessage = PullRequestDetailPanelDef.update('GotReviewMessage', ($
   const touched = touchedRemarkIdsOf(message, $.model.review)
   const reactors = message._tag === 'PickedReaction' ? reactorsAfter($.model.reactors, ReactorMessage.PressedReaction(), {}).state : $.model.reactors
   const settled = settleQuickApprovalIn(reviewStepped($.evolve({ newestHead, heldHead, reactors }), reviewAfter($.model.review, message, facts), target))
-  return touched.reduce(
+  const withTouched = touched.reduce(
     (step, remarkId) => step.evolve({ conversation: conversationTransition(step.model.conversation, ConversationMessage.TouchedRemark({ remarkId })) }),
     settled,
   )
+  if (message._tag === 'SucceededReadThreadComments' || message._tag === 'FailedReadThreadComments') {
+    return advanceRemarkArrival(withTouched, { _tag: 'ThreadRead', message })
+  }
+  return withTouched
 })
 
 const clickedConversationLoadMore = ($: PullRequestDetailPanelUpdate): PullRequestDetailPanelStep => {
@@ -2893,6 +3172,7 @@ const reactorMessageReceived = PullRequestDetailPanelDef.update('GotReactorMessa
   return next
 })
 
+const finishActivityArrival = (step: PullRequestDetailPanelStep): PullRequestDetailPanelStep => advanceRemarkArrival(step, { _tag: 'ActivitySucceeded' })
 const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestActivity', ($, { page, depth }) => {
   const wantedDepth = depth ?? 1
   if (wantedDepth < $.model.activityDepth) {
@@ -2902,17 +3182,17 @@ const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestA
   const { answer } = page
   const deeper = wantedDepth > $.model.activityDepth
   if (answer._tag !== 'Found') {
-    if (deeper) {
-      return activityDeeperFailed($, target, wantedDepth, readFailureMessage(answer))
-    }
-    const hasFound = latestValueOf($.model.activity)?.answer._tag === 'Found'
-    return settleQuickApprovalIn(
-      hasFound
-        ? $.evolve({
-            activity: current => failedWith(current, new PullRequestActivityUnreadable({ message: readFailureMessage(answer) })),
-          })
-        : $.evolve({ activity: answeredWith(page) }),
-    )
+    const message = readFailureMessage(answer)
+    const normal = deeper
+      ? activityDeeperFailed($, target, wantedDepth, message)
+      : settleQuickApprovalIn(
+          latestValueOf($.model.activity)?.answer._tag === 'Found'
+            ? $.evolve({
+                activity: current => failedWith(current, new PullRequestActivityUnreadable({ message })),
+              })
+            : $.evolve({ activity: answeredWith(page) }),
+        )
+    return advanceRemarkArrival(normal, { _tag: 'ActivityFailed', message })
   }
   const oldPage = latestValueOf($.model.activity)
   const oldActivity = oldPage?.answer._tag === 'Found' ? oldPage.answer.activity : null
@@ -2929,20 +3209,22 @@ const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestA
   })
   const settled = settleQuickApprovalIn(target === null ? answered : reviewStepped(answered, afterActivityRead(cleared, answer.activity), target))
   if (!deeper || target === null || oldActivity === null) {
-    return settled
+    return finishActivityArrival(settled)
   }
   if (!conversationCanLoadMore(oldActivity, $.model.activityDepth)) {
-    return settled
+    return finishActivityArrival(settled)
   }
   const panelKey = pullRequestTargetKey(target)
   if (conversationCanLoadMore(answer.activity, wantedDepth)) {
-    return panelLoadMoreHasFocus(panelKey)
-      ? settled.run(
-          HtmlCommand.focus(ConversationLoadMoreButtonRef, () => gotConversationMessage(ConversationMessage.CompletedFocusLoadedRemark()), {
-            preventScroll: true,
-          }),
-        )
-      : settled
+    return finishActivityArrival(
+      panelLoadMoreHasFocus(panelKey)
+        ? settled.run(
+            HtmlCommand.focus(ConversationLoadMoreButtonRef, () => gotConversationMessage(ConversationMessage.CompletedFocusLoadedRemark()), {
+              preventScroll: true,
+            }),
+          )
+        : settled,
+    )
   }
   const detail = foundDetailOf(latestValueOf(settled.model.detail))
   const handoffView =
@@ -2961,10 +3243,10 @@ const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestA
     handoffView,
   })
   if (focus === null || !loadedRemarkFocusIsFree(panelKey)) {
-    return settled
+    return finishActivityArrival(settled)
   }
   const ref = focus._tag === 'Remark' ? ConversationRemarkRef.at(focus.id) : ConversationHiddenLineRef
-  return settled.run(HtmlCommand.focus(ref, () => gotConversationMessage(ConversationMessage.CompletedFocusLoadedRemark())))
+  return finishActivityArrival(settled.run(HtmlCommand.focus(ref, () => gotConversationMessage(ConversationMessage.CompletedFocusLoadedRemark()))))
 })
 
 const clickedStartThread = PullRequestDetailPanelDef.update('ClickedStartThread', $ => {
@@ -3057,6 +3339,8 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       filePages: initialFilePagesState,
       conversation: initialConversationState,
       conversationLoad: initialConversationLoadState,
+      remarkArrival: initialRemarkArrival,
+      remarkMarkSeq: 0,
       activityDepth: 1,
       chosenLines: initialChosenLinesState,
       fileFolds: {},
@@ -3088,6 +3372,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       activity: notAskedAnswer,
       timeline: initialTimelineState,
       reactors: initialReactorsState,
+      timelineAnswered: false,
       review: initialReviewState,
       linkedThreads: notAskedAnswer,
       handoff: idleHandoffState,
@@ -3179,13 +3464,14 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     SucceededReadPullRequestDetail: detailRead,
     FailedReadPullRequestDetail: ($, { failure }) => {
       const loadedWithoutDiff = $.model.loadingNewCommits && !$.model.refreshing && shownFilesOf($.model) === null
-      return settleQuickApprovalIn(
+      const normal = settleQuickApprovalIn(
         $.evolve({
           detail: answer => failedWith(answer, failure),
           detailReadAsked: $.model.refreshing && $.model.detailReadAsked,
           ...(loadedWithoutDiff ? { loadingNewCommits: false, loadFailure: failure.message } : null),
         }),
       )
+      return advanceRemarkArrival(normal)
     },
     SucceededReadPullRequestChecks: checksRead,
     FailedReadPullRequestChecks: ($, { failure }) => settleQuickApprovalIn($.evolve({ checks: answer => failedWith(answer, failure) })),
@@ -3203,10 +3489,11 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       if (wantedDepth < $.model.activityDepth) {
         return $.model
       }
-      if (wantedDepth > $.model.activityDepth) {
-        return activityDeeperFailed($, $.model.target, wantedDepth, failure.message)
-      }
-      return settleQuickApprovalIn($.evolve({ activity: answer => failedWith(answer, failure) }))
+      const normal =
+        wantedDepth > $.model.activityDepth
+          ? activityDeeperFailed($, $.model.target, wantedDepth, failure.message)
+          : settleQuickApprovalIn($.evolve({ activity: answer => failedWith(answer, failure) }))
+      return advanceRemarkArrival(normal, { _tag: 'ActivityFailed', message: failure.message })
     },
     GotReviewMessage: ($, message) => withHeldWhitespaceShown(gotReviewMessage($, message)),
     GotReactorMessage: reactorMessageReceived,
@@ -3214,6 +3501,11 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     GotChosenLinesMessage: ($, message) => withHeldWhitespaceShown(chosenLinesStepped($, message.message)),
     GotCommitsMessage: ($, message) => withHeldWhitespaceShown(gotCommitsMessage($, message.message)),
     GotConversationMessage: ($, { message }) => receivedConversationMessage($, message),
+    ClickedRemarkLink: ($, { address }) => clickedRemarkLink($, address),
+    DismissedRemarkArrival: $ => {
+      const arrival = $.model.remarkArrival
+      return arrival._tag === 'NotFound' || arrival._tag === 'Failed' || arrival._tag === 'NoText' ? $.evolve({ remarkArrival: initialRemarkArrival }) : $.model
+    },
     GotViewedFilesMessage: ($, { message }) => viewedFilesMessageReceived($, message),
     GotChangedImageMessage: ($, { message }) => changedImageMessageReceived($, message),
     GotPatchExpansionMessage: ($, { message }) => patchExpansionMessageReceived($, message),
@@ -3340,6 +3632,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           commits: model.commits,
           conversation: model.conversation,
           conversationLoad: model.conversationLoad,
+          remarkArrival: model.remarkArrival,
           activityDepth: model.activityDepth,
           chosenLines: model.chosenLines,
           checks: displayPullRequestChecks(model.checks),

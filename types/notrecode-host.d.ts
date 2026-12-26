@@ -418,6 +418,7 @@ declare module '@notrecode/web-plugin' {
      * The body mounts again with them: send it for state worth a remount, not for every keystroke.
      */
     readonly ParamsChanged: Schema.TaggedStruct<'ParamsChanged', { readonly params: Schema.$Record<typeof Schema.String, typeof Schema.Json> }>
+    readonly PanelMoved: Schema.TaggedStruct<'PanelMoved', { readonly params: Schema.$Record<typeof Schema.String, typeof Schema.Json> }>
     readonly PressedSource: Schema.TaggedStruct<
       'PressedSource',
       {

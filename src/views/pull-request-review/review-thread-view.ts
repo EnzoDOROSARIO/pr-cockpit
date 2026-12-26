@@ -77,6 +77,7 @@ const styles = {
   }),
   commentList: css.class({ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }),
   loadMore: css.class({ marginInlineStart: 2, alignSelf: 'flex-start', phone: { marginInlineStart: -1 } }),
+  comment: css.class({ minWidth: 0, marginInline: -1.5, paddingInline: 1.5 }),
   foot: css.class({
     display: 'flex',
     alignItems: 'center',
@@ -136,7 +137,15 @@ export const threadRangeLabelOf = (thread: ReviewThread): string | null => {
   })
 }
 
-export const ThreadCard = (h: ReviewH, options: { readonly thread: ReviewThread; readonly context: ReviewContext; readonly onItsLine: boolean }) => {
+export const ThreadCard = (
+  h: ReviewH,
+  options: {
+    readonly thread: ReviewThread
+    readonly context: ReviewContext
+    readonly onItsLine: boolean
+    readonly markedCommentId?: string | null
+  },
+) => {
   const { thread, context, onItsLine } = options
   const { review } = context
   const open = review.threadFolds[thread.id] ?? !thread.isResolved
@@ -185,9 +194,24 @@ export const ThreadCard = (h: ReviewH, options: { readonly thread: ReviewThread;
       open && !onItsLine && h.lazy(ThreadExcerpt, thread),
       open &&
         h.div.class(styles.comments).children(
-          h.div
-            .class(styles.commentList)
-            .children(comments.map(comment => Remark(h, { remark: comment, context, place: 'thread', said: 'commented', fixable: false }))),
+          h.div.class(styles.commentList).children(
+            comments.map(comment => {
+              const marked = options.markedCommentId === comment.id
+              return h.div
+                .key(`comment:${comment.id}`)
+                .class(`${styles.comment} ${reviewCardClasses.markable} ${marked ? reviewCardClasses.marked : ''}`)
+                .children(
+                  Remark(h, {
+                    remark: comment,
+                    context,
+                    place: 'thread',
+                    said: 'commented',
+                    fixable: false,
+                    marked,
+                  }),
+                )
+            }),
+          ),
           nextCommentsCursor !== null &&
             h.button
               .attr('type', 'button')
