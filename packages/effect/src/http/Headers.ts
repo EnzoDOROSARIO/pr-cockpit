@@ -462,18 +462,29 @@ export const isRedactedName = (
   name: string,
   patterns: ReadonlyArray<string | RegExp>
 ): boolean => {
-  const lowerName = name.toLowerCase()
   for (let i = 0; i < patterns.length; i++) {
     const pattern = patterns[i]
-    if (typeof pattern === "string") {
-      if (pattern.toLowerCase() === lowerName) {
-        return true
-      }
-    } else if (name.search(pattern) !== -1) {
+    if (typeof pattern === "string" ? equalsIgnoreCase(pattern, name) : name.search(pattern) !== -1) {
       return true
     }
   }
   return false
+}
+
+// Equivalent to `a.toLowerCase() === b.toLowerCase()`; allocates only when a differing character is non-ASCII.
+const equalsIgnoreCase = (a: string, b: string): boolean => {
+  const length = Math.min(a.length, b.length)
+  for (let i = 0; i < length; i++) {
+    const x = a.charCodeAt(i)
+    const y = b.charCodeAt(i)
+    if (x !== y) {
+      if ((x | y) > 127) return a.toLowerCase() === b.toLowerCase()
+      const lower = x | 32
+      if (lower !== (y | 32) || lower < 97 || lower > 122) return false
+    }
+  }
+  // Equal prefixes lower-case to equal lengths, and no character lower-cases to nothing.
+  return a.length === b.length
 }
 
 /**
@@ -856,6 +867,28 @@ export interface Link {
   readonly params: { readonly [name: string]: string }
 }
 
+/**
+ * A single link accepted by `formatLink`, such as an element of a
+ * collection built before formatting.
+ *
+ * **Details**
+ *
+ * Same as `Link`, except `target` also accepts a `URL` and `params` may be
+ * omitted, so parsed links are valid inputs.
+ *
+ * @see {@link formatLink} for how links are written
+ * @see {@link Link} for parsed links
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface LinkInput {
+  readonly target: string | URL
+  readonly rel: ReadonlyArray<string>
+  readonly params?: { readonly [name: string]: string } | undefined
+}
+
 const isLinkWhitespace = (char: string | undefined): boolean => char === " " || char === "\t"
 
 /**
@@ -1006,8 +1039,9 @@ const formatLinkParam = (name: string, value: string): string => {
  *
  * **Gotchas**
  *
- * `target` and parameter names are written as given. They must not contain
- * `>`, line breaks or other characters that are invalid in a header value.
+ * `target` (or a `URL` target's `href`) and parameter names are written as
+ * given. They must not contain `>`, line breaks or other characters that are
+ * invalid in a header value.
  *
  * **Example** (Writing canonical and alternate links)
  *
@@ -1026,15 +1060,10 @@ const formatLinkParam = (name: string, value: string): string => {
  * @category header values
  * @since 4.1.6
  */
-export const formatLink = (
-  links: Iterable<{
-    readonly target: string
-    readonly rel: ReadonlyArray<string>
-    readonly params?: { readonly [name: string]: string } | undefined
-  }>
-): string =>
+export const formatLink = (links: Iterable<LinkInput>): string =>
   Array.from(links, (link) => {
-    let out = `<${link.target}>`
+    const target = link.target
+    let out = `<${typeof target === "string" ? target : target.href}>`
     if (link.rel.length > 0) out += `; rel="${link.rel.map(formatRelationType).join(" ")}"`
     for (const [name, value] of Object.entries(link.params ?? {})) {
       if (name.toLowerCase() !== "rel") out += `; ${formatLinkParam(name, value)}`

@@ -15,6 +15,7 @@
  * @stability stable
  * @since 4.0.0
  */
+import type * as Filter from "./Filter.ts"
 import * as internal from "./internal/matcher.ts"
 import type * as Option from "./Option.ts"
 import type { Pipeable } from "./Pipeable.ts"
@@ -831,6 +832,67 @@ export const whenAnd: <
   Args extends Array<any>,
   Fn extends (_: Types.WhenMatch<R, T.UnionToIntersection<P[number]>>, ...args: Args) => Ret
 >(...args: [...patterns: ExactPatterns<R, P>, f: Fn]) => internal.whenAnd<R, P, Ret, Args, Fn>(...args)
+
+/**
+ * Defines a case that extracts a value with a `Filter`.
+ *
+ * **When to use**
+ *
+ * Use when a case both decides whether the input matches and computes a value
+ * the handler needs, such as parsing or normalizing the input, so the work is
+ * not repeated inside the handler.
+ *
+ * **Details**
+ *
+ * The filter runs once when the case is reached, and never if an earlier case
+ * already matched. On success, the handler receives the filter's pass value.
+ * On failure, the failure value is discarded and matching continues with the
+ * original input.
+ *
+ * Because a filter can reject any input, this case does not remove anything
+ * from the remaining input, so it never makes {@link exhaustive} valid on its
+ * own.
+ *
+ * **Example** (Matching on a parsed value)
+ *
+ * ```ts import.meta.vitest
+ * import { Filter, Match, Option } from "effect"
+ *
+ * const domainLabel = Filter.fromPredicateOption((query: string) => {
+ *   const label = query.trim().toLowerCase()
+ *   return label.length > 0 ? Option.some(label) : Option.none()
+ * })
+ *
+ * const describeQuery = Match.type<string>().pipe(
+ *   Match.when("", () => "empty"),
+ *   Match.whenFilter(domainLabel, (label) => `search:${label}`),
+ *   Match.orElse(() => "invalid")
+ * )
+ *
+ * describeQuery("  ACME  ") // => "search:acme"
+ * describeQuery("") // => "empty"
+ * describeQuery("   ") // => "invalid"
+ * ```
+ *
+ * @see {@link when} for matching a pattern and receiving the original input
+ *
+ * @stability stable
+ * @category defining patterns
+ * @since 4.2.0
+ */
+export const whenFilter: <
+  Input,
+  Pass,
+  Fail,
+  Ret,
+  Args extends Array<any>,
+  Fn extends (_: Pass, ...args: Args) => Ret
+>(
+  filter: Filter.Filter<Input, Pass, Fail>,
+  f: Fn
+) => <I, F, R extends Input, A, Pr>(
+  self: Matcher<I, F, R, A, Pr, Ret, Args>
+) => Matcher<I, F, R, A | ReturnType<Fn>, Pr, Ret, Args> = internal.whenFilter
 
 /**
  * Matches values based on a specified discriminant field.
@@ -2301,6 +2363,12 @@ export const option: <I, F, R, A, Pr, Ret, Args extends Array<any>>(
  * If any case is still unmatched, the matcher does not type-check as
  * exhaustive.
  *
+ * **Gotchas**
+ *
+ * Object patterns only match when the key is present, so
+ * `{ key: Match.undefined }` does not cover an absent optional key. Handle it
+ * with {@link not} or {@link orElse}.
+ *
  * **Example** (Ensuring all cases are covered)
  *
  * ```ts import.meta.vitest
@@ -2671,6 +2739,22 @@ export declare namespace Types {
     readonly _X: X
   }
 
+  // `Exclude`, except that members whose optional keys may be absent are kept
+  // unless `X` also covers the absent case. TypeScript ignores optionality when
+  // it relates an object to a union by its discriminants, so
+  // `{ a?: 1 | 2 }` extends `{ a: 1 } | { a: 2 }`.
+  type ExcludeMatched<I, X> = I extends X ? I extends Required<I> ? never
+    : [OmitOptional<I>] extends [X] ? never
+    : [ExtendsMember<I, X>] extends [never] ? I
+    : never
+    : I
+
+  type OmitOptional<A> = { [K in keyof A as {} extends Pick<A, K> ? never : K]: A[K] }
+
+  // Relates `A` to each member of `X` separately, which keeps nominal types, such
+  // as classes with private fields, that `OmitOptional` can not represent.
+  type ExtendsMember<A, X> = X extends unknown ? [A] extends [X] ? true : never : never
+
   /**
    * Adds a type to the exclusion filter, expanding what should be filtered out.
    *
@@ -2699,7 +2783,7 @@ export declare namespace Types {
    * @since 4.0.0
    */
   export type AddWithout<A, X> = [A] extends [Without<infer WX>] ? Without<X | WX>
-    : [A] extends [Only<infer OX>] ? Only<Exclude<OX, X>>
+    : [A] extends [Only<infer OX>] ? Only<ExcludeMatched<OX, X>>
     : never
 
   /**
@@ -2728,7 +2812,7 @@ export declare namespace Types {
    * @category utility types
    * @since 4.0.0
    */
-  export type AddOnly<A, X> = [A] extends [Without<infer WX>] ? [X] extends [WX] ? never
+  export type AddOnly<A, X> = [A] extends [Without<infer WX>] ? [ExcludeMatched<X, WX>] extends [never] ? never
     : Only<X>
     : [A] extends [Only<infer OX>] ? [X] extends [OX] ? Only<X>
       : never
@@ -2766,7 +2850,7 @@ export declare namespace Types {
    * @since 4.0.0
    */
   export type ApplyFilters<I, A> = A extends Only<infer X> ? X
-    : A extends Without<infer X> ? Exclude<I, X>
+    : A extends Without<infer X> ? ExcludeMatched<I, X>
     : never
 
   /**

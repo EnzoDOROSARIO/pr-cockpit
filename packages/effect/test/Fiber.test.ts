@@ -4,15 +4,19 @@ import {
   Context,
   Deferred,
   Effect,
+  Equal,
   Exit,
   Fiber,
   Latch,
+  Option,
   References,
   Result,
   Scheduler,
   Scope,
+  type Supervisor,
   Tracer
 } from "effect"
+import { constVoid } from "effect/Function"
 
 describe("Fiber", () => {
   describe("cache", () => {
@@ -64,6 +68,53 @@ describe("Fiber", () => {
       assert.strictEqual(Context.get(ctx, Scheduler.Scheduler), scheduler)
     })
 
+    it("derives nested span caches without re-reading services, then restores the outer cache", () => {
+      let logLevelReads = 0
+      const services = new Map<string, unknown>([[References.CurrentLogLevel.key, "Debug"]])
+      const get = services.get.bind(services)
+      services.get = (key) => {
+        if (key === References.CurrentLogLevel.key) logLevelReads++
+        return get(key)
+      }
+      const read = Effect.withFiber((fiber) => Effect.succeed(fiber.cache))
+      const inner = Effect.fn("inner")(function*() {
+        return yield* read
+      })
+      const outer = Effect.fn("outer")(function*() {
+        logLevelReads = 0
+        return [yield* read, yield* inner(), yield* read, logLevelReads] as const
+      })
+      const [before, nested, after, reads] = Effect.runSyncWith(Context.makeUnsafe<never>(services))(outer())
+      assert.strictEqual(reads, 0)
+      for (const [cache, name] of [[before, "outer"], [nested, "inner"]] as const) {
+        assert.strictEqual((cache.span as Tracer.Span).name, name)
+        assert.strictEqual(cache.stackFrame?.name, name)
+        assert.strictEqual(cache.logLevel, "Debug")
+      }
+      assert.strictEqual(Option.getOrUndefined((nested.span as Tracer.Span).parent), before.span)
+      // Definition frame sits between the two span frames
+      assert.strictEqual(nested.stackFrame?.parent?.parent, before.stackFrame)
+      assert.strictEqual(after, before)
+    })
+
+    it("reads every cached service when one changes together with a span", () => {
+      const span = Tracer.externalSpan({ spanId: "span", traceId: "trace" })
+      const read = Effect.withFiber((fiber) => Effect.succeed(fiber.cache))
+      for (
+        const context of [
+          Context.add(Context.empty(), References.CurrentLogLevel, "Error"),
+          Context.make(References.CurrentLogLevel, "Error")
+        ]
+      ) {
+        const cache = Effect.runSync(read.pipe(
+          Effect.setContext(Context.add(context, Tracer.ParentSpan, span)),
+          Effect.setContext(Context.empty())
+        ))
+        assert.strictEqual(cache.span, span)
+        assert.strictEqual(cache.logLevel, "Error")
+      }
+    })
+
     it("refreshes when a cached service is added by key", () => {
       // Complete on purpose: a new cache field has to name the key it reads
       const cached: {
@@ -85,7 +136,8 @@ describe("Fiber", () => {
         }],
         logLevel: ["effect/References/CurrentLogLevel", "Debug"],
         minimumLogLevel: ["effect/References/MinimumLogLevel", "Debug"],
-        runtimeMetrics: ["effect/Metric/FiberRuntimeMetrics", { recordFiberStart() {}, recordFiberEnd() {} }]
+        runtimeMetrics: ["effect/Metric/FiberRuntimeMetrics", { recordFiberStart() {}, recordFiberEnd() {} }],
+        supervisor: ["effect/Supervisor", { onStart() {}, onEnd() {}, onBlock() {}, onUnblock() {} }]
       }
       for (const [field, [key, value]] of Object.entries(cached)) {
         const read = Effect.withFiber((fiber) => Effect.succeed(fiber.cache[field as keyof typeof cached]))
@@ -181,6 +233,22 @@ describe("Fiber", () => {
     fiber.interruptUnsafe()
 
     assert.deepStrictEqual(observed, [0, 2])
+  })
+
+  it.effect("distinct fibers compare unequal when a supervisor tracks them", () => {
+    const live = new Set<Fiber.Fiber<unknown, unknown>>()
+    const supervisor: Supervisor.Supervisor & { readonly live: typeof live } = {
+      live,
+      onStart: (fiber) => live.add(fiber),
+      onEnd: (fiber) => live.delete(fiber),
+      onBlock: constVoid,
+      onUnblock: constVoid
+    }
+    return Effect.gen(function*() {
+      const a = yield* Effect.forkChild(Effect.never)
+      const b = yield* Effect.forkChild(Effect.never)
+      assert.isFalse(Equal.equals(a, b))
+    }).pipe(Effect.withSupervisor(supervisor))
   })
 
   describe("joinAll", () => {

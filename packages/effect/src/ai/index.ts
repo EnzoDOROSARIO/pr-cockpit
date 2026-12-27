@@ -73,6 +73,12 @@ export * as LanguageModel from "./LanguageModel.ts"
 
 /**
  * @stability experimental
+ * @since 4.2.2
+ */
+export * as McpApps from "./McpApps.ts"
+
+/**
+ * @stability experimental
  * @since 4.0.6
  */
 export * as McpClient from "./McpClient.ts"
@@ -166,6 +172,12 @@ export * as Tool from "./Tool.ts"
  * @since 4.0.0
  */
 export * as Toolkit from "./Toolkit.ts"
+
+/**
+ * @stability unstable
+ * @since 4.1.5
+ */
+export * as TranscriptionModel from "./TranscriptionModel.ts"
 
 /**
  * @stability unstable

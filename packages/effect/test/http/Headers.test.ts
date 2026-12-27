@@ -73,8 +73,14 @@ describe("Headers", () => {
     deepStrictEqual({ ...result }, { keep: "me" })
   })
 
-  it("isRedactedName compares string patterns case-insensitively", () => {
-    strictEqual(Headers.isRedactedName("Authorization", ["authorization"]), true)
+  it("isRedactedName matches string patterns exactly, ignoring case, and regex patterns as given", () => {
+    const patterns = ["X-Api-Key", /^x-secret-/]
+    assertTrue(Headers.isRedactedName("x-API-key", patterns))
+    assertFalse(Headers.isRedactedName("x-api-key-id", patterns))
+    assertTrue(Headers.isRedactedName("x-secret-one", patterns))
+    assertFalse(Headers.isRedactedName("X-Secret-One", patterns))
+    // "İ" lower-cases to "i\u0307", which changes the length.
+    assertTrue(Headers.isRedactedName("x-İd", ["X-I\u0307D"]))
   })
 
   it("works with for..in based headers polyfills", () => {
@@ -317,6 +323,15 @@ describe("Link", () => {
     )
     deepStrictEqual(Headers.parseLink(formatted), links)
     strictEqual(Headers.formatLink([{ target: "/c", rel: ["x\"; a=\"b c"] }]), "</c>; rel=\"x%22;%20a=%22b%20c\"")
+  })
+
+  it("formatLink accepts URL targets", () => {
+    const target = new URL("https://example.com/page")
+    target.toString = () => target.pathname
+    strictEqual(
+      Headers.formatLink([{ target, rel: ["canonical"] }]),
+      "<https://example.com/page>; rel=\"canonical\""
+    )
   })
 
   it("Schema.LinkHeaderFromString decodes and encodes through Schema", () => {
