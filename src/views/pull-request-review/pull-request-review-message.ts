@@ -129,7 +129,7 @@ export const ReviewMessage = UiSchema.TaggedEnum({
   SettledCloseReopen: { action: CloseReopenAction, failure: Schema.NullOr(Schema.String) },
   AbandonedCloseReopen: {},
   ToldWhetherSent: { taskKey: Schema.String, sent: Schema.Boolean },
-  RestoredDrafts: { drafts: ReviewDrafts, setAsideAs: Schema.NullOr(Schema.String) },
+  RestoredDrafts: { pullRequest: Schema.optionalKey(PullRequestTarget), drafts: ReviewDrafts, setAsideAs: Schema.NullOr(Schema.String) },
   SucceededKeepDrafts: { change: ReviewDraftsChange, setAsideAs: Schema.NullOr(Schema.String) },
   FailedKeepDrafts: {},
   ChangedKeptDrafts: { change: ReviewDraftsChange },

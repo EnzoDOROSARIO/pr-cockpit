@@ -3,11 +3,19 @@ import { Story } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
 import { IslandEvents } from '@notrecode/web-plugin'
 import { DateTime, Effect, Option } from 'effect'
-import { makePullRequestCheck, makePullRequestDetail, makePullRequestFile, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
+import {
+  makePullRequestActivity,
+  makePullRequestCheck,
+  makePullRequestDetail,
+  makePullRequestFile,
+  makePullRequestTarget,
+} from '../../testing/pull-request-fixtures.ts'
+import { ThreadId } from '../../domain/thread-pull-request-link.ts'
 import { PullRequestChecksUnreadable } from '../queries/get-pull-request-checks.ts'
 import { PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import {
   makeDetailOutcomePage,
+  makeFoundActivityPage,
   makeFoundChecksPage,
   makeFoundDetailPage,
   settleActivityRead,
@@ -35,10 +43,13 @@ import { highlightToneSources, toneSourcesOf } from './pull-request-file-tones.t
 import { ReadPullRequestViewedFiles } from '../pull-request-viewed-files/viewed-files-commands.ts'
 import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
 import { readPullRequestPanelParams, writePullRequestPanelParams } from './pull-request-panel-params.ts'
+import { displayPullRequestChecks, displayPullRequestDetail, linkedThreadsOf } from './pull-request-detail-view.ts'
 
 const target = makePullRequestTarget(7)
 const otherTarget = makePullRequestTarget(8)
 const detail = makePullRequestDetail({ number: 7, title: 'Add the merge queue' })
+const otherDetail = makePullRequestDetail({ number: 8, title: 'Another pull request' })
+const formerThread = { threadId: ThreadId.make('t7'), title: 'Queue merges', linkedAt: DateTime.makeUnsafe('2026-12-13T09:00:00Z') }
 
 const reads = [
   ReadPullRequestDetail.make({ pullRequest: target }),
@@ -100,6 +111,120 @@ describe('PullRequestDetailPanel story', () => {
       expect(s.model.detail).toEqual({ _tag: 'Success', value: makeFoundDetailPage(detail), waiting: false })
       expect(s.model.linkedThreads).toEqual({ _tag: 'Success', value: { threads: [] }, waiting: false })
       s.expectNone()
+    }),
+  )
+
+  it.effect('forgets the former pull request while the next one is read, and sends no action until it arrives', () =>
+    Effect.gen(function* () {
+      const s = yield* restoredStory()
+      settleDetailReads(s, {
+        detail: makeFoundDetailPage(detail),
+        checks: makeFoundChecksPage([makePullRequestCheck({ name: 'former check' })]),
+        linkedThreads: [formerThread],
+        activity: makePullRequestActivity(),
+      })
+      expect(displayPullRequestDetail({ restored: s.model.restored, openedPullRequest: s.model.target, result: s.model.detail })).toMatchObject({
+        _tag: 'Found',
+        found: { detail },
+      })
+
+      s.send(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(otherTarget) }))
+      expect(s.model.target).toEqual(otherTarget)
+      expect(s.model.tabTitle).toBeNull()
+      expect(s.model.detail).toEqual({ _tag: 'Initial', waiting: true })
+      expect(s.model.checks).toEqual({ _tag: 'Initial', waiting: true })
+      expect(s.model.linkedThreads).toEqual({ _tag: 'Initial', waiting: true })
+      expect(s.model.activity).toEqual({ _tag: 'Initial', waiting: true })
+      expect(s.model.files).toEqual({ _tag: 'Initial', waiting: false })
+      expect(s.model.newestHead).toBeNull()
+      expect(s.model.heldHead).toBeNull()
+      expect(s.model.action).toEqual({ running: null, outcome: null, lastAction: null })
+      expect(s.model.mergeDialog).toBeNull()
+      expect(displayPullRequestDetail({ restored: s.model.restored, openedPullRequest: otherTarget, result: s.model.detail })).toEqual({ _tag: 'Loading' })
+      expect(displayPullRequestChecks(s.model.checks)).toEqual({ _tag: 'Loading' })
+      expect(linkedThreadsOf(s.model.linkedThreads)).toEqual([])
+
+      const pendingBeforeClicks = s.pending.length
+      s.send(PullRequestDetailPanelMessage.ClickedMerge()).send(PullRequestDetailPanelMessage.ClickedReadyForReview())
+      expect(s.pending.length).toBe(pendingBeforeClicks)
+      expect(s.pending.filter(entry => entry.command.name === 'pr-cockpit/RunPullRequestAction')).toEqual([])
+      expect(s.model.mergeDialog).toBeNull()
+
+      settleDetailReads(s, { detail: makeFoundDetailPage(otherDetail), checks: makeFoundChecksPage([makePullRequestCheck()]), linkedThreads: [] })
+    }),
+  )
+
+  it.effect('shows why the next pull request could not be read instead of the former one, and sends no action then', () =>
+    Effect.gen(function* () {
+      const s = yield* loadedStory()
+      s.send(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(otherTarget) }))
+      settleDetailReads(s, { detail: new PullRequestDetailUnreadable({ message: 'the connection dropped' }) })
+
+      expect(s.model.detail).toEqual({
+        _tag: 'Failure',
+        failure: new PullRequestDetailUnreadable({ message: 'the connection dropped' }),
+        previous: null,
+        waiting: false,
+      })
+      expect(s.model.tabTitle).toBeNull()
+      expect(displayPullRequestDetail({ restored: s.model.restored, openedPullRequest: otherTarget, result: s.model.detail })).toEqual({
+        _tag: 'Failed',
+        message: 'the connection dropped',
+      })
+
+      const pendingBeforeClicks = s.pending.length
+      s.send(PullRequestDetailPanelMessage.ClickedMerge()).send(PullRequestDetailPanelMessage.ClickedReadyForReview())
+      expect(s.pending.length).toBe(pendingBeforeClicks)
+      expect(s.model.mergeDialog).toBeNull()
+    }),
+  )
+
+  it.effect('ignores a late answer for the former pull request after the panel moved', () =>
+    Effect.gen(function* () {
+      const s = yield* loadedStory()
+      s.send(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(otherTarget) }))
+
+      s.send(PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ pullRequest: target, page: makeFoundDetailPage(detail) }))
+        .send(
+          PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({
+            pullRequest: target,
+            page: makeFoundChecksPage([makePullRequestCheck({ name: 'former check' })]),
+          }),
+        )
+        .send(PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ pullRequest: target, output: { threads: [formerThread] } }))
+        .send(
+          PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({
+            pullRequest: target,
+            page: makeFoundActivityPage(makePullRequestActivity()),
+          }),
+        )
+
+      expect(s.model.detail).toEqual({ _tag: 'Initial', waiting: true })
+      expect(s.model.checks).toEqual({ _tag: 'Initial', waiting: true })
+      expect(s.model.linkedThreads).toEqual({ _tag: 'Initial', waiting: true })
+      expect(s.model.activity).toEqual({ _tag: 'Initial', waiting: true })
+      expect(s.model.tabTitle).toBeNull()
+      expect(displayPullRequestDetail({ restored: s.model.restored, openedPullRequest: otherTarget, result: s.model.detail })).toEqual({ _tag: 'Loading' })
+
+      settleDetailReads(s, { detail: makeFoundDetailPage(otherDetail), checks: makeFoundChecksPage([makePullRequestCheck()]), linkedThreads: [] })
+      expect(s.model.tabTitle).toBe('#8 Another pull request')
+    }),
+  )
+
+  it.effect('keeps the detail it holds when the same pull request is shown again', () =>
+    Effect.gen(function* () {
+      const s = yield* loadedStory()
+      expect(s.model.tabTitle).toBe('#7 Add the merge queue')
+
+      s.send(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
+      expect(s.model.tabTitle).toBe('#7 Add the merge queue')
+      expect(displayPullRequestDetail({ restored: s.model.restored, openedPullRequest: target, result: s.model.detail })).toMatchObject({
+        _tag: 'Found',
+        found: { detail },
+      })
+      expect(displayPullRequestChecks(s.model.checks)).toMatchObject({ _tag: 'Found' })
+
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail), checks: makeFoundChecksPage([makePullRequestCheck()]) })
     }),
   )
 

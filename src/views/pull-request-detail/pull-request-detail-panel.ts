@@ -381,8 +381,8 @@ export class ReadPullRequestDetail extends Command.Service<ReadPullRequestDetail
       return ({ pullRequest }) =>
         readPullRequestDetail(pullRequest).pipe(
           Effect.match({
-            onSuccess: page => PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page }),
-            onFailure: failure => PullRequestDetailPanelMessage.FailedReadPullRequestDetail({ failure }),
+            onSuccess: page => PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ pullRequest, page }),
+            onFailure: failure => PullRequestDetailPanelMessage.FailedReadPullRequestDetail({ pullRequest, failure }),
           }),
           Effect.provideService(KernelClient, client),
         )
@@ -401,8 +401,8 @@ export class ReadPullRequestChecks extends Command.Service<ReadPullRequestChecks
       return ({ pullRequest }) =>
         readPullRequestChecks(pullRequest).pipe(
           Effect.match({
-            onSuccess: page => PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page }),
-            onFailure: failure => PullRequestDetailPanelMessage.FailedReadPullRequestChecks({ failure }),
+            onSuccess: page => PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ pullRequest, page }),
+            onFailure: failure => PullRequestDetailPanelMessage.FailedReadPullRequestChecks({ pullRequest, failure }),
           }),
           Effect.provideService(KernelClient, client),
         )
@@ -421,8 +421,8 @@ export class ReadPullRequestFiles extends Command.Service<ReadPullRequestFiles>(
       return ({ pullRequest }) =>
         readPullRequestFiles(pullRequest).pipe(
           Effect.match({
-            onSuccess: output => PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ output }),
-            onFailure: failure => PullRequestDetailPanelMessage.FailedReadPullRequestFiles({ failure }),
+            onSuccess: output => PullRequestDetailPanelMessage.SucceededReadPullRequestFiles({ pullRequest, output }),
+            onFailure: failure => PullRequestDetailPanelMessage.FailedReadPullRequestFiles({ pullRequest, failure }),
           }),
           Effect.provideService(KernelClient, client),
         )
@@ -463,8 +463,8 @@ export class ReadPullRequestActivity extends Command.Service<ReadPullRequestActi
         const wanted = depth ?? 1
         return readPullRequestActivity(wanted > 1 ? { ...pullRequest, depth: wanted } : pullRequest).pipe(
           Effect.match({
-            onSuccess: page => PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page, depth: wanted }),
-            onFailure: failure => PullRequestDetailPanelMessage.FailedReadPullRequestActivity({ failure, depth: wanted }),
+            onSuccess: page => PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ pullRequest, page, depth: wanted }),
+            onFailure: failure => PullRequestDetailPanelMessage.FailedReadPullRequestActivity({ pullRequest, failure, depth: wanted }),
           }),
           Effect.provideService(KernelClient, client),
         )
@@ -481,7 +481,7 @@ export class RestoreReviewDrafts extends Command.Service<RestoreReviewDrafts>()(
   static readonly layer = this.toLayer(({ pullRequest }) =>
     readReviewDrafts(pullRequest).pipe(
       Effect.orElseSucceed(() => ({ drafts: noReviewDrafts, setAsideAs: null })),
-      Effect.map(({ drafts, setAsideAs }) => reviewing(ReviewMessage.RestoredDrafts({ drafts, setAsideAs }))),
+      Effect.map(({ drafts, setAsideAs }) => reviewing(ReviewMessage.RestoredDrafts({ pullRequest, drafts, setAsideAs }))),
     ),
   )
 }
@@ -591,8 +591,8 @@ export class ReadPullRequestLinkedThreads extends Command.Service<ReadPullReques
       return ({ pullRequest }) =>
         readPullRequestLinkedThreads(pullRequest).pipe(
           Effect.match({
-            onSuccess: output => PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output }),
-            onFailure: failure => PullRequestDetailPanelMessage.FailedReadPullRequestLinkedThreads({ failure }),
+            onSuccess: output => PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ pullRequest, output }),
+            onFailure: failure => PullRequestDetailPanelMessage.FailedReadPullRequestLinkedThreads({ pullRequest, failure }),
           }),
           Effect.provideService(KernelClient, client),
         )
@@ -630,8 +630,8 @@ export class StartPullRequestThread extends Command.Service<StartPullRequestThre
       return ({ pullRequest }) =>
         client.invoke(prCockpitPullRequestsStartThread, { pullRequest }).pipe(
           Effect.match({
-            onSuccess: output => PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output }),
-            onFailure: error => PullRequestDetailPanelMessage.FailedStartPullRequestThread({ message: explainError(error).text }),
+            onSuccess: output => PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ pullRequest, output }),
+            onFailure: error => PullRequestDetailPanelMessage.FailedStartPullRequestThread({ pullRequest, message: explainError(error).text }),
           }),
         )
     }),
@@ -685,6 +685,9 @@ export const signalConcernsPullRequest = (
   signal: { readonly reason: RefetchReason; readonly pullRequest: PullRequestTarget | null },
   target: PullRequestTarget,
 ): boolean => signal.pullRequest === null || (signal.reason === 'invalidated' && samePullRequestTarget(signal.pullRequest, target))
+
+const answerConcernsTarget = (target: PullRequestTarget | null, answeredFor: PullRequestTarget | undefined): boolean =>
+  answeredFor === undefined || (target !== null && samePullRequestTarget(target, answeredFor))
 
 const LinkCopy = Schema.Literals(['idle', 'copied', 'failed'])
 
@@ -869,7 +872,26 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     detailReadAsked: false,
     timeline: initialTimelineState,
     reactors: initialReactorsState,
-    ...(sameTarget ? null : { action: idlePullRequestActionState, mergeDialog: null }),
+    ...(sameTarget
+      ? null
+      : {
+          tabTitle: null,
+          detail: notAskedAnswer,
+          checks: notAskedAnswer,
+          linkedThreads: notAskedAnswer,
+          activity: notAskedAnswer,
+          files: notAskedAnswer,
+          newestHead: null,
+          heldHead: null,
+          loadingNewCommits: false,
+          refreshing: false,
+          refreshFailure: null,
+          linkCopy: 'idle' as const,
+          action: idlePullRequestActionState,
+          mergeDialog: null,
+          threadStart: idleThreadStart,
+          handoff: idleHandoffState,
+        }),
     review: resetQuickApproval(sameTarget ? $.model.review : { ...$.model.review, discardQuestion: null, writing: noWritingState, closeReopen: null }),
   })
   const step = target === null ? restored : seedViewedFolds(startViewedReadWhenShown(readPullRequestAgain(restored, target), target))
@@ -1992,12 +2014,15 @@ const actionFactsOf = (model: PullRequestDetailPanelModel) => {
 
 const sendAction = ($: PullRequestDetailPanelUpdate, action: PullRequestAction) => {
   const { target } = $.model
-  return target === null || $.model.action.running !== null || closeReopenIsRunning($.model.review.closeReopen)
+  return target === null || actionFactsOf($.model) === null || $.model.action.running !== null || closeReopenIsRunning($.model.review.closeReopen)
     ? $.model
     : $.evolve({ action: startedPullRequestAction(action) }).run(RunPullRequestAction.make({ pullRequest: target, action }))
 }
 
-const clickedReadyForReview = PullRequestDetailPanelDef.update('ClickedReadyForReview', $ => sendAction($, PullRequestAction.cases.ready.make({})))
+const clickedReadyForReview = PullRequestDetailPanelDef.update('ClickedReadyForReview', $ => {
+  const read = actionFactsOf($.model)
+  return read !== null && read.facts.control === 'ready' ? sendAction($, PullRequestAction.cases.ready.make({})) : $.model
+})
 
 const clickedMerge = PullRequestDetailPanelDef.update('ClickedMerge', $ => {
   const read = actionFactsOf($.model)
@@ -3464,7 +3489,7 @@ const clickedRemarkLink = ($: PullRequestDetailPanelUpdate, address: string): Pu
 
 const gotReviewMessage = PullRequestDetailPanelDef.update('GotReviewMessage', ($, { message }) => {
   const { target } = $.model
-  if (target === null) {
+  if (target === null || (message._tag === 'RestoredDrafts' && !answerConcernsTarget(target, message.pullRequest))) {
     return $.model
   }
   if (message._tag === 'ClickedCloseReopen' && $.model.action.running !== null) {
@@ -3840,8 +3865,13 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
   },
   update: {
     CompletedReadPullRequestPanelParams: readParamsCompleted,
-    SucceededReadPullRequestDetail: ($, message) => afterFileTreeFilesChanged($.model, detailRead($, message)),
-    FailedReadPullRequestDetail: ($, { failure }) => {
+    SucceededReadPullRequestDetail: ($, message) =>
+      answerConcernsTarget($.model.target, message.pullRequest) ? afterFileTreeFilesChanged($.model, detailRead($, message)) : $.model,
+    FailedReadPullRequestDetail: ($, message) => {
+      if (!answerConcernsTarget($.model.target, message.pullRequest)) {
+        return $.model
+      }
+      const { failure } = message
       const loadedWithoutDiff = $.model.loadingNewCommits && !$.model.refreshing && shownFilesOf($.model) === null
       const normal = settleQuickApprovalIn(
         $.evolve({
@@ -3857,18 +3887,31 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       })
       return advanceRemarkArrival(normal)
     },
-    SucceededReadPullRequestChecks: checksRead,
-    FailedReadPullRequestChecks: ($, { failure }) => settleQuickApprovalIn($.evolve({ checks: answer => failedWith(answer, failure) })),
-    SucceededReadPullRequestLinkedThreads: ($, { output }) => settleQuickApprovalIn(linkedThreadsRead($, output)),
-    FailedReadPullRequestLinkedThreads: ($, { failure }) => linkedThreadsReadFailed($, failure),
+    SucceededReadPullRequestChecks: ($, message) => (answerConcernsTarget($.model.target, message.pullRequest) ? checksRead($, message) : $.model),
+    FailedReadPullRequestChecks: ($, message) =>
+      answerConcernsTarget($.model.target, message.pullRequest)
+        ? settleQuickApprovalIn($.evolve({ checks: answer => failedWith(answer, message.failure) }))
+        : $.model,
+    SucceededReadPullRequestLinkedThreads: ($, message) =>
+      answerConcernsTarget($.model.target, message.pullRequest) ? settleQuickApprovalIn(linkedThreadsRead($, message.output)) : $.model,
+    FailedReadPullRequestLinkedThreads: ($, message) =>
+      answerConcernsTarget($.model.target, message.pullRequest) ? linkedThreadsReadFailed($, message.failure) : $.model,
     SelectedView: ($, message) => afterFileTreeFilesChanged($.model, selectedView($, message)),
-    SucceededReadPullRequestFiles: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(filesRead($, message))),
+    SucceededReadPullRequestFiles: ($, message) =>
+      answerConcernsTarget($.model.target, message.pullRequest) ? afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(filesRead($, message))) : $.model,
     ClickedLoadMoreFiles: clickedLoadMoreFiles,
     SucceededReadMorePullRequestFiles: ($, message) => afterFileTreeFilesChanged($.model, moreFilesRead($, message)),
     FailedReadMorePullRequestFiles: moreFilesFailed,
     CompletedMorePullRequestFiles: moreFilesHighlighted,
-    SucceededReadPullRequestActivity: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(activityRead($, message))),
-    FailedReadPullRequestActivity: ($, { failure, depth }) => {
+    SucceededReadPullRequestActivity: ($, message) =>
+      answerConcernsTarget($.model.target, message.pullRequest)
+        ? afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(activityRead($, message)))
+        : $.model,
+    FailedReadPullRequestActivity: ($, message) => {
+      if (!answerConcernsTarget($.model.target, message.pullRequest)) {
+        return $.model
+      }
+      const { failure, depth } = message
       const wantedDepth = depth ?? 1
       if (wantedDepth < $.model.activityDepth) {
         return $.model
@@ -3907,16 +3950,18 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
         fileTones: highlightedAllChangesTones($.model.target, shown, baseBranch, $.model.loadedDiffs, existing, incoming),
       })
     },
-    FailedReadPullRequestFiles: ($, { failure }) =>
-      settleQuickApprovalIn(
-        $.model.loadingNewCommits && !$.model.refreshing
-          ? $.evolve({
-              files: answer => failedWith(answer, failure),
-              loadingNewCommits: false,
-              loadFailure: failure.message,
-            })
-          : $.evolve({ files: answer => failedWith(answer, failure) }),
-      ),
+    FailedReadPullRequestFiles: ($, message) =>
+      answerConcernsTarget($.model.target, message.pullRequest)
+        ? settleQuickApprovalIn(
+            $.model.loadingNewCommits && !$.model.refreshing
+              ? $.evolve({
+                  files: answer => failedWith(answer, message.failure),
+                  loadingNewCommits: false,
+                  loadFailure: message.failure.message,
+                })
+              : $.evolve({ files: answer => failedWith(answer, message.failure) }),
+          )
+        : $.model,
     ToggledFile: ($, { path, open }) => $.evolve({ fileFolds: folds => ({ ...folds, [path]: open }) }),
     ToggledAllFiles: toggledAllFiles,
     OpenedDiffOptions: openedDiffOptions,
@@ -3994,8 +4039,8 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     ClickedFixChecks: $ => handedOff($, 'fix'),
     ClickedResolveConflicts: $ => handedOff($, 'resolve'),
     ClickedStartThread: clickedStartThread,
-    SucceededStartPullRequestThread: succeededStartThread,
-    FailedStartPullRequestThread: failedStartThread,
+    SucceededStartPullRequestThread: ($, message) => (answerConcernsTarget($.model.target, message.pullRequest) ? succeededStartThread($, message) : $.model),
+    FailedStartPullRequestThread: ($, message) => (answerConcernsTarget($.model.target, message.pullRequest) ? failedStartThread($, message) : $.model),
     SucceededReadPullRequestTimeline: succeededTimeline,
     FailedReadPullRequestTimeline: failedTimeline,
     ClickedLoadEarlierEvents: clickedLoadEarlierEvents,

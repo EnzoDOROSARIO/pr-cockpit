@@ -32,15 +32,15 @@ export type PullRequestPanelView = typeof PullRequestPanelView.Type
 
 export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   CompletedReadPullRequestPanelParams: { params: Schema.Record(Schema.String, Schema.String), diffSettings: Schema.optionalKey(DiffSettings) },
-  SucceededReadPullRequestDetail: { page: PullRequestDetailPage },
-  FailedReadPullRequestDetail: { failure: PullRequestDetailUnreadable },
-  SucceededReadPullRequestChecks: { page: PullRequestChecksPage },
-  FailedReadPullRequestChecks: { failure: PullRequestChecksUnreadable },
-  SucceededReadPullRequestLinkedThreads: { output: PullRequestLinkedThreadsOutput },
-  FailedReadPullRequestLinkedThreads: { failure: PullRequestLinkedThreadsUnreadable },
+  SucceededReadPullRequestDetail: { pullRequest: Schema.optionalKey(PullRequestTarget), page: PullRequestDetailPage },
+  FailedReadPullRequestDetail: { pullRequest: Schema.optionalKey(PullRequestTarget), failure: PullRequestDetailUnreadable },
+  SucceededReadPullRequestChecks: { pullRequest: Schema.optionalKey(PullRequestTarget), page: PullRequestChecksPage },
+  FailedReadPullRequestChecks: { pullRequest: Schema.optionalKey(PullRequestTarget), failure: PullRequestChecksUnreadable },
+  SucceededReadPullRequestLinkedThreads: { pullRequest: Schema.optionalKey(PullRequestTarget), output: PullRequestLinkedThreadsOutput },
+  FailedReadPullRequestLinkedThreads: { pullRequest: Schema.optionalKey(PullRequestTarget), failure: PullRequestLinkedThreadsUnreadable },
   SelectedView: { view: PullRequestPanelView },
-  SucceededReadPullRequestFiles: { output: PullRequestFilesOutput },
-  FailedReadPullRequestFiles: { failure: PullRequestFilesUnreadable },
+  SucceededReadPullRequestFiles: { pullRequest: Schema.optionalKey(PullRequestTarget), output: PullRequestFilesOutput },
+  FailedReadPullRequestFiles: { pullRequest: Schema.optionalKey(PullRequestTarget), failure: PullRequestFilesUnreadable },
   ClickedLoadMoreFiles: { commitSha: Schema.NullOr(Schema.String) },
   SucceededReadMorePullRequestFiles: {
     pullRequest: PullRequestTarget,
@@ -59,8 +59,16 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
     commitSha: Schema.NullOr(Schema.String),
     diffKey: Schema.optionalKey(Schema.String),
   },
-  SucceededReadPullRequestActivity: { page: PullRequestActivityPage, depth: Schema.optionalKey(Schema.Int) },
-  FailedReadPullRequestActivity: { failure: PullRequestActivityUnreadable, depth: Schema.optionalKey(Schema.Int) },
+  SucceededReadPullRequestActivity: {
+    pullRequest: Schema.optionalKey(PullRequestTarget),
+    page: PullRequestActivityPage,
+    depth: Schema.optionalKey(Schema.Int),
+  },
+  FailedReadPullRequestActivity: {
+    pullRequest: Schema.optionalKey(PullRequestTarget),
+    failure: PullRequestActivityUnreadable,
+    depth: Schema.optionalKey(Schema.Int),
+  },
   SucceededReadPullRequestTimeline: { pullRequest: PullRequestTarget, before: Schema.NullOr(Schema.String), page: PullRequestTimelinePage },
   FailedReadPullRequestTimeline: { pullRequest: PullRequestTarget, before: Schema.NullOr(Schema.String), failure: PullRequestTimelineUnreadable },
   ClickedLoadEarlierEvents: {},
@@ -123,8 +131,8 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   ClickedFixChecks: {},
   ClickedResolveConflicts: {},
   ClickedStartThread: {},
-  SucceededStartPullRequestThread: { output: StartPullRequestThreadOutput },
-  FailedStartPullRequestThread: { message: Schema.String },
+  SucceededStartPullRequestThread: { pullRequest: Schema.optionalKey(PullRequestTarget), output: StartPullRequestThreadOutput },
+  FailedStartPullRequestThread: { pullRequest: Schema.optionalKey(PullRequestTarget), message: Schema.String },
 })
 export type PullRequestDetailPanelMessage = typeof PullRequestDetailPanelMessage.Type
 
