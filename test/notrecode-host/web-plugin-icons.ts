@@ -27,4 +27,5 @@ export const iconMasks = {
   pullRequest: 'icon-pull-request',
   alert: 'icon-alert',
   eye: 'icon-eye',
+  undo: 'icon-undo',
 } as const

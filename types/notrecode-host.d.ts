@@ -608,7 +608,8 @@ declare module '@notrecode/web-plugin/icons' {
       | 'merge'
       | 'pullRequest'
       | 'alert'
-      | 'eye',
+      | 'eye'
+      | 'undo',
       string
     >
   >

@@ -6287,6 +6287,71 @@
           "test": "writes nothing when the permission check refuses after the caller left"
         }
       ]
+    },
+    {
+      "id": "pull-request-revert",
+      "title": "Revert a merged pull request from the actions menu",
+      "summary": "On a merged pull request whose forge capabilities and viewer permissions allow it, the More pull request actions menu offers Revert changes with a counter-clockwise arrow. The first click arms the entry and changes its words to Confirm revert? in destructive tone; a second click on the same entry sends the revert action once, pinned to the pull request, and closes the menu. The outcome note says Revert pull request opened on success, or Could not open a revert pull request with the reason on refusal. A lost answer says the result is unknown and to look at the pull request list first, and offers no Retry button.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.runAction"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-revert.test.ts",
+          "test": "reverts a merged pull request with `revertPullRequest` pinned to its node id, accepted only with a revert pull request in the answer"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-revert.test.ts",
+          "test": "refuses an open or closed pull request before any write"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-revert.test.ts",
+          "test": "reports a forbidden mutation as not permitted, and another refusal with GitHub’s words"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-revert.test.ts",
+          "test": "answers a lost answer as unknown, telling the reader to look at the pull request list first"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-revert.test.ts",
+          "test": "treats an answer without a revert pull request as unknown, not done, and reports a missing pull request as not found"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/pull-request-action.test.ts",
+          "test": "refuses a pull request that is not merged"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-actions.test.ts",
+          "test": "reverts a merged pull request into a new open pull request titled Revert \"<title>\""
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-actions/revert.scene.test.ts",
+          "test": "is offered only on a merged pull request when the forge and the viewer allow reverting"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-actions/revert.scene.test.ts",
+          "test": "arms on Revert changes, confirms on a second click, sends revert once and shows the success note"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-actions/revert.scene.test.ts",
+          "test": "shows a refused revert with T3’s failure title and reason"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-actions/revert.scene.test.ts",
+          "test": "offers no Retry after a lost revert answer and says the result is unknown, to look at the pull request list first"
+        }
+      ]
+
     }
   ]
 }

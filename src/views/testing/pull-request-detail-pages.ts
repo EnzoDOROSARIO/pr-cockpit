@@ -35,7 +35,7 @@ import type { PullRequestLinkedThreadsUnreadable } from '../queries/list-pull-re
 import { FIXTURE_HEAD_SHA, makePullRequestActivity, makePullRequestTimeline } from '../../testing/pull-request-fixtures.ts'
 import { PAGE_RECEIVED_AT } from './pull-request-list-pages.ts'
 
-export const GITHUB_CAPABILITIES: ForgeCapabilities = { actions: ['merge', 'ready', 'close', 'reopen'], mergeMethods: ['merge', 'squash', 'rebase'] }
+export const GITHUB_CAPABILITIES: ForgeCapabilities = { actions: ['merge', 'ready', 'close', 'reopen', 'revert'], mergeMethods: ['merge', 'squash', 'rebase'] }
 
 export const makeFoundDetailPage = (
   detail: PullRequestDetail,

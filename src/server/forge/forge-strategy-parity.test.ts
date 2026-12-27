@@ -42,7 +42,7 @@ const actions: Readonly<Record<PullRequestAction['_tag'], PullRequestAction>> = 
   revert: PullRequestAction.cases.revert.make({}),
 }
 
-const implementedActionTags = ['ready', 'merge', 'close', 'reopen'] as const
+const implementedActionTags = ['ready', 'merge', 'close', 'reopen', 'revert'] as const
 type ImplementedActionTag = (typeof implementedActionTags)[number]
 
 /** What GitHub answers when it accepts each implemented action's mutation, as `runMutation` reads it. */
@@ -51,6 +51,7 @@ const gitHubAccepts: Readonly<Record<ImplementedActionTag, { readonly field: str
   merge: { field: 'mergePullRequest', data: { pullRequest: { state: 'MERGED' } } },
   close: { field: 'closePullRequest', data: { pullRequest: { state: 'CLOSED' } } },
   reopen: { field: 'reopenPullRequest', data: { pullRequest: { state: 'OPEN' } } },
+  revert: { field: 'revertPullRequest', data: { revertPullRequest: { id: 'PR_revert' } } },
 }
 
 interface World {
@@ -149,7 +150,7 @@ describe('the in-memory forge answers actions as the GitHub strategy does', () =
     )
   }
 
-  for (const tag of ['enable-auto-merge', 'disable-auto-merge', 'delete-branch', 'revert'] as const) {
+  for (const tag of ['enable-auto-merge', 'disable-auto-merge', 'delete-branch'] as const) {
     it.effect(`${tag}: GitHub refuses it before any request until it is implemented there`, () =>
       Effect.gen(function* () {
         const replaying = makeReplayingGitHubPort({

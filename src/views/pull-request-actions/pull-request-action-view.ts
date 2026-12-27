@@ -129,14 +129,18 @@ const OutcomeNote = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>)
         )
     case 'Refused':
       return h.p.class(styles.refusal).attr('role', 'alert').attr('data-pr-action-outcome', 'refused').children(withFailureWords(outcome.message))
-    case 'Failed':
+    case 'Failed': {
+      const revert = lastAction?._tag === 'revert'
+      const titled = withFailureWords(outcome.message)
+      const message = revert && !/result is unknown/iu.test(titled) ? `${titled} The result is unknown: look at the pull request list first.` : titled
       return h.div
         .class(styles.line)
         .attr('data-pr-action-outcome', 'failed')
         .children(
-          h.p.class(styles.refusal).attr('role', 'alert').children(withFailureWords(outcome.message)),
-          h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', options.messages.clickedRetry).children('Retry'),
+          h.p.class(styles.refusal).attr('role', 'alert').children(message),
+          !revert && h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', options.messages.clickedRetry).children('Retry'),
         )
+    }
     case 'HandedOff':
       return h.p
         .class(styles.note)

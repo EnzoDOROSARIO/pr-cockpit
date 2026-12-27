@@ -7,7 +7,9 @@
 `src/views/pull-request-labels/labels-view.ts` adapted from `apps/web/src/components/pullRequest/PullRequestLabelPicker.tsx` and `PullRequestCandidatePicker.tsx`.
 `src/views/pull-request-actions/inline-confirm.ts` adapted from `apps/web/src/components/pullRequest/useInlineActionConfirm.ts`.
 `src/views/pull-request-actions/pull-request-actions-menu.ts` adapted from `apps/web/src/components/pullRequest/PullRequestActionsMenu.tsx`.
-`src/views/pull-request-actions/pull-request-action-state.ts` and `src/views/pull-request-actions/pull-request-action-view.ts` take action words from `apps/web/src/components/pullRequest/usePullRequestActions.ts`.
+`src/views/pull-request-actions/pull-request-action-state.ts` and `src/views/pull-request-actions/pull-request-action-view.ts` take action words from `apps/web/src/components/pullRequest/usePullRequestActions.ts` and `apps/web/src/components/pullRequest/PullRequestDetailPanel.tsx`.
+`src/views/pull-request-actions/revert-menu-entry.ts` adapted from `apps/web/src/components/pullRequest/PullRequestActionsMenu.tsx`.
+`src/server/github/github-pull-request-revert.ts` adapted from `packages/source-control-github/src/server/GitHubPullRequestApi.ts` and its `revertPullRequest` mutation.
 
 MIT License
 

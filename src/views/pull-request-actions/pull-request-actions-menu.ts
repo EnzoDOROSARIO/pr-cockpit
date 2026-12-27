@@ -13,6 +13,7 @@ import { choiceListClasses } from '../pull-requests/choice-list.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import type { PullRequestActionState } from './pull-request-action-state.ts'
 import { InlineConfirmState, inlineConfirmArmedKey, inlineConfirmForScope, isInlineConfirmArmed } from './inline-confirm.ts'
+import { revertMenuEntries } from './revert-menu-entry.ts'
 
 export const PULL_REQUEST_ACTIONS_MENU_ID = 'pull-request-actions-menu'
 export const PULL_REQUEST_ACTIONS_BUTTON_ID = 'pull-request-actions-button'
@@ -121,11 +122,11 @@ export const joinPullRequestActionsMenuGroups = (groups: ReadonlyArray<ReadonlyA
   return nonEmpty.flatMap((group, index) => [...(index === 0 ? [] : [{ _tag: 'Separator' as const, id: `separator-${index}` }]), ...group])
 }
 
-/** Entries of each group, in order: auto-merge (M), revert (R), delete branch (X). */
+/** Entries of each group, in menu order. */
 const pullRequestActionsMenuGroups = (
-  _detail: PullRequestDetail,
-  _context: PullRequestActionsMenuContext,
-): ReadonlyArray<ReadonlyArray<PullRequestActionsMenuRow>> => []
+  detail: PullRequestDetail,
+  context: PullRequestActionsMenuContext,
+): ReadonlyArray<ReadonlyArray<PullRequestActionsMenuRow>> => [revertMenuEntries(detail, context)]
 
 /**
  * Everything else the person can do with the pull request, behind the header's three-dot button.

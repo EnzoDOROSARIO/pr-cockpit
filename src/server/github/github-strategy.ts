@@ -88,6 +88,8 @@ import {
   toPullRequestRemarkReactors,
 } from './github-pull-request-reactors.ts'
 import { GITHUB_PULL_REQUEST_DETAIL_QUERY, GitHubPullRequestDetailData, toPullRequestDetail } from './github-pull-request-detail.ts'
+import { revertGitHubPullRequest } from './github-pull-request-revert.ts'
+import type { GitHubRevertContext } from './github-pull-request-revert.ts'
 import {
   GITHUB_LABEL_CANDIDATES_QUERY,
   GitHubLabelCandidatesData,
@@ -169,7 +171,7 @@ const mergedBlocked = (pullRequest: PullRequestTarget): PullRequestActionResult 
   message: `${pullRequest.repository}#${pullRequest.number} is already merged.`,
 })
 
-const gitHubCapabilities: ForgeCapabilities = { actions: ['merge', 'ready', 'close', 'reopen'], mergeMethods: ['merge', 'squash', 'rebase'] }
+const gitHubCapabilities: ForgeCapabilities = { actions: ['merge', 'ready', 'close', 'reopen', 'revert'], mergeMethods: ['merge', 'squash', 'rebase'] }
 
 /**
  * Search results per page. GitHub serves up to 100, but a full page of pull requests with their labels, review requests
@@ -783,6 +785,8 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
 
   const viewedFilesContext: GitHubViewedFilesContext = { runReadQuery, sendMutation, readActionTarget, unreadableAnswer, missingPullRequest }
 
+  const revertContext: GitHubRevertContext = { host, readActionTarget, sendMutation }
+
   const markReady = Effect.fnUntraced(function* (pullRequest: PullRequestTarget) {
     const found = yield* readActionTarget(pullRequest)
     if (!found.isDraft) {
@@ -874,10 +878,11 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
         return yield* reopen(pullRequest)
       case 'ready':
         return yield* markReady(pullRequest)
+      case 'revert':
+        return yield* revertGitHubPullRequest(revertContext, pullRequest)
       case 'enable-auto-merge':
       case 'disable-auto-merge':
       case 'delete-branch':
-      case 'revert':
         return yield* new ForgeRequestFailed({ host, message: `GitHub cannot run the ${action._tag} action from PR Cockpit yet.` })
     }
   })
