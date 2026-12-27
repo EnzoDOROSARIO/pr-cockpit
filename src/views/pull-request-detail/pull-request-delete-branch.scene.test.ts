@@ -14,7 +14,7 @@ import type { PullRequestDetailOverrides } from '../../testing/pull-request-fixt
 import { DELETE_BRANCH_DIALOG_ID, deleteBranchDialogIdOf } from '../pull-request-actions/delete-branch-dialog.ts'
 import { PULL_REQUEST_ACTIONS_MENU_ID } from '../pull-request-actions/pull-request-actions-menu.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
-import { makeFoundChecksPage, makeFoundDetailPage, settleActivityRead, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
+import { makeDetailOutcomePage, makeFoundChecksPage, makeFoundDetailPage, settleActivityRead, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
 import {
   PullRequestDetailPanel,
   ReadPullRequestActivity,
@@ -275,6 +275,39 @@ describe('Delete branch from the detail panel', () => {
     }),
   )
 
+  it.effect('moves focus to the title area after Done when an earlier read already says the branch is gone', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneWith()
+      const opened = openDeleteDialog(s)
+      const action = deleteAction()
+      const confirmed = opened
+        .click(confirm)
+        .expectExact(RunPullRequestAction.make({ pullRequest: target, action }))
+        .expect(dialog)
+        .toBeAbsent()
+      const during = refresh(confirmed, deleteDetail({ headBranchExists: false }))
+      during.expect(dialog).toBeAbsent()
+      expect(titleAreaFocusPanelKey(during)).toBeUndefined()
+      const done = during.resolve(
+        RunPullRequestAction,
+        PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ pullRequest: target, action, output: { _tag: 'Done' } }),
+      )
+      const settled = settleDetailReads(done, {
+        detail: makeFoundDetailPage(deleteDetail({ headBranchExists: false }), undefined, capabilities),
+        checks: makeFoundChecksPage([makePullRequestCheck()], seenHead),
+      })
+      settled
+        .expect(button('More pull request actions'))
+        .toBeAbsent()
+        .expect(Locator.attr('data-panel-header'))
+        .toHaveAttribute('data-final-focus', finalFocusId)
+        .expect(Locator.attr('data-panel-header'))
+        .toHaveAttribute('tabindex', '-1')
+      expect(titleAreaFocusPanelKey(settled)).toBe(panelKey)
+      settleFocus(settled).expect(button('More pull request actions')).toBeAbsent()
+    }),
+  )
+
   it.effect('keeps the title field when the deletion ends while the title is being edited, without stealing its focus', () =>
     Effect.gen(function* () {
       const s = yield* sceneWith({ detail: deleteDetail({ viewerMayEdit: true }) })
@@ -394,7 +427,7 @@ describe('Delete branch from the detail panel', () => {
     }),
   )
 
-  it.effect('shows a moved head with the present words and Review new commits', () =>
+  it.effect('refuses a branch with commits not in the pull request with T3’s words and no Review new commits', () =>
     Effect.gen(function* () {
       const s = yield* sceneWith()
       const opened = openDeleteDialog(s)
@@ -407,19 +440,62 @@ describe('Delete branch from the detail panel', () => {
           PullRequestDetailPanelMessage.SucceededRunPullRequestAction({
             pullRequest: target,
             action,
-            output: { _tag: 'HeadMoved', headSha: pushedHead },
+            output: { _tag: 'Blocked', message: 'The source branch has new commits and was not deleted.' },
           }),
         )
       answered
         .expect(alert)
-        .toHaveText('New commits were pushed since you opened this dialog.')
+        .toHaveText(`Could not delete this branch: The source branch has new commits and was not deleted. ${hint}`)
         .expect(button('Review new commits'))
-        .toExist()
+        .toBeAbsent()
         .expect(button('Retry'))
         .toBeAbsent()
-      settleAfterAction(answered, deleteDetail({ headSha: pushedHead }))
+      settleAfterAction(answered, deleteDetail())
     }),
   )
+
+  it.effect.each([
+    {
+      what: 'not found',
+      page: makeDetailOutcomePage({ _tag: 'NotFound', message: 'GitHub shows no pull request github.com/octo-org/octo-repo#7' }),
+    },
+    {
+      what: 'sign in required',
+      page: makeDetailOutcomePage({
+        _tag: 'SignInRequired',
+        host: ForgeHost.make('github.com'),
+        forgeName: 'GitHub',
+        reason: 'signed-out',
+        message: 'Nobody is signed in to GitHub with the GitHub CLI.',
+        hint: 'Run `gh auth login --hostname github.com`.',
+      }),
+    },
+  ])('clears the confirmation when a read answers $what, so it does not reopen when the pull request returns', ({ page }) => {
+    return Effect.gen(function* () {
+      const s = yield* sceneWith()
+      const opened = openDeleteDialog(s)
+      const away = opened
+        .subscription(detailTimer, PullRequestDetailPanelMessage.TickedDetailTimer())
+        .expectExact(ReadPullRequestDetail.make({ pullRequest: target }))
+        .resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page }))
+      away.expect(dialog).toBeAbsent()
+      const back = away
+        .subscription(detailTimer, PullRequestDetailPanelMessage.TickedDetailTimer())
+        .expectExact(ReadPullRequestDetail.make({ pullRequest: target }))
+        .resolve(
+          ReadPullRequestDetail,
+          PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+            page: makeFoundDetailPage(deleteDetail(), undefined, capabilities),
+          }),
+        )
+      settleActivityRead(back, makePullRequestActivity({ headSha: seenHead }))
+        .expect(dialog)
+        .toBeAbsent()
+        .expect(button('More pull request actions'))
+        .toExist()
+      expectNoDeleteAction(back)
+    })
+  })
 
   it.effect('says a lost answer is unknown without claiming the branch remains, with no hint and no Retry', () =>
     Effect.gen(function* () {

@@ -44,8 +44,6 @@ export const makePullRequestActions: Effect.Effect<PullRequestActionsShape, neve
         isDraft: detail.isDraft,
         mergeability: detail.mergeability,
         autoMerge: detail.autoMerge,
-        // A branch already gone is the outcome a delete asks for; the state rule still hides its menu entry.
-        headBranchExists: action._tag === 'delete-branch' ? true : detail.headBranchExists,
         forgeName: strategy.value.forgeName,
         number: detail.number,
       })

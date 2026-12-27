@@ -37,6 +37,17 @@ export const GITHUB_PULL_REQUEST_SOURCE_BRANCH_QUERY = `query PrCockpitPullReque
         refUpdateRule {
           allowsDeletions
         }
+        associatedPullRequests(states: [OPEN], first: 100) {
+          pageInfo {
+            hasNextPage
+          }
+          nodes {
+            number
+            repository {
+              nameWithOwner
+            }
+          }
+        }
       }
       headUses: pullRequests(headRefName: $branch, states: [OPEN], first: 100) {
         pageInfo {
@@ -135,6 +146,17 @@ const GitHubBranchPullRequestTargetUses = Schema.Struct({
 })
 type GitHubBranchPullRequestTargetUses = typeof GitHubBranchPullRequestTargetUses.Type
 
+const GitHubBranchPullRequestAssociatedUses = Schema.Struct({
+  pageInfo: Schema.Struct({ hasNextPage: Schema.Boolean }),
+  nodes: Schema.Array(
+    Schema.Struct({
+      number: Schema.Int,
+      repository: Schema.Struct({ nameWithOwner: Schema.String }),
+    }),
+  ),
+})
+type GitHubBranchPullRequestAssociatedUses = typeof GitHubBranchPullRequestAssociatedUses.Type
+
 const GitHubSourceBranchRepository = Schema.Struct({
   __typename: Schema.Literal('Repository'),
   defaultBranchRef: Schema.NullOr(Schema.Struct({ name: Schema.String })),
@@ -142,6 +164,7 @@ const GitHubSourceBranchRepository = Schema.Struct({
     Schema.Struct({
       target: Schema.NullOr(Schema.Struct({ oid: Schema.String })),
       refUpdateRule: Schema.NullOr(Schema.Struct({ allowsDeletions: Schema.Boolean })),
+      associatedPullRequests: GitHubBranchPullRequestAssociatedUses,
     }),
   ),
   headUses: GitHubBranchPullRequestHeadUses,
@@ -208,7 +231,13 @@ export interface GitHubBranchDeletionContext {
 const ZERO_OID = '0000000000000000000000000000000000000000'
 
 const openPullRequestMessage = (number: number): string => `Close or merge pull request #${number} before deleting its source branch.`
-const branchInUseMessage = (number: number): string => `Pull request #${number} is still open and uses this branch.`
+const branchInUseMessage = (number: number, repository?: string, pullRequestRepository?: string): string => {
+  const reference =
+    repository !== undefined && pullRequestRepository !== undefined && repository.toLowerCase() !== pullRequestRepository.toLowerCase()
+      ? `${repository}#${number}`
+      : `#${number}`
+  return `Pull request ${reference} is still open and uses this branch.`
+}
 const uncheckedOpenPullRequestsMessage = (branch: string): string =>
   `GitHub showed more than 100 open pull requests with the branch name ${branch}; we could not check them all for one that uses this branch, so nothing was deleted.`
 const incompleteSourceBranchMessage = (number: number): string => `GitHub did not report a complete source branch for pull request #${number}.`
@@ -217,6 +246,7 @@ const protectedBranchMessage = (branch: string, repository: string): string => `
 const noWriteMessage = (branch: string, repository: string): string => `Your GitHub permissions on ${repository} do not let you delete branch ${branch}.`
 const unknownCommitMessage = (branch: string, repository: string): string =>
   `GitHub did not report the commit of branch ${branch} in ${repository}; nothing was deleted.`
+const newCommitsMessage = 'The source branch has new commits and was not deleted.'
 
 const mayWrite = (permission: string | null): boolean => permission === 'ADMIN' || permission === 'MAINTAIN' || permission === 'WRITE'
 
@@ -229,6 +259,8 @@ const failOnErrors = (context: GitHubBranchDeletionContext, what: string, respon
 
 const openNumbersOf = (...uses: ReadonlyArray<GitHubBranchPullRequestTargetUses>): ReadonlyArray<number> =>
   [...new Set(uses.flatMap(use => use.nodes.map(node => node.number)))].sort((left, right) => left - right)
+
+const openAssociatedUsesOf = (uses: GitHubBranchPullRequestAssociatedUses) => [...uses.nodes].sort((left, right) => left.number - right.number)
 
 const matchingHeadUses = (uses: GitHubBranchPullRequestHeadUses, repositoryId: string) => {
   const numbers = uses.nodes.flatMap(node => (node.headRepository?.id === repositoryId ? [node.number] : []))
@@ -291,21 +323,6 @@ const readPresentBranch = Effect.fnUntraced(function* (
   return { _tag: 'BranchPresent', oid: data.node.ref.target?.oid ?? null } as const
 })
 
-const movedHeadAfterRefusal = (
-  context: GitHubBranchDeletionContext,
-  repositoryId: string,
-  ref: string,
-  expectedHeadSha: string,
-): Effect.Effect<string | null> =>
-  Effect.result(readPresentBranch(context, repositoryId, ref)).pipe(
-    Effect.map(settled => {
-      if (settled._tag === 'Failure' || settled.success._tag !== 'BranchPresent') {
-        return null
-      }
-      return settled.success.oid !== null && settled.success.oid !== expectedHeadSha ? settled.success.oid : null
-    }),
-  )
-
 export const deleteGitHubHeadBranch = (
   context: GitHubBranchDeletionContext,
   pullRequest: PullRequestTarget,
@@ -342,7 +359,7 @@ export const deleteGitHubHeadBranch = (
       return blocked(unknownCommitMessage(target.headRefName, headRepository.nameWithOwner))
     }
     if (branchRef.target.oid !== deletion.expectedHeadSha) {
-      return { _tag: 'HeadMoved', headSha: branchRef.target.oid }
+      return blocked(newCommitsMessage)
     }
     if (branchRef.refUpdateRule !== null && !branchRef.refUpdateRule.allowsDeletions) {
       return blocked(protectedBranchMessage(target.headRefName, headRepository.nameWithOwner))
@@ -361,6 +378,13 @@ export const deleteGitHubHeadBranch = (
       return blocked(branchInUseMessage(firstBaseOpen))
     }
     if (sourceRepository.baseUses.pageInfo.hasNextPage) {
+      return blocked(uncheckedOpenPullRequestsMessage(target.headRefName))
+    }
+    const firstAssociatedOpen = openAssociatedUsesOf(branchRef.associatedPullRequests)[0]
+    if (firstAssociatedOpen !== undefined) {
+      return blocked(branchInUseMessage(firstAssociatedOpen.number, firstAssociatedOpen.repository.nameWithOwner, pullRequest.repository))
+    }
+    if (branchRef.associatedPullRequests.pageInfo.hasNextPage) {
       return blocked(uncheckedOpenPullRequestsMessage(target.headRefName))
     }
     if (headRepository.nameWithOwner.toLowerCase() !== pullRequest.repository.toLowerCase()) {
@@ -396,9 +420,14 @@ export const deleteGitHubHeadBranch = (
         })
       case 'Forbidden':
       case 'Refused': {
-        const moved = yield* movedHeadAfterRefusal(context, headRepository.id, ref, deletion.expectedHeadSha)
-        if (moved !== null) {
-          return { _tag: 'HeadMoved', headSha: moved } satisfies PullRequestActionResult
+        const after = yield* Effect.result(readPresentBranch(context, headRepository.id, ref))
+        if (after._tag === 'Success') {
+          if (after.success._tag === 'BranchGone') {
+            return { _tag: 'Done' } satisfies PullRequestActionResult
+          }
+          if (after.success._tag === 'BranchPresent' && after.success.oid !== null && after.success.oid !== deletion.expectedHeadSha) {
+            return blocked(newCommitsMessage)
+          }
         }
         return resultOfGitHubRefusal(outcome)
       }
@@ -411,7 +440,7 @@ export const deleteGitHubHeadBranch = (
           return { _tag: 'Done' } satisfies PullRequestActionResult
         }
         if (after.success._tag === 'BranchPresent' && after.success.oid !== null && after.success.oid !== deletion.expectedHeadSha) {
-          return { _tag: 'HeadMoved', headSha: after.success.oid } satisfies PullRequestActionResult
+          return blocked(newCommitsMessage)
         }
         return blocked(outcome.message)
       }

@@ -835,7 +835,7 @@
     {
       "id": "delete-pull-request-branch",
       "title": "Delete a pull request's head branch after confirming the pinned branch",
-      "summary": "More pull request actions offers Delete branch, last after a separator, destructive with a bin and the branch on a second line, only when the pull request is not open, its head branch exists and the viewer may write on the head repository. It opens a window naming the pinned branch, head repository and head commit with T3's words, Cancel and a destructive Confirm. Values stay pinned while a refresh arrives; if that refresh no longer offers the entry, or another pull request is shown, the window closes sending nothing. Success says Branch deleted and the entry goes away. Refusals reach the page in GitHub's precise words for default or base branch, protected branch, another open pull request using the branch and missing write right, with T3's hint; a moved head shows the present words and Review new commits. A lost answer says the result is unknown with no Retry and no refusal hint, a known failure keeps Retry pinned to the same head commit, and a branch already gone reads as Branch deleted.",
+      "summary": "More pull request actions offers Delete branch, last after a separator, destructive with a bin and the branch on a second line, only when the pull request is not open, its head branch still exists and the viewer may write on the head repository. It opens a window naming the pinned branch, head repository and head commit with T3's words, Cancel and a destructive Confirm. Values stay pinned while a refresh arrives; if that refresh no longer offers the entry, answers not found or needs sign-in, or another pull request is shown, the window closes and its state is cleared sending nothing, while a confirmed deletion keeps its focus return through an earlier read that says the branch is gone and moves focus to the title area once Done leaves no actions button. Success says Branch deleted and the entry goes away; a branch already gone before the attempt or after a refusal also reads as deleted. Refusals reach the page in GitHub's precise words for default or base branch, protected branch, another open pull request using the branch (named owner/name#N when it is in another repository) and missing write right, with T3's hint and blocked when any such list is cut; a branch with commits not in the pull request is refused with T3's words and no Review new commits. A lost answer says the result is unknown with no Retry and no refusal hint, and a known failure keeps Retry pinned to the same head commit.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.runAction"],
       "proof": [
@@ -856,6 +856,21 @@
         },
         {
           "kind": "unit",
+          "file": "src/server/github/github-branch-deletion.test.ts",
+          "test": "refuses when another open pull request in a third repository uses this branch, without writing"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-branch-deletion.test.ts",
+          "test": "names an associated open pull request in the pull request repository by its number alone"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-branch-deletion.test.ts",
+          "test": "blocks with T3’s words when the branch has commits that are not in the pull request, without writing"
+        },
+        {
+          "kind": "unit",
           "file": "src/server/github/github-pull-request-actions.test.ts",
           "test": "deletes the source branch through the branch deletion module"
         },
@@ -868,6 +883,11 @@
           "kind": "unit",
           "file": "src/server/pull-requests/pull-request-actions.test.ts",
           "test": "retries a delete whose answer was lost at the pinned head, then deletes the branch"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-actions.test.ts",
+          "test": "refuses through the fake forge when another repository uses the branch or the branch has commits not in the pull request"
         },
         {
           "kind": "unit",
@@ -897,12 +917,22 @@
         {
           "kind": "scene",
           "file": "src/views/pull-request-detail/pull-request-delete-branch.scene.test.ts",
+          "test": "moves focus to the title area after Done when an earlier read already says the branch is gone"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-delete-branch.scene.test.ts",
           "test": "reaches the page in its own words for each refusal, with the hint and no Retry"
         },
         {
           "kind": "scene",
           "file": "src/views/pull-request-detail/pull-request-delete-branch.scene.test.ts",
           "test": "says a lost answer is unknown without claiming the branch remains, with no hint and no Retry"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-delete-branch.scene.test.ts",
+          "test": "refuses a branch with commits not in the pull request with T3’s words and no Review new commits"
         },
         {
           "kind": "unit",

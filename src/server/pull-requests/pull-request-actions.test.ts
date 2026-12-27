@@ -414,6 +414,44 @@ describe('PullRequestActions.run', () => {
     }),
   )
 
+  it.effect('refuses through the fake forge when another repository uses the branch or the branch has commits not in the pull request', () =>
+    Effect.gen(function* () {
+      const capabilities = { actions: ['delete-branch'] as const, mergeMethods: ['squash'] as const }
+      const deleteBranch = PullRequestAction.cases['delete-branch'].make({ expectedHeadSha: head })
+      const merge = {
+        status: 'clean' as const,
+        allowedMergeMethods: ['squash'] as const,
+        defaultMergeMethod: 'squash' as const,
+        viewerPermissions: ['delete-branch'] as const,
+        autoMergeAllowed: true,
+      }
+      const detail = sevenWith({ state: 'merged', mergedAt: '2026-12-13T10:00:00Z', merge })
+
+      const usedElsewhere = yield* serverWith({
+        capabilities,
+        details: [detail],
+        branchDeletions: [{ pullRequest: target, associatedUses: [{ number: 50, repository: 'octo-org/parent-repo' }] }],
+      })
+      expect(yield* usedElsewhere.server.actions.run({ pullRequest: target, action: deleteBranch })).toEqual({
+        _tag: 'Blocked',
+        message: 'Pull request octo-org/parent-repo#50 is still open and uses this branch.',
+      })
+      expect(usedElsewhere.forge.actionRuns()).toEqual([{ pullRequest: target, action: deleteBranch }])
+
+      const newCommits = yield* serverWith({
+        capabilities,
+        details: [detail],
+        branchDeletions: [{ pullRequest: target, headSha: pushed }],
+      })
+      expect(yield* newCommits.server.actions.run({ pullRequest: target, action: deleteBranch })).toEqual({
+        _tag: 'Blocked',
+        message: 'The source branch has new commits and was not deleted.',
+      })
+      const after = yield* newCommits.server.details.detail(target)
+      expect(after._tag === 'Found' && after.detail.headBranchExists).toBe(true)
+    }),
+  )
+
   it.effect('retries a delete whose answer was lost at the pinned head, then deletes the branch', () =>
     Effect.gen(function* () {
       const capabilities = { actions: ['delete-branch'] as const, mergeMethods: ['squash'] as const }

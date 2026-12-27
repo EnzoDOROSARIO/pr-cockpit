@@ -69,6 +69,11 @@ import type { InMemoryCommit, InMemoryPullRequestCommits } from './in-memory-pul
 import { applyInMemoryReviewWrite } from './in-memory-review-writes.ts'
 import { applyInMemoryFileViewedWrite, noInMemoryViewedFiles, readInMemoryViewedFiles } from './in-memory-viewed-files.ts'
 
+export interface InMemoryAssociatedPullRequestUse {
+  readonly number: number
+  readonly repository?: string
+}
+
 export interface InMemoryBranchDeletion {
   readonly pullRequest: PullRequestTarget
   readonly branchExists?: boolean
@@ -77,8 +82,10 @@ export interface InMemoryBranchDeletion {
   readonly protected?: boolean
   readonly headUses?: ReadonlyArray<number>
   readonly baseUses?: ReadonlyArray<number>
+  readonly associatedUses?: ReadonlyArray<number | InMemoryAssociatedPullRequestUse>
   readonly headUsesCut?: boolean
   readonly baseUsesCut?: boolean
+  readonly associatedUsesCut?: boolean
   readonly baseHeadUses?: ReadonlyArray<number>
   readonly baseHeadUsesCut?: boolean
 }
@@ -240,6 +247,11 @@ export interface InMemoryForgeStrategy {
 }
 
 const decodeOffsetCursor = Schema.decodeOption(Schema.FiniteFromString)
+
+const branchInUseMessage = (number: number, repository: string | undefined, pullRequestRepository: string): string => {
+  const reference = repository !== undefined && repository.toLowerCase() !== pullRequestRepository.toLowerCase() ? `${repository}#${number}` : `#${number}`
+  return `Pull request ${reference} is still open and uses this branch.`
+}
 
 const cutRepositories = (repositories: ReadonlyArray<RepositoryRef>, size: number | undefined): ReadonlyArray<ReadonlyArray<RepositoryRef>> => {
   if (size === undefined) {
@@ -777,7 +789,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
         } satisfies PullRequestActionResult
       }
       if (branchSha !== action.expectedHeadSha) {
-        return { _tag: 'HeadMoved', headSha: branchSha } satisfies PullRequestActionResult
+        return { _tag: 'Blocked', message: 'The source branch has new commits and was not deleted.' } satisfies PullRequestActionResult
       }
       if (branchDeletion?.protected === true) {
         return {
@@ -798,6 +810,17 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
         return { _tag: 'Blocked', message: `Pull request #${firstBaseUse} is still open and uses this branch.` } satisfies PullRequestActionResult
       }
       if (branchDeletion?.baseUsesCut === true) {
+        return { _tag: 'Blocked', message: cutMessage } satisfies PullRequestActionResult
+      }
+      const firstAssociatedUse = branchDeletion?.associatedUses?.[0]
+      if (firstAssociatedUse !== undefined) {
+        const use = typeof firstAssociatedUse === 'number' ? { number: firstAssociatedUse } : firstAssociatedUse
+        return {
+          _tag: 'Blocked',
+          message: branchInUseMessage(use.number, use.repository, slug),
+        } satisfies PullRequestActionResult
+      }
+      if (branchDeletion?.associatedUsesCut === true) {
         return { _tag: 'Blocked', message: cutMessage } satisfies PullRequestActionResult
       }
       if (headRepositorySlug.toLowerCase() !== slug.toLowerCase()) {

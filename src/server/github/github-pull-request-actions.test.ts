@@ -337,7 +337,11 @@ describe('GitHubStrategy.runAction', () => {
           node: {
             __typename: 'Repository',
             defaultBranchRef: { name: 'main' },
-            ref: { target: { oid: seenHead }, refUpdateRule: { allowsDeletions: true } },
+            ref: {
+              target: { oid: seenHead },
+              refUpdateRule: { allowsDeletions: true },
+              associatedPullRequests: { pageInfo: { hasNextPage: false }, nodes: [] },
+            },
             headUses: { pageInfo: { hasNextPage: false }, nodes: [] },
             baseUses: { pageInfo: { hasNextPage: false }, nodes: [] },
           },

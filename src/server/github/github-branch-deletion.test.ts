@@ -66,14 +66,26 @@ const pullRequestAnswer = (fields: PullRequestFields = {}): GraphqlReplay => ({
   data: pullRequestData(fields),
 })
 
+interface AssociatedUseFixture {
+  readonly number: number
+  readonly repository?: string
+}
+
+const associatedUses = (uses: ReadonlyArray<AssociatedUseFixture> = [], hasNextPage = false) => ({
+  pageInfo: { hasNextPage },
+  nodes: uses.map(use => ({ number: use.number, repository: { nameWithOwner: use.repository ?? 'octo-org/octo-repo' } })),
+})
+
 interface BranchRefFixture {
   readonly target: { readonly oid: string } | null
   readonly refUpdateRule: { readonly allowsDeletions: boolean } | null
+  readonly associatedPullRequests: ReturnType<typeof associatedUses>
 }
 
 const branchRef = (overrides: Partial<BranchRefFixture> = {}): BranchRefFixture => ({
   target: overrides.target === undefined ? { oid: head } : overrides.target,
   refUpdateRule: overrides.refUpdateRule === undefined ? { allowsDeletions: true } : overrides.refUpdateRule,
+  associatedPullRequests: overrides.associatedPullRequests ?? associatedUses(),
 })
 
 interface HeadUseFixture {
@@ -90,6 +102,8 @@ const headUseNodes = (uses: ReadonlyArray<HeadUseFixture>) =>
 interface SourceFields {
   readonly defaultBranchRef?: { readonly name: string } | null
   readonly ref?: BranchRefFixture | null
+  readonly associatedPullRequests?: ReadonlyArray<AssociatedUseFixture>
+  readonly associatedPullRequestsHasNextPage?: boolean
   readonly headUses?: ReadonlyArray<HeadUseFixture>
   readonly headUsesHasNextPage?: boolean
   readonly baseUses?: ReadonlyArray<number>
@@ -99,7 +113,12 @@ interface SourceFields {
 const sourceRepository = (fields: SourceFields = {}) => ({
   __typename: 'Repository',
   defaultBranchRef: fields.defaultBranchRef === undefined ? { name: 'main' } : fields.defaultBranchRef,
-  ref: fields.ref === undefined ? branchRef() : fields.ref,
+  ref:
+    fields.ref === undefined
+      ? branchRef({
+          associatedPullRequests: associatedUses(fields.associatedPullRequests ?? [], fields.associatedPullRequestsHasNextPage ?? false),
+        })
+      : fields.ref,
   headUses: { pageInfo: { hasNextPage: fields.headUsesHasNextPage ?? false }, nodes: headUseNodes(fields.headUses ?? []) },
   baseUses: { pageInfo: { hasNextPage: fields.baseUsesHasNextPage ?? false }, nodes: (fields.baseUses ?? []).map(number => ({ number })) },
 })
@@ -364,11 +383,11 @@ describe('deleteGitHubHeadBranch', () => {
     }),
   )
 
-  it.effect('answers head moved with the branch’s present commit without writing', () =>
+  it.effect('blocks with T3’s words when the branch has commits that are not in the pull request, without writing', () =>
     Effect.gen(function* () {
       const { result, calls } = yield* runDeletion([pullRequestAnswer(), sourceAnswer({ ref: branchRef({ target: { oid: newHead } }) })])
 
-      expect(result).toEqual({ _tag: 'Success', success: { _tag: 'HeadMoved', headSha: newHead } })
+      expect(result).toEqual({ _tag: 'Success', success: { _tag: 'Blocked', message: 'The source branch has new commits and was not deleted.' } })
       expect(calls.map(call => call.operationName)).toEqual(['PrCockpitPullRequestBranchToDelete', 'PrCockpitPullRequestSourceBranch'])
       expectNoMutation(calls)
     }),
@@ -425,6 +444,55 @@ describe('deleteGitHubHeadBranch', () => {
   it.effect('refuses when the base pull request list is cut, without writing', () =>
     Effect.gen(function* () {
       const { result, calls } = yield* runDeletion([pullRequestAnswer(), sourceAnswer({ baseUses: [], baseUsesHasNextPage: true })])
+
+      expect(result).toEqual({
+        _tag: 'Success',
+        success: {
+          _tag: 'Blocked',
+          message:
+            'GitHub showed more than 100 open pull requests with the branch name feat/delete; we could not check them all for one that uses this branch, so nothing was deleted.',
+        },
+      })
+      expect(calls.map(call => call.operationName)).toEqual(['PrCockpitPullRequestBranchToDelete', 'PrCockpitPullRequestSourceBranch'])
+      expectNoMutation(calls)
+    }),
+  )
+
+  it.effect('refuses when another open pull request in a third repository uses this branch, without writing', () =>
+    Effect.gen(function* () {
+      const { result, calls } = yield* runDeletion([
+        pullRequestAnswer(),
+        sourceAnswer({ associatedPullRequests: [{ number: 50, repository: 'octo-org/parent-repo' }] }),
+      ])
+
+      expect(result).toEqual({
+        _tag: 'Success',
+        success: { _tag: 'Blocked', message: 'Pull request octo-org/parent-repo#50 is still open and uses this branch.' },
+      })
+      expect(calls.map(call => call.operationName)).toEqual(['PrCockpitPullRequestBranchToDelete', 'PrCockpitPullRequestSourceBranch'])
+      expectNoMutation(calls)
+    }),
+  )
+
+  it.effect('names an associated open pull request in the pull request repository by its number alone', () =>
+    Effect.gen(function* () {
+      const { result, calls } = yield* runDeletion([
+        pullRequestAnswer(),
+        sourceAnswer({ associatedPullRequests: [{ number: 50, repository: 'octo-org/octo-repo' }] }),
+      ])
+
+      expect(result).toEqual({
+        _tag: 'Success',
+        success: { _tag: 'Blocked', message: 'Pull request #50 is still open and uses this branch.' },
+      })
+      expect(calls.map(call => call.operationName)).toEqual(['PrCockpitPullRequestBranchToDelete', 'PrCockpitPullRequestSourceBranch'])
+      expectNoMutation(calls)
+    }),
+  )
+
+  it.effect('refuses when the associated pull request list is cut, without writing', () =>
+    Effect.gen(function* () {
+      const { result, calls } = yield* runDeletion([pullRequestAnswer(), sourceAnswer({ associatedPullRequestsHasNextPage: true })])
 
       expect(result).toEqual({
         _tag: 'Success',
@@ -615,7 +683,7 @@ describe('deleteGitHubHeadBranch', () => {
     }),
   )
 
-  it.effect('re-reads the branch and answers head moved when GitHub refuses the write and the branch moved', () =>
+  it.effect('re-reads the branch and blocks with new-commits words when GitHub refuses the write and the branch moved', () =>
     Effect.gen(function* () {
       const { result, calls } = yield* runDeletion([
         pullRequestAnswer(),
@@ -624,7 +692,7 @@ describe('deleteGitHubHeadBranch', () => {
         branchHeadAnswer(newHead),
       ])
 
-      expect(result).toEqual({ _tag: 'Success', success: { _tag: 'HeadMoved', headSha: newHead } })
+      expect(result).toEqual({ _tag: 'Success', success: { _tag: 'Blocked', message: 'The source branch has new commits and was not deleted.' } })
       expect(calls.map(call => call.operationName)).toEqual([
         'PrCockpitPullRequestBranchToDelete',
         'PrCockpitPullRequestSourceBranch',
@@ -655,7 +723,7 @@ describe('deleteGitHubHeadBranch', () => {
     }),
   )
 
-  it.effect('answers head moved when the mutation says NOT_FOUND and the branch points elsewhere', () =>
+  it.effect('blocks with new-commits words when the mutation says NOT_FOUND and the branch points elsewhere', () =>
     Effect.gen(function* () {
       const { result, calls } = yield* runDeletion([
         pullRequestAnswer(),
@@ -664,7 +732,7 @@ describe('deleteGitHubHeadBranch', () => {
         branchHeadAnswer(newHead),
       ])
 
-      expect(result).toEqual({ _tag: 'Success', success: { _tag: 'HeadMoved', headSha: newHead } })
+      expect(result).toEqual({ _tag: 'Success', success: { _tag: 'Blocked', message: 'The source branch has new commits and was not deleted.' } })
       expect(calls.map(call => call.operationName)).toContain('PrCockpitPullRequestBranchHead')
     }),
   )
@@ -724,6 +792,28 @@ describe('deleteGitHubHeadBranch', () => {
       const { result, calls } = yield* runDeletion([pullRequestAnswer(), sourceAnswer(), refusedMutation(type, message), branchHeadAnswer(head)])
 
       expect(result).toEqual({ _tag: 'Success', success: expected })
+      expect(calls.map(call => call.operationName)).toEqual([
+        'PrCockpitPullRequestBranchToDelete',
+        'PrCockpitPullRequestSourceBranch',
+        'PrCockpitDeletePullRequestBranch',
+        'PrCockpitPullRequestBranchHead',
+      ])
+    }),
+  )
+
+  it.effect.each([
+    { type: 'FORBIDDEN' as const, message: 'ada does not have the correct permissions to execute `UpdateRefs`' },
+    { type: 'UNPROCESSABLE' as const, message: 'Ref is protected by a repository ruleset.' },
+  ])('answers done after a $type refusal when the branch is already gone', ({ type, message }) =>
+    Effect.gen(function* () {
+      const { result, calls } = yield* runDeletion([
+        pullRequestAnswer(),
+        sourceAnswer(),
+        refusedMutation(type, message),
+        { _tag: 'Answer', data: { node: { __typename: 'Repository', ref: null } } },
+      ])
+
+      expect(result).toEqual({ _tag: 'Success', success: { _tag: 'Done' } })
       expect(calls.map(call => call.operationName)).toEqual([
         'PrCockpitPullRequestBranchToDelete',
         'PrCockpitPullRequestSourceBranch',

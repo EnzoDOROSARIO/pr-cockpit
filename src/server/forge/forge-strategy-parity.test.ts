@@ -175,8 +175,10 @@ interface DeleteBranchWorld {
   readonly protected: boolean
   readonly usedAsHead: boolean
   readonly usedAsBase: boolean
+  readonly usedElsewhere: boolean
   readonly headUsesCut: boolean
   readonly baseUsesCut: boolean
+  readonly associatedUsesCut: boolean
   readonly fork: boolean
   readonly forkBaseUsedAsHead: boolean
   readonly forkBaseUsesCut: boolean
@@ -204,8 +206,10 @@ const deleteBranchWorldOf = (fields: Partial<DeleteBranchWorld>): DeleteBranchWo
   protected: false,
   usedAsHead: false,
   usedAsBase: false,
+  usedElsewhere: false,
   headUsesCut: false,
   baseUsesCut: false,
+  associatedUsesCut: false,
   fork: false,
   forkBaseUsedAsHead: false,
   forkBaseUsesCut: false,
@@ -238,6 +242,10 @@ const deleteBranchBaseUsedBlocked: PullRequestActionResult = {
   _tag: 'Blocked',
   message: 'Pull request #8 is still open and uses this branch.',
 }
+const deleteBranchElsewhereUsedBlocked: PullRequestActionResult = {
+  _tag: 'Blocked',
+  message: 'Pull request octo-org/parent-repo#8 is still open and uses this branch.',
+}
 const deleteBranchCutBlocked: PullRequestActionResult = {
   _tag: 'Blocked',
   message:
@@ -247,7 +255,10 @@ const deleteBranchNoWrite: PullRequestActionResult = {
   _tag: 'NotPermitted',
   message: 'Your GitHub permissions on octo-org/octo-repo do not let you delete branch feature-7.',
 }
-const deleteBranchHeadMoved: PullRequestActionResult = { _tag: 'HeadMoved', headSha: pushedHead }
+const deleteBranchNewCommitsBlocked: PullRequestActionResult = {
+  _tag: 'Blocked',
+  message: 'The source branch has new commits and was not deleted.',
+}
 
 const deleteBranchScenarios: ReadonlyArray<DeleteBranchScenario> = [
   deleteBranchScenarioOf('done', { _tag: 'Done' }),
@@ -255,14 +266,16 @@ const deleteBranchScenarios: ReadonlyArray<DeleteBranchScenario> = [
   deleteBranchScenarioOf('open pull request', deleteBranchOpenBlocked, { state: 'open' }),
   deleteBranchScenarioOf('open pull request with a moved head', deleteBranchOpenBlocked, { state: 'open', headMoved: true }),
   deleteBranchScenarioOf('no right with a moved head', deleteBranchNoWrite, { headMoved: true, permitted: false }),
-  deleteBranchScenarioOf('moved head', deleteBranchHeadMoved, { headMoved: true }),
+  deleteBranchScenarioOf('branch has new commits not in the pull request', deleteBranchNewCommitsBlocked, { headMoved: true }),
   deleteBranchScenarioOf('default branch', deleteBranchUnsafeBlocked, { branch: 'default' }),
   deleteBranchScenarioOf('base branch', deleteBranchUnsafeBlocked, { branch: 'base' }),
   deleteBranchScenarioOf('protected branch', deleteBranchProtectedBlocked, { protected: true }),
   deleteBranchScenarioOf('used by another open pull request as head', deleteBranchHeadUsedBlocked, { usedAsHead: true }),
   deleteBranchScenarioOf('used by another open pull request as base', deleteBranchBaseUsedBlocked, { usedAsBase: true }),
+  deleteBranchScenarioOf('used by another open pull request in a third repository', deleteBranchElsewhereUsedBlocked, { usedElsewhere: true }),
   deleteBranchScenarioOf('cut head pull request list', deleteBranchCutBlocked, { headUsesCut: true }),
   deleteBranchScenarioOf('cut base pull request list', deleteBranchCutBlocked, { baseUsesCut: true }),
+  deleteBranchScenarioOf('cut associated pull request list', deleteBranchCutBlocked, { associatedUsesCut: true }),
   deleteBranchScenarioOf('fork with a cut base pull request list', deleteBranchCutBlocked, { fork: true, forkBaseUsesCut: true }),
   deleteBranchScenarioOf('fork used as head in the base repository', deleteBranchHeadUsedBlocked, { fork: true, forkBaseUsedAsHead: true }),
   deleteBranchScenarioOf('fork with its own right', { _tag: 'Done' }, { fork: true }),
@@ -306,6 +319,10 @@ const deleteBranchGitHubReplays = (world: DeleteBranchWorld): ReadonlyArray<Grap
           ? {
               target: { oid: headSha },
               refUpdateRule: { allowsDeletions: !world.protected },
+              associatedPullRequests: {
+                pageInfo: { hasNextPage: world.associatedUsesCut },
+                nodes: world.usedElsewhere ? [{ number: 8, repository: { nameWithOwner: 'octo-org/parent-repo' } }] : [],
+              },
             }
           : null,
         headUses: {
@@ -327,7 +344,9 @@ const deleteBranchGitHubReplays = (world: DeleteBranchWorld): ReadonlyArray<Grap
     world.usedAsHead ||
     world.headUsesCut ||
     world.usedAsBase ||
-    world.baseUsesCut
+    world.baseUsesCut ||
+    world.usedElsewhere ||
+    world.associatedUsesCut
   ) {
     return replays
   }
@@ -415,8 +434,10 @@ const inMemoryDeleteBranchAnswer = (world: DeleteBranchWorld) => {
         protected: world.protected,
         headUses: world.usedAsHead ? [8] : [],
         baseUses: world.usedAsBase ? [8] : [],
+        associatedUses: world.usedElsewhere ? [{ number: 8, repository: 'octo-org/parent-repo' }] : [],
         headUsesCut: world.headUsesCut,
         baseUsesCut: world.baseUsesCut,
+        associatedUsesCut: world.associatedUsesCut,
         baseHeadUses: world.forkBaseUsedAsHead ? [8] : [],
         baseHeadUsesCut: world.forkBaseUsesCut,
       },

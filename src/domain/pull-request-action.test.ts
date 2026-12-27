@@ -25,7 +25,7 @@ const disableAutoMerge = PullRequestAction.cases['disable-auto-merge'].make({})
 const deleteBranch = PullRequestAction.cases['delete-branch'].make({ expectedHeadSha: 'f3c2a1b0' })
 const revert = PullRequestAction.cases.revert.make({})
 
-type Facts = Partial<Pick<PullRequestActionRefusalContext, 'state' | 'isDraft' | 'mergeability' | 'autoMerge' | 'headBranchExists'>>
+type Facts = Partial<Pick<PullRequestActionRefusalContext, 'state' | 'isDraft' | 'mergeability' | 'autoMerge'>>
 
 const refusalOf = (action: PullRequestAction, capabilities = everything, merge: PullRequestMergeFacts = writer, facts: Facts = {}) =>
   pullRequestActionRefusal(action, {
@@ -35,7 +35,6 @@ const refusalOf = (action: PullRequestAction, capabilities = everything, merge: 
     isDraft: facts.isDraft ?? false,
     mergeability: facts.mergeability ?? 'mergeable',
     autoMerge: facts.autoMerge ?? null,
-    headBranchExists: facts.headBranchExists ?? true,
     forgeName: 'GitHub',
     number: 7,
   })
@@ -175,12 +174,7 @@ describe('pullRequestActionRefusal', () => {
       expect(deleteBranchRefusal({ state: 'open' })).toBe('#7 is still open: close or merge it before deleting its branch.')
     })
 
-    it('refuses when the head branch no longer exists', () => {
-      expect(deleteBranchRefusal({ state: 'merged', headBranchExists: false })).toBe('The head branch of #7 no longer exists.')
-      expect(deleteBranchRefusal({ state: 'closed', headBranchExists: false })).toBe('The head branch of #7 no longer exists.')
-    })
-
-    it('allows a closed or merged pull request whose branch exists', () => {
+    it('allows a closed or merged pull request', () => {
       expect(deleteBranchRefusal({ state: 'merged' })).toBeNull()
       expect(deleteBranchRefusal({ state: 'closed' })).toBeNull()
     })

@@ -12,7 +12,6 @@ export const revertMenuEntries = (detail: PullRequestDetail, context: PullReques
     isDraft: detail.isDraft,
     mergeability: detail.mergeability,
     autoMerge: detail.autoMerge,
-    headBranchExists: detail.headBranchExists,
     forgeName: 'This forge',
     number: detail.number,
   })

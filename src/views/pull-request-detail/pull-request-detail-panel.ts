@@ -1233,7 +1233,8 @@ const actionsMenuButtonShown = (model: PullRequestDetailPanelModel): boolean => 
 const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDetail', ($, { page }) => {
   const { target, view, activity, files } = $.model
   const { answer } = page
-  const resolveDeleteBranchFocus = $.model.returnFocusAfterDeleteBranch && $.model.action.running !== 'delete-branch'
+  const deleteBranchRunning = target !== null && runningActionFor($.model.runningActions, target)?._tag === 'delete-branch'
+  const resolveDeleteBranchFocus = $.model.returnFocusAfterDeleteBranch && !deleteBranchRunning
   const heldPage = latestValueOf($.model.detail)
   const heldFailure =
     answer._tag === 'ForgeRequestFailed' && foundDetailOf(heldPage) !== null ? new PullRequestDetailUnreadable({ message: readFailureMessage(answer) }) : null
@@ -1249,10 +1250,17 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
     cleared = cleared.evolve({ handoff: handoff => ({ ...handoff, chooser: null }) })
   }
   if (closesCommits) {
-    cleared = cleared.evolve({ commits: commits => closeCommitsChooser(commits) })
+    cleared = cleared.evolve({
+      commits: commits => closeCommitsChooser(commits),
+      deleteBranchDialog: null,
+      ...(deleteBranchRunning ? null : { returnFocusAfterDeleteBranch: false }),
+    })
   }
   if (heldFailure === null && answer._tag === 'Found' && deleteBranchDialogClosesOnRefresh(answer.detail)) {
-    cleared = cleared.evolve({ deleteBranchDialog: null })
+    cleared = cleared.evolve({
+      deleteBranchDialog: null,
+      ...(deleteBranchRunning ? null : { returnFocusAfterDeleteBranch: false }),
+    })
   }
   const loadAnswer = $.model.loadingNewCommits && !$.model.refreshing && shownFilesOf($.model) === null
   const loadedWithoutDiff = loadAnswer && answer._tag === 'Found'

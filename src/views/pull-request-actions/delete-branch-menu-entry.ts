@@ -7,7 +7,7 @@ import type { PullRequestActionsMenuContext, PullRequestActionsMenuRow } from '.
 export const DELETE_BRANCH_ENTRY_ID = 'delete-branch'
 
 export const deleteBranchMenuEntries = (detail: PullRequestDetail, context: PullRequestActionsMenuContext): ReadonlyArray<PullRequestActionsMenuRow> => {
-  if (detail.headSha === '' || detail.headBranch === '') {
+  if (!detail.headBranchExists || detail.headSha === '' || detail.headBranch === '') {
     return []
   }
   const action = PullRequestAction.cases['delete-branch'].make({ expectedHeadSha: detail.headSha })
@@ -18,7 +18,6 @@ export const deleteBranchMenuEntries = (detail: PullRequestDetail, context: Pull
     isDraft: detail.isDraft,
     mergeability: detail.mergeability,
     autoMerge: detail.autoMerge,
-    headBranchExists: detail.headBranchExists,
     forgeName: 'The host',
     number: detail.number,
   })

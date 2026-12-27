@@ -73,7 +73,6 @@ export interface PullRequestActionRefusalContext {
   readonly isDraft: boolean
   readonly mergeability: Mergeability
   readonly autoMerge: PullRequestAutoMerge | null
-  readonly headBranchExists: boolean
   readonly forgeName: string
   readonly number: number
 }
@@ -123,10 +122,7 @@ export const pullRequestActionRefusal = (action: PullRequestAction, context: Pul
     case 'disable-auto-merge':
       return context.autoMerge === null ? `Auto-merge is not enabled on #${number}.` : null
     case 'delete-branch':
-      if (context.state === 'open') {
-        return `#${number} is still open: close or merge it before deleting its branch.`
-      }
-      return context.headBranchExists ? null : `The head branch of #${number} no longer exists.`
+      return context.state === 'open' ? `#${number} is still open: close or merge it before deleting its branch.` : null
     case 'revert':
       return context.state === 'merged' ? null : `#${number} is not merged: only a merged pull request can be reverted.`
   }
