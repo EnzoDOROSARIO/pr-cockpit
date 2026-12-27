@@ -11,6 +11,8 @@
 `src/views/pull-request-actions/revert-menu-entry.ts` adapted from `apps/web/src/components/pullRequest/PullRequestActionsMenu.tsx`.
 `src/server/github/github-pull-request-revert.ts` adapted from `packages/source-control-github/src/server/GitHubPullRequestApi.ts` and its `revertPullRequest` mutation.
 
+`src/server/github/github-branch-deletion.ts` adapted from `packages/source-control-github/src/server/GitHubPullRequestApi.ts`.
+
 MIT License
 
 Copyright (c) 2026 T3 Tools Inc.
