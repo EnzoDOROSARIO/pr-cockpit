@@ -41,7 +41,7 @@ import { css } from '../design/css.ts'
 import { handoffButtonText, pullRequestActionControlOf } from '../pull-request-actions/pull-request-action-state.ts'
 import { closeReopenIsRunning, closeReopenOfferOf } from '../pull-request-review/close-reopen.ts'
 import type { HandoffThread, MergeDialogState, PullRequestActionControl, PullRequestActionState } from '../pull-request-actions/pull-request-action-state.ts'
-import { DeleteBranchDialog, DeleteBranchMessage } from '../pull-request-actions/delete-branch-dialog.ts'
+import { DeleteBranchDialog, DeleteBranchMessage, deleteBranchDialogIdOf } from '../pull-request-actions/delete-branch-dialog.ts'
 import type { DeleteBranchDialogState } from '../pull-request-actions/delete-branch-dialog.ts'
 import { MergePullRequestDialog, PullRequestActionPlace } from '../pull-request-actions/pull-request-action-view.ts'
 import { PullRequestActionsMenu, PullRequestActionsMenuMessage, pullRequestActionsMenuEntries } from '../pull-request-actions/pull-request-actions-menu.ts'
@@ -661,6 +661,7 @@ export const titleHeaderFactsOf = (detail: PullRequestDetail, titleEdit: TitleEd
 
 const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
   const { detail } = options.found
+  const panelKey = pullRequestTargetKey(options.openedPullRequest)
   const facts = detailActionFactsOf(options.found, newestChecksRollupOf(detail, options.checks), options.linkedThreads)
   const menuEntries = pullRequestActionsMenuEntries(detail, {
     capabilities: options.found.capabilities,
@@ -697,7 +698,8 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
   return [
     PullRequestTitleHeader(h, {
       ...titleHeaderFactsOf(detail, options.titleEdit),
-      panelKey: pullRequestTargetKey(options.openedPullRequest),
+      panelKey,
+      titleAreaFinalFocus: menuEntries.length === 0 ? deleteBranchDialogIdOf(panelKey) : null,
       leading: [PullRequestStateIcon(h, detail)],
       actions: [RefreshButton(h, { refreshing: options.refreshing, onPress: PullRequestDetailPanelMessage.ClickedRefresh() })],
     }),
@@ -722,7 +724,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
         menuEntries.length > 0 &&
           PullRequestActionsMenu(h, {
             open: options.actionsMenu.open,
-            scopeKey: pullRequestTargetKey(options.openedPullRequest),
+            scopeKey: panelKey,
             confirm: options.actionsMenu.confirm,
             entries: menuEntries,
             runningAction: options.action.running === null ? null : options.action.lastAction,

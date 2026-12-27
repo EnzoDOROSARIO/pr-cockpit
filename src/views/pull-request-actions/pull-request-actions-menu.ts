@@ -12,6 +12,8 @@ import { css } from '../design/css.ts'
 import { choiceListClasses } from '../pull-requests/choice-list.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import type { PullRequestActionState } from './pull-request-action-state.ts'
+import { deleteBranchDialogIdOf } from './delete-branch-dialog.ts'
+import { PullRequestActionsButtonRef } from './delete-branch-focus.ts'
 import { deleteBranchMenuEntries } from './delete-branch-menu-entry.ts'
 import {
   armInlineConfirm,
@@ -288,6 +290,8 @@ export const PullRequestActionsMenu = <M>(h: Html.H<M>, options: PullRequestActi
           .attr('aria-label', 'More pull request actions')
           .attr('data-tip', 'More pull request actions')
           .attr('aria-haspopup', 'dialog')
+          .attr('data-final-focus', deleteBranchDialogIdOf(options.scopeKey))
+          .ref(PullRequestActionsButtonRef.at(options.scopeKey))
           .children(h.span.class(styles.dots).attr('aria-hidden', 'true').children('⋯')),
         kitDialog.portal(h.dialog)?.children(
           kitDialog.viewport(h.div.class(styles.place)).children(

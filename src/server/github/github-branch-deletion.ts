@@ -190,6 +190,7 @@ export type GitHubBranchDeletionMutationOutcome =
   | { readonly _tag: 'Unconfirmed'; readonly message: string }
   | { readonly _tag: 'Forbidden'; readonly message: string }
   | { readonly _tag: 'Refused'; readonly message: string }
+  | { readonly _tag: 'NotFound'; readonly message: string }
 
 export interface GitHubBranchDeletionContext {
   readonly runReadQuery: (query: string, variables: GitHubGraphqlVariables) => Effect.Effect<GitHubGraphqlResponse, ForgeError>
@@ -271,11 +272,23 @@ const readBaseOpenNumbers = Effect.fnUntraced(function* (
   return matchingHeadUses(data.repository.headUses, headRepositoryId)
 })
 
-const readPresentBranchHead = Effect.fnUntraced(function* (context: GitHubBranchDeletionContext, repositoryId: string, ref: string) {
+type PresentBranch = { readonly _tag: 'RepositoryMissing' } | { readonly _tag: 'BranchGone' } | { readonly _tag: 'BranchPresent'; readonly oid: string | null }
+
+const readPresentBranch = Effect.fnUntraced(function* (
+  context: GitHubBranchDeletionContext,
+  repositoryId: string,
+  ref: string,
+): Effect.fn.Return<PresentBranch, ForgeError> {
   const response = yield* context.runReadQuery(GITHUB_PULL_REQUEST_BRANCH_HEAD_QUERY, { repositoryId, ref })
   const data = yield* decodeBranchHead(response.data).pipe(Effect.mapError(error => context.unreadableAnswer('branch head', response, error.message)))
   yield* failOnErrors(context, 'branch head', response)
-  return data.node?.ref?.target?.oid ?? null
+  if (data.node === null) {
+    return { _tag: 'RepositoryMissing' } as const
+  }
+  if (data.node.ref === null) {
+    return { _tag: 'BranchGone' } as const
+  }
+  return { _tag: 'BranchPresent', oid: data.node.ref.target?.oid ?? null } as const
 })
 
 const movedHeadAfterRefusal = (
@@ -284,12 +297,12 @@ const movedHeadAfterRefusal = (
   ref: string,
   expectedHeadSha: string,
 ): Effect.Effect<string | null> =>
-  Effect.result(readPresentBranchHead(context, repositoryId, ref)).pipe(
+  Effect.result(readPresentBranch(context, repositoryId, ref)).pipe(
     Effect.map(settled => {
-      if (settled._tag === 'Failure') {
+      if (settled._tag === 'Failure' || settled.success._tag !== 'BranchPresent') {
         return null
       }
-      return settled.success !== null && settled.success !== expectedHeadSha ? settled.success : null
+      return settled.success.oid !== null && settled.success.oid !== expectedHeadSha ? settled.success.oid : null
     }),
   )
 
@@ -347,6 +360,9 @@ export const deleteGitHubHeadBranch = (
     if (firstBaseOpen !== undefined) {
       return blocked(branchInUseMessage(firstBaseOpen))
     }
+    if (sourceRepository.baseUses.pageInfo.hasNextPage) {
+      return blocked(uncheckedOpenPullRequestsMessage(target.headRefName))
+    }
     if (headRepository.nameWithOwner.toLowerCase() !== pullRequest.repository.toLowerCase()) {
       const baseHeadUses = yield* readBaseOpenNumbers(context, pullRequest, target.headRefName, headRepository.id)
       const firstBaseOpen = baseHeadUses.numbers[0]
@@ -385,6 +401,19 @@ export const deleteGitHubHeadBranch = (
           return { _tag: 'HeadMoved', headSha: moved } satisfies PullRequestActionResult
         }
         return resultOfGitHubRefusal(outcome)
+      }
+      case 'NotFound': {
+        const after = yield* Effect.result(readPresentBranch(context, headRepository.id, ref))
+        if (after._tag === 'Failure') {
+          return yield* after.failure
+        }
+        if (after.success._tag === 'BranchGone') {
+          return { _tag: 'Done' } satisfies PullRequestActionResult
+        }
+        if (after.success._tag === 'BranchPresent' && after.success.oid !== null && after.success.oid !== deletion.expectedHeadSha) {
+          return { _tag: 'HeadMoved', headSha: after.success.oid } satisfies PullRequestActionResult
+        }
+        return blocked(outcome.message)
       }
     }
   })

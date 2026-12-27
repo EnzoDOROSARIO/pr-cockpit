@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest'
 import { pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import { makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
-import { titleEditFocusIsFree } from './focus-title-input.ts'
+import { titleAreaFocusIsFree, titleEditFocusIsFree } from './focus-title-input.ts'
 import { TitleEditButtonRef, TitleEditInputRef } from './pull-request-title-editor.ts'
 
 const attrs =
@@ -42,6 +42,13 @@ describe('title edit focus rule', () => {
     expect(titleEditFocusIsFree(panelKey, { activeElement: cancel, body })).toBe(true)
     expect(titleEditFocusIsFree(panelKey, { activeElement: save, body })).toBe(true)
     expect(titleEditFocusIsFree(panelKey, { activeElement: editorChild, body })).toBe(true)
+  })
+
+  it('does not steal focus from the title field when returning focus to the title area after a deletion', () => {
+    const body = {}
+    const input = { getAttribute: attrs({ 'data-pr-title-input': panelKey }), parentElement: null, getRootNode: () => ({ body }) }
+    expect(titleAreaFocusIsFree({ activeElement: input, body })).toBe(false)
+    expect(titleAreaFocusIsFree({ activeElement: body, body })).toBe(true)
   })
 
   it('gives each panel its own title input and pencil refs', () => {

@@ -93,6 +93,7 @@ interface SourceFields {
   readonly headUses?: ReadonlyArray<HeadUseFixture>
   readonly headUsesHasNextPage?: boolean
   readonly baseUses?: ReadonlyArray<number>
+  readonly baseUsesHasNextPage?: boolean
 }
 
 const sourceRepository = (fields: SourceFields = {}) => ({
@@ -100,7 +101,7 @@ const sourceRepository = (fields: SourceFields = {}) => ({
   defaultBranchRef: fields.defaultBranchRef === undefined ? { name: 'main' } : fields.defaultBranchRef,
   ref: fields.ref === undefined ? branchRef() : fields.ref,
   headUses: { pageInfo: { hasNextPage: fields.headUsesHasNextPage ?? false }, nodes: headUseNodes(fields.headUses ?? []) },
-  baseUses: { pageInfo: { hasNextPage: false }, nodes: (fields.baseUses ?? []).map(number => ({ number })) },
+  baseUses: { pageInfo: { hasNextPage: fields.baseUsesHasNextPage ?? false }, nodes: (fields.baseUses ?? []).map(number => ({ number })) },
 })
 
 const sourceAnswer = (fields: SourceFields = {}): GraphqlReplay => ({ _tag: 'Answer', data: { node: sourceRepository(fields) } })
@@ -176,10 +177,7 @@ const contextFor = (port: GitHubPort): GitHubBranchDeletionContext => {
         return { _tag: 'Unconfirmed', message: `GitHub ${what.name} answer unreadable: neither done nor refused` } satisfies GitHubBranchDeletionMutationOutcome
       }
       if (refusal._tag === 'NotFound') {
-        return yield* new ForgePullRequestNotFound({
-          pullRequest,
-          message: `GitHub shows no pull request ${port.host}/${pullRequest.repository}#${pullRequest.number}: ${refusal.message}`,
-        })
+        return { _tag: 'NotFound', message: refusal.message } satisfies GitHubBranchDeletionMutationOutcome
       }
       return refusal
     })
@@ -424,6 +422,23 @@ describe('deleteGitHubHeadBranch', () => {
     }),
   )
 
+  it.effect('refuses when the base pull request list is cut, without writing', () =>
+    Effect.gen(function* () {
+      const { result, calls } = yield* runDeletion([pullRequestAnswer(), sourceAnswer({ baseUses: [], baseUsesHasNextPage: true })])
+
+      expect(result).toEqual({
+        _tag: 'Success',
+        success: {
+          _tag: 'Blocked',
+          message:
+            'GitHub showed more than 100 open pull requests with the branch name feat/delete; we could not check them all for one that uses this branch, so nothing was deleted.',
+        },
+      })
+      expect(calls.map(call => call.operationName)).toEqual(['PrCockpitPullRequestBranchToDelete', 'PrCockpitPullRequestSourceBranch'])
+      expectNoMutation(calls)
+    }),
+  )
+
   it.effect('ignores open pull requests of other forks that only share the branch name in the same repository', () =>
     Effect.gen(function* () {
       const { result, calls } = yield* runDeletion([
@@ -617,6 +632,79 @@ describe('deleteGitHubHeadBranch', () => {
         'PrCockpitPullRequestBranchHead',
       ])
       expect(calls[3]?.variables).toEqual({ repositoryId, ref })
+    }),
+  )
+
+  it.effect('answers done without writing when the mutation says NOT_FOUND and the branch is gone', () =>
+    Effect.gen(function* () {
+      const notFound = 'Could not resolve to a Repository with the name R_kgDOHeadRepo.'
+      const { result, calls } = yield* runDeletion([
+        pullRequestAnswer(),
+        sourceAnswer(),
+        refusedMutation('NOT_FOUND', notFound),
+        { _tag: 'Answer', data: { node: { __typename: 'Repository', ref: null } } },
+      ])
+
+      expect(result).toEqual({ _tag: 'Success', success: { _tag: 'Done' } })
+      expect(calls.map(call => call.operationName)).toEqual([
+        'PrCockpitPullRequestBranchToDelete',
+        'PrCockpitPullRequestSourceBranch',
+        'PrCockpitDeletePullRequestBranch',
+        'PrCockpitPullRequestBranchHead',
+      ])
+    }),
+  )
+
+  it.effect('answers head moved when the mutation says NOT_FOUND and the branch points elsewhere', () =>
+    Effect.gen(function* () {
+      const { result, calls } = yield* runDeletion([
+        pullRequestAnswer(),
+        sourceAnswer(),
+        refusedMutation('NOT_FOUND', 'Could not resolve to a Ref.'),
+        branchHeadAnswer(newHead),
+      ])
+
+      expect(result).toEqual({ _tag: 'Success', success: { _tag: 'HeadMoved', headSha: newHead } })
+      expect(calls.map(call => call.operationName)).toContain('PrCockpitPullRequestBranchHead')
+    }),
+  )
+
+  it.effect.each([
+    {
+      what: 'the branch still points at the same commit',
+      read: branchHeadAnswer(head),
+    },
+    {
+      what: 'the branch commit is unknown',
+      read: { _tag: 'Answer', data: { node: { __typename: 'Repository', ref: { target: null } } } } satisfies GraphqlReplay,
+    },
+    {
+      what: 'the repository does not answer',
+      read: { _tag: 'Answer', data: { node: null } } satisfies GraphqlReplay,
+    },
+  ])('blocks with GitHub’s words when the mutation says NOT_FOUND and $what', ({ read }) =>
+    Effect.gen(function* () {
+      const message = 'Could not resolve to a Repository with the name R_kgDOHeadRepo.'
+      const { result, calls } = yield* runDeletion([pullRequestAnswer(), sourceAnswer(), refusedMutation('NOT_FOUND', message), read])
+
+      expect(result).toEqual({ _tag: 'Success', success: { _tag: 'Blocked', message } })
+      expect(calls.map(call => call.operationName)).toContain('PrCockpitPullRequestBranchHead')
+    }),
+  )
+
+  it.effect('fails, and never says done, when the mutation says NOT_FOUND and reading the branch fails', () =>
+    Effect.gen(function* () {
+      const { result } = yield* runDeletion([
+        pullRequestAnswer(),
+        sourceAnswer(),
+        refusedMutation('NOT_FOUND', 'Could not resolve to a Ref.'),
+        { _tag: 'Answer', data: { node: null }, errors: [{ message: 'Something went wrong reading the branch', type: undefined }] },
+      ])
+
+      expect(result._tag).toBe('Failure')
+      expect(result._tag === 'Failure' ? result.failure : null).toEqual(
+        expect.objectContaining({ _tag: 'ForgeRequestFailed', message: expect.stringContaining('Something went wrong reading the branch') }),
+      )
     }),
   )
 

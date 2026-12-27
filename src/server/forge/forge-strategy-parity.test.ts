@@ -2,6 +2,7 @@ import { describe, expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import type { ForgeAction } from '../../domain/forge-capabilities.ts'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
+import type { PullRequestActionResult } from '../../domain/pull-request-action.ts'
 import { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import type { PullRequestTextEdit } from '../../domain/pull-request-text-edit.ts'
 import type { PullRequestFileViewedWrite } from '../../domain/pull-request-viewed-files.ts'
@@ -160,6 +161,278 @@ describe('the in-memory forge answers actions as the GitHub strategy does', () =
         const failure = yield* Effect.flip(strategy.runAction(target, actions[tag]))
         expect(failure._tag).toBe('ForgeRequestFailed')
         expect(replaying.graphqlCalls()).toEqual([])
+      }),
+    )
+  }
+})
+
+interface DeleteBranchWorld {
+  readonly state: 'open' | 'closed' | 'merged'
+  readonly branchExists: boolean
+  readonly headMoved: boolean
+  readonly permitted: boolean
+  readonly branch: 'normal' | 'default' | 'base'
+  readonly protected: boolean
+  readonly usedAsHead: boolean
+  readonly usedAsBase: boolean
+  readonly headUsesCut: boolean
+  readonly baseUsesCut: boolean
+  readonly fork: boolean
+  readonly forkBaseUsedAsHead: boolean
+  readonly forkBaseUsesCut: boolean
+}
+
+interface DeleteBranchScenario {
+  readonly name: string
+  readonly world: DeleteBranchWorld
+  readonly expected: PullRequestActionResult
+}
+
+const deleteBranch = actions['delete-branch']
+const deleteBranchRepositoryId = 'R_kgDOHeadRepo'
+const deleteBranchForkRepositoryId = 'R_kgDOForkRepo'
+
+const deleteBranchNameOf = (world: Pick<DeleteBranchWorld, 'branch'>): string =>
+  world.branch === 'default' ? 'trunk' : world.branch === 'base' ? 'main' : 'feature-7'
+
+const deleteBranchWorldOf = (fields: Partial<DeleteBranchWorld>): DeleteBranchWorld => ({
+  state: 'merged',
+  branchExists: true,
+  headMoved: false,
+  permitted: true,
+  branch: 'normal',
+  protected: false,
+  usedAsHead: false,
+  usedAsBase: false,
+  headUsesCut: false,
+  baseUsesCut: false,
+  fork: false,
+  forkBaseUsedAsHead: false,
+  forkBaseUsesCut: false,
+  ...fields,
+})
+
+const deleteBranchScenarioOf = (name: string, expected: PullRequestActionResult, fields: Partial<DeleteBranchWorld> = {}): DeleteBranchScenario => ({
+  name,
+  expected,
+  world: deleteBranchWorldOf(fields),
+})
+
+const deleteBranchOpenBlocked: PullRequestActionResult = {
+  _tag: 'Blocked',
+  message: 'Close or merge pull request #7 before deleting its source branch.',
+}
+const deleteBranchUnsafeBlocked: PullRequestActionResult = {
+  _tag: 'Blocked',
+  message: 'The source branch is a default or base branch and cannot be deleted here.',
+}
+const deleteBranchProtectedBlocked: PullRequestActionResult = {
+  _tag: 'Blocked',
+  message: 'Branch protection on octo-org/octo-repo does not allow feature-7 to be deleted.',
+}
+const deleteBranchHeadUsedBlocked: PullRequestActionResult = {
+  _tag: 'Blocked',
+  message: 'Pull request #8 is still open and uses this branch.',
+}
+const deleteBranchBaseUsedBlocked: PullRequestActionResult = {
+  _tag: 'Blocked',
+  message: 'Pull request #8 is still open and uses this branch.',
+}
+const deleteBranchCutBlocked: PullRequestActionResult = {
+  _tag: 'Blocked',
+  message:
+    'GitHub showed more than 100 open pull requests with the branch name feature-7; we could not check them all for one that uses this branch, so nothing was deleted.',
+}
+const deleteBranchNoWrite: PullRequestActionResult = {
+  _tag: 'NotPermitted',
+  message: 'Your GitHub permissions on octo-org/octo-repo do not let you delete branch feature-7.',
+}
+const deleteBranchHeadMoved: PullRequestActionResult = { _tag: 'HeadMoved', headSha: pushedHead }
+
+const deleteBranchScenarios: ReadonlyArray<DeleteBranchScenario> = [
+  deleteBranchScenarioOf('done', { _tag: 'Done' }),
+  deleteBranchScenarioOf('branch already gone', { _tag: 'Done' }, { branchExists: false }),
+  deleteBranchScenarioOf('open pull request', deleteBranchOpenBlocked, { state: 'open' }),
+  deleteBranchScenarioOf('open pull request with a moved head', deleteBranchOpenBlocked, { state: 'open', headMoved: true }),
+  deleteBranchScenarioOf('no right with a moved head', deleteBranchNoWrite, { headMoved: true, permitted: false }),
+  deleteBranchScenarioOf('moved head', deleteBranchHeadMoved, { headMoved: true }),
+  deleteBranchScenarioOf('default branch', deleteBranchUnsafeBlocked, { branch: 'default' }),
+  deleteBranchScenarioOf('base branch', deleteBranchUnsafeBlocked, { branch: 'base' }),
+  deleteBranchScenarioOf('protected branch', deleteBranchProtectedBlocked, { protected: true }),
+  deleteBranchScenarioOf('used by another open pull request as head', deleteBranchHeadUsedBlocked, { usedAsHead: true }),
+  deleteBranchScenarioOf('used by another open pull request as base', deleteBranchBaseUsedBlocked, { usedAsBase: true }),
+  deleteBranchScenarioOf('cut head pull request list', deleteBranchCutBlocked, { headUsesCut: true }),
+  deleteBranchScenarioOf('cut base pull request list', deleteBranchCutBlocked, { baseUsesCut: true }),
+  deleteBranchScenarioOf('fork with a cut base pull request list', deleteBranchCutBlocked, { fork: true, forkBaseUsesCut: true }),
+  deleteBranchScenarioOf('fork used as head in the base repository', deleteBranchHeadUsedBlocked, { fork: true, forkBaseUsedAsHead: true }),
+  deleteBranchScenarioOf('fork with its own right', { _tag: 'Done' }, { fork: true }),
+]
+
+const deleteBranchGitHubReplays = (world: DeleteBranchWorld): ReadonlyArray<GraphqlReplay> => {
+  const branch = deleteBranchNameOf(world)
+  const headSha = world.headMoved ? pushedHead : seenHead
+  const repositoryId = world.fork ? deleteBranchForkRepositoryId : deleteBranchRepositoryId
+  const headRepositorySlug = world.fork ? 'grace/octo-repo' : 'octo-org/octo-repo'
+  const replays: Array<GraphqlReplay> = [
+    {
+      _tag: 'Answer',
+      data: {
+        repository: {
+          pullRequest: {
+            state: world.state.toUpperCase(),
+            headRefName: branch,
+            baseRefName: 'main',
+            headRefOid: headSha,
+            headRepository: {
+              id: repositoryId,
+              nameWithOwner: headRepositorySlug,
+              viewerPermission: world.permitted ? 'WRITE' : 'READ',
+            },
+          },
+        },
+      },
+    },
+  ]
+  if (world.state === 'open' || world.branch === 'base' || !world.permitted) {
+    return replays
+  }
+  replays.push({
+    _tag: 'Answer',
+    data: {
+      node: {
+        __typename: 'Repository',
+        defaultBranchRef: world.branch === 'default' ? { name: branch } : { name: 'main' },
+        ref: world.branchExists
+          ? {
+              target: { oid: headSha },
+              refUpdateRule: { allowsDeletions: !world.protected },
+            }
+          : null,
+        headUses: {
+          pageInfo: { hasNextPage: world.headUsesCut },
+          nodes: world.usedAsHead ? [{ number: 8, headRepository: { id: repositoryId } }] : [],
+        },
+        baseUses: {
+          pageInfo: { hasNextPage: world.baseUsesCut },
+          nodes: world.usedAsBase ? [{ number: 8 }] : [],
+        },
+      },
+    },
+  })
+  if (
+    world.branch === 'default' ||
+    !world.branchExists ||
+    world.headMoved ||
+    world.protected ||
+    world.usedAsHead ||
+    world.headUsesCut ||
+    world.usedAsBase ||
+    world.baseUsesCut
+  ) {
+    return replays
+  }
+  if (world.fork) {
+    replays.push({
+      _tag: 'Answer',
+      data: {
+        repository: {
+          headUses: {
+            pageInfo: { hasNextPage: world.forkBaseUsesCut },
+            nodes: world.forkBaseUsedAsHead ? [{ number: 8, headRepository: { id: repositoryId } }] : [],
+          },
+        },
+      },
+    })
+    if (world.forkBaseUsedAsHead || world.forkBaseUsesCut) {
+      return replays
+    }
+  }
+  replays.push({ _tag: 'Answer', data: { updateRefs: { clientMutationId: null } } })
+  return replays
+}
+
+const settledDeleteBranch = (strategy: ForgeStrategy) =>
+  Effect.gen(function* () {
+    const settled = yield* Effect.result(strategy.runAction(target, deleteBranch))
+    if (settled._tag === 'Failure') {
+      throw new Error(`delete-branch failed unexpectedly: ${settled.failure._tag}`)
+    }
+    return settled.success
+  })
+
+const gitHubDeleteBranchAnswer = (world: DeleteBranchWorld) =>
+  Effect.gen(function* () {
+    const replays = deleteBranchGitHubReplays(world)
+    let next = 0
+    const replaying = makeReplayingGitHubPort({
+      viewer: 'ada',
+      answer: () => {
+        const replay = replays[next]
+        next += 1
+        return (
+          replay ?? {
+            _tag: 'Failure',
+            error: new GitHubRequestFailed({ host: target.host, status: 400, message: `Unexpected GitHub call ${next}` }),
+          }
+        )
+      },
+    })
+    return yield* settledDeleteBranch(yield* makeGitHubStrategy(replaying.port))
+  })
+
+const inMemoryDeleteBranchAnswer = (world: DeleteBranchWorld) => {
+  const branch = deleteBranchNameOf(world)
+  const forge = makeInMemoryForgeStrategy({
+    viewer: 'ada',
+    capabilities: { actions: [...ALL_ACTIONS], mergeMethods: ['squash'] },
+    details: [
+      makePullRequestDetail({
+        number: 7,
+        state: world.state,
+        headSha: world.headMoved ? pushedHead : seenHead,
+        headBranch: branch,
+        baseBranch: 'main',
+        isCrossRepository: world.fork,
+        headRepositoryOwner: world.fork ? 'grace' : 'octo-org',
+        headRepository: world.fork ? 'grace/octo-repo' : 'octo-org/octo-repo',
+        headBranchExists: world.branchExists,
+        mergedAt: world.state === 'merged' ? '2026-12-13T10:00:00Z' : null,
+        closedAt: world.state === 'open' ? null : '2026-12-13T10:00:00Z',
+        merge: {
+          status: 'clean',
+          allowedMergeMethods: ['squash'],
+          defaultMergeMethod: 'squash',
+          viewerPermissions: world.permitted ? ['delete-branch'] : [],
+          autoMergeAllowed: true,
+        },
+      }),
+    ],
+    branchDeletions: [
+      {
+        pullRequest: target,
+        branchExists: world.branchExists,
+        defaultBranch: world.branch === 'default' ? branch : 'main',
+        protected: world.protected,
+        headUses: world.usedAsHead ? [8] : [],
+        baseUses: world.usedAsBase ? [8] : [],
+        headUsesCut: world.headUsesCut,
+        baseUsesCut: world.baseUsesCut,
+        baseHeadUses: world.forkBaseUsedAsHead ? [8] : [],
+        baseHeadUsesCut: world.forkBaseUsesCut,
+      },
+    ],
+  })
+  return settledDeleteBranch(forge.strategy)
+}
+
+describe('the in-memory forge answers delete-branch as the GitHub strategy does', () => {
+  for (const scenario of deleteBranchScenarios) {
+    it.effect(`${scenario.name}: same outcome`, () =>
+      Effect.gen(function* () {
+        const gitHub = yield* gitHubDeleteBranchAnswer(scenario.world)
+        const inMemory = yield* inMemoryDeleteBranchAnswer(scenario.world)
+        expect(gitHub).toEqual(scenario.expected)
+        expect(inMemory).toEqual(scenario.expected)
       }),
     )
   }

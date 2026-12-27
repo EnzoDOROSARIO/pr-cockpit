@@ -53,10 +53,6 @@ export const makePullRequestActions: Effect.Effect<PullRequestActionsShape, neve
         yield* announceActedOn(pullRequest)
         return { _tag: 'NotPermitted', message: refusal } satisfies PullRequestActionOutput
       }
-      if (action._tag === 'delete-branch' && !detail.headBranchExists) {
-        yield* announceActedOn(pullRequest)
-        return { _tag: 'Done' } satisfies PullRequestActionOutput
-      }
       const expectedHeadSha = action._tag === 'merge' || action._tag === 'enable-auto-merge' || action._tag === 'delete-branch' ? action.expectedHeadSha : null
       if (expectedHeadSha !== null && detail.headSha !== expectedHeadSha) {
         yield* announceActedOn(pullRequest)

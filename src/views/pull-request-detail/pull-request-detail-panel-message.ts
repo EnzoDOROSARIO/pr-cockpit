@@ -115,6 +115,7 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   CompletedFocusFileTree: {},
   CompletedFocusDiffLine: { path: Schema.String, found: Schema.Boolean },
   CompletedFocusFileHead: {},
+  CompletedFocusAfterDeleteBranch: {},
   TickedDetailTimer: {},
   TickedChecksTimer: {},
   ClickedRefresh: {},

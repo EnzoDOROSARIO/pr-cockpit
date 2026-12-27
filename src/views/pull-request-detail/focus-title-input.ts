@@ -3,6 +3,7 @@ import { HtmlCommand } from '@effect/ui/html'
 import { Effect, Option, Schema } from 'effect'
 import { focusIsFree } from '../pull-request-review/focus-quick-approval.ts'
 import type { FocusDocument, FocusNode } from '../pull-request-review/focus-quick-approval.ts'
+import { PullRequestTitleAreaRef } from '../pull-request-actions/delete-branch-focus.ts'
 import { TitleEditInputRef } from './pull-request-title-editor.ts'
 
 const TITLE_EDIT_ATTRIBUTES = ['data-pr-title-edit-button', 'data-pr-title-input', 'data-pr-title-cancel', 'data-pr-title-save'] as const
@@ -23,6 +24,24 @@ const isInTitleEditor = (node: FocusNode, panelKey: string): boolean => {
 }
 
 export const titleEditFocusIsFree = (panelKey: string, document: FocusDocument): boolean => focusIsFree(document, node => isInTitleEditor(node, panelKey))
+
+export const titleAreaFocusIsFree = (document: FocusDocument): boolean => focusIsFree(document)
+
+export const FocusTitleAreaIfFree = Command.make('pr-cockpit/FocusTitleAreaIfFree', { args: { panelKey: Schema.String } }, ({ panelKey }) =>
+  Effect.gen(function* () {
+    const ref = PullRequestTitleAreaRef.at(panelKey)
+    const measured = yield* HtmlCommand.Measure.make({ ref }).effect
+    if (Option.isNone(measured)) {
+      return { found: false, focused: false }
+    }
+    const document = globalThis.document
+    if (document === undefined || !titleAreaFocusIsFree(document)) {
+      return { found: true, focused: false }
+    }
+    const result = yield* HtmlCommand.Focus.make({ ref }).effect
+    return { found: result.found, focused: result.found }
+  }),
+)
 
 export const FocusTitleInputIfFree = Command.make('pr-cockpit/FocusTitleInputIfFree', { args: { panelKey: Schema.String } }, ({ panelKey }) =>
   Effect.gen(function* () {

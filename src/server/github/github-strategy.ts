@@ -752,7 +752,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     return answer
   })
 
-  const sendMutation = Effect.fnUntraced(function* (
+  const sendMutationOutcome = Effect.fnUntraced(function* (
     pullRequest: PullRequestTarget,
     what: { readonly name: string; readonly lost: string },
     mutation: string,
@@ -781,13 +781,19 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
         ...(words === '' ? null : { words }),
       } as const
     }
-    if (refusal._tag === 'NotFound') {
-      return yield* new ForgePullRequestNotFound({
-        pullRequest,
-        message: `GitHub shows no pull request ${host}/${pullRequest.repository}#${pullRequest.number}: ${refusal.message}`,
-      })
-    }
     return refusal
+  })
+
+  const sendMutation = Effect.fnUntraced(function* (...sending: Parameters<typeof sendMutationOutcome>) {
+    const outcome = yield* sendMutationOutcome(...sending)
+    if (outcome._tag !== 'NotFound') {
+      return outcome
+    }
+    const [pullRequest] = sending
+    return yield* new ForgePullRequestNotFound({
+      pullRequest,
+      message: `GitHub shows no pull request ${host}/${pullRequest.repository}#${pullRequest.number}: ${outcome.message}`,
+    })
   })
 
   const runMutation = Effect.fnUntraced(function* (...sending: Parameters<typeof sendMutation>) {
@@ -796,7 +802,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
   })
 
   const viewedFilesContext: GitHubViewedFilesContext = { runReadQuery, sendMutation, readActionTarget, unreadableAnswer, missingPullRequest }
-  const branchDeletionContext: GitHubBranchDeletionContext = { runReadQuery, sendMutation, unreadableAnswer, missingPullRequest }
+  const branchDeletionContext: GitHubBranchDeletionContext = { runReadQuery, sendMutation: sendMutationOutcome, unreadableAnswer, missingPullRequest }
 
   const revertContext: GitHubRevertContext = {
     host,

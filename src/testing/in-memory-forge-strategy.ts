@@ -69,6 +69,20 @@ import type { InMemoryCommit, InMemoryPullRequestCommits } from './in-memory-pul
 import { applyInMemoryReviewWrite } from './in-memory-review-writes.ts'
 import { applyInMemoryFileViewedWrite, noInMemoryViewedFiles, readInMemoryViewedFiles } from './in-memory-viewed-files.ts'
 
+export interface InMemoryBranchDeletion {
+  readonly pullRequest: PullRequestTarget
+  readonly branchExists?: boolean
+  readonly headSha?: string
+  readonly defaultBranch?: string | null
+  readonly protected?: boolean
+  readonly headUses?: ReadonlyArray<number>
+  readonly baseUses?: ReadonlyArray<number>
+  readonly headUsesCut?: boolean
+  readonly baseUsesCut?: boolean
+  readonly baseHeadUses?: ReadonlyArray<number>
+  readonly baseHeadUsesCut?: boolean
+}
+
 export interface InMemoryForgeOptions {
   readonly host?: string
   readonly sshOnlyHosts?: ReadonlyArray<string>
@@ -76,6 +90,7 @@ export interface InMemoryForgeOptions {
   readonly capabilities?: ForgeCapabilities
   readonly viewer: string | ForgeError
   readonly pullRequests?: ReadonlyArray<PullRequestListEntry>
+  readonly branchDeletions?: ReadonlyArray<InMemoryBranchDeletion>
   /** Numbers of pull requests whose review is requested from a team of the viewer: as on GitHub, only a search for review requests tells. */
   readonly teamReviewRequests?: ReadonlyArray<number>
   readonly failSearch?: (request: PullRequestSearchRequest) => ForgeError | undefined
@@ -723,23 +738,76 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       return done
     }
     if (action._tag === 'delete-branch') {
-      if (detail.headSha !== action.expectedHeadSha) {
-        return { _tag: 'HeadMoved', headSha: detail.headSha } satisfies PullRequestActionResult
-      }
       if (detail.state === 'open') {
         return {
           _tag: 'Blocked',
-          message: `In-memory forge: ${slug}#${detail.number} is still open`,
+          message: `Close or merge pull request #${detail.number} before deleting its source branch.`,
         } satisfies PullRequestActionResult
+      }
+      const headRepositorySlug = detail.headRepository ?? slug
+      if (detail.headRepository === null || detail.headRepository === '' || detail.headBranch === '' || detail.headSha === '') {
+        return {
+          _tag: 'Blocked',
+          message: `GitHub did not report a complete source branch for pull request #${detail.number}.`,
+        } satisfies PullRequestActionResult
+      }
+      const unsafeBranch = 'The source branch is a default or base branch and cannot be deleted here.'
+      if (detail.headBranch === detail.baseBranch) {
+        return { _tag: 'Blocked', message: unsafeBranch } satisfies PullRequestActionResult
       }
       if (!may.includes('delete-branch')) {
         return {
           _tag: 'NotPermitted',
-          message: 'In-memory forge: the viewer may not delete the branch of this pull request',
+          message: `Your GitHub permissions on ${headRepositorySlug} do not let you delete branch ${detail.headBranch}.`,
         } satisfies PullRequestActionResult
       }
-      if (!detail.headBranchExists) {
+      const branchDeletion = options.branchDeletions?.find(entry => pullRequestTargetKey(entry.pullRequest) === key)
+      if (!(branchDeletion?.branchExists ?? detail.headBranchExists)) {
         return done
+      }
+      const defaultBranch = branchDeletion?.defaultBranch === undefined ? 'main' : branchDeletion.defaultBranch
+      if (defaultBranch === null || detail.headBranch === defaultBranch) {
+        return { _tag: 'Blocked', message: unsafeBranch } satisfies PullRequestActionResult
+      }
+      const branchSha = branchDeletion?.headSha ?? detail.headSha
+      if (branchSha === '') {
+        return {
+          _tag: 'Blocked',
+          message: `GitHub did not report the commit of branch ${detail.headBranch} in ${headRepositorySlug}; nothing was deleted.`,
+        } satisfies PullRequestActionResult
+      }
+      if (branchSha !== action.expectedHeadSha) {
+        return { _tag: 'HeadMoved', headSha: branchSha } satisfies PullRequestActionResult
+      }
+      if (branchDeletion?.protected === true) {
+        return {
+          _tag: 'Blocked',
+          message: `Branch protection on ${headRepositorySlug} does not allow ${detail.headBranch} to be deleted.`,
+        } satisfies PullRequestActionResult
+      }
+      const firstHeadUse = branchDeletion?.headUses?.[0]
+      if (firstHeadUse !== undefined) {
+        return { _tag: 'Blocked', message: `Pull request #${firstHeadUse} is still open and uses this branch.` } satisfies PullRequestActionResult
+      }
+      const cutMessage = `GitHub showed more than 100 open pull requests with the branch name ${detail.headBranch}; we could not check them all for one that uses this branch, so nothing was deleted.`
+      if (branchDeletion?.headUsesCut === true) {
+        return { _tag: 'Blocked', message: cutMessage } satisfies PullRequestActionResult
+      }
+      const firstBaseUse = branchDeletion?.baseUses?.[0]
+      if (firstBaseUse !== undefined) {
+        return { _tag: 'Blocked', message: `Pull request #${firstBaseUse} is still open and uses this branch.` } satisfies PullRequestActionResult
+      }
+      if (branchDeletion?.baseUsesCut === true) {
+        return { _tag: 'Blocked', message: cutMessage } satisfies PullRequestActionResult
+      }
+      if (headRepositorySlug.toLowerCase() !== slug.toLowerCase()) {
+        const firstBaseHeadUse = branchDeletion?.baseHeadUses?.[0]
+        if (firstBaseHeadUse !== undefined) {
+          return { _tag: 'Blocked', message: `Pull request #${firstBaseHeadUse} is still open and uses this branch.` } satisfies PullRequestActionResult
+        }
+        if (branchDeletion?.baseHeadUsesCut === true) {
+          return { _tag: 'Blocked', message: cutMessage } satisfies PullRequestActionResult
+        }
       }
       const now = yield* DateTime.now
       details.set(key, { ...detail, headBranchExists: false, updatedAt: now })

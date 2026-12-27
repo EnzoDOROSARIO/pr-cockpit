@@ -7,10 +7,12 @@ import { Schema } from 'effect'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import { repositorySlug } from '../../domain/forge-repository.ts'
-import { PullRequestTarget } from '../../domain/pull-request-target.ts'
+import { PullRequestTarget, pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import { css } from '../design/css.ts'
 
 export const DELETE_BRANCH_DIALOG_ID = 'pull-request-delete-branch'
+
+export const deleteBranchDialogIdOf = (panelKey: string): string => `${DELETE_BRANCH_DIALOG_ID}-${panelKey.replaceAll(/[^A-Za-z0-9_-]+/gu, '-')}`
 
 export const DeleteBranchDialogState = Schema.Struct({
   pullRequest: PullRequestTarget,
@@ -57,10 +59,15 @@ export const DeleteBranchDialog = <M>(
   options: { readonly dialog: DeleteBranchDialogState; readonly messages: DeleteBranchDialogMessages<M> },
 ) => {
   const { dialog, messages } = options
+  const panelKey = pullRequestTargetKey(dialog.pullRequest)
   return Dialog(h, {
     key: DELETE_BRANCH_DIALOG_ID,
-    props: { open: true, id: DELETE_BRANCH_DIALOG_ID, modal: true },
-    onEmit: { RequestedOpen: () => undefined, RequestedClose: () => messages.cancelled, Settled: () => undefined },
+    props: { open: true, id: deleteBranchDialogIdOf(panelKey), modal: true, disablePointerDismissal: true },
+    onEmit: {
+      RequestedOpen: () => undefined,
+      RequestedClose: ({ reason }) => (reason === 'outside-press' ? undefined : messages.cancelled),
+      Settled: () => undefined,
+    },
     view: kitDialog =>
       h.div.attr('data-pr-delete-branch-dialog', `${dialog.pullRequest.repository}#${dialog.pullRequest.number}`).children(
         kitDialog
@@ -80,9 +87,8 @@ export const DeleteBranchDialog = <M>(
                         kitDialog.title(h.h2.class(dialogClasses.title)).children(`Delete branch ${dialog.branch}?`),
                         closeButton(h, { onPress: messages.cancelled }),
                       ),
-                    h.p
-                      .class(styles.text)
-                      .attr('data-pr-delete-branch-description', '')
+                    kitDialog
+                      .description(h.p.class(styles.text).attr('data-pr-delete-branch-description', ''))
                       .children(`This deletes ${dialog.branch} from ${dialog.headRepository}. Local branches and worktrees are not changed.`),
                     h.div
                       .class(dialogClasses.actions)

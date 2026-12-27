@@ -4,6 +4,7 @@ import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { phoneTargets } from '@notrecode/web-plugin/design'
 import { panelClasses } from '@notrecode/web-plugin/panel'
 import { PULL_REQUEST_TITLE_MAX_LENGTH } from '../../domain/pull-request-text-edit.ts'
+import { PullRequestTitleAreaRef } from '../pull-request-actions/delete-branch-focus.ts'
 import { css } from '../design/css.ts'
 import { gotTitleEditMessage } from './pull-request-detail-panel-message.ts'
 import type { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
@@ -102,6 +103,7 @@ export const PullRequestTitleHeader = <C extends View.Children<PullRequestDetail
     readonly detailTitle: string
     readonly viewerMayEdit: boolean
     readonly titleEdit: TitleEditState
+    readonly titleAreaFinalFocus?: string | null
     readonly leading?: C
     readonly actions?: C
   },
@@ -110,6 +112,7 @@ export const PullRequestTitleHeader = <C extends View.Children<PullRequestDetail
   const shownTitle = shownTitleOf(titleEdit, options.detailTitle)
   const editor = titleEdit.editor
   const saving = titleEdit.saving !== null
+  const finalFocus = options.titleAreaFinalFocus ?? null
   const editButton =
     editor === null &&
     options.viewerMayEdit &&
@@ -139,6 +142,7 @@ export const PullRequestTitleHeader = <C extends View.Children<PullRequestDetail
             .attr('autocomplete', 'off')
             .attr('maxlength', String(PULL_REQUEST_TITLE_MAX_LENGTH))
             .attr('data-pr-title-input', panelKey)
+            .attr('data-final-focus', finalFocus ?? undefined)
             .value(editor.draft)
             .on('input', ({ value }) => gotTitleEditMessage(TitleEditMessage.TypedTitle({ text: value })))
             .on(
@@ -208,6 +212,9 @@ export const PullRequestTitleHeader = <C extends View.Children<PullRequestDetail
         )
   return h.header
     .attr('data-panel-header', '')
+    .attr('tabindex', '-1')
+    .attr('data-final-focus', finalFocus !== null && editor === null ? finalFocus : undefined)
+    .ref(PullRequestTitleAreaRef.at(panelKey))
     .class(panelClasses.header)
     .children(
       h.span.class(panelClasses.grip).attr('data-grip', 'tab').attr('aria-hidden', 'true'),

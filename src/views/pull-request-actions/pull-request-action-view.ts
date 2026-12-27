@@ -159,8 +159,7 @@ const OutcomeNote = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>)
         .attr('data-pr-action-outcome', 'failed')
         .children(
           h.p.class(styles.refusal).attr('role', 'alert').children(message),
-          !unknownResult &&
-            h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', options.messages.clickedRetry).children('Retry'),
+          !unknownResult && h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', options.messages.clickedRetry).children('Retry'),
         )
     }
     case 'HandedOff':

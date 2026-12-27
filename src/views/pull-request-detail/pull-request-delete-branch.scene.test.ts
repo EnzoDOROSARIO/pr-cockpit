@@ -1,3 +1,4 @@
+import { HtmlCommand } from '@effect/ui/html'
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Locator } from '@effect/ui/testing'
 import { Dialog, DialogEvents } from '@effect/ui-kit'
@@ -7,8 +8,10 @@ import type { ForgeCapabilities } from '../../domain/forge-capabilities.ts'
 import { ForgeHost } from '../../domain/forge-repository.ts'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
+import { pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import { makePullRequestActivity, makePullRequestCheck, makePullRequestDetail, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
 import type { PullRequestDetailOverrides } from '../../testing/pull-request-fixtures.ts'
+import { DELETE_BRANCH_DIALOG_ID, deleteBranchDialogIdOf } from '../pull-request-actions/delete-branch-dialog.ts'
 import { PULL_REQUEST_ACTIONS_MENU_ID } from '../pull-request-actions/pull-request-actions-menu.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import { makeFoundChecksPage, makeFoundDetailPage, settleActivityRead, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
@@ -21,10 +24,13 @@ import {
   ReadPullRequestPanelParams,
   RunPullRequestAction,
 } from './pull-request-detail-panel.ts'
+import { FocusTitleAreaIfFree } from './focus-title-input.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { writePullRequestPanelParams } from './pull-request-panel-params.ts'
 
 const target = makePullRequestTarget(7)
+const panelKey = pullRequestTargetKey(target)
+const finalFocusId = deleteBranchDialogIdOf(panelKey)
 const seenHead = 'df52a2691ec8df8e545c0762920b09795c74d3d2'
 const pushedHead = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567'
 const detailTimer = 'pull-request-detail-timer:"github.com/octo-org/octo-repo#7"'
@@ -95,11 +101,26 @@ const openDeleteDialog = (s: PanelScene) =>
     .expect(dialog)
     .toExist()
 
+const titleAreaFocusPanelKey = (s: PanelScene): string | undefined => {
+  const args = s.current.pending.find(entry => entry.command.name === 'pr-cockpit/FocusTitleAreaIfFree')?.command.args
+  if (typeof args !== 'object' || args === null || !('panelKey' in args)) {
+    return undefined
+  }
+  return typeof args.panelKey === 'string' ? args.panelKey : undefined
+}
+
+const settleFocus = (s: PanelScene): PanelScene =>
+  s.current.pending.some(entry => entry.command.name === 'pr-cockpit/FocusTitleAreaIfFree')
+    ? s.resolve(FocusTitleAreaIfFree, { found: true, focused: true })
+    : s
+
 const settleAfterAction = (s: PanelScene, detail: PullRequestDetail) =>
-  settleDetailReads(s, {
-    detail: makeFoundDetailPage(detail, undefined, capabilities),
-    checks: makeFoundChecksPage([makePullRequestCheck()], detail.headSha),
-  })
+  settleFocus(
+    settleDetailReads(s, {
+      detail: makeFoundDetailPage(detail, undefined, capabilities),
+      checks: makeFoundChecksPage([makePullRequestCheck()], detail.headSha),
+    }),
+  )
 
 const refresh = (s: PanelScene, detail: PullRequestDetail) =>
   s
@@ -146,11 +167,27 @@ describe('Delete branch from the detail panel', () => {
     }),
   )
 
+  it.effect('hides the entry after a partial detail that says the branch is gone, and the next good read brings it back', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneWith({ detail: deleteDetail({ headBranchExists: false }) })
+      s.expect(button('More pull request actions')).toBeAbsent()
+      refresh(s, deleteDetail({ headBranchExists: true }))
+        .expect(button('More pull request actions'))
+        .toExist()
+    }),
+  )
+
   it.effect('opens the confirmation window with the pinned branch and head repository, and Cancel closes it without sending anything', () =>
     Effect.gen(function* () {
       const s = yield* sceneWith({ detail: deleteDetail({ headBranch: 'feat/cleanup' }) })
       const opened = openDeleteDialog(s)
+      const descriptionId = opened.all(description)[0]?.attrs?.id
+      expect(descriptionId).toBeTruthy()
       opened
+        .expect(Locator.tag('dialog'))
+        .toHaveAttribute('id', finalFocusId)
+        .expect(Locator.tag('dialog'))
+        .toHaveAttribute('aria-describedby', descriptionId ?? '')
         .expect(Locator.text('Delete branch feat/cleanup?'))
         .toExist()
         .expect(description)
@@ -160,8 +197,29 @@ describe('Delete branch from the detail panel', () => {
         .expect(confirm)
         .toHaveAttribute('class', 'button-danger')
       opened.click(cancel).expect(dialog).toBeAbsent()
+      opened
+        .expect(button('More pull request actions'))
+        .toHaveAttribute('data-final-focus', finalFocusId)
+        .expect(Locator.attr('data-panel-header'))
+        .toHaveAttribute('data-final-focus', false)
       expectNoDeleteAction(opened)
     }),
+  )
+
+  it.effect(
+    'keeps the confirmation window open on a press outside, and Escape closes it without sending anything and returns focus to the actions button',
+    () =>
+      Effect.gen(function* () {
+        const s = yield* sceneWith()
+        const pressed = openDeleteDialog(s)
+        pressed.childEmit(Dialog, DELETE_BRANCH_DIALOG_ID, DialogEvents.RequestedClose({ reason: 'outside-press' }))
+        pressed.expect(dialog).toExist().expect(Locator.text('Delete branch merge-queue?')).toExist()
+        expectNoDeleteAction(pressed)
+
+        pressed.childEmit(Dialog, DELETE_BRANCH_DIALOG_ID, DialogEvents.RequestedClose({ reason: 'escape-key' }))
+        pressed.expect(dialog).toBeAbsent().expect(button('More pull request actions')).toHaveAttribute('data-final-focus', finalFocusId)
+        expectNoDeleteAction(pressed)
+      }),
   )
 
   it.effect('deletes pinned to the head commit shown, shows Deleting branch... while running, then Branch deleted and removes the entry', () =>
@@ -187,6 +245,61 @@ describe('Delete branch from the detail panel', () => {
         .toHaveText('Branch deleted')
       const settled = settleAfterAction(running, deleteDetail({ headBranchExists: false }))
       settled.expect(button('More pull request actions')).toBeAbsent()
+    }),
+  )
+
+  it.effect('moves focus to the title area when the deletion removes the actions button', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneWith()
+      const opened = openDeleteDialog(s)
+      const action = deleteAction()
+      const answered = opened
+        .click(confirm)
+        .expectExact(RunPullRequestAction.make({ pullRequest: target, action }))
+        .resolve(RunPullRequestAction, PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ pullRequest: target, action, output: { _tag: 'Done' } }))
+      answered.expect(outcome).toHaveText('Branch deleted')
+      const settled = settleDetailReads(answered, {
+        detail: makeFoundDetailPage(deleteDetail({ headBranchExists: false }), undefined, capabilities),
+        checks: makeFoundChecksPage([makePullRequestCheck()], seenHead),
+      })
+      settled
+        .expect(button('More pull request actions'))
+        .toBeAbsent()
+        .expect(Locator.attr('data-panel-header'))
+        .toHaveAttribute('data-final-focus', finalFocusId)
+        .expect(Locator.attr('data-panel-header'))
+        .toHaveAttribute('tabindex', '-1')
+      expect(titleAreaFocusPanelKey(settled)).toBe(panelKey)
+      expectNoDeleteAction(settled)
+      settleFocus(settled).expect(button('More pull request actions')).toBeAbsent()
+    }),
+  )
+
+  it.effect('keeps the title field when the deletion ends while the title is being edited, without stealing its focus', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneWith({ detail: deleteDetail({ viewerMayEdit: true }) })
+      const editing = s.click(button('Edit title')).resolve(HtmlCommand.Focus, { found: true })
+      const opened = openDeleteDialog(editing)
+      const action = deleteAction()
+      const sent = opened
+        .click(confirm)
+        .expectExact(RunPullRequestAction.make({ pullRequest: target, action }))
+        .resolve(RunPullRequestAction, PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ pullRequest: target, action, output: { _tag: 'Done' } }))
+      const settled = settleDetailReads(sent, {
+        detail: makeFoundDetailPage(deleteDetail({ viewerMayEdit: true, headBranchExists: false }), undefined, capabilities),
+        checks: makeFoundChecksPage([makePullRequestCheck()], seenHead),
+      })
+      settled
+        .expect(button('More pull request actions'))
+        .toBeAbsent()
+        .expect(Locator.attr('data-panel-header'))
+        .toHaveAttribute('data-final-focus', false)
+        .expect(Locator.attr('data-pr-title-input'))
+        .toHaveAttribute('data-final-focus', finalFocusId)
+        .expect(Locator.attr('data-pr-title-input'))
+        .toHaveValue('Add the merge queue')
+      expect(titleAreaFocusPanelKey(settled)).toBe(panelKey)
+      settled.resolve(FocusTitleAreaIfFree, { found: true, focused: false }).expect(Locator.attr('data-pr-title-input')).toHaveValue('Add the merge queue')
     }),
   )
 

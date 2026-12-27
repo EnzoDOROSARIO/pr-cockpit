@@ -1,12 +1,15 @@
 import { describe, expect, it } from '@effect/vitest'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
+import { pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import { makePullRequestDetail, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
 import {
   deleteBranchActionOfDialog,
   deleteBranchDialogClosesOnRefresh,
+  deleteBranchDialogIdOf,
   deleteBranchHeadRepositoryOf,
   openedDeleteBranchDialog,
 } from './delete-branch-dialog.ts'
+import { PullRequestActionsButtonRef, PullRequestTitleAreaRef } from './delete-branch-focus.ts'
 
 const target = makePullRequestTarget(7)
 const head = 'df52a2691ec8df8e545c0762920b09795c74d3d2'
@@ -53,5 +56,15 @@ describe('the delete branch dialog state', () => {
     expect(deleteBranchDialogClosesOnRefresh(detailOf({ state: 'closed' }))).toBe(false)
     expect(deleteBranchDialogClosesOnRefresh(detailOf({ headBranchExists: false }))).toBe(true)
     expect(deleteBranchDialogClosesOnRefresh(detailOf({ state: 'open' }))).toBe(true)
+  })
+
+  it('keys the actions button, title area and final focus per pull request', () => {
+    const other = makePullRequestTarget(8)
+    const key = pullRequestTargetKey(target)
+    const otherKey = pullRequestTargetKey(other)
+    expect(PullRequestActionsButtonRef.at(key).key).not.toBe(PullRequestActionsButtonRef.at(otherKey).key)
+    expect(PullRequestTitleAreaRef.at(key).key).not.toBe(PullRequestTitleAreaRef.at(otherKey).key)
+    expect(deleteBranchDialogIdOf(key)).not.toBe(deleteBranchDialogIdOf(otherKey))
+    expect(deleteBranchDialogIdOf(key)).toContain('octo-org-octo-repo-7')
   })
 })

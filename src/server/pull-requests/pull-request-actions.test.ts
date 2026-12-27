@@ -366,7 +366,9 @@ describe('PullRequestActions.run', () => {
       const after = yield* server.details.detail(target)
       expect(after._tag === 'Found' && after.detail.headBranchExists).toBe(false)
       expect(yield* server.actions.run({ pullRequest: target, action: deleteBranch })).toEqual({ _tag: 'Done' })
-      expect(forge.actionRuns()).toHaveLength(1)
+      expect(forge.actionRuns()).toHaveLength(2)
+      const again = yield* server.details.detail(target)
+      expect(again._tag === 'Found' && again.detail.headBranchExists).toBe(false)
 
       const open = yield* serverWith({
         capabilities,
@@ -376,6 +378,39 @@ describe('PullRequestActions.run', () => {
         _tag: 'NotPermitted',
         message: '#7 is still open: close or merge it before deleting its branch.',
       })
+    }),
+  )
+
+  it.effect('asks the forge even when the detail says the branch is gone, and answers Done when it is really gone', () =>
+    Effect.gen(function* () {
+      const capabilities = { actions: ['delete-branch'] as const, mergeMethods: ['squash'] as const }
+      const deleteBranch = PullRequestAction.cases['delete-branch'].make({ expectedHeadSha: head })
+      const merge = {
+        status: 'clean' as const,
+        allowedMergeMethods: ['squash'] as const,
+        defaultMergeMethod: 'squash' as const,
+        viewerPermissions: ['delete-branch'] as const,
+        autoMergeAllowed: true,
+      }
+      const partial = yield* serverWith({
+        capabilities,
+        details: [sevenWith({ state: 'merged', mergedAt: '2026-12-13T10:00:00Z', headBranchExists: false, merge })],
+      })
+      partial.forge.answerNextAction({ _tag: 'Blocked', message: 'The branch still exists.' })
+      expect(yield* partial.server.actions.run({ pullRequest: target, action: deleteBranch })).toEqual({
+        _tag: 'Blocked',
+        message: 'The branch still exists.',
+      })
+      expect(partial.forge.actionRuns()).toEqual([{ pullRequest: target, action: deleteBranch }])
+
+      const gone = yield* serverWith({
+        capabilities,
+        details: [sevenWith({ state: 'merged', mergedAt: '2026-12-13T10:00:00Z', headBranchExists: false, merge })],
+      })
+      expect(yield* gone.server.actions.run({ pullRequest: target, action: deleteBranch })).toEqual({ _tag: 'Done' })
+      expect(gone.forge.actionRuns()).toEqual([{ pullRequest: target, action: deleteBranch }])
+      const after = yield* gone.server.details.detail(target)
+      expect(after._tag === 'Found' && after.detail.headBranchExists).toBe(false)
     }),
   )
 
