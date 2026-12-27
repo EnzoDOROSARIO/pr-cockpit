@@ -8,6 +8,7 @@ import { RefetchReason } from '../../contracts/pull-request-refresh-contracts.ts
 import { MergeMethod } from '../../domain/forge-capabilities.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
+import { PullRequestActionsMenuMessage } from '../pull-request-actions/pull-request-actions-menu.ts'
 import { ChosenLinesMessage } from '../pull-request-handoff/chosen-lines-message.ts'
 import { ChangedImageMessage } from './changed-image-message.ts'
 import { PatchExpansionMessage } from './patch-expansion-message.ts'
@@ -80,6 +81,7 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   GotLabelsMessage: { message: LabelMessage },
   GotReactorMessage: { message: ReactorMessage },
   GotTitleEditMessage: { message: TitleEditMessage },
+  GotPullRequestActionsMenuMessage: { message: PullRequestActionsMenuMessage },
   GotHandoffMessage: { message: HandoffMessage },
   GotChosenLinesMessage: { message: ChosenLinesMessage },
   GotCommitsMessage: { message: CommitsMessage },
@@ -147,6 +149,9 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   },
 })
 export type PullRequestDetailPanelMessage = typeof PullRequestDetailPanelMessage.Type
+
+export const gotPullRequestActionsMenuMessage = (message: PullRequestActionsMenuMessage) =>
+  PullRequestDetailPanelMessage.GotPullRequestActionsMenuMessage({ message })
 
 export const gotViewedFilesMessage = (message: ViewedFilesMessage) => PullRequestDetailPanelMessage.GotViewedFilesMessage({ message })
 

@@ -865,15 +865,21 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
   })
 
   const runAction = Effect.fn('GitHubStrategy.runAction')(function* (pullRequest: PullRequestTarget, action: PullRequestAction) {
-    const result: PullRequestActionResult =
-      action._tag === 'merge'
-        ? yield* merge(pullRequest, action)
-        : action._tag === 'close'
-          ? yield* close(pullRequest)
-          : action._tag === 'reopen'
-            ? yield* reopen(pullRequest)
-            : yield* markReady(pullRequest)
-    return result
+    switch (action._tag) {
+      case 'merge':
+        return yield* merge(pullRequest, action)
+      case 'close':
+        return yield* close(pullRequest)
+      case 'reopen':
+        return yield* reopen(pullRequest)
+      case 'ready':
+        return yield* markReady(pullRequest)
+      case 'enable-auto-merge':
+      case 'disable-auto-merge':
+      case 'delete-branch':
+      case 'revert':
+        return yield* new ForgeRequestFailed({ host, message: `GitHub cannot run the ${action._tag} action from PR Cockpit yet.` })
+    }
   })
 
   const pullRequestActivity = Effect.fn('GitHubStrategy.pullRequestActivity')(function* (

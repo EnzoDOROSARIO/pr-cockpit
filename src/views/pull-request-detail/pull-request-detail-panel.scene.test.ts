@@ -545,8 +545,20 @@ describe('PullRequestDetailPanel scene', () => {
 
   it.effect('says where the pull request stands in its status line when no action is offered, in the place of the primary action', () =>
     Effect.gen(function* () {
-      const blocked = { status: 'blocked', allowedMergeMethods: ['squash'], defaultMergeMethod: 'squash', viewerPermissions: ['merge', 'ready'] } as const
-      const readOnly = { status: 'clean', allowedMergeMethods: ['squash'], defaultMergeMethod: 'squash', viewerPermissions: [] } as const
+      const blocked = {
+        status: 'blocked',
+        allowedMergeMethods: ['squash'],
+        defaultMergeMethod: 'squash',
+        viewerPermissions: ['merge', 'ready'],
+        autoMergeAllowed: true,
+      } as const
+      const readOnly = {
+        status: 'clean',
+        allowedMergeMethods: ['squash'],
+        defaultMergeMethod: 'squash',
+        viewerPermissions: [],
+        autoMergeAllowed: true,
+      } as const
       const cases = [
         { overrides: { mergeability: 'conflicting' }, checks: [], action: 'resolve', label: 'Has conflicts' },
         { overrides: {}, checks: [makePullRequestCheck({ status: 'failure' })], action: 'fix', label: 'Checks failing' },

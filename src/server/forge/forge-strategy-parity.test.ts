@@ -36,10 +36,17 @@ const actions: Readonly<Record<PullRequestAction['_tag'], PullRequestAction>> = 
   merge: PullRequestAction.cases.merge.make({ method: 'squash', expectedHeadSha: seenHead }),
   close: PullRequestAction.cases.close.make({}),
   reopen: PullRequestAction.cases.reopen.make({}),
+  'enable-auto-merge': PullRequestAction.cases['enable-auto-merge'].make({ method: 'squash', expectedHeadSha: seenHead }),
+  'disable-auto-merge': PullRequestAction.cases['disable-auto-merge'].make({}),
+  'delete-branch': PullRequestAction.cases['delete-branch'].make({ expectedHeadSha: seenHead }),
+  revert: PullRequestAction.cases.revert.make({}),
 }
 
-/** What GitHub answers when it accepts each action's mutation, as `runMutation` reads it. */
-const gitHubAccepts: Readonly<Record<PullRequestAction['_tag'], { readonly field: string; readonly data: unknown }>> = {
+const implementedActionTags = ['ready', 'merge', 'close', 'reopen'] as const
+type ImplementedActionTag = (typeof implementedActionTags)[number]
+
+/** What GitHub answers when it accepts each implemented action's mutation, as `runMutation` reads it. */
+const gitHubAccepts: Readonly<Record<ImplementedActionTag, { readonly field: string; readonly data: unknown }>> = {
   ready: { field: 'markPullRequestReadyForReview', data: { pullRequest: { isDraft: false } } },
   merge: { field: 'mergePullRequest', data: { pullRequest: { state: 'MERGED' } } },
   close: { field: 'closePullRequest', data: { pullRequest: { state: 'CLOSED' } } },
@@ -57,10 +64,10 @@ const worlds: ReadonlyArray<World> = (['open', 'closed', 'merged'] as const).fla
   [false, true].flatMap(isDraft => [false, true].flatMap(headMoved => [false, true].map(permitted => ({ state, isDraft, headMoved, permitted })))),
 )
 
-const ALL_ACTIONS: ReadonlyArray<ForgeAction> = ['merge', 'ready', 'close', 'reopen']
+const ALL_ACTIONS: ReadonlyArray<ForgeAction> = ['merge', 'ready', 'close', 'reopen', 'enable-auto-merge', 'disable-auto-merge', 'delete-branch', 'revert']
 
 /** The pull request as GitHub's action target query answers it, then its answer to the mutation, then the read again. */
-const gitHubReplays = (world: World, tag: PullRequestAction['_tag']): ReadonlyArray<GraphqlReplay> => {
+const gitHubReplays = (world: World, tag: ImplementedActionTag): ReadonlyArray<GraphqlReplay> => {
   const pullRequest = {
     id: 'PR_kwDOAbCdEf5xYz12',
     state: world.state.toUpperCase(),
@@ -78,7 +85,7 @@ const gitHubReplays = (world: World, tag: PullRequestAction['_tag']): ReadonlyAr
 const settledTag = (strategy: ForgeStrategy, action: PullRequestAction) =>
   Effect.map(Effect.result(strategy.runAction(target, action)), settled => (settled._tag === 'Success' ? settled.success._tag : settled.failure._tag))
 
-const gitHubAnswer = (world: World, tag: PullRequestAction['_tag']) =>
+const gitHubAnswer = (world: World, tag: ImplementedActionTag) =>
   Effect.gen(function* () {
     const replays = gitHubReplays(world, tag)
     let next = 0
@@ -93,7 +100,7 @@ const gitHubAnswer = (world: World, tag: PullRequestAction['_tag']) =>
     return yield* settledTag(yield* makeGitHubStrategy(replaying.port), actions[tag])
   })
 
-const inMemoryAnswer = (world: World, tag: PullRequestAction['_tag']) => {
+const inMemoryAnswer = (world: World, tag: ImplementedActionTag) => {
   const forge = makeInMemoryForgeStrategy({
     viewer: 'ada',
     capabilities: { actions: [...ALL_ACTIONS], mergeMethods: ['squash'] },
@@ -105,7 +112,13 @@ const inMemoryAnswer = (world: World, tag: PullRequestAction['_tag']) => {
         headSha: world.headMoved ? pushedHead : seenHead,
         mergedAt: world.state === 'merged' ? '2026-12-13T10:00:00Z' : null,
         closedAt: world.state === 'open' ? null : '2026-12-13T10:00:00Z',
-        merge: { status: 'clean', allowedMergeMethods: ['squash'], defaultMergeMethod: 'squash', viewerPermissions: world.permitted ? ALL_ACTIONS : [] },
+        merge: {
+          status: 'clean',
+          allowedMergeMethods: ['squash'],
+          defaultMergeMethod: 'squash',
+          viewerPermissions: world.permitted ? ALL_ACTIONS : [],
+          autoMergeAllowed: true,
+        },
       }),
     ],
   })
@@ -120,7 +133,7 @@ const describeWorld = (world: World) =>
  * strategy does, in the same order of checks (head, state, then the viewer's permission), whatever the pull request.
  */
 describe('the in-memory forge answers actions as the GitHub strategy does', () => {
-  for (const { _tag: tag } of Object.values(actions)) {
+  for (const tag of implementedActionTags) {
     it.effect(`${tag}: same outcome in every state`, () =>
       Effect.gen(function* () {
         const mismatches: Array<string> = []
@@ -132,6 +145,21 @@ describe('the in-memory forge answers actions as the GitHub strategy does', () =
           }
         }
         expect(mismatches).toEqual([])
+      }),
+    )
+  }
+
+  for (const tag of ['enable-auto-merge', 'disable-auto-merge', 'delete-branch', 'revert'] as const) {
+    it.effect(`${tag}: GitHub refuses it before any request until it is implemented there`, () =>
+      Effect.gen(function* () {
+        const replaying = makeReplayingGitHubPort({
+          viewer: 'ada',
+          answer: () => ({ _tag: 'Answer', data: {} }),
+        })
+        const strategy = yield* makeGitHubStrategy(replaying.port)
+        const failure = yield* Effect.flip(strategy.runAction(target, actions[tag]))
+        expect(failure._tag).toBe('ForgeRequestFailed')
+        expect(replaying.graphqlCalls()).toEqual([])
       }),
     )
   }

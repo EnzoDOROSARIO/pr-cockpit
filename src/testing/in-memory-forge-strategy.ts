@@ -46,6 +46,7 @@ import type { PullRequestFileViewedWrite, PullRequestViewedFilesReadRequest, Vie
 import { PullRequestTarget as PullRequestTargetSchema, pullRequestTargetKey, pullRequestTargetOf, repositoryOfTarget } from '../domain/pull-request-target.ts'
 import type { PullRequestTextEdit, PullRequestTextEditResult } from '../domain/pull-request-text-edit.ts'
 import type { PullRequestTarget } from '../domain/pull-request-target.ts'
+import { PullRequestNumber } from '../domain/pull-request.ts'
 import type { PullRequestAuthor, PullRequestLabel, PullRequestListEntry } from '../domain/pull-request.ts'
 import { ForgeCommitNotFound, ForgePullRequestNotFound, ForgeRepositoryNotFound, ForgeRequestFailed } from '../server/forge/forge-strategy.ts'
 import type {
@@ -277,6 +278,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
   const searches: Array<PullRequestSearchRequest> = []
   const filterOptionReads: Array<PullRequestFilterOptionsRequest> = []
   const hidden = new Set((options.hiddenRepositories ?? []).map(repositoryKey))
+  const listedPullRequests = [...(options.pullRequests ?? [])]
   const viewer = typeof options.viewer === 'string' ? Effect.succeed({ login: options.viewer }) : Effect.fail(options.viewer)
 
   const listPullRequests = (request: PullRequestSearchRequest) =>
@@ -288,9 +290,12 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
         return yield* failure
       }
       const inScope = new Set(request.repositories.map(repositoryKey))
-      const scoped = (options.pullRequests ?? [])
-        .filter(entry => inScope.has(repositoryKey(entry.repository)))
-        .map(entry => (options.teamReviewRequests?.includes(entry.number) === true ? asTeamReviewRequest(entry, request) : entry))
+      const scoped = listedPullRequests
+        .flatMap(entry =>
+          inScope.has(repositoryKey(entry.repository))
+            ? [options.teamReviewRequests?.includes(entry.number) === true ? asTeamReviewRequest(entry, request) : entry]
+            : [],
+        )
         .filter(entry => options.appliesFilters === false || matchesPullRequestFilters(entry, request.filters))
       const batches = cutRepositories(request.repositories, options.repositoriesPerSearch).map(repositories => {
         const keys = new Set(repositories.map(repositoryKey))
@@ -618,6 +623,8 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
 
   const applyAction = Effect.fnUntraced(function* (detail: PullRequestDetail, action: PullRequestAction) {
     const may = detail.merge.viewerPermissions
+    const key = pullRequestTargetKey(pullRequestTargetOf(detail))
+    const slug = repositorySlug(detail.repository)
     if (action._tag === 'ready') {
       if (!detail.isDraft) {
         return done
@@ -625,14 +632,14 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       if (!may.includes('ready')) {
         return { _tag: 'NotPermitted', message: 'In-memory forge: the viewer may not mark this pull request ready' } satisfies PullRequestActionResult
       }
-      details.set(pullRequestTargetKey(pullRequestTargetOf(detail)), { ...detail, isDraft: false, merge: { ...detail.merge, status: 'clean' } })
+      details.set(key, { ...detail, isDraft: false, merge: { ...detail.merge, status: 'clean' } })
       return done
     }
     if (action._tag === 'close' || action._tag === 'reopen') {
       if (detail.state === 'merged') {
         return {
           _tag: 'Blocked',
-          message: `${repositorySlug(detail.repository)}#${detail.number} is already merged.`,
+          message: `${slug}#${detail.number} is already merged.`,
         } satisfies PullRequestActionResult
       }
       const already = action._tag === 'close' ? detail.state === 'closed' : detail.state === 'open'
@@ -646,12 +653,145 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
         } satisfies PullRequestActionResult
       }
       const now = yield* DateTime.now
-      details.set(pullRequestTargetKey(pullRequestTargetOf(detail)), {
+      details.set(key, {
         ...detail,
         state: action._tag === 'close' ? 'closed' : 'open',
         closedAt: action._tag === 'close' ? now : null,
         updatedAt: now,
       })
+      return done
+    }
+    if (action._tag === 'enable-auto-merge') {
+      if (detail.headSha !== action.expectedHeadSha) {
+        return { _tag: 'HeadMoved', headSha: detail.headSha } satisfies PullRequestActionResult
+      }
+      if (detail.state === 'merged') {
+        return { _tag: 'Blocked', message: `${slug}#${detail.number} is already merged.` } satisfies PullRequestActionResult
+      }
+      if (detail.state === 'closed') {
+        return {
+          _tag: 'Blocked',
+          message: `${slug}#${detail.number} is closed: reopen it before enabling auto-merge.`,
+        } satisfies PullRequestActionResult
+      }
+      if (!may.includes('enable-auto-merge')) {
+        return {
+          _tag: 'NotPermitted',
+          message: 'In-memory forge: the viewer may not enable auto-merge on this pull request',
+        } satisfies PullRequestActionResult
+      }
+      if (!detail.merge.autoMergeAllowed) {
+        return { _tag: 'Blocked', message: `In-memory forge: ${slug} does not allow auto-merge` } satisfies PullRequestActionResult
+      }
+      if (detail.isDraft) {
+        return { _tag: 'Blocked', message: 'In-memory forge: the pull request is a draft' } satisfies PullRequestActionResult
+      }
+      if (detail.mergeability === 'conflicting' || detail.merge.status === 'conflicting') {
+        return { _tag: 'Blocked', message: 'In-memory forge: the branch conflicts with its base' } satisfies PullRequestActionResult
+      }
+      if (!detail.merge.allowedMergeMethods.includes(action.method)) {
+        return { _tag: 'Blocked', message: `In-memory forge: the repository does not allow ${action.method}` } satisfies PullRequestActionResult
+      }
+      if (detail.merge.status === 'clean' || detail.merge.status === 'unstable') {
+        return {
+          _tag: 'Blocked',
+          message: `In-memory forge: ${slug}#${detail.number} can be merged now, so auto-merge is not enabled`,
+        } satisfies PullRequestActionResult
+      }
+      if (detail.autoMerge?.method === action.method) {
+        return done
+      }
+      const now = yield* DateTime.now
+      details.set(key, { ...detail, autoMerge: { method: action.method }, updatedAt: now })
+      return done
+    }
+    if (action._tag === 'disable-auto-merge') {
+      if (detail.state === 'merged') {
+        return { _tag: 'Blocked', message: `${slug}#${detail.number} is already merged.` } satisfies PullRequestActionResult
+      }
+      if (!may.includes('disable-auto-merge')) {
+        return {
+          _tag: 'NotPermitted',
+          message: 'In-memory forge: the viewer may not disable auto-merge on this pull request',
+        } satisfies PullRequestActionResult
+      }
+      if (detail.autoMerge === null) {
+        return done
+      }
+      const now = yield* DateTime.now
+      details.set(key, { ...detail, autoMerge: null, updatedAt: now })
+      return done
+    }
+    if (action._tag === 'delete-branch') {
+      if (detail.headSha !== action.expectedHeadSha) {
+        return { _tag: 'HeadMoved', headSha: detail.headSha } satisfies PullRequestActionResult
+      }
+      if (detail.state === 'open') {
+        return {
+          _tag: 'Blocked',
+          message: `In-memory forge: ${slug}#${detail.number} is still open`,
+        } satisfies PullRequestActionResult
+      }
+      if (!may.includes('delete-branch')) {
+        return {
+          _tag: 'NotPermitted',
+          message: 'In-memory forge: the viewer may not delete the branch of this pull request',
+        } satisfies PullRequestActionResult
+      }
+      if (!detail.headBranchExists) {
+        return done
+      }
+      const now = yield* DateTime.now
+      details.set(key, { ...detail, headBranchExists: false, updatedAt: now })
+      return done
+    }
+    if (action._tag === 'revert') {
+      if (detail.state !== 'merged') {
+        return {
+          _tag: 'Blocked',
+          message: `In-memory forge: ${slug}#${detail.number} is not merged`,
+        } satisfies PullRequestActionResult
+      }
+      if (!may.includes('revert')) {
+        return {
+          _tag: 'NotPermitted',
+          message: 'In-memory forge: the viewer may not revert this pull request',
+        } satisfies PullRequestActionResult
+      }
+      const now = yield* DateTime.now
+      const numbers = [...details.values()].flatMap(other => (repositoryKey(other.repository) === repositoryKey(detail.repository) ? [other.number] : []))
+      const number = PullRequestNumber.make(Math.max(detail.number, ...numbers) + 1)
+      const created: PullRequestDetail = {
+        ...detail,
+        number,
+        title: `Revert "${detail.title}"`,
+        url: `https://${host}/${detail.repository.owner}/${detail.repository.name}/pull/${number}`,
+        state: 'open',
+        isDraft: false,
+        headBranch: `revert-${number}`,
+        isCrossRepository: false,
+        headRepositoryOwner: detail.repository.owner,
+        labels: [],
+        checksState: 'none',
+        reviewDecision: 'none',
+        mergeability: 'mergeable',
+        changeSize: null,
+        involvement: 'other',
+        createdAt: now,
+        updatedAt: now,
+        body: `Reverts ${detail.url}`,
+        reviewers: [],
+        commentCount: 0,
+        commitCount: 1,
+        mergedAt: null,
+        closedAt: null,
+        merge: { ...detail.merge, status: 'clean' },
+        autoMerge: null,
+        headRepository: `${detail.repository.owner}/${detail.repository.name}`,
+        headBranchExists: true,
+      }
+      details.set(pullRequestTargetKey(pullRequestTargetOf(created)), created)
+      listedPullRequests.push(created)
       return done
     }
     if (detail.headSha !== action.expectedHeadSha) {
@@ -678,7 +818,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
         : ({ _tag: 'NotPermitted', message: refusal } satisfies PullRequestActionResult)
     }
     const now = yield* DateTime.now
-    details.set(pullRequestTargetKey(pullRequestTargetOf(detail)), { ...detail, state: 'merged', mergedAt: now, closedAt: now, updatedAt: now })
+    details.set(key, { ...detail, state: 'merged', mergedAt: now, closedAt: now, updatedAt: now })
     return done
   })
 

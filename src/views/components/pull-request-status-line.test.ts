@@ -26,7 +26,13 @@ describe('pullRequestStatusLine', () => {
   })
 
   it('says when the repository’s rules block a merge the next action would otherwise be', () => {
-    const merge = { status: 'blocked', allowedMergeMethods: ['squash'], defaultMergeMethod: 'squash', viewerPermissions: ['merge'] } as const
+    const merge = {
+      status: 'blocked',
+      allowedMergeMethods: ['squash'],
+      defaultMergeMethod: 'squash',
+      viewerPermissions: ['merge'],
+      autoMergeAllowed: true,
+    } as const
     expect(lineOf({ merge }, 'passing')).toEqual(['merge', 'Merging is blocked by the repository’s rules', 'waiting'])
   })
 

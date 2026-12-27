@@ -9,6 +9,9 @@ import {
   openedMergeDialog,
   outcomeOfPullRequestActionOutput,
   pullRequestActionControlOf,
+  pullRequestActionFailureWords,
+  pullRequestActionSuccessWords,
+  startedPullRequestAction,
 } from './pull-request-action-state.ts'
 
 const head = 'f3c2a1b0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4'
@@ -67,6 +70,31 @@ describe('outcomeOfPullRequestActionOutput', () => {
       _tag: 'Failed',
       message: 'GitHub could not do it: a 502',
     })
+  })
+
+  it('accepts the new actions as running and settles them with T3’s words', () => {
+    const enableAutoMerge = PullRequestAction.cases['enable-auto-merge'].make({ method: 'squash', expectedHeadSha: head })
+    const disableAutoMerge = PullRequestAction.cases['disable-auto-merge'].make({})
+    const deleteBranch = PullRequestAction.cases['delete-branch'].make({ expectedHeadSha: head })
+    const revert = PullRequestAction.cases.revert.make({})
+
+    expect(startedPullRequestAction(enableAutoMerge)).toMatchObject({ running: 'enable-auto-merge', outcome: null })
+    expect(startedPullRequestAction(disableAutoMerge)).toMatchObject({ running: 'disable-auto-merge', outcome: null })
+    expect(startedPullRequestAction(deleteBranch)).toMatchObject({ running: 'delete-branch', outcome: null })
+    expect(startedPullRequestAction(revert)).toMatchObject({ running: 'revert', outcome: null })
+
+    expect(outcomeOfPullRequestActionOutput(enableAutoMerge, { _tag: 'Done' })).toEqual({ _tag: 'AutoMergeEnabled' })
+    expect(outcomeOfPullRequestActionOutput(disableAutoMerge, { _tag: 'Done' })).toEqual({ _tag: 'AutoMergeDisabled' })
+    expect(outcomeOfPullRequestActionOutput(deleteBranch, { _tag: 'Done' })).toEqual({ _tag: 'BranchDeleted' })
+    expect(outcomeOfPullRequestActionOutput(revert, { _tag: 'Done' })).toEqual({ _tag: 'RevertOpened' })
+    expect(pullRequestActionSuccessWords(enableAutoMerge)).toBe('Auto-merge enabled')
+    expect(pullRequestActionSuccessWords(disableAutoMerge)).toBe('Auto-merge disabled')
+    expect(pullRequestActionSuccessWords(deleteBranch)).toBe('Branch deleted')
+    expect(pullRequestActionSuccessWords(revert)).toBe('Revert pull request opened')
+    expect(pullRequestActionFailureWords(enableAutoMerge)).toBe('Could not enable auto-merge')
+    expect(pullRequestActionFailureWords(disableAutoMerge)).toBe('Could not disable auto-merge')
+    expect(pullRequestActionFailureWords(deleteBranch)).toBe('Could not delete this branch')
+    expect(pullRequestActionFailureWords(revert)).toBe('Could not open a revert pull request')
   })
 })
 

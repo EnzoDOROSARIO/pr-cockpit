@@ -42,6 +42,13 @@ import {
   settledPullRequestAction,
   startedPullRequestAction,
 } from '../pull-request-actions/pull-request-action-state.ts'
+import { inlineConfirmForScope, inlineConfirmSubscriptions } from '../pull-request-actions/inline-confirm.ts'
+import {
+  initialPullRequestActionsMenuState,
+  PullRequestActionsMenuMessage,
+  PullRequestActionsMenuState,
+  pullRequestActionsMenuTransition,
+} from '../pull-request-actions/pull-request-actions-menu.ts'
 import {
   failingChecksOf,
   fixChecksPrompt,
@@ -258,6 +265,7 @@ import {
   gotPatchExpansionMessage,
   gotReactorMessage,
   gotTitleEditMessage,
+  gotPullRequestActionsMenuMessage,
   gotViewedFilesMessage,
   PullRequestDetailPanelMessage,
   PullRequestPanelView,
@@ -760,6 +768,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   loadFailure: Schema.NullOr(Schema.String),
   linkCopy: LinkCopy,
   action: PullRequestActionState,
+  actionsMenu: PullRequestActionsMenuState,
   mergeDialog: Schema.NullOr(MergeDialogState),
   threadStart: ThreadStartState,
   detail: RemoteAnswer(PullRequestDetailPage, PullRequestDetailUnreadable),
@@ -923,6 +932,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
           refreshFailure: null,
           linkCopy: 'idle' as const,
           action: idlePullRequestActionState,
+          actionsMenu: initialPullRequestActionsMenuState,
           mergeDialog: null,
           threadStart: idleThreadStart,
           handoff: idleHandoffState,
@@ -2125,9 +2135,20 @@ const readAfterRefresh = (step: PullRequestDetailPanelStep, target: PullRequestT
   return rereadFailedCommitFiles(rereadCommitsList(read, target), target)
 }
 
-const samePullRequestAction = (left: PullRequestAction, right: PullRequestAction): boolean =>
-  left._tag === right._tag &&
-  (left._tag !== 'merge' || (right._tag === 'merge' && left.method === right.method && left.expectedHeadSha === right.expectedHeadSha))
+const samePullRequestAction = (left: PullRequestAction, right: PullRequestAction): boolean => {
+  if (left._tag !== right._tag) {
+    return false
+  }
+  switch (left._tag) {
+    case 'merge':
+    case 'enable-auto-merge':
+      return right._tag === left._tag && left.method === right.method && left.expectedHeadSha === right.expectedHeadSha
+    case 'delete-branch':
+      return right._tag === 'delete-branch' && left.expectedHeadSha === right.expectedHeadSha
+    default:
+      return true
+  }
+}
 
 const tracksAction = (state: PullRequestActionState, sent: PullRequestAction): boolean =>
   state.running !== null && state.lastAction !== null && samePullRequestAction(state.lastAction, sent)
@@ -3709,6 +3730,23 @@ const titleEditMessageReceived = PullRequestDetailPanelDef.update('GotTitleEditM
   }
 })
 
+const gotPullRequestActionsMenu = PullRequestDetailPanelDef.update('GotPullRequestActionsMenuMessage', ($, { message }) => {
+  const { target, actionsMenu } = $.model
+  if (target === null) {
+    return $.model
+  }
+  const transition = pullRequestActionsMenuTransition(actionsMenu, pullRequestTargetKey(target), message)
+  if (transition.chosen === null) {
+    return transition.state === actionsMenu ? $.model : $.evolve({ actionsMenu: transition.state })
+  }
+  if ($.model.action.running !== null || closeReopenIsRunning($.model.review.closeReopen)) {
+    return $.evolve({ actionsMenu: transition.state })
+  }
+  return $.evolve({ actionsMenu: transition.state, action: startedPullRequestAction(transition.chosen) }).run(
+    RunPullRequestAction.make({ pullRequest: target, action: transition.chosen }),
+  )
+})
+
 const finishActivityArrival = (step: PullRequestDetailPanelStep): PullRequestDetailPanelStep => advanceRemarkArrival(step, { _tag: 'ActivitySucceeded' })
 const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestActivity', ($, { page, depth }) => {
   const wantedDepth = depth ?? 1
@@ -3919,6 +3957,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       loadFailure: null,
       linkCopy: 'idle',
       action: idlePullRequestActionState,
+      actionsMenu: initialPullRequestActionsMenuState,
       mergeDialog: null,
       threadStart: idleThreadStart,
       detail: notAskedAnswer,
@@ -3947,6 +3986,12 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     const checksEveryMillis = pullRequestChecksReadAgainMillis(latestValueOf($.model.checks))
     const armedOn = review.approvalArmedOn
     const choosingLines = review.choosingLines
+    const confirm = $.model.actionsMenu.confirm
+    const activeConfirm = inlineConfirmForScope(confirm, key)
+    const confirmSubscriptions = inlineConfirmSubscriptions(confirm, key, {
+      expired: active => gotPullRequestActionsMenuMessage(PullRequestActionsMenuMessage.Expired({ scopeKey: active.scopeKey, actionId: active.actionId })),
+      disarmed: () => gotPullRequestActionsMenuMessage(PullRequestActionsMenuMessage.Disarmed()),
+    })
     const quickApprovalSubscriptions =
       armedOn === null
         ? []
@@ -3963,16 +4008,18 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
             ),
           ]
     const escapeSubscriptions =
-      armedOn === null && choosingLines === null
+      activeConfirm === null && armedOn === null && choosingLines === null
         ? []
         : [
-            HtmlSubscription.onDocument('keydown', ({ key: pressed, defaultPrevented }) =>
-              pressed !== 'Escape' || defaultPrevented
-                ? undefined
-                : armedOn !== null
-                  ? reviewing(ReviewMessage.CancelledQuickApproval())
-                  : reviewing(ReviewMessage.CancelledChooseLines()),
-            ),
+            HtmlSubscription.onDocument('keydown', ({ key: pressed, defaultPrevented }) => {
+              if (pressed !== 'Escape' || defaultPrevented) {
+                return undefined
+              }
+              if (activeConfirm !== null) {
+                return gotPullRequestActionsMenuMessage(PullRequestActionsMenuMessage.Disarmed())
+              }
+              return armedOn !== null ? reviewing(ReviewMessage.CancelledQuickApproval()) : reviewing(ReviewMessage.CancelledChooseLines())
+            }),
           ]
     return [
       Subscription.make('refetch-signals', refetchSignals),
@@ -3981,6 +4028,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
         diffSettingsChanges.pipe(Stream.map(settings => PullRequestDetailPanelMessage.ReceivedDiffSettings({ settings }))),
       ),
       HtmlSubscription.onWindow('focus', () => PullRequestDetailPanelMessage.FocusedWindow()),
+      ...(activeConfirm === null ? [] : [HtmlSubscription.onWindow('blur', () => gotPullRequestActionsMenuMessage(PullRequestActionsMenuMessage.Disarmed()))]),
       readAgainEvery('pull-request-detail-timer', key, DETAIL_READ_AGAIN_EVERY_MILLIS, () => PullRequestDetailPanelMessage.TickedDetailTimer()),
       readAgainEvery('pull-request-checks-timer', [key, checksEveryMillis], checksEveryMillis, () => PullRequestDetailPanelMessage.TickedChecksTimer()),
       Subscription.make('conversation-choice', key, () =>
@@ -3991,6 +4039,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       ...escapeSubscriptions,
       ...reactorSubscriptions($.model.reactors, gotReactorMessage, target),
       ...quickApprovalSubscriptions,
+      ...confirmSubscriptions,
       ...drawnImageUrlsOf($.model.changedImages).map(url => Subscription.make('changed-image-url', url, () => changedImageUrlLifetime(url))),
       ...(review.choosing === null ? [] : [lineDragSubscription(review.choosing)]),
       ...(review.restored
@@ -4083,6 +4132,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     GotLabelsMessage: labelsMessageReceived,
     GotReactorMessage: reactorMessageReceived,
     GotTitleEditMessage: titleEditMessageReceived,
+    GotPullRequestActionsMenuMessage: gotPullRequestActionsMenu,
     GotHandoffMessage: ($, { message }) => gotHandoffMessage($, message),
     GotChosenLinesMessage: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(chosenLinesStepped($, message.message))),
     GotCommitsMessage: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(gotCommitsMessage($, message.message))),
@@ -4277,6 +4327,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           loadFailure: model.loadFailure,
           linkCopy: model.linkCopy,
           action: model.action,
+          actionsMenu: model.actionsMenu,
           mergeDialog: model.mergeDialog,
           threadStart: model.threadStart,
           handoffTargets: handoffTargetsOf(model.linkedThreads),

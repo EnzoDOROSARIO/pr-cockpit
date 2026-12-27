@@ -1,0 +1,248 @@
+import type { Html } from '@effect/ui/html'
+import { Dialog } from '@effect/ui-kit'
+import { UiSchema } from '@effect/ui'
+import { buttonClasses } from '@notrecode/web-plugin/button-classes'
+import { phoneTargets } from '@notrecode/web-plugin/design'
+import { Schema } from 'effect'
+import { PullRequestAction } from '../../domain/pull-request-action.ts'
+import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
+import { css } from '../design/css.ts'
+import { choiceListClasses } from '../pull-requests/choice-list.ts'
+import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
+import type { PullRequestActionState } from './pull-request-action-state.ts'
+import { InlineConfirmState, inlineConfirmForScope, isInlineConfirmArmed } from './inline-confirm.ts'
+
+export const PULL_REQUEST_ACTIONS_MENU_ID = 'pull-request-actions-menu'
+export const PULL_REQUEST_ACTIONS_BUTTON_ID = 'pull-request-actions-button'
+
+export type PullRequestActionsMenuTone = 'normal' | 'destructive'
+
+export interface PullRequestActionsMenuEntry {
+  readonly _tag: 'Entry'
+  readonly id: string
+  readonly label: string
+  readonly icon?: string
+  readonly secondLine?: string
+  readonly tone: PullRequestActionsMenuTone
+  readonly confirmWords?: string
+  readonly confirmTone?: PullRequestActionsMenuTone
+  readonly pendingWords: string
+  readonly message: PullRequestAction
+}
+
+export interface PullRequestActionsMenuSeparator {
+  readonly _tag: 'Separator'
+  readonly id: string
+}
+
+export type PullRequestActionsMenuRow = PullRequestActionsMenuEntry | PullRequestActionsMenuSeparator
+
+export const PullRequestActionsMenuMessage = UiSchema.TaggedEnum({
+  Opened: {},
+  Closed: {},
+  Armed: { scopeKey: Schema.String, actionId: Schema.String },
+  Disarmed: {},
+  Expired: { scopeKey: Schema.String, actionId: Schema.String },
+  Chosen: { scopeKey: Schema.String, actionId: Schema.String, message: PullRequestAction },
+})
+export type PullRequestActionsMenuMessage = typeof PullRequestActionsMenuMessage.Type
+
+export const PullRequestActionsMenuState = Schema.Struct({
+  open: Schema.Boolean,
+  confirm: Schema.NullOr(InlineConfirmState),
+})
+export type PullRequestActionsMenuState = typeof PullRequestActionsMenuState.Type
+
+export const initialPullRequestActionsMenuState: PullRequestActionsMenuState = { open: false, confirm: null }
+
+export interface PullRequestActionsMenuTransition {
+  readonly state: PullRequestActionsMenuState
+  readonly chosen: PullRequestAction | null
+}
+
+export const pullRequestActionsMenuTransition = (
+  state: PullRequestActionsMenuState,
+  scopeKey: string,
+  message: PullRequestActionsMenuMessage,
+): PullRequestActionsMenuTransition => {
+  switch (message._tag) {
+    case 'Opened':
+      return { state: { open: true, confirm: null }, chosen: null }
+    case 'Closed':
+      return state.open || state.confirm !== null ? { state: { open: false, confirm: null }, chosen: null } : { state, chosen: null }
+    case 'Armed':
+      return message.scopeKey !== scopeKey
+        ? { state, chosen: null }
+        : { state: { ...state, confirm: { scopeKey: message.scopeKey, actionId: message.actionId } }, chosen: null }
+    case 'Disarmed':
+      return state.confirm === null ? { state, chosen: null } : { state: { ...state, confirm: null }, chosen: null }
+    case 'Expired':
+      return state.confirm?.scopeKey === message.scopeKey && state.confirm.actionId === message.actionId
+        ? { state: { ...state, confirm: null }, chosen: null }
+        : { state, chosen: null }
+    case 'Chosen':
+      return message.scopeKey !== scopeKey ? { state, chosen: null } : { state: { ...state, open: false, confirm: null }, chosen: message.message }
+  }
+}
+
+/**
+ * Everything else the person can do with the pull request, behind the header's three-dot button.
+ * The entries depend only on the pull request and the action state, so a refresh can take one away
+ * without leaving a stale click behind.
+ */
+export const pullRequestActionsMenuEntries = (_detail: PullRequestDetail, _state: PullRequestActionState): ReadonlyArray<PullRequestActionsMenuRow> => []
+
+export interface PullRequestActionsMenuMessages<M> {
+  readonly opened: M
+  readonly closed: M
+  readonly armed: (scopeKey: string, actionId: string) => M
+  readonly disarmed: () => M
+  readonly chosen: (scopeKey: string, actionId: string, message: PullRequestAction) => M
+}
+
+export interface PullRequestActionsMenuOptions<M> {
+  readonly open: boolean
+  readonly scopeKey: string
+  readonly confirm: InlineConfirmState | null
+  readonly entries: ReadonlyArray<PullRequestActionsMenuRow>
+  readonly runningAction: PullRequestAction | null
+  readonly messages: PullRequestActionsMenuMessages<M>
+}
+
+const styles = {
+  anchor: css.class({ position: 'relative', flex: 'none' }),
+  trigger: css.class({ flex: 'none' }),
+  place: css.class({
+    position: 'absolute',
+    top: 'calc(100% + 4px)',
+    right: 0,
+    zIndex: 10,
+    phone: { position: 'fixed', top: 'auto', bottom: '4px', left: '4px', right: '4px', width: 'auto', maxWidth: 'none' },
+  }),
+  sheet: css.class({
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 0.5,
+    boxSizing: 'border-box',
+    width: '240px',
+    maxWidth: 'calc(100vw - 24px)',
+    maxHeight: 'calc(100dvh - 16px)',
+    overflowY: 'auto',
+    padding: 0.5,
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'border',
+    borderRadius: 'lg',
+    backgroundColor: 'bg-raised',
+    color: 'fg',
+    boxShadow: '0 8px 24px rgb(0 0 0 / 0.16)',
+    outline: 'none',
+    phone: { width: '100%', maxWidth: 'none' },
+  }),
+  rows: css.class({ display: 'flex', flexDirection: 'column', gap: 0.25, margin: 0, padding: 0, listStyle: 'none' }),
+  dots: css.class({ fontSize: 'md', lineHeight: 'none' }),
+  entry: css.class({ alignItems: 'flex-start' }),
+  icon: css.class({ flex: 'none', marginTop: 0.25 }),
+  text: css.class({ display: 'flex', flexDirection: 'column', gap: 0.25, minWidth: 0, flex: '1 1 0' }),
+  secondLine: css.class({ color: 'fg-muted', fontSize: 'xs', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
+  separator: css.class({ marginBlock: 0.25, borderTopWidth: '1px', borderTopStyle: 'solid', borderTopColor: 'border' }),
+  destructive: css.class({ color: 'danger-ink' }),
+}
+
+const toneClasses: Readonly<Record<PullRequestActionsMenuTone, string>> = {
+  normal: '',
+  destructive: styles.destructive,
+}
+
+const EntryRow = <M>(
+  h: Html.H<M>,
+  options: {
+    readonly entry: PullRequestActionsMenuEntry
+    readonly scopeKey: string
+    readonly confirm: InlineConfirmState | null
+    readonly runningAction: PullRequestAction | null
+    readonly messages: PullRequestActionsMenuMessages<M>
+  },
+) => {
+  const { entry, scopeKey, confirm, runningAction, messages } = options
+  const armed = isInlineConfirmArmed(confirm, scopeKey, entry.id)
+  const pending = runningAction !== null && runningAction._tag === entry.message._tag
+  const disabled = runningAction !== null
+  const needsConfirm = entry.confirmWords !== undefined
+  const shownLabel = pending ? entry.pendingWords : armed && entry.confirmWords !== undefined ? entry.confirmWords : entry.label
+  const tone = armed && entry.confirmTone !== undefined ? entry.confirmTone : entry.tone
+  const content = [
+    entry.icon !== undefined && h.span.class(`${entry.icon} ${styles.icon}`).attr('aria-hidden', 'true'),
+    h.span
+      .class(styles.text)
+      .children(h.span.children(shownLabel), entry.secondLine !== undefined && h.span.class(styles.secondLine).children(entry.secondLine)),
+  ]
+  const button = h.button
+    .attr('type', 'button')
+    .class(`${choiceListClasses.choice} ${phoneTargets} ${styles.entry} ${toneClasses[tone]}`)
+    .attr('data-pr-actions-entry', entry.id)
+    .attr('aria-busy', pending ? 'true' : undefined)
+    .attr('aria-label', armed && entry.confirmWords !== undefined ? entry.confirmWords : undefined)
+    .attr('data-pr-inline-confirm-armed', armed ? entry.id : undefined)
+    .disabled(disabled)
+    .on('pointerdown', () => undefined)
+    .on('click', () =>
+      disabled ? undefined : needsConfirm && !armed ? messages.armed(scopeKey, entry.id) : messages.chosen(scopeKey, entry.id, entry.message),
+    )
+    .on('blur', () => (armed ? messages.disarmed() : undefined))
+    .children(content)
+  return h.li.key(entry.id).children(button)
+}
+
+export const PullRequestActionsMenu = <M>(h: Html.H<M>, options: PullRequestActionsMenuOptions<M>) => {
+  const { entries, messages } = options
+  if (entries.length === 0) {
+    return null
+  }
+  const active = inlineConfirmForScope(options.confirm, options.scopeKey)
+  return Dialog(h, {
+    key: PULL_REQUEST_ACTIONS_MENU_ID,
+    props: { open: options.open, id: PULL_REQUEST_ACTIONS_MENU_ID, modal: false, topLayer: false },
+    onEmit: {
+      RequestedOpen: () => messages.opened,
+      RequestedClose: () => messages.closed,
+      Settled: () => undefined,
+    },
+    view: kitDialog =>
+      h.div.class(styles.anchor).children(
+        kitDialog
+          .trigger(h.button.attr('id', PULL_REQUEST_ACTIONS_BUTTON_ID))
+          .attr('type', 'button')
+          .class(`${buttonClasses.ghostSm} ${phoneTargets} ${styles.trigger}`)
+          .attr('aria-label', 'More pull request actions')
+          .attr('data-tip', 'More pull request actions')
+          .attr('aria-haspopup', 'dialog')
+          .children(h.span.class(styles.dots).attr('aria-hidden', 'true').children('⋯')),
+        kitDialog.portal(h.dialog)?.children(
+          kitDialog.viewport(h.div.class(styles.place)).children(
+            kitDialog.popup(h.div.class(styles.sheet)).children(
+              h.ul
+                .class(styles.rows)
+                .attr('aria-label', 'More pull request actions')
+                .attr('data-pr-actions-menu', '')
+                .onMount(MoveFocusWithArrows({}))
+                .on('pointerdown', () => (active !== null ? messages.disarmed() : undefined))
+                .children(
+                  entries.map(row =>
+                    row._tag === 'Separator'
+                      ? h.li.key(row.id).attr('role', 'separator').class(styles.separator)
+                      : EntryRow(h, {
+                          entry: row,
+                          scopeKey: options.scopeKey,
+                          confirm: options.confirm,
+                          runningAction: options.runningAction,
+                          messages,
+                        }),
+                  ),
+                ),
+            ),
+          ),
+        ),
+      ),
+  })
+}

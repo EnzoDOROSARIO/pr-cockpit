@@ -12,6 +12,7 @@ import { permittedPullRequestActions } from '../../domain/forge-capabilities.ts'
 import type { ForgeSignIn } from '../../domain/forge-sign-in.ts'
 import { countChecksByStanding, sortChecksFailingFirst } from '../../domain/pull-request-checks.ts'
 import type { PullRequestCheck, PullRequestChecks } from '../../domain/pull-request-checks.ts'
+import type { PullRequestAction } from '../../domain/pull-request-action.ts'
 import { headBranchLabelOf } from '../../domain/pull-request-branch-checkout.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import type { PullRequestTimelineState } from '../pull-request-timeline/timeline-state.ts'
@@ -42,6 +43,8 @@ import { handoffButtonText, pullRequestActionControlOf } from '../pull-request-a
 import { closeReopenOfferOf } from '../pull-request-review/close-reopen.ts'
 import type { HandoffThread, MergeDialogState, PullRequestActionControl, PullRequestActionState } from '../pull-request-actions/pull-request-action-state.ts'
 import { MergePullRequestDialog, PullRequestActionPlace } from '../pull-request-actions/pull-request-action-view.ts'
+import { PullRequestActionsMenu, PullRequestActionsMenuMessage, pullRequestActionsMenuEntries } from '../pull-request-actions/pull-request-actions-menu.ts'
+import type { PullRequestActionsMenuState } from '../pull-request-actions/pull-request-actions-menu.ts'
 import type { ChosenLinesState } from '../pull-request-handoff/chosen-lines-state.ts'
 import { FixAllRemarks } from '../pull-request-handoff/fix-all-remarks.ts'
 import { HandoffChooserDialog } from '../pull-request-handoff/handoff-chooser-dialog.ts'
@@ -249,6 +252,7 @@ const styles = {
     minWidth: 0,
     isolation: 'isolate',
   }),
+  actionRow: css.class({ display: 'flex', alignItems: 'flex-start', flexWrap: 'wrap', gap: 1, minWidth: 0 }),
   facts: css.class({
     display: 'flex',
     alignItems: 'center',
@@ -534,6 +538,7 @@ export interface FoundPullRequestOptions {
   readonly refetchFailure: string | null
   readonly linkCopy: 'idle' | 'copied' | 'failed'
   readonly action: PullRequestActionState
+  readonly actionsMenu: PullRequestActionsMenuState
   readonly mergeDialog: MergeDialogState | null
   readonly threadStart: ThreadStartView
 }
@@ -550,6 +555,15 @@ const mergeDialogMessages = {
   requestedClose: PullRequestDetailPanelMessage.RequestedCloseMergeDialog(),
   selectedMethod: (method: MergeMethod) => PullRequestDetailPanelMessage.SelectedMergeMethod({ method }),
   submitted: PullRequestDetailPanelMessage.SubmittedMergeForm(),
+}
+const actionsMenuMessages = {
+  opened: PullRequestDetailPanelMessage.GotPullRequestActionsMenuMessage({ message: PullRequestActionsMenuMessage.Opened() }),
+  closed: PullRequestDetailPanelMessage.GotPullRequestActionsMenuMessage({ message: PullRequestActionsMenuMessage.Closed() }),
+  armed: (scopeKey: string, actionId: string) =>
+    PullRequestDetailPanelMessage.GotPullRequestActionsMenuMessage({ message: PullRequestActionsMenuMessage.Armed({ scopeKey, actionId }) }),
+  disarmed: () => PullRequestDetailPanelMessage.GotPullRequestActionsMenuMessage({ message: PullRequestActionsMenuMessage.Disarmed() }),
+  chosen: (scopeKey: string, actionId: string, message: PullRequestAction) =>
+    PullRequestDetailPanelMessage.GotPullRequestActionsMenuMessage({ message: PullRequestActionsMenuMessage.Chosen({ scopeKey, actionId, message }) }),
 }
 
 const ViewSwitch = (h: H, detail: PullRequestDetail, view: PullRequestPanelView) =>
@@ -642,6 +656,7 @@ export const titleHeaderFactsOf = (detail: PullRequestDetail, titleEdit: TitleEd
 const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
   const { detail } = options.found
   const facts = detailActionFactsOf(options.found, newestChecksRollupOf(detail, options.checks), options.linkedThreads)
+  const menuEntries = pullRequestActionsMenuEntries(detail, options.action)
   const conflict = conflictLabelOf(detail)
   const { activity, review } = options
   const handoffView = detail.state === 'open' ? handoffViewOf(options.handoffState, options.handoffTargets, options.threadStart.starting) : null
@@ -686,13 +701,24 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
           .attr('role', 'note')
           .attr('data-pr-conflict', '')
           .children(h.span.class(iconMasks.alert).attr('aria-hidden', 'true'), conflict),
-      PullRequestActionPlace(h, {
-        status: facts.status,
-        control: facts.control,
-        handoff: (facts.control === 'fix' || facts.control === 'resolve') && facts.handoff !== null ? handoffButtonText(facts.control, facts.handoff) : null,
-        state: options.action,
-        messages: actionMessages,
-      }),
+      h.div.class(styles.actionRow).children(
+        PullRequestActionPlace(h, {
+          status: facts.status,
+          control: facts.control,
+          handoff: (facts.control === 'fix' || facts.control === 'resolve') && facts.handoff !== null ? handoffButtonText(facts.control, facts.handoff) : null,
+          state: options.action,
+          messages: actionMessages,
+        }),
+        menuEntries.length > 0 &&
+          PullRequestActionsMenu(h, {
+            open: options.actionsMenu.open,
+            scopeKey: pullRequestTargetKey(options.openedPullRequest),
+            confirm: options.actionsMenu.confirm,
+            entries: menuEntries,
+            runningAction: options.action.running === null ? null : options.action.lastAction,
+            messages: actionsMenuMessages,
+          }),
+      ),
       PullRequestLinks(h, options.found, options.linkCopy, options.threadStart, handoffView !== null && handoffView.running !== null),
       options.threadStart.problem !== null &&
         PanelParts.error(h, { id: 'pull-request-start-thread-problem', message: `Start thread: ${options.threadStart.problem}` }),

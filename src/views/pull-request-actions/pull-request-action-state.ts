@@ -35,7 +35,17 @@ export const pullRequestActionControlOf = (facts: {
   }
 }
 
-export const PullRequestActionRunning = Schema.Literals(['ready', 'merge', 'handoff', 'close', 'reopen'])
+export const PullRequestActionRunning = Schema.Literals([
+  'ready',
+  'merge',
+  'handoff',
+  'close',
+  'reopen',
+  'enable-auto-merge',
+  'disable-auto-merge',
+  'delete-branch',
+  'revert',
+])
 export type PullRequestActionRunning = typeof PullRequestActionRunning.Type
 
 const writeFailures = {
@@ -52,6 +62,10 @@ export const PullRequestActionOutcome = Schema.TaggedUnion({
   Merged: {},
   Closed: {},
   Reopened: {},
+  AutoMergeEnabled: {},
+  AutoMergeDisabled: {},
+  BranchDeleted: {},
+  RevertOpened: {},
   ...writeFailures,
   HandedOff: { threadTitle: Schema.NullOr(Schema.String) },
 })
@@ -103,8 +117,45 @@ export const outcomeOfPullRequestActionOutput = (action: PullRequestAction, outp
       return { _tag: 'Reopened' }
     case 'ready':
       return { _tag: 'MarkedReady' }
+    case 'enable-auto-merge':
+      return { _tag: 'AutoMergeEnabled' }
+    case 'disable-auto-merge':
+      return { _tag: 'AutoMergeDisabled' }
+    case 'delete-branch':
+      return { _tag: 'BranchDeleted' }
+    case 'revert':
+      return { _tag: 'RevertOpened' }
   }
 }
+
+const actionSuccessWords: Readonly<Record<PullRequestAction['_tag'], string>> = {
+  ready: 'Marked ready for review',
+  merge: 'Merged',
+  close: 'Pull request closed',
+  reopen: 'Pull request reopened',
+  'enable-auto-merge': 'Auto-merge enabled',
+  'disable-auto-merge': 'Auto-merge disabled',
+  'delete-branch': 'Branch deleted',
+  revert: 'Revert pull request opened',
+}
+
+const actionFailureWords: Readonly<Record<PullRequestAction['_tag'], string>> = {
+  ready: 'Could not mark this ready for review',
+  merge: 'Could not merge this pull request',
+  close: 'Could not close this pull request',
+  reopen: 'Could not reopen this pull request',
+  'enable-auto-merge': 'Could not enable auto-merge',
+  'disable-auto-merge': 'Could not disable auto-merge',
+  'delete-branch': 'Could not delete this branch',
+  revert: 'Could not open a revert pull request',
+}
+
+export const pullRequestActionSuccessWords = (action: PullRequestAction): string => actionSuccessWords[action._tag]
+
+export const pullRequestActionFailureWords = (action: PullRequestAction): string => actionFailureWords[action._tag]
+
+export const isNewPullRequestAction = (action: PullRequestAction): boolean =>
+  action._tag === 'enable-auto-merge' || action._tag === 'disable-auto-merge' || action._tag === 'delete-branch' || action._tag === 'revert'
 
 export const failureMessageOfPullRequestActionOutput = (output: PullRequestActionOutput): string | null => {
   if (output._tag === 'Done') {

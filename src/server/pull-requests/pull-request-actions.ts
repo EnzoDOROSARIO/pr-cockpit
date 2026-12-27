@@ -39,6 +39,11 @@ export const makePullRequestActions: Effect.Effect<PullRequestActionsShape, neve
       const refusal = pullRequestActionRefusal(action, {
         capabilities: strategy.value.capabilities,
         merge: { ...detail.merge, viewerPermissions },
+        state: detail.state,
+        isDraft: detail.isDraft,
+        mergeability: detail.mergeability,
+        autoMerge: detail.autoMerge,
+        headBranchExists: detail.headBranchExists,
         forgeName: strategy.value.forgeName,
         number: detail.number,
       })
@@ -46,7 +51,8 @@ export const makePullRequestActions: Effect.Effect<PullRequestActionsShape, neve
         yield* announceActedOn(pullRequest)
         return { _tag: 'NotPermitted', message: refusal } satisfies PullRequestActionOutput
       }
-      if (action._tag === 'merge' && detail.headSha !== action.expectedHeadSha) {
+      const expectedHeadSha = action._tag === 'merge' || action._tag === 'enable-auto-merge' || action._tag === 'delete-branch' ? action.expectedHeadSha : null
+      if (expectedHeadSha !== null && detail.headSha !== expectedHeadSha) {
         yield* announceActedOn(pullRequest)
         return { _tag: 'HeadMoved', headSha: detail.headSha } satisfies PullRequestActionOutput
       }

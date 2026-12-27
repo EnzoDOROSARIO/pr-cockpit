@@ -12,12 +12,15 @@ const REVIEWER_REVIEW_FIELDS = 'state author { login } commit { oid }'
  */
 export const GITHUB_PULL_REQUEST_DETAIL_QUERY = `query PrCockpitPullRequestDetail($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
-    mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod viewerPermission
+    mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod viewerPermission autoMergeAllowed
     pullRequest(number: $number) {
       number title url state isDraft body createdAt updatedAt mergedAt closedAt
       additions deletions changedFiles
       headRefName baseRefName headRefOid isCrossRepository
       headRepositoryOwner { login }
+      headRepository { nameWithOwner viewerPermission }
+      headRef { name }
+      autoMergeRequest { mergeMethod }
       mergeable mergeStateStatus reviewDecision
       viewerCanUpdate viewerCanClose viewerCanReopen
       author { login avatarUrl }
@@ -35,6 +38,8 @@ export const GITHUB_PULL_REQUEST_DETAIL_QUERY = `query PrCockpitPullRequestDetai
 }`
 
 const GitHubMergeMethod = Schema.Literals(['MERGE', 'SQUASH', 'REBASE'])
+
+const GitHubViewerPermission = Schema.NullOr(Schema.Literals(['ADMIN', 'MAINTAIN', 'MODERATE', 'WRITE', 'TRIAGE', 'TRIAGE_PLUS', 'READ']))
 
 const GitHubRequestedReviewer = Schema.Struct({
   __typename: Schema.String,
@@ -65,6 +70,9 @@ const GitHubDetailPullRequest = Schema.Struct({
   mergedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   closedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   headRefOid: Schema.String,
+  headRepository: Schema.NullOr(Schema.Struct({ nameWithOwner: Schema.String, viewerPermission: GitHubViewerPermission })),
+  headRef: Schema.NullOr(Schema.Struct({ name: Schema.String })),
+  autoMergeRequest: Schema.NullOr(Schema.Struct({ mergeMethod: GitHubMergeMethod })),
   mergeStateStatus: Schema.Literals(['BEHIND', 'BLOCKED', 'CLEAN', 'DIRTY', 'DRAFT', 'HAS_HOOKS', 'UNKNOWN', 'UNSTABLE']),
   viewerCanUpdate: Schema.Boolean,
   viewerCanClose: Schema.Boolean,
@@ -87,7 +95,8 @@ const GitHubDetailRepository = Schema.Struct({
   squashMergeAllowed: Schema.Boolean,
   rebaseMergeAllowed: Schema.Boolean,
   viewerDefaultMergeMethod: GitHubMergeMethod,
-  viewerPermission: Schema.NullOr(Schema.Literals(['ADMIN', 'MAINTAIN', 'WRITE', 'TRIAGE', 'READ'])),
+  viewerPermission: GitHubViewerPermission,
+  autoMergeAllowed: Schema.Boolean,
   pullRequest: Schema.NullOr(GitHubDetailPullRequest),
 })
 type GitHubDetailRepository = typeof GitHubDetailRepository.Type
@@ -145,14 +154,20 @@ const reviewersOf = (pullRequest: GitHubDetailPullRequest): ReadonlyArray<PullRe
  * still block a given merge), mark ready with `viewerCanUpdate` (the author or a writer), close and reopen with the
  * pull request's own flags.
  */
+const canWritePermission = (permission: string | null): boolean => permission === 'ADMIN' || permission === 'MAINTAIN' || permission === 'WRITE'
+
 const viewerPermissionsOf = (repository: GitHubDetailRepository, pullRequest: GitHubDetailPullRequest): ReadonlyArray<ForgeAction> => {
-  const permission = repository.viewerPermission
-  const canWrite = permission === 'ADMIN' || permission === 'MAINTAIN' || permission === 'WRITE'
+  const canWrite = canWritePermission(repository.viewerPermission)
+  const canWriteHead = canWritePermission(pullRequest.headRepository?.viewerPermission ?? null)
   return [
     ...(canWrite ? (['merge'] as const) : []),
     ...(pullRequest.viewerCanUpdate ? (['ready'] as const) : []),
     ...(pullRequest.viewerCanClose ? (['close'] as const) : []),
     ...(pullRequest.viewerCanReopen ? (['reopen'] as const) : []),
+    ...(canWrite && repository.autoMergeAllowed ? (['enable-auto-merge'] as const) : []),
+    ...(canWrite ? (['disable-auto-merge'] as const) : []),
+    ...(canWriteHead ? (['delete-branch'] as const) : []),
+    ...(canWrite ? (['revert'] as const) : []),
   ]
 }
 
@@ -186,6 +201,10 @@ export const toPullRequestDetail = (
     allowedMergeMethods: allowedMergeMethodsOf(repository),
     defaultMergeMethod: mergeMethods[repository.viewerDefaultMergeMethod],
     viewerPermissions: viewerPermissionsOf(repository, pullRequest),
+    autoMergeAllowed: repository.autoMergeAllowed,
   },
   viewerMayLabel: viewerMayLabelOf(repository),
+  autoMerge: pullRequest.autoMergeRequest === null ? null : { method: mergeMethods[pullRequest.autoMergeRequest.mergeMethod] },
+  headRepository: pullRequest.headRepository?.nameWithOwner ?? null,
+  headBranchExists: pullRequest.headRef !== null,
 })

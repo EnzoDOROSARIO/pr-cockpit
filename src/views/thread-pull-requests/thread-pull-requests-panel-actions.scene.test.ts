@@ -39,6 +39,7 @@ const everyMethod = {
   allowedMergeMethods: ['merge', 'squash', 'rebase'],
   defaultMergeMethod: 'rebase',
   viewerPermissions: ['merge', 'ready'],
+  autoMergeAllowed: true,
 } as const
 
 const linksRead = (links: ReadonlyArray<ThreadPullRequestLink>, entries?: ReadonlyArray<ThreadPullRequestEntry>) => {

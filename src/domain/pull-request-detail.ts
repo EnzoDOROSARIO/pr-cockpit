@@ -24,8 +24,12 @@ export const PullRequestMergeFacts = Schema.Struct({
   allowedMergeMethods: Schema.Array(MergeMethod),
   defaultMergeMethod: Schema.NullOr(MergeMethod),
   viewerPermissions: Schema.Array(ForgeAction),
+  autoMergeAllowed: Schema.Boolean,
 })
 export type PullRequestMergeFacts = typeof PullRequestMergeFacts.Type
+
+export const PullRequestAutoMerge = Schema.Struct({ method: MergeMethod })
+export type PullRequestAutoMerge = typeof PullRequestAutoMerge.Type
 
 export const PullRequestDetail = Schema.Struct({
   ...PullRequestListEntry.fields,
@@ -39,5 +43,8 @@ export const PullRequestDetail = Schema.Struct({
   closedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   merge: PullRequestMergeFacts,
   viewerMayLabel: Schema.Boolean,
+  autoMerge: Schema.NullOr(PullRequestAutoMerge),
+  headRepository: Schema.NullOr(Schema.String),
+  headBranchExists: Schema.Boolean,
 })
 export type PullRequestDetail = typeof PullRequestDetail.Type

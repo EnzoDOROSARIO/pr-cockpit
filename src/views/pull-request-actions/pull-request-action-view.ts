@@ -7,7 +7,8 @@ import type { MergeMethod } from '../../domain/forge-capabilities.ts'
 import { PullRequestStatusLineText } from '../components/pull-request-status-line.ts'
 import type { PullRequestStatusLine } from '../components/pull-request-status-line.ts'
 import { css } from '../design/css.ts'
-import type { MergeDialogState, PullRequestActionControl, PullRequestActionState } from './pull-request-action-state.ts'
+import type { MergeDialogState, PullRequestActionControl, PullRequestActionOutcome, PullRequestActionState } from './pull-request-action-state.ts'
+import { isNewPullRequestAction, pullRequestActionFailureWords } from './pull-request-action-state.ts'
 
 export interface PullRequestActionMessages<M> {
   readonly clickedReadyForReview: M
@@ -43,7 +44,17 @@ const styles = {
   methodHint: css.class({ display: 'block', color: 'fg-muted', fontSize: 'xs' }),
 }
 
-const runningLabels = { ready: 'Marking ready…', merge: 'Merging…', handoff: 'Preparing the prompt…', close: 'Closing…', reopen: 'Reopening…' } as const
+const runningLabels = {
+  ready: 'Marking ready…',
+  merge: 'Merging…',
+  handoff: 'Preparing the prompt…',
+  close: 'Closing…',
+  reopen: 'Reopening…',
+  'enable-auto-merge': 'Enabling…',
+  'disable-auto-merge': 'Disabling…',
+  'delete-branch': 'Deleting branch…',
+  revert: 'Reverting…',
+} as const
 
 const PrimaryControl = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>) => {
   const { messages } = options
@@ -78,8 +89,22 @@ const PrimaryControl = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<
   }
 }
 
+const successNoteTexts: Readonly<
+  Record<
+    Extract<PullRequestActionOutcome, { readonly _tag: 'AutoMergeEnabled' | 'AutoMergeDisabled' | 'BranchDeleted' | 'RevertOpened' }>['_tag'],
+    { readonly text: string; readonly key: string }
+  >
+> = {
+  AutoMergeEnabled: { text: 'Auto-merge enabled', key: 'auto-merge-enabled' },
+  AutoMergeDisabled: { text: 'Auto-merge disabled', key: 'auto-merge-disabled' },
+  BranchDeleted: { text: 'Branch deleted', key: 'branch-deleted' },
+  RevertOpened: { text: 'Revert pull request opened', key: 'revert-opened' },
+}
+
 const OutcomeNote = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>) => {
-  const { outcome } = options.state
+  const { outcome, lastAction } = options.state
+  const failureWords = lastAction !== null && isNewPullRequestAction(lastAction) ? pullRequestActionFailureWords(lastAction) : null
+  const withFailureWords = (message: string): string => (failureWords === null ? message : `${failureWords}: ${message}`)
   switch (outcome?._tag) {
     case undefined:
     case 'MarkedReady':
@@ -87,6 +112,13 @@ const OutcomeNote = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>)
     case 'Closed':
     case 'Reopened':
       return null
+    case 'AutoMergeEnabled':
+    case 'AutoMergeDisabled':
+    case 'BranchDeleted':
+    case 'RevertOpened': {
+      const note = successNoteTexts[outcome._tag]
+      return h.p.class(styles.note).attr('role', 'status').attr('data-pr-action-outcome', note.key).children(note.text)
+    }
     case 'HeadMoved':
       return h.div
         .class(styles.line)
@@ -96,13 +128,13 @@ const OutcomeNote = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>)
           h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', options.messages.clickedReviewNewCommits).children('Review new commits'),
         )
     case 'Refused':
-      return h.p.class(styles.refusal).attr('role', 'alert').attr('data-pr-action-outcome', 'refused').children(outcome.message)
+      return h.p.class(styles.refusal).attr('role', 'alert').attr('data-pr-action-outcome', 'refused').children(withFailureWords(outcome.message))
     case 'Failed':
       return h.div
         .class(styles.line)
         .attr('data-pr-action-outcome', 'failed')
         .children(
-          h.p.class(styles.refusal).attr('role', 'alert').children(outcome.message),
+          h.p.class(styles.refusal).attr('role', 'alert').children(withFailureWords(outcome.message)),
           h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', options.messages.clickedRetry).children('Retry'),
         )
     case 'HandedOff':

@@ -33,6 +33,9 @@ const detailNode = (overrides: Readonly<Record<string, Schema.Json>> = {}) => ({
   headRefOid: 'df52a2691ec8df8e545c0762920b09795c74d3d2',
   isCrossRepository: true,
   headRepositoryOwner: { login: 'grace' },
+  headRepository: { nameWithOwner: 'grace/octo-repo', viewerPermission: 'WRITE' },
+  headRef: { name: 'merge-queue' },
+  autoMergeRequest: null,
   mergeable: 'MERGEABLE',
   mergeStateStatus: 'BLOCKED',
   reviewDecision: 'REVIEW_REQUIRED',
@@ -77,6 +80,7 @@ const repositoryAnswer = (pullRequest: unknown, repository: Readonly<Record<stri
         rebaseMergeAllowed: true,
         viewerDefaultMergeMethod: 'SQUASH',
         viewerPermission: 'WRITE',
+        autoMergeAllowed: true,
         ...repository,
         pullRequest,
       },
@@ -92,7 +96,9 @@ const detailWith = (answer: GraphqlReplay, viewer: string | GitHubAuthUnavailabl
   })
 
 const permissionsOf = (viewerPermission: string, flags: Readonly<Record<string, Schema.Json>>) =>
-  detailWith(repositoryAnswer(detailNode(flags), { viewerPermission })).pipe(Effect.map(({ detail }) => detail.merge.viewerPermissions))
+  detailWith(repositoryAnswer(detailNode({ ...flags, headRepository: { nameWithOwner: 'grace/octo-repo', viewerPermission } }), { viewerPermission })).pipe(
+    Effect.map(({ detail }) => detail.merge.viewerPermissions),
+  )
 
 const mayLabel = (permission: string) =>
   detailWith(repositoryAnswer(detailNode(), { viewerPermission: permission })).pipe(Effect.map(({ detail }) => detail.viewerMayLabel))
@@ -148,9 +154,13 @@ describe('GitHubStrategy.pullRequestDetail', () => {
           status: 'blocked',
           allowedMergeMethods: ['squash', 'rebase'],
           defaultMergeMethod: 'squash',
-          viewerPermissions: ['merge', 'ready', 'close', 'reopen'],
+          viewerPermissions: ['merge', 'ready', 'close', 'reopen', 'enable-auto-merge', 'disable-auto-merge', 'delete-branch', 'revert'],
+          autoMergeAllowed: true,
         },
         viewerMayLabel: true,
+        autoMerge: null,
+        headRepository: 'grace/octo-repo',
+        headBranchExists: true,
       })
     }),
   )
@@ -206,6 +216,8 @@ describe('GitHubStrategy.pullRequestDetail', () => {
             mergeable: 'UNKNOWN',
             mergeStateStatus: 'UNKNOWN',
             headRepositoryOwner: null,
+            headRepository: null,
+            headRef: null,
             reviewDecision: null,
             latestReviews: { nodes: [] },
             latestOpinionatedReviews: { nodes: [] },
@@ -218,6 +230,8 @@ describe('GitHubStrategy.pullRequestDetail', () => {
       expect(detail.mergedAt?.epochMilliseconds).toBe(Date.parse('2026-12-11T16:11:48Z'))
       expect(detail.closedAt?.epochMilliseconds).toBe(Date.parse('2026-12-11T16:11:48Z'))
       expect(detail.headRepositoryOwner).toBeNull()
+      expect(detail.headRepository).toBeNull()
+      expect(detail.headBranchExists).toBe(false)
       expect(detail.reviewers).toEqual([])
       expect(detail.merge.status).toBe('unknown')
       expect(detail.reviewDecision).toBe('none')
@@ -254,6 +268,10 @@ describe('GitHubStrategy.pullRequestDetail', () => {
         'ready',
         'close',
         'reopen',
+        'enable-auto-merge',
+        'disable-auto-merge',
+        'delete-branch',
+        'revert',
       ])
       expect(yield* permissionsOf('ADMIN', { viewerCanUpdate: true, viewerCanClose: true, viewerCanReopen: true })).toContain('merge')
     }),
@@ -300,6 +318,39 @@ describe('GitHubStrategy.pullRequestDetail', () => {
       expect(missingNumber).toMatchObject({ _tag: 'ForgePullRequestNotFound', pullRequest: target })
       expect(missingNumber.message).toContain('Could not resolve to a PullRequest with the number of 7.')
       expect(missingRepository).toMatchObject({ _tag: 'ForgePullRequestNotFound', pullRequest: target })
+    }),
+  )
+
+  it.effect('reads auto-merge, the head repository and whether the head branch still exists', () =>
+    Effect.gen(function* () {
+      const { detail } = yield* detailWith(
+        repositoryAnswer(
+          detailNode({
+            autoMergeRequest: { mergeMethod: 'SQUASH' },
+            headRepository: { nameWithOwner: 'grace/octo-repo', viewerPermission: 'READ' },
+            headRef: null,
+          }),
+          { autoMergeAllowed: false },
+        ),
+      )
+
+      expect(detail.autoMerge).toEqual({ method: 'squash' })
+      expect(detail.merge.autoMergeAllowed).toBe(false)
+      expect(detail.headRepository).toBe('grace/octo-repo')
+      expect(detail.headBranchExists).toBe(false)
+      expect(detail.merge.viewerPermissions).toEqual(['merge', 'ready', 'close', 'reopen', 'disable-auto-merge', 'revert'])
+    }),
+  )
+
+  it.effect('maps each GitHub auto-merge method and reads the head repository and ref for the source branch', () =>
+    Effect.gen(function* () {
+      const { detail } = yield* detailWith(repositoryAnswer(detailNode({ autoMergeRequest: { mergeMethod: 'REBASE' } })))
+
+      expect(detail.autoMerge).toEqual({ method: 'rebase' })
+      expect(detail.headRepository).toBe('grace/octo-repo')
+      expect(detail.headBranchExists).toBe(true)
+      expect(detail.merge.viewerPermissions).toContain('enable-auto-merge')
+      expect(detail.merge.viewerPermissions).toContain('delete-branch')
     }),
   )
 

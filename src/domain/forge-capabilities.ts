@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 
-export const ForgeAction = Schema.Literals(['merge', 'ready', 'close', 'reopen'])
+export const ForgeAction = Schema.Literals(['merge', 'ready', 'close', 'reopen', 'enable-auto-merge', 'disable-auto-merge', 'delete-branch', 'revert'])
 export type ForgeAction = typeof ForgeAction.Type
 
 export const MergeMethod = Schema.Literals(['merge', 'squash', 'rebase'])

@@ -5,6 +5,9 @@
 `src/domain/test-file.ts` adapted from `packages/shared/src/changedFileKind.ts`.
 `src/domain/pull-request-labels.ts` adapted from `packages/client-runtime/src/pullRequestSelection.ts`, `packages/shared/src/pullRequestComposerTrigger.ts` and `packages/shared/src/path.ts`.
 `src/views/pull-request-labels/labels-view.ts` adapted from `apps/web/src/components/pullRequest/PullRequestLabelPicker.tsx` and `PullRequestCandidatePicker.tsx`.
+`src/views/pull-request-actions/inline-confirm.ts` adapted from `apps/web/src/components/pullRequest/useInlineActionConfirm.ts`.
+`src/views/pull-request-actions/pull-request-actions-menu.ts` adapted from `apps/web/src/components/pullRequest/PullRequestActionsMenu.tsx`.
+`src/views/pull-request-actions/pull-request-action-state.ts` and `src/views/pull-request-actions/pull-request-action-view.ts` take action words from `apps/web/src/components/pullRequest/usePullRequestActions.ts`.
 
 MIT License
 

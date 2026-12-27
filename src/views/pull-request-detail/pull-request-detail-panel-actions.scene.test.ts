@@ -45,6 +45,7 @@ const detailOf = (overrides: PullRequestDetailOverrides = {}) =>
       allowedMergeMethods: ['squash', 'rebase'],
       defaultMergeMethod: 'rebase',
       viewerPermissions: ['merge', 'ready', 'close', 'reopen'],
+      autoMergeAllowed: true,
     },
     ...overrides,
   })
@@ -317,6 +318,13 @@ describe('PullRequestDetailPanel actions', () => {
 
       const noMethodAllowed = yield* sceneWith({ capabilities: { actions: ['merge'], mergeMethods: ['merge'] } })
       noMethodAllowed.expect(button(/^Merge/u)).toBeAbsent()
+    }),
+  )
+
+  it.effect('shows no More pull request actions button while the menu has no entries', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneWith()
+      s.expect(button('More pull request actions')).toBeAbsent()
     }),
   )
 })

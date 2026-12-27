@@ -91,7 +91,11 @@ describe('PullRequestActions.run', () => {
   it.effect('reads the pull request fresh from the forge first, whatever detail is shared', () =>
     Effect.gen(function* () {
       const { server, forge } = yield* serverWith()
-      forge.updateDetail(sevenWith({ merge: { status: 'clean', allowedMergeMethods: ['squash'], defaultMergeMethod: 'squash', viewerPermissions: ['ready'] } }))
+      forge.updateDetail(
+        sevenWith({
+          merge: { status: 'clean', allowedMergeMethods: ['squash'], defaultMergeMethod: 'squash', viewerPermissions: ['ready'], autoMergeAllowed: true },
+        }),
+      )
 
       const outcome = yield* server.actions.run({ pullRequest: target, action: squash })
 
@@ -145,7 +149,11 @@ describe('PullRequestActions.run', () => {
   it.effect('reports a merge the forge blocks with the forge’s own reason', () =>
     Effect.gen(function* () {
       const { server } = yield* serverWith({
-        details: [sevenWith({ merge: { status: 'blocked', allowedMergeMethods: ['squash'], defaultMergeMethod: 'squash', viewerPermissions: ['merge'] } })],
+        details: [
+          sevenWith({
+            merge: { status: 'blocked', allowedMergeMethods: ['squash'], defaultMergeMethod: 'squash', viewerPermissions: ['merge'], autoMergeAllowed: true },
+          }),
+        ],
       })
 
       expect(yield* server.actions.run({ pullRequest: target, action: squash })).toEqual({
@@ -188,7 +196,7 @@ describe('PullRequestActions.run', () => {
           sevenWith({
             state: 'closed',
             closedAt: '2026-12-13T10:00:00Z',
-            merge: { status: 'clean', allowedMergeMethods: ['squash'], defaultMergeMethod: 'squash', viewerPermissions: ['reopen'] },
+            merge: { status: 'clean', allowedMergeMethods: ['squash'], defaultMergeMethod: 'squash', viewerPermissions: ['reopen'], autoMergeAllowed: true },
           }),
         ],
       })
@@ -201,7 +209,7 @@ describe('PullRequestActions.run', () => {
           sevenWith({
             state: 'merged',
             mergedAt: '2026-12-13T10:00:00Z',
-            merge: { status: 'clean', allowedMergeMethods: ['squash'], defaultMergeMethod: 'squash', viewerPermissions: [] },
+            merge: { status: 'clean', allowedMergeMethods: ['squash'], defaultMergeMethod: 'squash', viewerPermissions: [], autoMergeAllowed: true },
           }),
         ],
       })
@@ -213,6 +221,190 @@ describe('PullRequestActions.run', () => {
         _tag: 'Blocked',
         message: 'octo-org/octo-repo#7 is already merged.',
       })
+    }),
+  )
+
+  it.effect('checks the head commit every action carrying expectedHeadSha was pinned to, before asking the forge', () =>
+    Effect.gen(function* () {
+      const capabilities = {
+        actions: ['merge', 'ready', 'close', 'reopen', 'enable-auto-merge', 'disable-auto-merge', 'delete-branch', 'revert'] as const,
+        mergeMethods: ['squash', 'rebase'] as const,
+      }
+      const enableAutoMerge = PullRequestAction.cases['enable-auto-merge'].make({ method: 'squash', expectedHeadSha: head })
+      const deleteBranch = PullRequestAction.cases['delete-branch'].make({ expectedHeadSha: head })
+      const { server, forge } = yield* serverWith({
+        capabilities,
+        details: [
+          sevenWith({
+            merge: {
+              status: 'blocked',
+              allowedMergeMethods: ['squash'],
+              defaultMergeMethod: 'squash',
+              viewerPermissions: ['enable-auto-merge'],
+              autoMergeAllowed: true,
+            },
+          }),
+        ],
+      })
+      push(forge, {
+        merge: {
+          status: 'blocked',
+          allowedMergeMethods: ['squash'],
+          defaultMergeMethod: 'squash',
+          viewerPermissions: ['enable-auto-merge'],
+          autoMergeAllowed: true,
+        },
+      })
+      expect(yield* server.actions.run({ pullRequest: target, action: enableAutoMerge })).toEqual({ _tag: 'HeadMoved', headSha: pushed })
+      expect(forge.actionRuns()).toEqual([])
+
+      const deleting = yield* serverWith({
+        capabilities,
+        details: [
+          sevenWith({
+            state: 'merged',
+            mergedAt: '2026-12-13T10:00:00Z',
+            merge: {
+              status: 'clean',
+              allowedMergeMethods: ['squash'],
+              defaultMergeMethod: 'squash',
+              viewerPermissions: ['delete-branch'],
+              autoMergeAllowed: true,
+            },
+          }),
+        ],
+      })
+      push(deleting.forge, {
+        state: 'merged',
+        mergedAt: '2026-12-13T10:00:00Z',
+        merge: {
+          status: 'clean',
+          allowedMergeMethods: ['squash'],
+          defaultMergeMethod: 'squash',
+          viewerPermissions: ['delete-branch'],
+          autoMergeAllowed: true,
+        },
+      })
+      expect(yield* deleting.server.actions.run({ pullRequest: target, action: deleteBranch })).toEqual({ _tag: 'HeadMoved', headSha: pushed })
+      expect(deleting.forge.actionRuns()).toEqual([])
+    }),
+  )
+
+  it.effect('enables and disables auto-merge through the operation, and refuses a repository where auto-merge is not allowed', () =>
+    Effect.gen(function* () {
+      const capabilities = {
+        actions: ['enable-auto-merge', 'disable-auto-merge'] as const,
+        mergeMethods: ['squash', 'rebase'] as const,
+      }
+      const enableAutoMerge = PullRequestAction.cases['enable-auto-merge'].make({ method: 'squash', expectedHeadSha: head })
+      const disableAutoMerge = PullRequestAction.cases['disable-auto-merge'].make({})
+      const merge = {
+        status: 'blocked' as const,
+        allowedMergeMethods: ['squash', 'rebase'] as const,
+        defaultMergeMethod: 'squash' as const,
+        viewerPermissions: ['enable-auto-merge', 'disable-auto-merge'] as const,
+        autoMergeAllowed: true,
+      }
+      const { server, forge } = yield* serverWith({
+        capabilities,
+        details: [sevenWith({ merge: { ...merge, viewerPermissions: [...merge.viewerPermissions], allowedMergeMethods: [...merge.allowedMergeMethods] } })],
+      })
+
+      expect(yield* server.actions.run({ pullRequest: target, action: enableAutoMerge })).toEqual({ _tag: 'Done' })
+      const enabled = yield* server.details.detail(target)
+      expect(enabled._tag === 'Found' && enabled.detail.autoMerge).toEqual({ method: 'squash' })
+      expect(forge.actionRuns().at(-1)).toEqual({ pullRequest: target, action: enableAutoMerge })
+
+      expect(yield* server.actions.run({ pullRequest: target, action: disableAutoMerge })).toEqual({ _tag: 'Done' })
+      const disabled = yield* server.details.detail(target)
+      expect(disabled._tag === 'Found' && disabled.detail.autoMerge).toBeNull()
+
+      const disallowed = yield* serverWith({
+        capabilities,
+        details: [
+          sevenWith({
+            merge: {
+              status: 'blocked',
+              allowedMergeMethods: ['squash'],
+              defaultMergeMethod: 'squash',
+              viewerPermissions: ['enable-auto-merge'],
+              autoMergeAllowed: false,
+            },
+          }),
+        ],
+      })
+      expect(yield* disallowed.server.actions.run({ pullRequest: target, action: enableAutoMerge })).toEqual({
+        _tag: 'NotPermitted',
+        message: 'This repository does not allow auto-merge.',
+      })
+      expect(disallowed.forge.actionRuns()).toEqual([])
+    }),
+  )
+
+  it.effect('deletes the head branch once the pull request is not open, and refuses an open one or a branch already gone', () =>
+    Effect.gen(function* () {
+      const capabilities = { actions: ['delete-branch'] as const, mergeMethods: ['squash'] as const }
+      const deleteBranch = PullRequestAction.cases['delete-branch'].make({ expectedHeadSha: head })
+      const merge = {
+        status: 'clean' as const,
+        allowedMergeMethods: ['squash'] as const,
+        defaultMergeMethod: 'squash' as const,
+        viewerPermissions: ['delete-branch'] as const,
+        autoMergeAllowed: true,
+      }
+      const { server } = yield* serverWith({
+        capabilities,
+        details: [
+          sevenWith({
+            state: 'merged',
+            mergedAt: '2026-12-13T10:00:00Z',
+            merge: { ...merge, viewerPermissions: [...merge.viewerPermissions], allowedMergeMethods: [...merge.allowedMergeMethods] },
+          }),
+        ],
+      })
+      expect(yield* server.actions.run({ pullRequest: target, action: deleteBranch })).toEqual({ _tag: 'Done' })
+      const after = yield* server.details.detail(target)
+      expect(after._tag === 'Found' && after.detail.headBranchExists).toBe(false)
+      expect(yield* server.actions.run({ pullRequest: target, action: deleteBranch })).toEqual({
+        _tag: 'NotPermitted',
+        message: 'The head branch of #7 no longer exists.',
+      })
+
+      const open = yield* serverWith({
+        capabilities,
+        details: [sevenWith({ merge: { ...merge, viewerPermissions: ['delete-branch'], allowedMergeMethods: ['squash'] } })],
+      })
+      expect(yield* open.server.actions.run({ pullRequest: target, action: deleteBranch })).toEqual({
+        _tag: 'NotPermitted',
+        message: '#7 is still open: close or merge it before deleting its branch.',
+      })
+    }),
+  )
+
+  it.effect('reverts a merged pull request into a new open pull request titled Revert "<title>"', () =>
+    Effect.gen(function* () {
+      const capabilities = { actions: ['revert'] as const, mergeMethods: ['squash'] as const }
+      const revert = PullRequestAction.cases.revert.make({})
+      const { server, forge } = yield* serverWith({
+        capabilities,
+        details: [
+          sevenWith({
+            state: 'merged',
+            mergedAt: '2026-12-13T10:00:00Z',
+            merge: {
+              status: 'clean',
+              allowedMergeMethods: ['squash'],
+              defaultMergeMethod: 'squash',
+              viewerPermissions: ['revert'],
+              autoMergeAllowed: true,
+            },
+          }),
+        ],
+      })
+
+      expect(yield* server.actions.run({ pullRequest: target, action: revert })).toEqual({ _tag: 'Done' })
+      const created = yield* forge.strategy.pullRequestDetail(makePullRequestTarget(8))
+      expect(created).toMatchObject({ number: 8, title: 'Revert "Add the merge queue"', state: 'open', isDraft: false, autoMerge: null })
     }),
   )
 

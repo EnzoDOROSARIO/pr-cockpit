@@ -69,10 +69,14 @@ export const makePullRequestDetail = (overrides: PullRequestDetailOverrides = {}
     headSha = FIXTURE_HEAD_SHA,
     merge,
     viewerMayLabel = true,
+    autoMerge = null,
+    headRepository,
+    headBranchExists = true,
     ...entryOverrides
   } = overrides
+  const entry = makePullRequestListEntry(entryOverrides)
   return PullRequestDetail.make({
-    ...makePullRequestListEntry(entryOverrides),
+    ...entry,
     body,
     viewerMayEdit,
     reviewers,
@@ -85,9 +89,13 @@ export const makePullRequestDetail = (overrides: PullRequestDetailOverrides = {}
       status: 'clean',
       allowedMergeMethods: ['squash', 'rebase'],
       defaultMergeMethod: 'squash',
-      viewerPermissions: ['merge', 'ready', 'close', 'reopen'],
+      viewerPermissions: ['merge', 'ready', 'close', 'reopen', 'enable-auto-merge', 'disable-auto-merge', 'delete-branch', 'revert'],
+      autoMergeAllowed: true,
     },
     viewerMayLabel,
+    autoMerge,
+    headRepository: headRepository === undefined ? `${entry.repository.owner}/${entry.repository.name}` : headRepository,
+    headBranchExists,
   })
 }
 
