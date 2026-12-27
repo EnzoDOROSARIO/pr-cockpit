@@ -101,6 +101,7 @@ export const PullRequestTitleHeader = <C extends View.Children<PullRequestDetail
   const editor = titleEdit.editor
   const saving = titleEdit.saving !== null
   const editButton =
+    editor === null &&
     options.viewerMayEdit &&
     h.span
       .class(styles.pencilWrap)
@@ -129,7 +130,6 @@ export const PullRequestTitleHeader = <C extends View.Children<PullRequestDetail
             .attr('maxlength', String(PULL_REQUEST_TITLE_MAX_LENGTH))
             .attr('data-pr-title-input', '')
             .value(editor.draft)
-            .disabled(saving)
             .on('input', ({ value }) => gotTitleEditMessage(TitleEditMessage.TypedTitle({ text: value })))
             .on(
               'keydown',
@@ -153,6 +153,11 @@ export const PullRequestTitleHeader = <C extends View.Children<PullRequestDetail
                   .children(
                     h.p.class(styles.noticeTitle).children(TITLE_CHANGED_WARNING),
                     h.p.class(styles.noticeText).attr('data-pr-title-edit-current', '').children(`GitHub’s present title: ${editor.problem.current}`),
+                    editor.problem.attempted !== editor.draft &&
+                      h.p
+                        .class(styles.noticeText)
+                        .attr('data-pr-title-edit-attempted', '')
+                        .children(`The title that was not saved: ${editor.problem.attempted}`),
                   )
               : h.div
                   .class(styles.error)
@@ -161,6 +166,11 @@ export const PullRequestTitleHeader = <C extends View.Children<PullRequestDetail
                   .children(
                     h.p.class(styles.noticeTitle).children(TITLE_SAVE_FAILED),
                     h.p.class(styles.noticeText).children(titleSaveReasonTextOf(editor.problem.message)),
+                    editor.problem.attempted !== editor.draft &&
+                      h.p
+                        .class(styles.noticeText)
+                        .attr('data-pr-title-edit-attempted', '')
+                        .children(`The title that was not saved: ${editor.problem.attempted}`),
                   )),
           h.div.class(styles.buttons).children(
             h.button

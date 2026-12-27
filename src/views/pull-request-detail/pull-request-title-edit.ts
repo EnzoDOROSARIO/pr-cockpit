@@ -8,8 +8,8 @@ export const TITLE_SAVE_REFUSED = 'The host refused the new title.'
 export const TITLE_CHANGED_WARNING = 'The title changed on GitHub since this edit began.'
 
 export const TitleEditProblem = Schema.TaggedUnion({
-  Failed: { message: Schema.String },
-  ChangedOnForge: { current: Schema.String },
+  Failed: { message: Schema.String, attempted: Schema.String },
+  ChangedOnForge: { current: Schema.String, attempted: Schema.String },
 })
 export type TitleEditProblem = typeof TitleEditProblem.Type
 
@@ -41,6 +41,7 @@ export const TitleEditState = Schema.Struct({
   editor: Schema.NullOr(TitleEditorState),
   saving: Schema.NullOr(TitleSaving),
   optimisticTitle: Schema.NullOr(Schema.String),
+  acceptedAtReadSeq: Schema.NullOr(Schema.Int),
   nextSaveId: Schema.Int,
 })
 export type TitleEditState = typeof TitleEditState.Type
@@ -49,8 +50,14 @@ export const initialTitleEditState: TitleEditState = {
   editor: null,
   saving: null,
   optimisticTitle: null,
+  acceptedAtReadSeq: null,
   nextSaveId: 0,
 }
+
+export const resetTitleEditState = (state: TitleEditState): TitleEditState => ({
+  ...initialTitleEditState,
+  nextSaveId: state.nextSaveId,
+})
 
 export const TitleEditMessage = UiSchema.TaggedEnum({
   ClickedEdit: { title: Schema.String },
@@ -94,6 +101,7 @@ export const titleSaveOf = (
       editor: null,
       saving: { saveId, title, draft: editor.draft, expectedTitle: editor.expectedTitle },
       optimisticTitle: title,
+      acceptedAtReadSeq: null,
       nextSaveId: saveId,
     },
     request: { pullRequest, saveId, title, draft: editor.draft, expectedTitle: editor.expectedTitle },
@@ -125,27 +133,43 @@ export interface TitleSaveSettlement {
 
 const staleSettlement = (state: TitleEditState): TitleSaveSettlement => ({ state, outcome: 'stale' })
 
-const settledSaveState = (state: TitleEditState, saving: TitleSaving, editor: TitleEditorState | null, optimisticTitle: string | null): TitleEditState => ({
+const settledSaveState = (
+  state: TitleEditState,
+  saving: TitleSaving,
+  editor: TitleEditorState | null,
+  optimisticTitle: string | null,
+  acceptedAtReadSeq: number | null,
+): TitleEditState => ({
   ...state,
   editor,
   saving: null,
   optimisticTitle,
+  acceptedAtReadSeq,
 })
 
-export const settleTitleSaveOutput = (state: TitleEditState, request: TitleSaveRequest, output: PullRequestTextEditOutput): TitleSaveSettlement => {
+const reopenedEditor = (state: TitleEditState, request: TitleSaveRequest, expectedTitle: string, problem: TitleEditProblem): TitleEditorState =>
+  state.editor === null ? { draft: request.draft, expectedTitle, problem } : { ...state.editor, expectedTitle, problem }
+
+export const settleTitleSaveOutput = (
+  state: TitleEditState,
+  request: TitleSaveRequest,
+  output: PullRequestTextEditOutput,
+  detailReadSeq: number,
+): TitleSaveSettlement => {
   const saving = state.saving
   if (saving === null || saving.saveId !== request.saveId) {
     return staleSettlement(state)
   }
   switch (output._tag) {
     case 'Done':
-      return { state: settledSaveState(state, saving, state.editor, request.title), outcome: 'saved' }
+      return { state: settledSaveState(state, saving, state.editor, request.title, detailReadSeq), outcome: 'saved' }
     case 'ChangedOnForge':
       return {
         state: settledSaveState(
           state,
           saving,
-          { draft: request.draft, expectedTitle: output.current, problem: { _tag: 'ChangedOnForge', current: output.current } },
+          reopenedEditor(state, request, output.current, { _tag: 'ChangedOnForge', current: output.current, attempted: request.draft }),
+          null,
           null,
         ),
         outcome: 'changed',
@@ -155,7 +179,8 @@ export const settleTitleSaveOutput = (state: TitleEditState, request: TitleSaveR
         state: settledSaveState(
           state,
           saving,
-          { draft: request.draft, expectedTitle: request.expectedTitle, problem: { _tag: 'Failed', message: titleSaveFailureReasonOf(output) } },
+          reopenedEditor(state, request, request.expectedTitle, { _tag: 'Failed', message: titleSaveFailureReasonOf(output), attempted: request.draft }),
+          null,
           null,
         ),
         outcome: 'failed',
@@ -169,12 +194,20 @@ export const settleTitleSaveFailure = (state: TitleEditState, request: TitleSave
     return staleSettlement(state)
   }
   return {
-    state: settledSaveState(state, saving, { draft: request.draft, expectedTitle: request.expectedTitle, problem: { _tag: 'Failed', message } }, null),
+    state: settledSaveState(
+      state,
+      saving,
+      reopenedEditor(state, request, request.expectedTitle, { _tag: 'Failed', message, attempted: request.draft }),
+      null,
+      null,
+    ),
     outcome: 'failed',
   }
 }
 
-export const titleEditAfterDetailRead = (state: TitleEditState, detailTitle: string): TitleEditState =>
-  state.optimisticTitle !== null && state.optimisticTitle === detailTitle ? { ...state, optimisticTitle: null } : state
+export const titleEditAfterDetailRead = (state: TitleEditState, detailReadSeq: number): TitleEditState =>
+  state.optimisticTitle !== null && state.acceptedAtReadSeq !== null && detailReadSeq > state.acceptedAtReadSeq
+    ? { ...state, optimisticTitle: null, acceptedAtReadSeq: null }
+    : state
 
 export const titleTabOf = (number: number, title: string): string => `#${number} ${title}`

@@ -79,6 +79,7 @@ describe('PullRequestDetailPanel title editor', () => {
       s.expect(button('Edit title')).toExist()
       const opened = s.click(button('Edit title')).expect(input()).toHaveValue('Add the merge queue').expect(input()).toHaveAttribute('maxlength', '256')
       expect(pendingFocusKey(opened)).toBe(TitleEditInputRef.key)
+      opened.expect(button('Edit title')).toBeAbsent()
       opened.resolve(HtmlCommand.Focus, { found: true })
       opened.expect(button('Cancel')).toExist()
       opened.expect(button('Save')).toExist()
@@ -291,6 +292,34 @@ describe('PullRequestDetailPanel title editor', () => {
       done.expect(HtmlLocator.role('heading', { level: 1 })).toHaveText('My new title')
       done.expectNone()
     }),
+  )
+
+  it.effect(
+    'keeps the text typed after opening the editor again while a save was in flight when that save fails, and shows the failed title and reason beside it',
+    () =>
+      Effect.gen(function* () {
+        const s = yield* sceneWith()
+        const opened = s.click(button('Edit title')).resolve(HtmlCommand.Focus, { found: true })
+        const saving = opened
+          .type(input(), 'First title')
+          .click(button('Save'))
+          .emitted(IslandEvents.TitleChanged({ title: '#7 First title' }))
+        const request = pendingTitleSave(saving)!
+        const reopened = saving
+          .resolve(HtmlCommand.Focus, { found: true })
+          .click(button('Edit title'))
+          .resolve(HtmlCommand.Focus, { found: true })
+          .type(input(), 'Second title')
+        const failed = reopened
+          .resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.FailedSave({ request, message: 'Lost the connection' })))
+          .emitted(IslandEvents.TitleChanged({ title: '#7 Add the merge queue' }))
+
+        failed.expect(input()).toHaveValue('Second title')
+        failed.expect(Locator.attr('data-pr-title-edit-error')).toHaveText(/The title could not be saved.*Lost the connection.*First title/u)
+        failed.expect(button('Save')).toHaveAttribute('disabled', false)
+        failed.resolve(HtmlCommand.Focus, { found: true })
+        failed.expect(input()).toHaveValue('Second title')
+      }),
   )
 
   it.effect('keeps the typed text and the title it was opened with through a background refresh', () =>

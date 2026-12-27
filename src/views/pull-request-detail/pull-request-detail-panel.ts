@@ -264,6 +264,7 @@ import {
   beginTitleEdit,
   cancelTitleEdit,
   initialTitleEditState,
+  resetTitleEditState,
   settleTitleSaveFailure,
   settleTitleSaveOutput,
   shownTitleOf,
@@ -743,6 +744,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   patchExpansion: PatchExpansionState,
   loadedDiffs: LoadedDiffsState,
   refreshing: Schema.Boolean,
+  detailReadSeq: Schema.Int,
   detailReadAsked: Schema.Boolean,
   refreshFailure: Schema.NullOr(Schema.String),
   loadFailure: Schema.NullOr(Schema.String),
@@ -848,7 +850,7 @@ const readShownAgain = (step: PullRequestDetailPanelStep | PullRequestDetailPane
 
 const readPullRequestAgain = (step: PullRequestDetailPanelStep | PullRequestDetailPanelUpdate, pullRequest: PullRequestTarget) => {
   const reading = step
-    .evolve({ detail: readingAnswer, checks: readingAnswer, linkedThreads: readingAnswer })
+    .evolve({ detail: readingAnswer, checks: readingAnswer, linkedThreads: readingAnswer, detailReadSeq: step.model.detailReadSeq + 1 })
     .run(ReadPullRequestDetail.make({ pullRequest }), ReadPullRequestChecks.make({ pullRequest }), ReadPullRequestLinkedThreads.make({ pullRequest }))
   const shown = readShownAgain(reading, pullRequest)
   const reread = timelineReadAllowed(shown.model)
@@ -867,7 +869,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     target,
     ...(remark === null ? null : { view: 'conversation' as const }),
     timelineAnswered: false,
-    titleEdit: sameTarget ? $.model.titleEdit : initialTitleEditState,
+    titleEdit: sameTarget ? $.model.titleEdit : resetTitleEditState($.model.titleEdit),
     commits: initialCommitsState,
     filePages: initialFilePagesState,
     conversation: initialConversationState,
@@ -1287,7 +1289,7 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
     answer._tag !== 'Found'
       ? read
       : (() => {
-          const nextTitleEdit = titleEditAfterDetailRead(read.model.titleEdit, answer.detail.title)
+          const nextTitleEdit = titleEditAfterDetailRead(read.model.titleEdit, read.model.detailReadSeq)
           const tabTitle = titleTabOf(answer.detail.number, shownTitleOf(nextTitleEdit, answer.detail.title))
           const withTitleEdit = nextTitleEdit === read.model.titleEdit ? read : read.evolve({ titleEdit: nextTitleEdit })
           return tabTitle === withTitleEdit.model.tabTitle
@@ -1343,7 +1345,9 @@ const detailTimerTicked = PullRequestDetailPanelDef.update('TickedDetailTimer', 
   const { target } = $.model
   return target === null || $.model.detail.waiting
     ? $.model
-    : settleQuickApprovalIn($.evolve({ detail: readingAnswer }).run(ReadPullRequestDetail.make({ pullRequest: target })))
+    : settleQuickApprovalIn(
+        $.evolve({ detail: readingAnswer, detailReadSeq: $.model.detailReadSeq + 1 }).run(ReadPullRequestDetail.make({ pullRequest: target })),
+      )
 })
 
 const checksTimerTicked = PullRequestDetailPanelDef.update('TickedChecksTimer', $ => {
@@ -1442,7 +1446,7 @@ const filesRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestFile
   const readingDetail = (step: PullRequestDetailPanelStep) =>
     target === null || headSha === null || detailHead === null || headSha === detailHead || model.detail.waiting
       ? step
-      : step.evolve({ detail: readingAnswer }).run(ReadPullRequestDetail.make({ pullRequest: target }))
+      : step.evolve({ detail: readingAnswer, detailReadSeq: step.model.detailReadSeq + 1 }).run(ReadPullRequestDetail.make({ pullRequest: target }))
   const heard = newestHeadAfter(model, output.files.headSha, output.fetchedAt)
   if (!loadAnswer && shown !== null && shown.files.headSha !== null && shown.files.headSha !== headSha) {
     return settled(readingDetail($.evolve({ files: answeredWith(shown), ...heard })))
@@ -3650,7 +3654,7 @@ const titleEditMessageReceived = PullRequestDetailPanelDef.update('GotTitleEditM
       return tabTitle === $.model.tabTitle ? focused : focused.evolve({ tabTitle }).emit(IslandEvents.TitleChanged({ title: tabTitle }))
     }
     case 'SucceededSave':
-      return settledStep(message.request, settleTitleSaveOutput($.model.titleEdit, message.request, message.output))
+      return settledStep(message.request, settleTitleSaveOutput($.model.titleEdit, message.request, message.output, $.model.detailReadSeq))
     case 'FailedSave':
       return settledStep(message.request, settleTitleSaveFailure($.model.titleEdit, message.request, message.message))
     case 'FocusSettled':
@@ -3845,6 +3849,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       patchExpansion: initialPatchExpansionState,
       loadedDiffs: initialLoadedDiffsState,
       refreshing: false,
+      detailReadSeq: 0,
       detailReadAsked: false,
       refreshFailure: null,
       loadFailure: null,

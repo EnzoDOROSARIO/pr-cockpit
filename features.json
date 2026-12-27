@@ -6033,7 +6033,7 @@
     {
       "id": "pull-request-title-edit",
       "title": "Edit a pull request’s title in place",
-      "summary": "In the header of the Pull request panel, a pencil named Edit title sits beside the title, visible on hover and focus and always on touch, only when the viewer may edit the pull request. Pressing it opens a focused input named Pull request title with Cancel and Save on the right: Enter saves and Escape cancels, both ignored while an IME composes, Save stays disabled when the title is empty or a save runs, an unchanged title closes without a write, and a save closes at once with the new title shown, tells the page its new title and returns focus to the pencil. The title sent as expected is the title seen when the editor opened, never one from a later background refresh, which also leaves the typed text alone. A refusal or failure reopens the editor with the typed text and the reason under The title could not be saved, with The host refused the new title. when the host gives none, puts the old page title back, and keeps the typed text. ChangedOnForge reopens the editor with the typed text, a warning and GitHub’s present title shown in full, and a second save is an explicit choice compared with that present title. Another pull request opening in the panel closes the editor without writing, and an answer for a save that ends after the panel moved on changes nothing on the pull request now shown.",
+      "summary": "In the header of the Pull request panel, a pencil named Edit title sits beside the title, visible on hover and focus and always on touch, only when the viewer may edit the pull request. Pressing it opens a focused input named Pull request title alone, with Cancel and Save on the right: Enter saves and Escape cancels, both ignored while an IME composes, Save stays disabled when the title is empty or a save runs, an unchanged title closes without a write, and a save closes at once with the new title shown, tells the page its new title and returns focus to the pencil. The title sent as expected is the title seen when the editor opened, never one from a later background refresh, which also leaves the typed text alone. A refusal or failure reopens the editor with the typed text and the reason under The title could not be saved, with The host refused the new title. when the host gives none, puts the old page title back, and keeps the typed text; if the editor was reopened and new text typed while a save ran, that text stays in the input and the failed title and reason show beside it. ChangedOnForge reopens the editor with the typed text, a warning and GitHub’s present title shown in full, and a second save is an explicit choice compared with that present title. Another pull request opening in the panel closes the editor without writing, save identities stay unique across switches so a late answer for an earlier save changes nothing on the pull request now shown, and a detail read started after a save was accepted replaces its shown title while one started before acceptance never brings the old title back.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.editText"],
       "proof": [
@@ -6046,6 +6046,11 @@
           "kind": "unit",
           "file": "src/views/pull-request-detail/pull-request-title-edit.test.ts",
           "test": "settles ChangedOnForge by reopening with the typed text, warning of the current title, and comparing the next save with it"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.test.ts",
+          "test": "keeps text typed into an editor reopened while a save was in flight when that save fails"
         },
         {
           "kind": "scene",
@@ -6105,6 +6110,11 @@
         {
           "kind": "scene",
           "file": "src/views/pull-request-detail/pull-request-title-edit.scene.test.ts",
+          "test": "keeps the text typed after opening the editor again while a save was in flight when that save fails, and shows the failed title and reason beside it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.scene.test.ts",
           "test": "keeps the typed text and the title it was opened with through a background refresh"
         },
         {
@@ -6125,7 +6135,17 @@
         {
           "kind": "story",
           "file": "src/views/pull-request-detail/pull-request-title-edit.story.test.ts",
-          "test": "keeps the saved title shown when a detail read that left before the write returns the old title"
+          "test": "ignores a detail read that started before the save was accepted when it returns the old title"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.story.test.ts",
+          "test": "lets a detail read started after the save was accepted win whatever title it holds, and starts the next edit from it"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.story.test.ts",
+          "test": "keeps a save identity unique across leaving and returning to a pull request"
         }
       ]
     }

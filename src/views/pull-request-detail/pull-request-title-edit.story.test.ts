@@ -73,9 +73,9 @@ describe('PullRequestDetailPanel title edit story', () => {
     Effect.gen(function* () {
       const { s, request } = yield* openAndSave()
       const moved = settleOther(s)
-      expect(moved.model.titleEdit).toEqual(initialTitleEditState)
+      expect(moved.model.titleEdit).toEqual({ ...initialTitleEditState, nextSaveId: 1 })
       moved.resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.SucceededSave({ request, output: { _tag: 'Done' } })))
-      expect(moved.model.titleEdit).toEqual(initialTitleEditState)
+      expect(moved.model.titleEdit).toEqual({ ...initialTitleEditState, nextSaveId: 1 })
       expect(moved.model.tabTitle).toBe('#8 Another pull request')
       expect(moved.current.emitted).toEqual([])
     }),
@@ -86,7 +86,7 @@ describe('PullRequestDetailPanel title edit story', () => {
       const { s, request } = yield* openAndSave()
       const moved = settleOther(s)
       moved.resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.FailedSave({ request, message: 'Lost the connection' })))
-      expect(moved.model.titleEdit).toEqual(initialTitleEditState)
+      expect(moved.model.titleEdit).toEqual({ ...initialTitleEditState, nextSaveId: 1 })
       expect(moved.model.tabTitle).toBe('#8 Another pull request')
       expect(moved.current.emitted).toEqual([])
     }),
@@ -111,23 +111,79 @@ describe('PullRequestDetailPanel title edit story', () => {
     }),
   )
 
-  it.effect('keeps the saved title shown when a detail read that left before the write returns the old title', () =>
+  it.effect('ignores a detail read that started before the save was accepted when it returns the old title', () =>
     Effect.gen(function* () {
       const { s, request } = yield* openAndSave()
-      s.resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.SucceededSave({ request, output: { _tag: 'Done' } })))
-
       s.send(PullRequestDetailPanelMessage.TickedDetailTimer())
+      s.resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.SucceededSave({ request, output: { _tag: 'Done' } })))
       const stale = s.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detail) }))
+
       expect(stale.model.titleEdit.optimisticTitle).toBe('New title')
       expect(stale.model.tabTitle).toBe('#7 New title')
       expect(stale.current.emitted).toEqual([])
+    }),
+  )
 
-      const caughtUp = { ...detail, title: 'New title' }
-      stale.send(PullRequestDetailPanelMessage.TickedDetailTimer())
-      const fresh = stale.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(caughtUp) }))
+  it.effect('lets a detail read started after the save was accepted win whatever title it holds, and starts the next edit from it', () =>
+    Effect.gen(function* () {
+      const { s, request } = yield* openAndSave()
+      const accepted = s.resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.SucceededSave({ request, output: { _tag: 'Done' } })))
+      accepted.send(PullRequestDetailPanelMessage.TickedDetailTimer())
+      const fresh = accepted.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage({ ...detail, title: 'Renamed by someone else' }) }),
+      )
+
       expect(fresh.model.titleEdit.optimisticTitle).toBeNull()
-      expect(fresh.model.tabTitle).toBe('#7 New title')
-      expect(fresh.current.emitted).toEqual([])
+      expect(fresh.model.tabTitle).toBe('#7 Renamed by someone else')
+      fresh.emitted(IslandEvents.TitleChanged({ title: '#7 Renamed by someone else' }))
+      fresh.send(titleMessage(TitleEditMessage.ClickedEdit({ title: 'Renamed by someone else' })))
+      fresh.resolve(HtmlCommand.Focus, { found: true })
+      expect(fresh.model.titleEdit.editor).toMatchObject({
+        draft: 'Renamed by someone else',
+        expectedTitle: 'Renamed by someone else',
+      })
+    }),
+  )
+
+  it.effect('keeps a save identity unique across leaving and returning to a pull request', () =>
+    Effect.gen(function* () {
+      const s = yield* storyWith()
+      const first: TitleSaveRequest = { pullRequest: target, saveId: 1, title: 'First title', draft: 'First title', expectedTitle: 'Add the merge queue' }
+      s.send(titleMessage(TitleEditMessage.ClickedEdit({ title: 'Add the merge queue' })))
+      s.resolve(HtmlCommand.Focus, { found: true })
+      s.send(titleMessage(TitleEditMessage.TypedTitle({ text: 'First title' })))
+      s.send(titleMessage(TitleEditMessage.ClickedSave())).emitted(IslandEvents.TitleChanged({ title: '#7 First title' }))
+      expect(s.current.pending.find(each => each.command.name === 'pr-cockpit/EditPullRequestTitle')?.command.args).toEqual(first)
+      s.resolve(HtmlCommand.Focus, { found: true })
+
+      const away = settleOther(s)
+      away.send(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
+      const back = settleDetailReads(away, {
+        detail: makeFoundDetailPage(detail),
+        checks: makeFoundChecksPage([], detail.headSha),
+        linkedThreads: [],
+      })
+      back.send(titleMessage(TitleEditMessage.ClickedEdit({ title: 'Add the merge queue' })))
+      back.resolve(HtmlCommand.Focus, { found: true })
+      back.send(titleMessage(TitleEditMessage.TypedTitle({ text: 'Second title' })))
+      const saving = back.send(titleMessage(TitleEditMessage.ClickedSave())).emitted(IslandEvents.TitleChanged({ title: '#7 Second title' }))
+      const second: TitleSaveRequest = { pullRequest: target, saveId: 2, title: 'Second title', draft: 'Second title', expectedTitle: 'Add the merge queue' }
+      expect(saving.current.pending.filter(each => each.command.name === 'pr-cockpit/EditPullRequestTitle').map(each => each.command.args)).toEqual([
+        first,
+        second,
+      ])
+      const pending = saving.resolve(HtmlCommand.Focus, { found: true })
+
+      const oldAnswered = pending.resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.FailedSave({ request: first, message: 'Old failure' })))
+      expect(oldAnswered.model.titleEdit.saving).toEqual({ saveId: 2, title: 'Second title', draft: 'Second title', expectedTitle: 'Add the merge queue' })
+      expect(oldAnswered.model.titleEdit.optimisticTitle).toBe('Second title')
+      expect(oldAnswered.model.tabTitle).toBe('#7 Second title')
+
+      const done = oldAnswered.resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.SucceededSave({ request: second, output: { _tag: 'Done' } })))
+      expect(done.model.titleEdit.saving).toBeNull()
+      expect(done.model.titleEdit.optimisticTitle).toBe('Second title')
+      expect(done.model.titleEdit.editor).toBeNull()
     }),
   )
 })
