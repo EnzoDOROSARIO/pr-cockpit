@@ -35,6 +35,7 @@ const styles = {
   icon: css.class({ marginInlineEnd: 0.5 }),
   note: css.class({ margin: 0, color: 'fg-muted', fontSize: 'sm' }),
   refusal: css.class({ margin: 0, color: 'danger-ink', fontSize: 'sm', overflowWrap: 'anywhere' }),
+  failure: css.class({ display: 'flex', flexDirection: 'column', gap: 0.25, minWidth: 0, flex: '1 1 0' }),
   dialogText: css.class({ margin: 0, fontSize: 'sm', overflowWrap: 'anywhere' }),
   dialogNumber: css.class({ fontFamily: 'mono', fontVariantNumeric: 'tabular-nums', fontWeight: 'medium' }),
   branches: css.class({ margin: 0, color: 'fg-muted', fontFamily: 'mono', fontSize: 'xs', overflowWrap: 'anywhere' }),
@@ -150,16 +151,15 @@ const OutcomeNote = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>)
         .children(hint === null ? reason : `${reason} ${hint}`)
     }
     case 'Failed': {
-      const revert = lastAction?._tag === 'revert'
-      const unknown = revert && outcome.unknown
+      const unknownResult = (lastAction?._tag === 'revert' || lastAction?._tag === 'delete-branch') && outcome.unknown
       const reason = withFailureWords(outcome.message)
-      const message = unknown ? `${withSentenceEnd(reason)} The result is unknown: look at the pull request list first.` : reason
+      const message = unknownResult ? `${withSentenceEnd(reason)} The result is unknown: look at the pull request list first.` : reason
       return h.div
         .class(styles.line)
         .attr('data-pr-action-outcome', 'failed')
         .children(
           h.p.class(styles.refusal).attr('role', 'alert').children(message),
-          !(revert && outcome.unknown) &&
+          !unknownResult &&
             h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', options.messages.clickedRetry).children('Retry'),
         )
     }

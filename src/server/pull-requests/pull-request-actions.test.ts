@@ -341,7 +341,7 @@ describe('PullRequestActions.run', () => {
     }),
   )
 
-  it.effect('deletes the head branch once the pull request is not open, and refuses an open one or a branch already gone', () =>
+  it.effect('deletes the head branch once the pull request is not open, reads a branch already gone as deleted, and refuses an open one', () =>
     Effect.gen(function* () {
       const capabilities = { actions: ['delete-branch'] as const, mergeMethods: ['squash'] as const }
       const deleteBranch = PullRequestAction.cases['delete-branch'].make({ expectedHeadSha: head })
@@ -352,7 +352,7 @@ describe('PullRequestActions.run', () => {
         viewerPermissions: ['delete-branch'] as const,
         autoMergeAllowed: true,
       }
-      const { server } = yield* serverWith({
+      const { server, forge } = yield* serverWith({
         capabilities,
         details: [
           sevenWith({
@@ -365,10 +365,8 @@ describe('PullRequestActions.run', () => {
       expect(yield* server.actions.run({ pullRequest: target, action: deleteBranch })).toEqual({ _tag: 'Done' })
       const after = yield* server.details.detail(target)
       expect(after._tag === 'Found' && after.detail.headBranchExists).toBe(false)
-      expect(yield* server.actions.run({ pullRequest: target, action: deleteBranch })).toEqual({
-        _tag: 'NotPermitted',
-        message: 'The head branch of #7 no longer exists.',
-      })
+      expect(yield* server.actions.run({ pullRequest: target, action: deleteBranch })).toEqual({ _tag: 'Done' })
+      expect(forge.actionRuns()).toHaveLength(1)
 
       const open = yield* serverWith({
         capabilities,
@@ -378,6 +376,44 @@ describe('PullRequestActions.run', () => {
         _tag: 'NotPermitted',
         message: '#7 is still open: close or merge it before deleting its branch.',
       })
+    }),
+  )
+
+  it.effect('retries a delete whose answer was lost at the pinned head, then deletes the branch', () =>
+    Effect.gen(function* () {
+      const capabilities = { actions: ['delete-branch'] as const, mergeMethods: ['squash'] as const }
+      const deleteBranch = PullRequestAction.cases['delete-branch'].make({ expectedHeadSha: head })
+      const { server, forge } = yield* serverWith({
+        capabilities,
+        details: [
+          sevenWith({
+            state: 'merged',
+            mergedAt: '2026-12-13T10:00:00Z',
+            merge: {
+              status: 'clean',
+              allowedMergeMethods: ['squash'],
+              defaultMergeMethod: 'squash',
+              viewerPermissions: ['delete-branch'],
+              autoMergeAllowed: true,
+            },
+          }),
+        ],
+      })
+      forge.answerNextAction(new ForgeRequestFailed({ host: target.host, message: 'the connection dropped' }))
+
+      expect(yield* server.actions.run({ pullRequest: target, action: deleteBranch })).toEqual({
+        _tag: 'ForgeRequestFailed',
+        host: target.host,
+        forgeName: 'GitHub',
+        message: 'the connection dropped',
+      })
+      expect(yield* server.actions.run({ pullRequest: target, action: deleteBranch })).toEqual({ _tag: 'Done' })
+      expect(forge.actionRuns()).toEqual([
+        { pullRequest: target, action: deleteBranch },
+        { pullRequest: target, action: deleteBranch },
+      ])
+      const after = yield* server.details.detail(target)
+      expect(after._tag === 'Found' && after.detail.headBranchExists).toBe(false)
     }),
   )
 

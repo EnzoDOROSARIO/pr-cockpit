@@ -149,7 +149,7 @@ describe('the in-memory forge answers actions as the GitHub strategy does', () =
     )
   }
 
-  for (const tag of ['enable-auto-merge', 'disable-auto-merge', 'delete-branch'] as const) {
+  for (const tag of ['enable-auto-merge', 'disable-auto-merge'] as const) {
     it.effect(`${tag}: GitHub refuses it before any request until it is implemented there`, () =>
       Effect.gen(function* () {
         const replaying = makeReplayingGitHubPort({

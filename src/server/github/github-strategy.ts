@@ -42,6 +42,8 @@ import type {
   PullRequestSearchRequest,
   RepositoryLookup,
 } from '../forge/forge-strategy.ts'
+import { deleteGitHubHeadBranch } from './github-branch-deletion.ts'
+import type { GitHubBranchDeletionContext } from './github-branch-deletion.ts'
 import {
   GITHUB_BRANCH_PULL_REQUESTS_QUERY,
   gitHubPullRequestTargetFromUrl,
@@ -172,7 +174,10 @@ const mergedBlocked = (pullRequest: PullRequestTarget): PullRequestActionResult 
   message: `${pullRequest.repository}#${pullRequest.number} is already merged.`,
 })
 
-const gitHubCapabilities: ForgeCapabilities = { actions: ['merge', 'ready', 'close', 'reopen', 'revert'], mergeMethods: ['merge', 'squash', 'rebase'] }
+const gitHubCapabilities: ForgeCapabilities = {
+  actions: ['merge', 'ready', 'close', 'reopen', 'revert', 'delete-branch'],
+  mergeMethods: ['merge', 'squash', 'rebase'],
+}
 
 /**
  * Search results per page. GitHub serves up to 100, but a full page of pull requests with their labels, review requests
@@ -791,6 +796,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
   })
 
   const viewedFilesContext: GitHubViewedFilesContext = { runReadQuery, sendMutation, readActionTarget, unreadableAnswer, missingPullRequest }
+  const branchDeletionContext: GitHubBranchDeletionContext = { runReadQuery, sendMutation, unreadableAnswer, missingPullRequest }
 
   const revertContext: GitHubRevertContext = {
     host,
@@ -891,9 +897,10 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
         return yield* markReady(pullRequest)
       case 'revert':
         return yield* revertGitHubPullRequest(revertContext, pullRequest)
+      case 'delete-branch':
+        return yield* deleteGitHubHeadBranch(branchDeletionContext, pullRequest, action)
       case 'enable-auto-merge':
       case 'disable-auto-merge':
-      case 'delete-branch':
         return yield* new ForgeRequestFailed({ host, message: `GitHub cannot run the ${action._tag} action from PR Cockpit yet.` })
     }
   })

@@ -12,6 +12,7 @@ import { css } from '../design/css.ts'
 import { choiceListClasses } from '../pull-requests/choice-list.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import type { PullRequestActionState } from './pull-request-action-state.ts'
+import { deleteBranchMenuEntries } from './delete-branch-menu-entry.ts'
 import {
   armInlineConfirm,
   confirmGuardRepeatedKey,
@@ -142,7 +143,7 @@ export const joinPullRequestActionsMenuGroups = (groups: ReadonlyArray<ReadonlyA
 const pullRequestActionsMenuGroups = (
   detail: PullRequestDetail,
   context: PullRequestActionsMenuContext,
-): ReadonlyArray<ReadonlyArray<PullRequestActionsMenuRow>> => [revertMenuEntries(detail, context)]
+): ReadonlyArray<ReadonlyArray<PullRequestActionsMenuRow>> => [revertMenuEntries(detail, context), deleteBranchMenuEntries(detail, context)]
 
 export const pullRequestActionsMenuEntries = (detail: PullRequestDetail, context: PullRequestActionsMenuContext): ReadonlyArray<PullRequestActionsMenuRow> =>
   joinPullRequestActionsMenuGroups(pullRequestActionsMenuGroups(detail, context))

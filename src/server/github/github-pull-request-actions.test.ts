@@ -18,6 +18,7 @@ const ready = PullRequestAction.cases.ready.make({})
 const squash = PullRequestAction.cases.merge.make({ method: 'squash', expectedHeadSha: seenHead })
 const close = PullRequestAction.cases.close.make({})
 const reopen = PullRequestAction.cases.reopen.make({})
+const deleteBranch = PullRequestAction.cases['delete-branch'].make({ expectedHeadSha: seenHead })
 
 const actionTarget = (pullRequest: { readonly state?: string; readonly isDraft?: boolean; readonly headRefOid?: string } | null) =>
   ({
@@ -309,6 +310,60 @@ describe('GitHubStrategy.runAction', () => {
       expect(refusedReopen.result).toEqual({
         _tag: 'Success',
         success: { _tag: 'Blocked', message: 'The branch was deleted after the pull request was closed.' },
+      })
+    }),
+  )
+
+  it.effect('deletes the source branch through the branch deletion module', () =>
+    Effect.gen(function* () {
+      const headRepositoryId = 'REPO_head'
+      const branchToDelete = {
+        _tag: 'Answer',
+        data: {
+          repository: {
+            pullRequest: {
+              state: 'MERGED',
+              headRefName: 'feat/delete',
+              baseRefName: 'main',
+              headRefOid: seenHead,
+              headRepository: { id: headRepositoryId, nameWithOwner: 'octo-org/octo-repo', viewerPermission: 'WRITE' },
+            },
+          },
+        },
+      } satisfies GraphqlReplay
+      const sourceBranch = {
+        _tag: 'Answer',
+        data: {
+          node: {
+            __typename: 'Repository',
+            defaultBranchRef: { name: 'main' },
+            ref: { target: { oid: seenHead }, refUpdateRule: { allowsDeletions: true } },
+            headUses: { pageInfo: { hasNextPage: false }, nodes: [] },
+            baseUses: { pageInfo: { hasNextPage: false }, nodes: [] },
+          },
+        },
+      } satisfies GraphqlReplay
+      const branchDeleted = { _tag: 'Answer', data: { updateRefs: { clientMutationId: null } } } satisfies GraphqlReplay
+
+      const { result, calls } = yield* runWith(deleteBranch, [branchToDelete, sourceBranch, branchDeleted])
+
+      expect(result).toEqual({ _tag: 'Success', success: { _tag: 'Done' } })
+      expect(calls.map(call => call.operationName)).toEqual([
+        'PrCockpitPullRequestBranchToDelete',
+        'PrCockpitPullRequestSourceBranch',
+        'PrCockpitDeletePullRequestBranch',
+      ])
+      expect(calls[2]?.variables).toEqual({
+        input: {
+          repositoryId: headRepositoryId,
+          refUpdates: [
+            {
+              name: 'refs/heads/feat/delete',
+              beforeOid: seenHead,
+              afterOid: '0000000000000000000000000000000000000000',
+            },
+          ],
+        },
       })
     }),
   )

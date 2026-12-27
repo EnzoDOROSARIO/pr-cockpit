@@ -44,13 +44,18 @@ export const makePullRequestActions: Effect.Effect<PullRequestActionsShape, neve
         isDraft: detail.isDraft,
         mergeability: detail.mergeability,
         autoMerge: detail.autoMerge,
-        headBranchExists: detail.headBranchExists,
+        // A branch already gone is the outcome a delete asks for; the state rule still hides its menu entry.
+        headBranchExists: action._tag === 'delete-branch' ? true : detail.headBranchExists,
         forgeName: strategy.value.forgeName,
         number: detail.number,
       })
       if (refusal !== null) {
         yield* announceActedOn(pullRequest)
         return { _tag: 'NotPermitted', message: refusal } satisfies PullRequestActionOutput
+      }
+      if (action._tag === 'delete-branch' && !detail.headBranchExists) {
+        yield* announceActedOn(pullRequest)
+        return { _tag: 'Done' } satisfies PullRequestActionOutput
       }
       const expectedHeadSha = action._tag === 'merge' || action._tag === 'enable-auto-merge' || action._tag === 'delete-branch' ? action.expectedHeadSha : null
       if (expectedHeadSha !== null && detail.headSha !== expectedHeadSha) {

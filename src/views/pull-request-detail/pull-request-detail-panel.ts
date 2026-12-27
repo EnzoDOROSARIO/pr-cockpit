@@ -34,6 +34,13 @@ import type { ForgeCapabilities, MergeMethod } from '../../domain/forge-capabili
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import { copyTextToClipboard } from '../components/copy-to-clipboard.ts'
 import {
+  deleteBranchActionOfDialog,
+  DeleteBranchDialogState,
+  deleteBranchDialogClosesOnRefresh,
+  openedDeleteBranchDialog,
+} from '../pull-request-actions/delete-branch-dialog.ts'
+import { DELETE_BRANCH_ENTRY_ID } from '../pull-request-actions/delete-branch-menu-entry.ts'
+import {
   failedPullRequestAction,
   failureMessageOfPullRequestActionOutput,
   idlePullRequestActionState,
@@ -783,6 +790,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   runningActions: RunningPullRequestActions,
   actionsMenu: PullRequestActionsMenuState,
   mergeDialog: Schema.NullOr(MergeDialogState),
+  deleteBranchDialog: Schema.NullOr(DeleteBranchDialogState),
   threadStart: ThreadStartState,
   detail: RemoteAnswer(PullRequestDetailPage, PullRequestDetailUnreadable),
   checks: RemoteAnswer(PullRequestChecksPage, PullRequestChecksUnreadable),
@@ -948,6 +956,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
           action: runningAtTarget === null ? idlePullRequestActionState : startedPullRequestAction(runningAtTarget),
           actionsMenu: initialPullRequestActionsMenuState,
           mergeDialog: null,
+          deleteBranchDialog: null,
           threadStart: idleThreadStart,
           handoff: idleHandoffState,
         }),
@@ -1224,6 +1233,9 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
   if (closesCommits) {
     cleared = cleared.evolve({ commits: commits => closeCommitsChooser(commits) })
   }
+  if (heldFailure === null && answer._tag === 'Found' && deleteBranchDialogClosesOnRefresh(answer.detail)) {
+    cleared = cleared.evolve({ deleteBranchDialog: null })
+  }
   const loadAnswer = $.model.loadingNewCommits && !$.model.refreshing && shownFilesOf($.model) === null
   const loadedWithoutDiff = loadAnswer && answer._tag === 'Found'
   const failedWithoutDiff = loadAnswer && answer._tag !== 'Found'
@@ -1340,7 +1352,15 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
   const readNow = actionFactsOf(normal.model)
   const entries = readNow === null ? [] : menuEntriesOf(readNow.found.detail, readNow.found.capabilities, normal.model.action)
   const actionsMenu = reconcilePullRequestActionsMenu(normal.model.actionsMenu, entries)
-  return advanceRemarkArrival(actionsMenu === normal.model.actionsMenu ? normal : normal.evolve({ actionsMenu }))
+  const closesDeleteBranchDialog =
+    readNow !== null &&
+    normal.model.deleteBranchDialog !== null &&
+    !entries.some(row => row._tag === 'Entry' && row.id === DELETE_BRANCH_ENTRY_ID)
+  const reconciled =
+    actionsMenu === normal.model.actionsMenu && !closesDeleteBranchDialog
+      ? normal
+      : normal.evolve({ ...(actionsMenu === normal.model.actionsMenu ? null : { actionsMenu }), ...(closesDeleteBranchDialog ? { deleteBranchDialog: null } : null) })
+  return advanceRemarkArrival(reconciled)
 })
 
 const checksRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestChecks', ($, { page }) => {
@@ -2282,7 +2302,12 @@ const reviewFactsOf = (model: PullRequestDetailPanelModel): ReviewFacts => {
     detailHeadSha,
     detailReading: model.detailReadAsked,
     pullRequestOpen: foundDetailOf(latestDetail)?.state === 'open',
-    dialogOpen: model.review.dialog !== null || model.mergeDialog !== null || model.handoff.chooser !== null || model.commits.dialogOpen,
+    dialogOpen:
+      model.review.dialog !== null ||
+      model.mergeDialog !== null ||
+      model.deleteBranchDialog !== null ||
+      model.handoff.chooser !== null ||
+      model.commits.dialogOpen,
     loadingNewCommits: model.loadingNewCommits,
     viewerApproved: activity._tag === 'Found' && viewerApprovalOf(activity.activity, newestHeadSha) !== null,
     diffOnScreen,
@@ -2417,7 +2442,7 @@ const linkedThreadsRead = ($: PullRequestDetailPanelUpdate, output: PullRequestL
       }
       return answered
     }
-    if (model.mergeDialog !== null || model.review.dialog !== null || model.commits.dialogOpen) {
+    if (model.mergeDialog !== null || model.deleteBranchDialog !== null || model.review.dialog !== null || model.commits.dialogOpen) {
       return answered.evolve({
         handoff: {
           ...handoff,
@@ -3076,6 +3101,7 @@ const answeredAsk = (step: PullRequestDetailPanelStep, ask: ReviewAsk, pullReque
       return step.model.review.acceptedReview?.verdict !== 'approve' ||
         step.model.review.dialog !== null ||
         step.model.mergeDialog !== null ||
+        step.model.deleteBranchDialog !== null ||
         step.model.handoff.chooser !== null ||
         step.model.commits.dialogOpen
         ? step
@@ -3789,7 +3815,23 @@ const runActionFromMenu = ($: PullRequestDetailPanelUpdate, actionsMenu: PullReq
 
 const openMergeWindowFromMenu = ($: PullRequestDetailPanelUpdate, actionsMenu: PullRequestActionsMenuState) => $.evolve({ actionsMenu })
 
-const askDeleteBranchFromMenu = ($: PullRequestDetailPanelUpdate, actionsMenu: PullRequestActionsMenuState) => $.evolve({ actionsMenu })
+const askDeleteBranchFromMenu = ($: PullRequestDetailPanelUpdate, actionsMenu: PullRequestActionsMenuState) => {
+  const read = actionFactsOf($.model)
+  const { target } = $.model
+  if (
+    read === null ||
+    target === null ||
+    runningActionFor($.model.runningActions, target) !== null ||
+    closeReopenIsRunning($.model.review.closeReopen) ||
+    !menuEntriesOf(read.found.detail, read.found.capabilities, $.model.action).some(
+      row => row._tag === 'Entry' && row.id === DELETE_BRANCH_ENTRY_ID,
+    )
+  ) {
+    return $.evolve({ actionsMenu })
+  }
+  const dialog = openedDeleteBranchDialog(read.found.detail, target)
+  return dialog === null ? $.evolve({ actionsMenu }) : $.evolve({ actionsMenu, deleteBranchDialog: dialog, review: cancelQuickApprovalArmed($.model.review) })
+}
 
 const selectMergeMethodFromMenu = ($: PullRequestDetailPanelUpdate, actionsMenu: PullRequestActionsMenuState, _method: MergeMethod) => $.evolve({ actionsMenu })
 
@@ -3816,6 +3858,34 @@ const gotPullRequestActionsMenu = PullRequestDetailPanelDef.update('GotPullReque
     return transition.state === actionsMenu ? $.model : $.evolve({ actionsMenu: transition.state })
   }
   return handleMenuChoice($, transition.state, transition.chosen)
+})
+
+const deleteBranchMessageReceived = PullRequestDetailPanelDef.update('GotDeleteBranchMessage', ($, { message }) => {
+  const dialog = $.model.deleteBranchDialog
+  const { target } = $.model
+  if (dialog === null) {
+    return $.model
+  }
+  switch (message._tag) {
+    case 'Cancelled':
+      return $.evolve({ deleteBranchDialog: null })
+    case 'Confirmed': {
+      if (
+        target === null ||
+        !samePullRequestTarget(target, dialog.pullRequest) ||
+        runningActionFor($.model.runningActions, target) !== null ||
+        closeReopenIsRunning($.model.review.closeReopen)
+      ) {
+        return $.model
+      }
+      const action = deleteBranchActionOfDialog(dialog)
+      return $.evolve({
+        deleteBranchDialog: null,
+        action: startedPullRequestAction(action),
+        runningActions: rememberRunningAction($.model.runningActions, target, action),
+      }).run(RunPullRequestAction.make({ pullRequest: dialog.pullRequest, action }))
+    }
+  }
 })
 
 const finishActivityArrival = (step: PullRequestDetailPanelStep): PullRequestDetailPanelStep => advanceRemarkArrival(step, { _tag: 'ActivitySucceeded' })
@@ -4031,6 +4101,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       runningActions: initialRunningPullRequestActions,
       actionsMenu: initialPullRequestActionsMenuState,
       mergeDialog: null,
+      deleteBranchDialog: null,
       threadStart: idleThreadStart,
       detail: notAskedAnswer,
       checks: notAskedAnswer,
@@ -4204,6 +4275,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     GotReactorMessage: reactorMessageReceived,
     GotTitleEditMessage: titleEditMessageReceived,
     GotPullRequestActionsMenuMessage: gotPullRequestActionsMenu,
+    GotDeleteBranchMessage: deleteBranchMessageReceived,
     GotHandoffMessage: ($, { message }) => gotHandoffMessage($, message),
     GotChosenLinesMessage: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(chosenLinesStepped($, message.message))),
     GotCommitsMessage: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(gotCommitsMessage($, message.message))),
@@ -4404,6 +4476,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           action: model.action,
           actionsMenu: model.actionsMenu,
           mergeDialog: model.mergeDialog,
+          deleteBranchDialog: model.deleteBranchDialog,
           threadStart: model.threadStart,
           handoffTargets: handoffTargetsOf(model.linkedThreads),
           handoffState: model.handoff,

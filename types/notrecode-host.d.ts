@@ -609,7 +609,8 @@ declare module '@notrecode/web-plugin/icons' {
       | 'pullRequest'
       | 'alert'
       | 'eye'
-      | 'undo',
+      | 'undo'
+      | 'trash',
       string
     >
   >

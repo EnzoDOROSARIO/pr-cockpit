@@ -13,6 +13,12 @@
 
 `src/server/github/github-branch-deletion.ts` adapted from `packages/source-control-github/src/server/GitHubPullRequestApi.ts`.
 
+`src/views/pull-request-actions/delete-branch-dialog.ts` adapted from `apps/web/src/components/pullRequest/PullRequestDetailPanel.tsx`.
+
+`src/views/pull-request-actions/delete-branch-menu-entry.ts` adapted from `apps/web/src/components/pullRequest/PullRequestActionsMenu.tsx`.
+
+`src/views/pull-request-actions/pull-request-action-view.ts` includes failure hint wording from `apps/web/src/components/pullRequest/PullRequestDetailPanel.tsx`.
+
 MIT License
 
 Copyright (c) 2026 T3 Tools Inc.

@@ -28,4 +28,5 @@ export const iconMasks = {
   alert: 'icon-alert',
   eye: 'icon-eye',
   undo: 'icon-undo',
+  trash: 'icon-trash',
 } as const

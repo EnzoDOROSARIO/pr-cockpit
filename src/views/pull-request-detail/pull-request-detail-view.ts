@@ -41,6 +41,8 @@ import { css } from '../design/css.ts'
 import { handoffButtonText, pullRequestActionControlOf } from '../pull-request-actions/pull-request-action-state.ts'
 import { closeReopenIsRunning, closeReopenOfferOf } from '../pull-request-review/close-reopen.ts'
 import type { HandoffThread, MergeDialogState, PullRequestActionControl, PullRequestActionState } from '../pull-request-actions/pull-request-action-state.ts'
+import { DeleteBranchDialog, DeleteBranchMessage } from '../pull-request-actions/delete-branch-dialog.ts'
+import type { DeleteBranchDialogState } from '../pull-request-actions/delete-branch-dialog.ts'
 import { MergePullRequestDialog, PullRequestActionPlace } from '../pull-request-actions/pull-request-action-view.ts'
 import { PullRequestActionsMenu, PullRequestActionsMenuMessage, pullRequestActionsMenuEntries } from '../pull-request-actions/pull-request-actions-menu.ts'
 import type { PullRequestActionsMenuChoice, PullRequestActionsMenuState } from '../pull-request-actions/pull-request-actions-menu.ts'
@@ -539,6 +541,7 @@ export interface FoundPullRequestOptions {
   readonly action: PullRequestActionState
   readonly actionsMenu: PullRequestActionsMenuState
   readonly mergeDialog: MergeDialogState | null
+  readonly deleteBranchDialog: DeleteBranchDialogState | null
   readonly threadStart: ThreadStartView
 }
 
@@ -554,6 +557,10 @@ const mergeDialogMessages = {
   requestedClose: PullRequestDetailPanelMessage.RequestedCloseMergeDialog(),
   selectedMethod: (method: MergeMethod) => PullRequestDetailPanelMessage.SelectedMergeMethod({ method }),
   submitted: PullRequestDetailPanelMessage.SubmittedMergeForm(),
+}
+const deleteBranchDialogMessages = {
+  cancelled: PullRequestDetailPanelMessage.GotDeleteBranchMessage({ message: DeleteBranchMessage.Cancelled() }),
+  confirmed: PullRequestDetailPanelMessage.GotDeleteBranchMessage({ message: DeleteBranchMessage.Confirmed() }),
 }
 const actionsMenuMessages = {
   opened: PullRequestDetailPanelMessage.GotPullRequestActionsMenuMessage({ message: PullRequestActionsMenuMessage.Opened() }),
@@ -734,6 +741,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
       ShownView(h, options, context),
     ),
     options.mergeDialog !== null && MergePullRequestDialog(h, { id: 'pull-request-merge', dialog: options.mergeDialog, messages: mergeDialogMessages }),
+    options.deleteBranchDialog !== null && DeleteBranchDialog(h, { dialog: options.deleteBranchDialog, messages: deleteBranchDialogMessages }),
     review.dialog === 'submit' && SubmitReviewDialog(h, { context, facts: options.reviewFacts }),
     review.dialog === 'reviewers' && ReviewerPickerDialog(h, review),
     handoffView !== null && handoffView.chooser !== null && HandoffChooserDialog(h, { chooser: handoffView.chooser, nowMillis: context.nowMillis }),
