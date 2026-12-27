@@ -46,6 +46,9 @@ import type { DeleteBranchDialogState } from '../pull-request-actions/delete-bra
 import { MergePullRequestDialog, PullRequestActionPlace } from '../pull-request-actions/pull-request-action-view.ts'
 import { PullRequestActionsMenu, PullRequestActionsMenuMessage, pullRequestActionsMenuEntries } from '../pull-request-actions/pull-request-actions-menu.ts'
 import type { PullRequestActionsMenuChoice, PullRequestActionsMenuState } from '../pull-request-actions/pull-request-actions-menu.ts'
+import { AutoMergeMessage, autoMergeControlOf, initialAutoMergeState } from '../pull-request-actions/auto-merge-state.ts'
+import type { AutoMergeControlFacts, AutoMergeState } from '../pull-request-actions/auto-merge-state.ts'
+import { isInlineConfirmArmed } from '../pull-request-actions/inline-confirm.ts'
 import type { ChosenLinesState } from '../pull-request-handoff/chosen-lines-state.ts'
 import { FixAllRemarks } from '../pull-request-handoff/fix-all-remarks.ts'
 import { HandoffChooserDialog } from '../pull-request-handoff/handoff-chooser-dialog.ts'
@@ -232,15 +235,30 @@ export interface DetailActionFacts {
   readonly permitted: PermittedPullRequestActions
   readonly control: PullRequestActionControl
   readonly handoff: HandoffThread | null
+  readonly autoMerge: AutoMergeControlFacts
 }
 
-export const detailActionFactsOf = (found: FoundPullRequest, checksRollup: ChecksState, linkedThreads: ReadonlyArray<LinkedThread>): DetailActionFacts => {
+export const detailActionFactsOf = (
+  found: FoundPullRequest,
+  checksRollup: ChecksState,
+  linkedThreads: ReadonlyArray<LinkedThread>,
+  autoMergeState: AutoMergeState = initialAutoMergeState,
+): DetailActionFacts => {
   const { detail } = found
   const permitted = permittedPullRequestActions(found.capabilities, detail.merge)
   const status = pullRequestStatusLine(detail, permitted, checksRollup)
   const [newest] = linkedThreads
   const handoff = newest === undefined ? null : { threadId: newest.threadId, title: newest.title, linkedCount: linkedThreads.length }
-  return { status, permitted, control: pullRequestActionControlOf({ status, mergeStatus: detail.merge.status, headSha: detail.headSha, handoff }), handoff }
+  const baseControl = pullRequestActionControlOf({ status, mergeStatus: detail.merge.status, headSha: detail.headSha, handoff })
+  const autoMerge = autoMergeControlOf({
+    detail,
+    capabilities: found.capabilities,
+    checksRollup,
+    selectedMethod: autoMergeState.selectedMethod,
+    baseControl,
+    forgeName: found.forgeName,
+  })
+  return { status, permitted, control: autoMerge.control, handoff, autoMerge }
 }
 
 export const newestChecksRollupOf = (detail: PullRequestDetail, checks: ChecksDisplay): ChecksState =>
@@ -536,6 +554,7 @@ export interface FoundPullRequestOptions {
   readonly linkCopy: 'idle' | 'copied' | 'failed'
   readonly action: PullRequestActionState
   readonly actionsMenu: PullRequestActionsMenuState
+  readonly autoMerge: AutoMergeState
   readonly mergeDialog: MergeDialogState | null
   readonly deleteBranchDialog: DeleteBranchDialogState | null
   readonly threadStart: ThreadStartView
@@ -665,11 +684,14 @@ export const titleHeaderFactsOf = (detail: PullRequestDetail, titleEdit: TitleEd
 const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
   const { detail } = options.found
   const panelKey = pullRequestTargetKey(options.openedPullRequest)
-  const facts = detailActionFactsOf(options.found, newestChecksRollupOf(detail, options.checks), options.linkedThreads)
+  const checksRollup = newestChecksRollupOf(detail, options.checks)
+  const facts = detailActionFactsOf(options.found, checksRollup, options.linkedThreads, options.autoMerge)
   const menuEntries = pullRequestActionsMenuEntries(detail, {
     capabilities: options.found.capabilities,
     actionState: options.action,
-    selectedMergeMethod: detail.merge.defaultMergeMethod ?? detail.merge.allowedMergeMethods[0] ?? 'merge',
+    selectedMergeMethod: facts.autoMerge.selectedMethod ?? detail.merge.defaultMergeMethod ?? detail.merge.allowedMergeMethods[0] ?? 'merge',
+    checksRollup,
+    forgeName: options.found.forgeName,
   })
   const conflict = conflictLabelOf(detail)
   const { activity, review } = options
@@ -722,6 +744,15 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
           control: facts.control,
           handoff: (facts.control === 'fix' || facts.control === 'resolve') && facts.handoff !== null ? handoffButtonText(facts.control, facts.handoff) : null,
           state: options.action,
+          autoMerge: {
+            scopeKey: panelKey,
+            armedMethod: facts.autoMerge.armedMethod,
+            enableMethod: facts.autoMerge.enableMethod,
+            confirmArmed: isInlineConfirmArmed(options.actionsMenu.confirm, panelKey, 'enable-auto-merge'),
+            clickedEnable: PullRequestDetailPanelMessage.GotAutoMergeMessage({ message: AutoMergeMessage.PressedEnableAutoMerge() }),
+            disarmed: PullRequestDetailPanelMessage.GotAutoMergeMessage({ message: AutoMergeMessage.Disarmed() }),
+          },
+          disabled: options.action.running !== null || closeReopenIsRunning(options.review.closeReopen),
           messages: actionMessages,
         }),
         menuEntries.length > 0 &&

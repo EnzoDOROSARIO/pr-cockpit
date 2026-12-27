@@ -3,14 +3,17 @@ import { Dialog } from '@effect/ui-kit'
 import { UiSchema } from '@effect/ui'
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { phoneTargets } from '@notrecode/web-plugin/design'
+import { iconMasks } from '@notrecode/web-plugin/icons'
 import { Schema } from 'effect'
 import { MergeMethod } from '../../domain/forge-capabilities.ts'
 import type { ForgeCapabilities } from '../../domain/forge-capabilities.ts'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
+import type { ChecksState } from '../../domain/pull-request.ts'
 import { css } from '../design/css.ts'
 import { choiceListClasses } from '../pull-requests/choice-list.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
+import { autoMergeMenuEntries } from './auto-merge-menu-entries.ts'
 import type { PullRequestActionState } from './pull-request-action-state.ts'
 import { deleteBranchDialogIdOf } from './delete-branch-dialog.ts'
 import { PullRequestActionsButtonRef } from './delete-branch-focus.ts'
@@ -59,7 +62,20 @@ export interface PullRequestActionsMenuSeparator {
   readonly id: string
 }
 
-export type PullRequestActionsMenuRow = PullRequestActionsMenuEntry | PullRequestActionsMenuSeparator
+export interface PullRequestActionsMenuRadioOption {
+  readonly method: MergeMethod
+  readonly label: string
+}
+
+export interface PullRequestActionsMenuRadioGroup {
+  readonly _tag: 'RadioGroup'
+  readonly id: string
+  readonly label: string
+  readonly value: MergeMethod
+  readonly options: ReadonlyArray<PullRequestActionsMenuRadioOption>
+}
+
+export type PullRequestActionsMenuRow = PullRequestActionsMenuEntry | PullRequestActionsMenuSeparator | PullRequestActionsMenuRadioGroup
 
 export const PullRequestActionsMenuMessage = UiSchema.TaggedEnum({
   Opened: {},
@@ -135,6 +151,8 @@ export interface PullRequestActionsMenuContext {
   readonly capabilities: ForgeCapabilities
   readonly actionState: PullRequestActionState
   readonly selectedMergeMethod: MergeMethod
+  readonly checksRollup?: ChecksState
+  readonly forgeName?: string
 }
 
 export const joinPullRequestActionsMenuGroups = (groups: ReadonlyArray<ReadonlyArray<PullRequestActionsMenuRow>>): ReadonlyArray<PullRequestActionsMenuRow> => {
@@ -142,10 +160,15 @@ export const joinPullRequestActionsMenuGroups = (groups: ReadonlyArray<ReadonlyA
   return nonEmpty.flatMap((group, index) => [...(index === 0 ? [] : [{ _tag: 'Separator' as const, id: `separator-${index}` }]), ...group])
 }
 
+
 const pullRequestActionsMenuGroups = (
   detail: PullRequestDetail,
   context: PullRequestActionsMenuContext,
-): ReadonlyArray<ReadonlyArray<PullRequestActionsMenuRow>> => [revertMenuEntries(detail, context), deleteBranchMenuEntries(detail, context)]
+): ReadonlyArray<ReadonlyArray<PullRequestActionsMenuRow>> => [
+  autoMergeMenuEntries(detail, context),
+  revertMenuEntries(detail, context),
+  deleteBranchMenuEntries(detail, context),
+]
 
 export const pullRequestActionsMenuEntries = (detail: PullRequestDetail, context: PullRequestActionsMenuContext): ReadonlyArray<PullRequestActionsMenuRow> =>
   joinPullRequestActionsMenuGroups(pullRequestActionsMenuGroups(detail, context))
@@ -207,6 +230,10 @@ const styles = {
   secondLine: css.class({ color: 'fg-muted', fontSize: 'xs', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
   separator: css.class({ marginBlock: 0.25, borderTopWidth: '1px', borderTopStyle: 'solid', borderTopColor: 'border' }),
   destructive: css.class({ color: 'danger-ink' }),
+  radioGroup: css.class({ display: 'flex', flexDirection: 'column', gap: 0.25, margin: 0, padding: 0, listStyle: 'none' }),
+  radioGroupLabel: css.class({ paddingInline: 1, paddingBlock: 0.25, color: 'fg-muted', fontSize: 'xs', fontWeight: 'medium' }),
+  radioOption: css.class({ alignItems: 'center' }),
+  radioMark: css.class({ flex: 'none', width: '1em', height: '1em' }),
 }
 
 const toneClasses: Readonly<Record<PullRequestActionsMenuTone, string>> = {
@@ -266,6 +293,49 @@ const EntryRow = <M>(
   return h.li.key(entry.id).children(button)
 }
 
+const RadioGroupRow = <M>(
+  h: Html.H<M>,
+  options: {
+    readonly group: PullRequestActionsMenuRadioGroup
+    readonly scopeKey: string
+    readonly runningAction: PullRequestAction | null
+    readonly disabled: boolean
+    readonly messages: PullRequestActionsMenuMessages<M>
+  },
+) => {
+  const { group, scopeKey, disabled: outerDisabled, messages } = options
+  const disabled = outerDisabled || options.runningAction !== null
+  return h.li.key(group.id).children(
+    h.div
+      .class(styles.radioGroup)
+      .attr('role', 'radiogroup')
+      .attr('aria-label', group.label)
+      .attr('data-pr-actions-radio-group', group.id)
+      .children([
+        h.span.class(styles.radioGroupLabel).attr('aria-hidden', 'true').children(group.label),
+        ...group.options.map(option => {
+          const selected = option.method === group.value
+          const optionId = `${group.id}-${option.method}`
+          return h.button
+            .key(option.method)
+            .attr('type', 'button')
+            .attr('role', 'radio')
+            .attr('aria-checked', String(selected))
+            .attr('data-pr-actions-merge-method', option.method)
+            .class(`${choiceListClasses.choice} ${phoneTargets} ${styles.entry} ${styles.radioOption}`)
+            .disabled(disabled)
+            .on('click', () =>
+              disabled ? undefined : messages.chosen(scopeKey, optionId, PullRequestActionsMenuChoice.cases.SelectMergeMethod.make({ method: option.method })),
+            )
+            .children(
+              h.span.class(selected ? `${iconMasks.check} ${choiceListClasses.picked} ${styles.radioMark}` : styles.radioMark).attr('aria-hidden', 'true'),
+              h.span.class(styles.text).children(option.label),
+            )
+        }),
+      ]),
+  )
+}
+
 export const PullRequestActionsMenu = <M>(h: Html.H<M>, options: PullRequestActionsMenuOptions<M>) => {
   const { entries, messages } = options
   if (entries.length === 0) {
@@ -306,14 +376,22 @@ export const PullRequestActionsMenu = <M>(h: Html.H<M>, options: PullRequestActi
                   entries.map(row =>
                     row._tag === 'Separator'
                       ? h.li.key(row.id).attr('role', 'separator').class(styles.separator)
-                      : EntryRow(h, {
-                          entry: row,
-                          scopeKey: options.scopeKey,
-                          confirm: options.confirm,
-                          runningAction: options.runningAction,
-                          disabled,
-                          messages,
-                        }),
+                      : row._tag === 'RadioGroup'
+                        ? RadioGroupRow(h, {
+                            group: row,
+                            scopeKey: options.scopeKey,
+                            runningAction: options.runningAction,
+                            disabled,
+                            messages,
+                          })
+                        : EntryRow(h, {
+                            entry: row,
+                            scopeKey: options.scopeKey,
+                            confirm: options.confirm,
+                            runningAction: options.runningAction,
+                            disabled,
+                            messages,
+                          }),
                   ),
                 ),
             ),

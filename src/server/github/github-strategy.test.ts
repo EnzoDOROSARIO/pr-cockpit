@@ -731,12 +731,12 @@ describe('GitHubStrategy.sshOnlyHosts', () => {
 })
 
 describe('GitHubStrategy.capabilities', () => {
-  it.effect('offers merge, ready, close, reopen, revert and delete-branch, with every GitHub merge method', () =>
+  it.effect('offers merge, ready, close, reopen, auto-merge, revert and delete-branch, with every GitHub merge method', () =>
     Effect.gen(function* () {
       const strategy = yield* makeGitHubStrategy(makeReplayingGitHubPort({ viewer: 'ada', answer: () => searchAnswer([]) }).port)
 
       expect(strategy.capabilities).toEqual({
-        actions: ['merge', 'ready', 'close', 'reopen', 'revert', 'delete-branch'],
+        actions: ['merge', 'ready', 'close', 'reopen', 'enable-auto-merge', 'disable-auto-merge', 'revert', 'delete-branch'],
         mergeMethods: ['merge', 'squash', 'rebase'],
       })
       expect(strategy.forgeName).toBe('GitHub')

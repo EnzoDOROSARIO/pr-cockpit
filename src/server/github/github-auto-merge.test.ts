@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@effect/vitest'
 import { Effect, Schema } from 'effect'
 import { ForgeHost } from '../../domain/forge-repository.ts'
+import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import { repositoryOfTarget } from '../../domain/pull-request-target.ts'
 import { makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
 import { makeReplayingGitHubPort } from '../../testing/replaying-github-port.ts'
@@ -15,6 +16,7 @@ import {
 import type { GitHubAutoMergeContext } from './github-auto-merge.ts'
 import { GITHUB_PULL_REQUEST_ACTION_TARGET_QUERY, gitHubActionRefusalOf, GitHubActionTargetData } from './github-pull-request-actions.ts'
 import { GitHubRequestFailed } from './github-port.ts'
+import { makeGitHubStrategy } from './github-strategy.ts'
 
 const host = ForgeHost.make('github.com')
 const target = makePullRequestTarget(7)
@@ -152,6 +154,22 @@ const runEnable = (action: { readonly method: 'merge' | 'squash' | 'rebase'; rea
   runWith(context => enableGitHubAutoMerge(context, target, action), answers)
 
 const runDisable = (answers: ReadonlyArray<GraphqlReplay>) => runWith(context => disableGitHubAutoMerge(context, target), answers)
+
+const runStrategy = (action: PullRequestAction, answers: ReadonlyArray<GraphqlReplay>) =>
+  Effect.gen(function* () {
+    let next = 0
+    const replaying = makeReplayingGitHubPort({
+      viewer: 'ada',
+      answer: () => {
+        const answer = answers[Math.min(next, answers.length - 1)] ?? actionTarget({})
+        next += 1
+        return answer
+      },
+    })
+    const strategy = yield* makeGitHubStrategy(replaying.port)
+    const result = settledOf(yield* Effect.result(strategy.runAction(target, action)))
+    return { result, calls: replaying.graphqlCalls() }
+  })
 
 describe('enableGitHubAutoMerge', () => {
   it.effect('enables auto-merge with the pull request id, the method and the head the person saw', () =>
@@ -419,7 +437,7 @@ describe('disableGitHubAutoMerge', () => {
     }),
   )
 
-  it.effect('fails with the maybe-happened message when GitHub’s answer is lost, after sending the mutation once', () =>
+  it.effect('fails with the maybe-happened message when GitHub’s answer to disable is lost, after sending the mutation once', () =>
     Effect.gen(function* () {
       const { result, calls } = yield* runDisable([
         actionTarget({ autoMergeRequest: { mergeMethod: 'SQUASH' } }),
@@ -435,6 +453,22 @@ describe('disableGitHubAutoMerge', () => {
         }),
       })
       expect(calls.filter(call => call.operationName === 'PrCockpitDisablePullRequestAutoMerge')).toHaveLength(1)
+    }),
+  )
+})
+
+describe('GitHubStrategy.runAction auto-merge wiring', () => {
+  it.effect('runs enable-auto-merge and disable-auto-merge through the strategy', () =>
+    Effect.gen(function* () {
+      const enableAction = PullRequestAction.cases['enable-auto-merge'].make({ method: 'squash', expectedHeadSha: seenHead })
+      const enable = yield* runStrategy(enableAction, [actionTarget({}), enabledAnswer('SQUASH')])
+      expect(enable.result).toEqual({ _tag: 'Success', success: { _tag: 'Done' } })
+      expect(enable.calls.map(call => call.operationName)).toEqual(['PrCockpitPullRequestActionTarget', 'PrCockpitEnablePullRequestAutoMerge'])
+
+      const disableAction = PullRequestAction.cases['disable-auto-merge'].make({})
+      const disable = yield* runStrategy(disableAction, [actionTarget({ autoMergeRequest: { mergeMethod: 'SQUASH' } }), disabledAnswer])
+      expect(disable.result).toEqual({ _tag: 'Success', success: { _tag: 'Done' } })
+      expect(disable.calls.map(call => call.operationName)).toEqual(['PrCockpitPullRequestActionTarget', 'PrCockpitDisablePullRequestAutoMerge'])
     }),
   )
 })

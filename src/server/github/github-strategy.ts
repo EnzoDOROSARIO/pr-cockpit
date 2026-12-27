@@ -50,6 +50,8 @@ import {
   GitHubBranchPullRequestsData,
   toBranchPullRequests,
 } from './github-branch-pull-request.ts'
+import { disableGitHubAutoMerge, enableGitHubAutoMerge } from './github-auto-merge.ts'
+import type { GitHubAutoMergeContext } from './github-auto-merge.ts'
 import {
   GITHUB_CLOSE_PULL_REQUEST_MUTATION,
   GITHUB_MARK_PULL_REQUEST_READY_MUTATION,
@@ -175,7 +177,7 @@ const mergedBlocked = (pullRequest: PullRequestTarget): PullRequestActionResult 
 })
 
 const gitHubCapabilities: ForgeCapabilities = {
-  actions: ['merge', 'ready', 'close', 'reopen', 'revert', 'delete-branch'],
+  actions: ['merge', 'ready', 'close', 'reopen', 'enable-auto-merge', 'disable-auto-merge', 'revert', 'delete-branch'],
   mergeMethods: ['merge', 'squash', 'rebase'],
 }
 
@@ -798,7 +800,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
 
   const runMutation = Effect.fnUntraced(function* (...sending: Parameters<typeof sendMutation>) {
     const outcome = yield* sendMutation(...sending)
-    return outcome._tag === 'Unconfirmed' ? yield* new ForgeRequestFailed({ host, message: outcome.message }) : outcome
+    return outcome._tag === 'Unconfirmed' ? yield* new ForgeRequestFailed({ host, message: outcome.message, unknown: true }) : outcome
   })
 
   const viewedFilesContext: GitHubViewedFilesContext = { runReadQuery, sendMutation, readActionTarget, unreadableAnswer, missingPullRequest }
@@ -809,6 +811,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     readActionTarget,
     sendMutation: (pullRequest, what, mutation, variables, accepted) => sendMutation(pullRequest, what, mutation, variables, accepted, gitHubRevertRefusalOf),
   }
+  const autoMergeContext: GitHubAutoMergeContext = { readActionTarget, runMutation }
 
   const markReady = Effect.fnUntraced(function* (pullRequest: PullRequestTarget) {
     const found = yield* readActionTarget(pullRequest)
@@ -906,8 +909,9 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
       case 'delete-branch':
         return yield* deleteGitHubHeadBranch(branchDeletionContext, pullRequest, action)
       case 'enable-auto-merge':
+        return yield* enableGitHubAutoMerge(autoMergeContext, pullRequest, action)
       case 'disable-auto-merge':
-        return yield* new ForgeRequestFailed({ host, message: `GitHub cannot run the ${action._tag} action from PR Cockpit yet.` })
+        return yield* disableGitHubAutoMerge(autoMergeContext, pullRequest)
     }
   })
 

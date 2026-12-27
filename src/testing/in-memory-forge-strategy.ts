@@ -701,7 +701,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
           message: `${slug}#${detail.number} is closed: reopen it before enabling auto-merge.`,
         } satisfies PullRequestActionResult
       }
-      if (!may.includes('enable-auto-merge')) {
+      if (!may.includes('enable-auto-merge') && !detail.isDraft) {
         return {
           _tag: 'NotPermitted',
           message: 'In-memory forge: the viewer may not enable auto-merge on this pull request',

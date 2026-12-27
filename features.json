@@ -942,6 +942,100 @@
       ]
     },
     {
+      "id": "auto-merge-pull-request",
+      "title": "Turn a pull request’s auto-merge on or off from its page",
+      "summary": "Sending a pull request to GitHub for automatic merging follows the same steps as T3 Code: when auto-merge is off, checks are known and not passing, and the pull request cannot merge at once, the primary control becomes Auto-merge with the repository’s method (or the one picked in the More pull request actions menu); pressing it confirms on the first press and runs on the second, pinned to the head commit on screen when the first press happened, and a refresh that brings a new head disarms the confirmation and sends nothing. When auto-merge is on, the page shows an info badge naming the armed method with its tooltip, beside any earlier control (merged, closed, conflicting, draft). The menu offers Merge now opening the present merge window pinned to the head seen and on the selected method, Disable auto-merge without confirmation, Enable auto-merge with confirmation when the primary control is not already that, and a radio group of merge methods when more than one is allowed; the selected method starts on the repository default, resets for another pull request and falls back to the default when a refresh disallows it. Turning auto-merge on pins the head commit seen and never merges silently when GitHub refuses because the pull request can already merge; refusals show “Could not turn on auto-merge” or “Could not turn off auto-merge” with GitHub’s reason and T3’s hint, HeadMoved uses the present words and Review new commits path, and every action refreshes the pull request. Only a person pressing the page runs it: the operation is never an agent or MCP tool.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.runAction"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-actions.test.ts",
+          "test": "enables and disables auto-merge through the operation, and refuses a repository where auto-merge is not allowed"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-auto-merge.test.ts",
+          "test": "enables auto-merge with the pull request id, the method and the head the person saw"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-auto-merge.test.ts",
+          "test": "shows GitHub’s refusal when the pull request can already be merged, and never merges it"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-auto-merge.test.ts",
+          "test": "blocks a merged, closed or draft pull request without writing"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-auto-merge.test.ts",
+          "test": "answers done for auto-merge already on with the same method, without asking GitHub"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-auto-merge.test.ts",
+          "test": "answers head moved when GitHub refuses because the head moved between the read and the write"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-auto-merge.test.ts",
+          "test": "fails with the maybe-happened message when GitHub’s answer is lost, after sending the mutation once"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-auto-merge.test.ts",
+          "test": "fails with the maybe-happened message when GitHub’s answer to disable is lost, after sending the mutation once"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-actions/auto-merge-state.test.ts",
+          "test": "offers the auto-merge button when auto-merge is off, checks are not passing and the pull request cannot be merged at once"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-actions/auto-merge-state.test.ts",
+          "test": "starts on the repository default and falls back when the chosen method is no longer allowed"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-auto-merge.scene.test.ts",
+          "test": "arms on the first press, pins the head seen then, runs on the second, shows Enabling… while it runs, then says Auto-merge enabled"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-auto-merge.scene.test.ts",
+          "test": "disarms when a refresh brings a new head, sends nothing, and arms again at the new head"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-auto-merge.scene.test.ts",
+          "test": "leaves today’s merge control when only optional checks fail and the pull request can merge at once"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-auto-merge.scene.test.ts",
+          "test": "offers Merge now and the method radio group when the primary control is Auto-merge, without Enable auto-merge again"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-auto-merge.scene.test.ts",
+          "test": "runs Disable auto-merge without confirmation, reads again and says Auto-merge disabled"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-auto-merge.story.test.ts",
+          "test": "resets the selected merge method when another pull request is shown"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-auto-merge.story.test.ts",
+          "test": "disarms the auto-merge confirmation when another pull request is shown"
+        }
+      ]
+    },
+    {
       "id": "hand-over-to-thread",
       "title": "Hand failing checks or conflicts to a linked thread",
       "summary": "When a linked thread exists, Fix checks (failing checks) and Resolve conflicts (a branch that conflicts with its base) open that thread and add a prepared prompt to its message box, after what it already holds, sending nothing: you read it, change it if you want, and send it. Fix checks names the pull request and lists each failing check with its details link; Resolve conflicts asks to bring the head branch up to date with the base, keep both sides' intent, run the project's checks and push. The Pull request panel hands over to the most recently linked thread and names it when several link the pull request.",

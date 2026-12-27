@@ -10,6 +10,7 @@ import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import { DeleteBranchMessage } from '../pull-request-actions/delete-branch-dialog.ts'
 import { PullRequestActionsMenuMessage } from '../pull-request-actions/pull-request-actions-menu.ts'
+import { AutoMergeMessage } from '../pull-request-actions/auto-merge-state.ts'
 import { ChosenLinesMessage } from '../pull-request-handoff/chosen-lines-message.ts'
 import { ChangedImageMessage } from './changed-image-message.ts'
 import { DescriptionMessage } from './description-edit-message.ts'
@@ -83,6 +84,7 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   GotLabelsMessage: { message: LabelMessage },
   GotDescriptionMessage: { message: DescriptionMessage },
   GotReactorMessage: { message: ReactorMessage },
+  GotAutoMergeMessage: { message: AutoMergeMessage },
   GotTitleEditMessage: { message: TitleEditMessage },
   GotPullRequestActionsMenuMessage: { message: PullRequestActionsMenuMessage },
   GotDeleteBranchMessage: { message: DeleteBranchMessage },
@@ -160,6 +162,7 @@ export const gotPullRequestActionsMenuMessage = (message: PullRequestActionsMenu
 
 export const gotDeleteBranchMessage = (message: DeleteBranchMessage) => PullRequestDetailPanelMessage.GotDeleteBranchMessage({ message })
 
+export const gotAutoMergeMessage = (message: AutoMergeMessage) => PullRequestDetailPanelMessage.GotAutoMergeMessage({ message })
 export const gotViewedFilesMessage = (message: ViewedFilesMessage) => PullRequestDetailPanelMessage.GotViewedFilesMessage({ message })
 
 export const gotDescriptionMessage = (message: DescriptionMessage) => PullRequestDetailPanelMessage.GotDescriptionMessage({ message })

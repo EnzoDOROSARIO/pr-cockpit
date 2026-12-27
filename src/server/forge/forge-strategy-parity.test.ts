@@ -43,7 +43,7 @@ const actions: Readonly<Record<PullRequestAction['_tag'], PullRequestAction>> = 
   revert: PullRequestAction.cases.revert.make({}),
 }
 
-const implementedActionTags = ['ready', 'merge', 'close', 'reopen', 'revert'] as const
+const implementedActionTags = ['ready', 'merge', 'close', 'reopen', 'enable-auto-merge', 'disable-auto-merge', 'revert'] as const
 type ImplementedActionTag = (typeof implementedActionTags)[number]
 
 const gitHubAccepts: Readonly<Record<ImplementedActionTag, { readonly field: string; readonly data: unknown }>> = {
@@ -51,6 +51,8 @@ const gitHubAccepts: Readonly<Record<ImplementedActionTag, { readonly field: str
   merge: { field: 'mergePullRequest', data: { pullRequest: { state: 'MERGED' } } },
   close: { field: 'closePullRequest', data: { pullRequest: { state: 'CLOSED' } } },
   reopen: { field: 'reopenPullRequest', data: { pullRequest: { state: 'OPEN' } } },
+  'enable-auto-merge': { field: 'enablePullRequestAutoMerge', data: { pullRequest: { autoMergeRequest: { mergeMethod: 'SQUASH' } } } },
+  'disable-auto-merge': { field: 'disablePullRequestAutoMerge', data: { pullRequest: { autoMergeRequest: null } } },
   revert: { field: 'revertPullRequest', data: { revertPullRequest: { id: 'PR_revert' } } },
 }
 
@@ -74,6 +76,7 @@ const gitHubReplays = (world: World, tag: ImplementedActionTag): ReadonlyArray<G
     state: world.state.toUpperCase(),
     isDraft: world.isDraft,
     headRefOid: world.headMoved ? pushedHead : seenHead,
+    autoMergeRequest: tag === 'disable-auto-merge' ? { mergeMethod: 'SQUASH' } : null,
   }
   const read: GraphqlReplay = { _tag: 'Answer', data: { repository: { pullRequest } } }
   const accepts = gitHubAccepts[tag]
@@ -114,7 +117,7 @@ const inMemoryAnswer = (world: World, tag: ImplementedActionTag) => {
         mergedAt: world.state === 'merged' ? '2026-12-13T10:00:00Z' : null,
         closedAt: world.state === 'open' ? null : '2026-12-13T10:00:00Z',
         merge: {
-          status: 'clean',
+          status: tag === 'enable-auto-merge' ? 'blocked' : 'clean',
           allowedMergeMethods: ['squash'],
           defaultMergeMethod: 'squash',
           viewerPermissions: world.permitted ? ALL_ACTIONS : [],
@@ -150,20 +153,6 @@ describe('the in-memory forge answers actions as the GitHub strategy does', () =
     )
   }
 
-  for (const tag of ['enable-auto-merge', 'disable-auto-merge'] as const) {
-    it.effect(`${tag}: GitHub refuses it before any request until it is implemented there`, () =>
-      Effect.gen(function* () {
-        const replaying = makeReplayingGitHubPort({
-          viewer: 'ada',
-          answer: () => ({ _tag: 'Answer', data: {} }),
-        })
-        const strategy = yield* makeGitHubStrategy(replaying.port)
-        const failure = yield* Effect.flip(strategy.runAction(target, actions[tag]))
-        expect(failure._tag).toBe('ForgeRequestFailed')
-        expect(replaying.graphqlCalls()).toEqual([])
-      }),
-    )
-  }
 })
 
 interface DeleteBranchWorld {

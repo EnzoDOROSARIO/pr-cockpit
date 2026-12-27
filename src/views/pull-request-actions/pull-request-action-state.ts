@@ -7,7 +7,7 @@ import type { MergeStatus } from '../../domain/pull-request-detail.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestStatusLine } from '../components/pull-request-status-line.ts'
 
-export type PullRequestActionControl = 'ready' | 'merge' | 'fix' | 'resolve' | 'status'
+export type PullRequestActionControl = 'ready' | 'merge' | 'fix' | 'resolve' | 'status' | 'enable-auto-merge' | 'auto-merge-armed'
 
 export interface HandoffThread {
   readonly threadId: string

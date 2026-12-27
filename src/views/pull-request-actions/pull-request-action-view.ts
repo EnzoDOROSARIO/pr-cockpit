@@ -8,6 +8,8 @@ import type { PullRequestAction } from '../../domain/pull-request-action.ts'
 import { PullRequestStatusLineText } from '../components/pull-request-status-line.ts'
 import type { PullRequestStatusLine } from '../components/pull-request-status-line.ts'
 import { css } from '../design/css.ts'
+import { autoMergeMethodLabel, autoMergeTooltip } from './auto-merge-state.ts'
+import { inlineConfirmArmedKey } from './inline-confirm.ts'
 import type { MergeDialogState, PullRequestActionControl, PullRequestActionOutcome, PullRequestActionState } from './pull-request-action-state.ts'
 import { isNewPullRequestAction, pullRequestActionFailureWords } from './pull-request-action-state.ts'
 
@@ -20,11 +22,22 @@ export interface PullRequestActionMessages<M> {
   readonly clickedReviewNewCommits: M
 }
 
+export interface PullRequestAutoMergePlace<M> {
+  readonly scopeKey: string
+  readonly armedMethod: MergeMethod | null
+  readonly enableMethod: MergeMethod | null
+  readonly confirmArmed: boolean
+  readonly clickedEnable: M
+  readonly disarmed: M
+}
+
 export interface PullRequestActionPlaceOptions<M> {
   readonly status: PullRequestStatusLine
   readonly control: PullRequestActionControl
   readonly handoff: { readonly label: string; readonly tip: string } | null
   readonly state: PullRequestActionState
+  readonly autoMerge?: PullRequestAutoMergePlace<M>
+  readonly disabled?: boolean
   readonly compact?: boolean
   readonly messages: PullRequestActionMessages<M>
 }
@@ -33,6 +46,19 @@ const styles = {
   place: css.class({ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.75, minWidth: 0 }),
   line: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, minWidth: 0 }),
   icon: css.class({ marginInlineEnd: 0.5 }),
+  autoMergeBadge: css.class({
+    display: 'inline-flex',
+    alignItems: 'center',
+    paddingInline: 0.75,
+    paddingBlock: 0.25,
+    borderRadius: 'full',
+    backgroundColor: 'accent-subtle',
+    color: 'accent-ink',
+    fontSize: 'xs',
+    fontWeight: 'medium',
+    lineHeight: 'snug',
+    whiteSpace: 'nowrap',
+  }),
   note: css.class({ margin: 0, color: 'fg-muted', fontSize: 'sm' }),
   refusal: css.class({ margin: 0, color: 'danger-ink', fontSize: 'sm', overflowWrap: 'anywhere' }),
   failure: css.class({ display: 'flex', flexDirection: 'column', gap: 0.25, minWidth: 0, flex: '1 1 0' }),
@@ -58,9 +84,50 @@ const runningLabels = {
   revert: 'Reverting…',
 } as const
 
+const AutoMergeBadge = <M>(h: Html.H<M>, method: MergeMethod) => {
+  const label = autoMergeMethodLabel(method)
+  const tooltip = autoMergeTooltip(label)
+  return h.span
+    .class(styles.autoMergeBadge)
+    .attr('role', 'img')
+    .attr('aria-label', label)
+    .attr('aria-description', tooltip)
+    .attr('data-tip', tooltip)
+    .attr('data-pr-auto-merge-badge', method)
+    .children(h.span.class(`${iconMasks.merge} ${styles.icon}`).attr('aria-hidden', 'true'), label)
+}
+
 const PrimaryControl = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>) => {
   const { messages } = options
   switch (options.control) {
+    case 'auto-merge-armed':
+      return options.autoMerge?.armedMethod === null || options.autoMerge?.armedMethod === undefined ? null : AutoMergeBadge(h, options.autoMerge.armedMethod)
+    case 'enable-auto-merge': {
+      const autoMerge = options.autoMerge
+      if (autoMerge === undefined) {
+        return null
+      }
+      const armed = autoMerge.confirmArmed
+      const label = autoMerge.enableMethod === null ? 'Auto-merge' : autoMergeMethodLabel(autoMerge.enableMethod)
+      return h.button
+        .attr('type', 'button')
+        .class(buttonClasses.primarySm)
+        .attr('data-pr-action-button', 'enable-auto-merge')
+        .attr(
+          'data-pr-inline-confirm-armed',
+          armed ? inlineConfirmArmedKey({ scopeKey: autoMerge.scopeKey, actionId: 'enable-auto-merge' }) : undefined,
+        )
+        .attr('aria-label', armed ? 'Confirm auto-merge?' : label)
+        .attr('aria-description', armed ? undefined : autoMergeTooltip(label))
+        .attr('data-tip', armed ? undefined : label)
+        .disabled(options.disabled === true || options.state.running !== null)
+        .on('click', autoMerge.clickedEnable)
+        .on('blur', () => (armed ? autoMerge.disarmed : undefined))
+        .children(
+          h.span.class(`${armed ? iconMasks.check : iconMasks.merge} ${styles.icon}`).attr('aria-hidden', 'true'),
+          armed ? 'Confirm auto-merge?' : 'Auto-merge',
+        )
+    }
     case 'ready':
       return h.button
         .attr('type', 'button')
@@ -151,15 +218,18 @@ const OutcomeNote = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>)
         .children(hint === null ? reason : `${reason} ${hint}`)
     }
     case 'Failed': {
-      const unknownResult = (lastAction?._tag === 'revert' || lastAction?._tag === 'delete-branch') && outcome.unknown
+      const autoMerge = lastAction?._tag === 'enable-auto-merge' || lastAction?._tag === 'disable-auto-merge'
+      const unknownResult =
+        ((lastAction?._tag === 'revert' || lastAction?._tag === 'delete-branch') && outcome.unknown) || (autoMerge && outcome.unknown)
       const reason = withFailureWords(outcome.message)
       const message = unknownResult ? `${withSentenceEnd(reason)} The result is unknown: look at the pull request list first.` : reason
+      const retry = !unknownResult || autoMerge
       return h.div
         .class(styles.line)
         .attr('data-pr-action-outcome', 'failed')
         .children(
           h.p.class(styles.refusal).attr('role', 'alert').children(message),
-          !unknownResult && h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', options.messages.clickedRetry).children('Retry'),
+          retry && h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', options.messages.clickedRetry).children('Retry'),
         )
     }
     case 'HandedOff':
@@ -177,6 +247,10 @@ export const PullRequestActionPlace = <M>(h: Html.H<M>, options: PullRequestActi
   const { running, outcome } = options.state
   const settling =
     (outcome?._tag === 'MarkedReady' && options.control === 'ready') || (outcome?._tag === 'Merged' && options.control === 'merge') ? outcome._tag : null
+  const armedMethod = options.autoMerge?.armedMethod ?? null
+  const extraBadge = armedMethod !== null && options.control !== 'auto-merge-armed' ? AutoMergeBadge(h, armedMethod) : null
+  const primary = PrimaryControl(h, options)
+  const control = extraBadge !== null && primary !== null ? h.div.class(styles.line).children(extraBadge, primary) : (extraBadge ?? primary)
   return h.div
     .class(styles.place)
     .attr('data-pr-action', options.control)
@@ -195,7 +269,7 @@ export const PullRequestActionPlace = <M>(h: Html.H<M>, options: PullRequestActi
               .attr('role', 'status')
               .attr('data-pr-action-outcome', settling === 'Merged' ? 'merged' : 'marked-ready')
               .children(settling === 'Merged' ? 'Merged' : 'Marked ready for review')
-          : PrimaryControl(h, options),
+          : control,
       running === null && settling === null && OutcomeNote(h, options),
     )
 }

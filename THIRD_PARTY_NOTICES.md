@@ -25,6 +25,10 @@
 
 `src/server/github/github-auto-merge.ts` adapts the auto-merge refusal hints from `apps/web/src/components/pullRequest/PullRequestDetailPanel.tsx`.
 
+`src/views/pull-request-actions/auto-merge-state.ts` and `src/views/pull-request-actions/auto-merge-menu-entries.ts` adapt auto-merge labels, method choice and control rules from `apps/web/src/components/pullRequest/pullRequestDetail.logic.ts`, `PullRequestDetailPanel.tsx` and `PullRequestActionsMenu.tsx`.
+
+`src/views/pull-request-actions/pull-request-action-view.ts` also adapts the auto-merge button and badge from `apps/web/src/components/pullRequest/PullRequestDetailActions.tsx`.
+
 MIT License
 
 Copyright (c) 2026 T3 Tools Inc.
