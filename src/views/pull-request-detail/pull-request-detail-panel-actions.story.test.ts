@@ -2,6 +2,7 @@ import { Story } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
 import { DateTime, Effect } from 'effect'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
+import { pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import type { PullRequestCheck } from '../../domain/pull-request-checks.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import {
@@ -27,6 +28,7 @@ import {
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { writePullRequestPanelParams } from './pull-request-panel-params.ts'
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
+import { PullRequestActionsMenuChoice, PullRequestActionsMenuMessage } from '../pull-request-actions/pull-request-actions-menu.ts'
 import { ReadPullRequestViewedFiles } from '../pull-request-viewed-files/viewed-files-commands.ts'
 import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
 
@@ -274,25 +276,103 @@ describe('PullRequestDetailPanel actions story', () => {
     }),
   )
 
-  it.effect('resets a running action and merge dialog when the panel moves to another pull request', () =>
+  it.effect('keeps a running action across a switch and shows it as running when its pull request is opened again', () =>
     Effect.gen(function* () {
       const s = yield* storyWith()
       s.send(PullRequestDetailPanelMessage.ClickedMerge()).send(PullRequestDetailPanelMessage.SubmittedMergeForm())
       expect(s.model.action).toEqual({ running: 'merge', outcome: null, lastAction: squash })
+      expect(s.model.runningActions).toHaveLength(1)
       expect(s.model.mergeDialog).not.toBeNull()
       s.send(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(otherTarget) }))
       expect(s.model.target?.number).toBe(8)
       expect(s.model.action).toEqual({ running: null, outcome: null, lastAction: null })
+      expect(s.model.runningActions).toHaveLength(1)
       expect(s.model.mergeDialog).toBeNull()
       settleDetailReads(s, { detail: makeFoundDetailPage(otherGreen), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
+      const runsBeforeReturn = s.pending.filter(entry => entry.command.name === 'pr-cockpit/RunPullRequestAction').length
+      s.send(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
+      expect(s.model.target?.number).toBe(7)
+      expect(s.model.action).toEqual({ running: 'merge', outcome: null, lastAction: squash })
+      expect(s.model.mergeDialog).toBeNull()
       s.send(PullRequestDetailPanelMessage.ClickedMerge())
-      expect(s.model.mergeDialog).toMatchObject({ pullRequest: otherTarget })
+      expect(s.model.mergeDialog).toBeNull()
+      expect(s.pending.filter(entry => entry.command.name === 'pr-cockpit/RunPullRequestAction')).toHaveLength(runsBeforeReturn)
+      settleDetailReads(s, { detail: makeFoundDetailPage(green), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
       s.resolve(
         RunPullRequestAction,
         PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ pullRequest: target, action: squash, output: { _tag: 'Done' } }),
       )
-      expect(s.model.mergeDialog).toMatchObject({ pullRequest: otherTarget })
+      expect(s.model.action).toEqual({ running: null, outcome: { _tag: 'Merged' }, lastAction: squash })
+      expect(s.model.runningActions).toEqual([])
+      settleDetailReads(s, { detail: makeFoundDetailPage({ ...green, state: 'merged' }), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
+    }),
+  )
+
+  it.effect('only removes a hidden pull request’s running entry from its answer, without reloading or moving the shown head', () =>
+    Effect.gen(function* () {
+      const s = yield* storyWith()
+      s.send(PullRequestDetailPanelMessage.ClickedMerge()).send(PullRequestDetailPanelMessage.SubmittedMergeForm())
+      s.send(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(otherTarget) }))
       settleDetailReads(s, { detail: makeFoundDetailPage(otherGreen), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
+      s.send(PullRequestDetailPanelMessage.ClickedMerge())
+      expect(s.model.mergeDialog).toMatchObject({ pullRequest: otherTarget })
+      const before = { newestHead: s.model.newestHead, heldHead: s.model.heldHead, action: s.model.action }
+
+      s.resolve(
+        RunPullRequestAction,
+        PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ pullRequest: target, action: squash, output: { _tag: 'HeadMoved', headSha: 'abc123' } }),
+      )
+      expect(s.model.runningActions).toEqual([])
+      expect(s.model.newestHead).toEqual(before.newestHead)
+      expect(s.model.heldHead).toEqual(before.heldHead)
+      expect(s.model.action).toEqual(before.action)
+      expect(s.model.mergeDialog).toMatchObject({ pullRequest: otherTarget })
+      expect(s.pending).toEqual([])
+    }),
+  )
+
+  it.effect('sends nothing from the menu when the current detail does not offer the entry', () =>
+    Effect.gen(function* () {
+      const s = yield* storyWith()
+      const scopeKey = pullRequestTargetKey(target)
+      s.send(
+        PullRequestDetailPanelMessage.GotPullRequestActionsMenuMessage({
+          message: PullRequestActionsMenuMessage.Chosen({
+            scopeKey,
+            actionId: 'ready',
+            choice: PullRequestActionsMenuChoice.cases.Run.make({ action: PullRequestAction.cases.ready.make({}) }),
+          }),
+        }),
+      )
+      expect(s.pending).toEqual([])
+      expect(s.model.actionsMenu).toEqual({ open: false, confirm: null })
+    }),
+  )
+
+  it.effect('closes and disarms the actions menu when another pull request opens', () =>
+    Effect.gen(function* () {
+      const s = yield* storyWith()
+      const confirm = { scopeKey: pullRequestTargetKey(target), actionId: 'revert' }
+      s.send(PullRequestDetailPanelMessage.GotPullRequestActionsMenuMessage({ message: PullRequestActionsMenuMessage.Opened() })).send(
+        PullRequestDetailPanelMessage.GotPullRequestActionsMenuMessage({ message: PullRequestActionsMenuMessage.Armed(confirm) }),
+      )
+      expect(s.model.actionsMenu).toEqual({ open: true, confirm })
+      s.send(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(otherTarget) }))
+      expect(s.model.actionsMenu).toEqual({ open: false, confirm: null })
+      settleDetailReads(s, { detail: makeFoundDetailPage(otherGreen), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
+    }),
+  )
+
+  it.effect('releases an armed entry and closes the menu when a new detail no longer offers it', () =>
+    Effect.gen(function* () {
+      const s = yield* storyWith()
+      const confirm = { scopeKey: pullRequestTargetKey(target), actionId: 'revert' }
+      s.send(PullRequestDetailPanelMessage.GotPullRequestActionsMenuMessage({ message: PullRequestActionsMenuMessage.Opened() })).send(
+        PullRequestDetailPanelMessage.GotPullRequestActionsMenuMessage({ message: PullRequestActionsMenuMessage.Armed(confirm) }),
+      )
+      expect(s.model.actionsMenu).toEqual({ open: true, confirm })
+      s.send(PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(green) }))
+      expect(s.model.actionsMenu).toEqual({ open: false, confirm: null })
     }),
   )
 })

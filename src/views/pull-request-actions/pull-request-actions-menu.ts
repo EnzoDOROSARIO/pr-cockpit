@@ -12,7 +12,7 @@ import { css } from '../design/css.ts'
 import { choiceListClasses } from '../pull-requests/choice-list.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import type { PullRequestActionState } from './pull-request-action-state.ts'
-import { InlineConfirmState, inlineConfirmForScope, isInlineConfirmArmed } from './inline-confirm.ts'
+import { InlineConfirmState, inlineConfirmArmedKey, inlineConfirmForScope, isInlineConfirmArmed } from './inline-confirm.ts'
 
 export const PULL_REQUEST_ACTIONS_MENU_ID = 'pull-request-actions-menu'
 export const PULL_REQUEST_ACTIONS_BUTTON_ID = 'pull-request-actions-button'
@@ -94,6 +94,20 @@ export const pullRequestActionsMenuTransition = (
     case 'Chosen':
       return message.scopeKey !== scopeKey ? { state, chosen: null } : { state: { ...state, open: false, confirm: null }, chosen: message.choice }
   }
+}
+
+export const reconcilePullRequestActionsMenu = (
+  state: PullRequestActionsMenuState,
+  entries: ReadonlyArray<PullRequestActionsMenuRow>,
+): PullRequestActionsMenuState => {
+  const entryIds = new Set(entries.flatMap(row => (row._tag === 'Entry' ? [row.id] : [])))
+  if (entries.length === 0) {
+    return state.open || state.confirm !== null ? { open: false, confirm: null } : state
+  }
+  if (state.confirm !== null && !entryIds.has(state.confirm.actionId)) {
+    return { ...state, confirm: null }
+  }
+  return state
 }
 
 export interface PullRequestActionsMenuContext {
@@ -214,7 +228,7 @@ const EntryRow = <M>(
     .attr('data-pr-actions-entry', entry.id)
     .attr('aria-busy', pending ? 'true' : undefined)
     .attr('aria-label', armed && entry.confirmWords !== undefined ? entry.confirmWords : undefined)
-    .attr('data-pr-inline-confirm-armed', armed ? entry.id : undefined)
+    .attr('data-pr-inline-confirm-armed', armed ? inlineConfirmArmedKey({ scopeKey, actionId: entry.id }) : undefined)
     .disabled(disabled)
     .on('pointerdown', () => undefined)
     .on('click', () => (disabled ? undefined : needsConfirm && !armed ? messages.armed(scopeKey, entry.id) : messages.chosen(scopeKey, entry.id, entry.choice)))

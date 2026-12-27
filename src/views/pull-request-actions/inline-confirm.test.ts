@@ -4,9 +4,12 @@ import { afterEach, vi } from 'vitest'
 import {
   disarmInlineConfirm,
   expireInlineConfirm,
+  INLINE_CONFIRM_ESCAPE_SUBSCRIPTION,
   INLINE_CONFIRM_EXPIRED_SUBSCRIPTION,
   INLINE_CONFIRM_MILLIS,
   INLINE_CONFIRM_OUTSIDE_SUBSCRIPTION,
+  inlineConfirmArmedKey,
+  inlineConfirmEscapeKey,
   inlineConfirmExpiredKey,
   inlineConfirmForScope,
   inlineConfirmOutsideKey,
@@ -15,6 +18,7 @@ import {
   listenForOutsidePointerPress,
   pressInlineConfirm,
 } from './inline-confirm.ts'
+import type { InlineConfirmKeyEvent, InlineConfirmWindow } from './inline-confirm.ts'
 
 const scopeKey = 'github.com/octo-org/octo-repo#7'
 const otherScope = 'github.com/octo-org/octo-repo#8'
@@ -26,6 +30,7 @@ afterEach(() => {
 type PointerDownListener = (event: { readonly target?: unknown }) => void
 
 interface FakeArmedNode {
+  readonly key: string
   contains(other: unknown): boolean
 }
 
@@ -33,8 +38,10 @@ class FakeDocument {
   readonly listeners: Array<{ readonly type: string; readonly listener: PointerDownListener }> = []
   nodes: ReadonlyArray<FakeArmedNode | null> = []
 
-  querySelectorAll(): { item(index: number): FakeArmedNode | null } {
-    return { item: index => this.nodes[index] ?? null }
+  querySelectorAll(selector: string): { item(index: number): FakeArmedNode | null } {
+    const match = /^\[data-pr-inline-confirm-armed="(.*)"\]$/u.exec(selector)
+    const matching = match === null ? this.nodes : this.nodes.filter(node => node?.key === match[1])
+    return { item: index => matching[index] ?? null }
   }
 
   addEventListener(type: string, listener: PointerDownListener) {
@@ -55,6 +62,57 @@ class FakeDocument {
       }
     }
   }
+}
+
+class FakeWindow implements InlineConfirmWindow {
+  readonly listeners: Array<{ readonly listener: (event: InlineConfirmKeyEvent) => void; readonly capture: boolean }> = []
+
+  addEventListener(type: 'keydown', listener: (event: InlineConfirmKeyEvent) => void, capture: boolean) {
+    if (type === 'keydown') {
+      this.listeners.push({ listener, capture })
+    }
+  }
+
+  removeEventListener(type: 'keydown', listener: (event: InlineConfirmKeyEvent) => void, capture: boolean) {
+    if (type === 'keydown') {
+      const index = this.listeners.findIndex(entry => entry.listener === listener && entry.capture === capture)
+      if (index >= 0) {
+        this.listeners.splice(index, 1)
+      }
+    }
+  }
+}
+
+interface FakeKeyEvent extends InlineConfirmKeyEvent {
+  readonly defaultPrevented: boolean
+  readonly propagationStopped: boolean
+}
+
+const keyEvent = (key: string) => {
+  const event = {
+    key,
+    defaultPrevented: false,
+    propagationStopped: false,
+    preventDefault() {
+      event.defaultPrevented = true
+    },
+    stopPropagation() {
+      event.propagationStopped = true
+    },
+  }
+  return event
+}
+
+const pressKey = (view: FakeWindow, dialog: (event: FakeKeyEvent) => void, event: FakeKeyEvent) => {
+  for (const entry of view.listeners) {
+    if (entry.capture) {
+      entry.listener(event)
+    }
+  }
+  if (!event.propagationStopped) {
+    dialog(event)
+  }
+  return event
 }
 
 describe('inline confirm state', () => {
@@ -86,14 +144,29 @@ describe('inline confirm state', () => {
     expect(expireInlineConfirm(state, scopeKey, 'revert')).toBeNull()
   })
 
-  it('waits three seconds and listens outside only while armed for this pull request', () => {
+  it('keys the armed element by pull request and action, so two panels do not share one key', () => {
+    const first = { scopeKey, actionId: 'revert' }
+    const second = { scopeKey: otherScope, actionId: 'revert' }
+    const third = { scopeKey, actionId: 'delete-branch' }
+    expect(new Set([inlineConfirmArmedKey(first), inlineConfirmArmedKey(second), inlineConfirmArmedKey(third)]).size).toBe(3)
+  })
+
+  it('waits three seconds, listens outside, and takes Escape in the capture phase only while armed for this pull request', () => {
     expect(INLINE_CONFIRM_MILLIS).toBe(3000)
     const state = { scopeKey, actionId: 'revert' }
     expect(inlineConfirmForScope(state, otherScope)).toBeNull()
     expect(inlineConfirmSubscriptions(state, otherScope, { expired: () => 'expired', disarmed: () => 'disarmed' })).toEqual([])
     const subscriptions = inlineConfirmSubscriptions(state, scopeKey, { expired: () => 'expired', disarmed: () => 'disarmed' })
-    expect(subscriptions.map(subscription => subscription.name)).toEqual([INLINE_CONFIRM_EXPIRED_SUBSCRIPTION, INLINE_CONFIRM_OUTSIDE_SUBSCRIPTION])
-    expect(subscriptions.map(subscription => subscription.key)).toEqual([inlineConfirmExpiredKey(state), inlineConfirmOutsideKey(state)])
+    expect(subscriptions.map(subscription => subscription.name)).toEqual([
+      INLINE_CONFIRM_EXPIRED_SUBSCRIPTION,
+      INLINE_CONFIRM_OUTSIDE_SUBSCRIPTION,
+      INLINE_CONFIRM_ESCAPE_SUBSCRIPTION,
+    ])
+    expect(subscriptions.map(subscription => subscription.key)).toEqual([
+      inlineConfirmExpiredKey(state),
+      inlineConfirmOutsideKey(state),
+      inlineConfirmEscapeKey(state),
+    ])
   })
 })
 
@@ -111,7 +184,7 @@ describe('inline confirm outside press', () => {
       }
       const insideNode = { inside: true }
       const outsideNode = { inside: false }
-      doc.nodes = [{ contains: (target: unknown) => target === insideNode }]
+      doc.nodes = [{ key: inlineConfirmArmedKey(state), contains: (target: unknown) => target === insideNode }]
       const listening = yield* outside.stream.pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped({ startImmediately: true }))
       yield* Effect.yieldNow
 
@@ -124,11 +197,85 @@ describe('inline confirm outside press', () => {
     }),
   )
 
+  it('looks up its own panel’s armed element when two panels are armed on the same page', () => {
+    const doc = new FakeDocument()
+    const firstState = { scopeKey, actionId: 'revert' }
+    const secondState = { scopeKey: otherScope, actionId: 'revert' }
+    const firstInside = { panel: 'first' }
+    const secondInside = { panel: 'second' }
+    doc.nodes = [
+      { key: inlineConfirmArmedKey(firstState), contains: (target: unknown) => target === firstInside },
+      { key: inlineConfirmArmedKey(secondState), contains: (target: unknown) => target === secondInside },
+    ]
+    let firstOutside = 0
+    let secondOutside = 0
+    const stopFirst = listenForOutsidePointerPress(doc, inlineConfirmArmedKey(firstState), () => {
+      firstOutside += 1
+    })
+    const stopSecond = listenForOutsidePointerPress(doc, inlineConfirmArmedKey(secondState), () => {
+      secondOutside += 1
+    })
+
+    doc.dispatch('pointerdown', secondInside)
+    expect(firstOutside).toBe(1)
+    expect(secondOutside).toBe(0)
+
+    doc.dispatch('pointerdown', firstInside)
+    expect(firstOutside).toBe(1)
+    expect(secondOutside).toBe(1)
+    stopFirst()
+    stopSecond()
+    expect(doc.listeners).toEqual([])
+  })
+
   it('hands the cleanup back so the document listener is removed', () => {
     const doc = new FakeDocument()
-    const cleanup = listenForOutsidePointerPress(doc, () => undefined)
+    const cleanup = listenForOutsidePointerPress(doc, 'armed', () => undefined)
     expect(doc.listeners).toHaveLength(1)
     cleanup()
     expect(doc.listeners).toEqual([])
   })
+})
+
+describe('inline confirm Escape', () => {
+  it.effect('stops Escape on the window in the capture phase, so the Dialog listener waits for the next Escape', () =>
+    Effect.gen(function* () {
+      const view = new FakeWindow()
+      vi.stubGlobal('window', view)
+      const state = { scopeKey, actionId: 'revert' }
+      const subscriptions = inlineConfirmSubscriptions(state, scopeKey, { expired: () => 'expired', disarmed: () => 'disarmed' })
+      const escape = subscriptions.find(subscription => subscription.name === INLINE_CONFIRM_ESCAPE_SUBSCRIPTION)
+      expect(escape).toBeDefined()
+      if (escape === undefined) {
+        return
+      }
+      const listening = yield* escape.stream.pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped({ startImmediately: true }))
+      yield* Effect.yieldNow
+      expect(view.listeners.map(entry => entry.capture)).toEqual([true])
+
+      let dialogClosed = 0
+      const dialog = (event: FakeKeyEvent) => {
+        if (event.key === 'Escape' && !event.defaultPrevented) {
+          dialogClosed += 1
+        }
+      }
+
+      const otherKey = pressKey(view, dialog, keyEvent('a'))
+      expect(otherKey.defaultPrevented).toBe(false)
+      expect(dialogClosed).toBe(0)
+      expect(listening.pollUnsafe()).toBeUndefined()
+
+      const first = pressKey(view, dialog, keyEvent('Escape'))
+      expect(first.defaultPrevented).toBe(true)
+      expect(first.propagationStopped).toBe(true)
+      expect(dialogClosed).toBe(0)
+      expect([...(yield* Fiber.join(listening))]).toEqual(['disarmed'])
+      expect(view.listeners).toEqual([])
+
+      const second = pressKey(view, dialog, keyEvent('Escape'))
+      expect(second.defaultPrevented).toBe(false)
+      expect(second.propagationStopped).toBe(false)
+      expect(dialogClosed).toBe(1)
+    }),
+  )
 })

@@ -4,6 +4,7 @@ import { Effect, Queue, Schema, Stream } from 'effect'
 export const INLINE_CONFIRM_MILLIS = 3000
 export const INLINE_CONFIRM_EXPIRED_SUBSCRIPTION = 'inline-confirm-expired'
 export const INLINE_CONFIRM_OUTSIDE_SUBSCRIPTION = 'inline-confirm-outside'
+export const INLINE_CONFIRM_ESCAPE_SUBSCRIPTION = 'inline-confirm-escape'
 export const INLINE_CONFIRM_ARMED_ATTRIBUTE = 'data-pr-inline-confirm-armed'
 
 export const InlineConfirmState = Schema.Struct({
@@ -13,6 +14,8 @@ export const InlineConfirmState = Schema.Struct({
 export type InlineConfirmState = typeof InlineConfirmState.Type
 
 export const initialInlineConfirmState: InlineConfirmState | null = null
+
+export const inlineConfirmArmedKey = (state: InlineConfirmState): string => `${encodeURIComponent(state.scopeKey)}/${encodeURIComponent(state.actionId)}`
 
 export const inlineConfirmForScope = (state: InlineConfirmState | null, scopeKey: string): InlineConfirmState | null =>
   state !== null && state.scopeKey === scopeKey ? state : null
@@ -51,9 +54,9 @@ export interface PointerOutsideDocument {
   readonly removeEventListener: (type: 'pointerdown', listener: (event: { readonly target?: unknown }) => void, capture: boolean) => void
 }
 
-export const listenForOutsidePointerPress = (doc: PointerOutsideDocument, onOutside: () => void): (() => void) => {
+export const listenForOutsidePointerPress = (doc: PointerOutsideDocument, armedKey: string, onOutside: () => void): (() => void) => {
   const onDown = (event: { readonly target?: unknown }) => {
-    const armed = doc.querySelectorAll(`[${INLINE_CONFIRM_ARMED_ATTRIBUTE}]`).item(0)
+    const armed = doc.querySelectorAll(`[${INLINE_CONFIRM_ARMED_ATTRIBUTE}="${armedKey}"]`).item(0)
     if (armed !== null && armed.contains(event.target)) {
       return
     }
@@ -61,6 +64,43 @@ export const listenForOutsidePointerPress = (doc: PointerOutsideDocument, onOuts
   }
   doc.addEventListener('pointerdown', onDown, true)
   return () => doc.removeEventListener('pointerdown', onDown, true)
+}
+
+export interface InlineConfirmKeyEvent {
+  readonly key: string
+  preventDefault(): void
+  stopPropagation(): void
+}
+
+export interface InlineConfirmWindow {
+  addEventListener(type: 'keydown', listener: (event: InlineConfirmKeyEvent) => void, capture: boolean): void
+  removeEventListener(type: 'keydown', listener: (event: InlineConfirmKeyEvent) => void, capture: boolean): void
+}
+
+export const listenForInlineConfirmEscape = (view: InlineConfirmWindow, onEscape: () => void): (() => void) => {
+  const onKey = (event: InlineConfirmKeyEvent) => {
+    if (event.key !== 'Escape') {
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    onEscape()
+  }
+  view.addEventListener('keydown', onKey, true)
+  return () => view.removeEventListener('keydown', onKey, true)
+}
+
+const isInlineConfirmWindow = (value: unknown): value is InlineConfirmWindow =>
+  typeof value === 'object' &&
+  value !== null &&
+  'addEventListener' in value &&
+  typeof value.addEventListener === 'function' &&
+  'removeEventListener' in value &&
+  typeof value.removeEventListener === 'function'
+
+const inlineConfirmWindow = (): InlineConfirmWindow | undefined => {
+  const view: unknown = globalThis.document?.defaultView ?? globalThis.window
+  return isInlineConfirmWindow(view) ? view : undefined
 }
 
 export interface InlineConfirmMessageSink<Msg> {
@@ -86,7 +126,20 @@ export const inlineConfirmSubscriptions = <Msg>(
         Effect.acquireRelease(
           Effect.sync(() => {
             const doc: PointerOutsideDocument | undefined = globalThis.document
-            return doc === undefined ? () => {} : listenForOutsidePointerPress(doc, () => Queue.offerUnsafe(queue, messages.disarmed()))
+            return doc === undefined
+              ? () => {}
+              : listenForOutsidePointerPress(doc, inlineConfirmArmedKey(active), () => Queue.offerUnsafe(queue, messages.disarmed()))
+          }),
+          cleanup => Effect.sync(cleanup),
+        ),
+      ),
+    ),
+    Subscription.make(INLINE_CONFIRM_ESCAPE_SUBSCRIPTION, [active.scopeKey, active.actionId], () =>
+      Stream.callback<Msg>(queue =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const view = inlineConfirmWindow()
+            return view === undefined ? () => {} : listenForInlineConfirmEscape(view, () => Queue.offerUnsafe(queue, messages.disarmed()))
           }),
           cleanup => Effect.sync(cleanup),
         ),
@@ -100,3 +153,6 @@ export const inlineConfirmExpiredKey = (state: InlineConfirmState): string =>
 
 export const inlineConfirmOutsideKey = (state: InlineConfirmState): string =>
   Subscription.keyOf(INLINE_CONFIRM_OUTSIDE_SUBSCRIPTION, [state.scopeKey, state.actionId])
+
+export const inlineConfirmEscapeKey = (state: InlineConfirmState): string =>
+  Subscription.keyOf(INLINE_CONFIRM_ESCAPE_SUBSCRIPTION, [state.scopeKey, state.actionId])

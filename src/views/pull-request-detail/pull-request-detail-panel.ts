@@ -30,7 +30,8 @@ import type { DiffLineRef, ReviewAnchor } from '../../domain/pull-request-review
 import type { PatchHunk } from '../../domain/unified-patch.ts'
 import { PullRequestTarget, pullRequestTargetKey, samePullRequestTarget } from '../../domain/pull-request-target.ts'
 import { permittedPullRequestActions } from '../../domain/forge-capabilities.ts'
-import type { MergeMethod } from '../../domain/forge-capabilities.ts'
+import type { ForgeCapabilities, MergeMethod } from '../../domain/forge-capabilities.ts'
+import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import { copyTextToClipboard } from '../components/copy-to-clipboard.ts'
 import {
   failedPullRequestAction,
@@ -48,8 +49,18 @@ import {
   initialPullRequestActionsMenuState,
   PullRequestActionsMenuMessage,
   PullRequestActionsMenuState,
+  pullRequestActionsMenuEntries,
   pullRequestActionsMenuTransition,
+  reconcilePullRequestActionsMenu,
 } from '../pull-request-actions/pull-request-actions-menu.ts'
+import {
+  forgetRunningAction,
+  initialRunningPullRequestActions,
+  rememberRunningAction,
+  runningActionFor,
+  RunningPullRequestActions,
+  samePullRequestAction,
+} from '../pull-request-actions/running-pull-request-actions.ts'
 import type { PullRequestActionsMenuChoice } from '../pull-request-actions/pull-request-actions-menu.ts'
 import {
   failingChecksOf,
@@ -770,6 +781,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   loadFailure: Schema.NullOr(Schema.String),
   linkCopy: LinkCopy,
   action: PullRequestActionState,
+  runningActions: RunningPullRequestActions,
   actionsMenu: PullRequestActionsMenuState,
   mergeDialog: Schema.NullOr(MergeDialogState),
   threadStart: ThreadStartState,
@@ -888,6 +900,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
   const remark = readPullRequestPanelRemark(params)
   const arrival: RemarkArrival = remark === null ? initialRemarkArrival : { _tag: 'Searching', anchor: remark, tried: [] }
   const sameTarget = $.model.target !== null && target !== null && samePullRequestTarget($.model.target, target)
+  const runningAtTarget = target === null ? null : runningActionFor($.model.runningActions, target)
   const restored = $.evolve({
     restored: true,
     target,
@@ -933,7 +946,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
           refreshing: false,
           refreshFailure: null,
           linkCopy: 'idle' as const,
-          action: idlePullRequestActionState,
+          action: runningAtTarget === null ? idlePullRequestActionState : startedPullRequestAction(runningAtTarget),
           actionsMenu: initialPullRequestActionsMenuState,
           mergeDialog: null,
           threadStart: idleThreadStart,
@@ -1325,7 +1338,10 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
         })()
   const settled = settleQuickApprovalIn(titled)
   const normal = changed && target !== null ? rereadCommitsList(settled, target, { force: true }) : settled
-  return advanceRemarkArrival(normal)
+  const readNow = actionFactsOf(normal.model)
+  const entries = readNow === null ? [] : menuEntriesOf(readNow.found.detail, readNow.found.capabilities, normal.model.action)
+  const actionsMenu = reconcilePullRequestActionsMenu(normal.model.actionsMenu, entries)
+  return advanceRemarkArrival(actionsMenu === normal.model.actionsMenu ? normal : normal.evolve({ actionsMenu }))
 })
 
 const checksRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestChecks', ($, { page }) => {
@@ -2072,11 +2088,28 @@ const actionFactsOf = (model: PullRequestDetailPanelModel) => {
   return { found, checks, facts: detailActionFactsOf(found, newestChecksRollupOf(found.detail, checks), linkedThreadsOf(model.linkedThreads)) }
 }
 
+const menuEntriesOf = (
+  detail: PullRequestDetail,
+  capabilities: ForgeCapabilities,
+  actionState: PullRequestActionState,
+): ReturnType<typeof pullRequestActionsMenuEntries> =>
+  pullRequestActionsMenuEntries(detail, {
+    capabilities,
+    actionState,
+    selectedMergeMethod: detail.merge.defaultMergeMethod ?? detail.merge.allowedMergeMethods[0] ?? 'merge',
+  })
+
 const sendAction = ($: PullRequestDetailPanelUpdate, action: PullRequestAction) => {
   const { target } = $.model
-  return target === null || actionFactsOf($.model) === null || $.model.action.running !== null || closeReopenIsRunning($.model.review.closeReopen)
+  return target === null ||
+    actionFactsOf($.model) === null ||
+    runningActionFor($.model.runningActions, target) !== null ||
+    closeReopenIsRunning($.model.review.closeReopen)
     ? $.model
-    : $.evolve({ action: startedPullRequestAction(action) }).run(RunPullRequestAction.make({ pullRequest: target, action }))
+    : $.evolve({
+        action: startedPullRequestAction(action),
+        runningActions: rememberRunningAction($.model.runningActions, target, action),
+      }).run(RunPullRequestAction.make({ pullRequest: target, action }))
 }
 
 const clickedReadyForReview = PullRequestDetailPanelDef.update('ClickedReadyForReview', $ => {
@@ -2090,7 +2123,7 @@ const clickedMerge = PullRequestDetailPanelDef.update('ClickedMerge', $ => {
   if (
     read === null ||
     target === null ||
-    $.model.action.running !== null ||
+    runningActionFor($.model.runningActions, target) !== null ||
     closeReopenIsRunning($.model.review.closeReopen) ||
     read.facts.control !== 'merge'
   ) {
@@ -2118,13 +2151,21 @@ const selectedMergeMethod = PullRequestDetailPanelDef.update('SelectedMergeMetho
 const submittedMergeForm = PullRequestDetailPanelDef.update('SubmittedMergeForm', $ => {
   const dialog = $.model.mergeDialog
   const { target } = $.model
-  if (dialog === null || target === null || dialog.submitting || $.model.action.running !== null || closeReopenIsRunning($.model.review.closeReopen)) {
+  if (
+    dialog === null ||
+    target === null ||
+    dialog.submitting ||
+    runningActionFor($.model.runningActions, target) !== null ||
+    closeReopenIsRunning($.model.review.closeReopen)
+  ) {
     return $.model
   }
   const action = mergeActionOfDialog(dialog)
-  return $.evolve({ mergeDialog: { ...dialog, submitting: true }, action: startedPullRequestAction(action) }).run(
-    RunPullRequestAction.make({ pullRequest: target, action }),
-  )
+  return $.evolve({
+    mergeDialog: { ...dialog, submitting: true },
+    action: startedPullRequestAction(action),
+    runningActions: rememberRunningAction($.model.runningActions, target, action),
+  }).run(RunPullRequestAction.make({ pullRequest: target, action }))
 })
 
 const readAfter = (step: PullRequestDetailPanelStep, target: PullRequestTarget | null) => (target === null ? step : readPullRequestAgain(step, target))
@@ -2137,32 +2178,17 @@ const readAfterRefresh = (step: PullRequestDetailPanelStep, target: PullRequestT
   return rereadFailedCommitFiles(rereadCommitsList(read, target), target)
 }
 
-const samePullRequestAction = (left: PullRequestAction, right: PullRequestAction): boolean => {
-  if (left._tag !== right._tag) {
-    return false
-  }
-  switch (left._tag) {
-    case 'merge':
-    case 'enable-auto-merge':
-      return right._tag === left._tag && left.method === right.method && left.expectedHeadSha === right.expectedHeadSha
-    case 'delete-branch':
-      return right._tag === 'delete-branch' && left.expectedHeadSha === right.expectedHeadSha
-    default:
-      return true
-  }
-}
-
 const tracksAction = (state: PullRequestActionState, sent: PullRequestAction): boolean =>
   state.running !== null && state.lastAction !== null && samePullRequestAction(state.lastAction, sent)
 
 const succeededRunAction = PullRequestDetailPanelDef.update('SucceededRunPullRequestAction', ($, { pullRequest, action: sentAction, output }) => {
   const { action, newestHead: known, target } = $.model
   const moved = output._tag === 'HeadMoved' && hasCommit(output.headSha)
-  const heard = $.evolve({
-    newestHead: output._tag === 'HeadMoved' ? movedHeadOf(known, output.headSha) : known,
-    heldHead: moved ? null : $.model.heldHead,
-  })
   if (sentAction._tag === 'close' || sentAction._tag === 'reopen') {
+    const heard = $.evolve({
+      newestHead: output._tag === 'HeadMoved' ? movedHeadOf(known, output.headSha) : known,
+      heldHead: moved ? null : $.model.heldHead,
+    })
     const pending = $.model.review.closeReopen
     const answers = pending?._tag === 'Acting' && pending.action === sentAction._tag && samePullRequestTarget(pending.pullRequest, pullRequest)
     if (!answers) {
@@ -2175,7 +2201,16 @@ const succeededRunAction = PullRequestDetailPanelDef.update('SucceededRunPullReq
     )
     return readAfter(heard.evolve({ action: idlePullRequestActionState, mergeDialog: null, review: settled.review }), target)
   }
-  if (target === null || !samePullRequestTarget(pullRequest, target) || !tracksAction(action, sentAction)) {
+  const remaining = forgetRunningAction($.model.runningActions, pullRequest, sentAction)
+  if (target === null || !samePullRequestTarget(pullRequest, target)) {
+    return remaining === $.model.runningActions ? $.evolve({}) : $.evolve({ runningActions: remaining })
+  }
+  const heard = $.evolve({
+    newestHead: output._tag === 'HeadMoved' ? movedHeadOf(known, output.headSha) : known,
+    heldHead: moved ? null : $.model.heldHead,
+    runningActions: remaining,
+  })
+  if (!tracksAction(action, sentAction)) {
     return readAfter(heard, target)
   }
   return readAfter(heard.evolve({ action: settledPullRequestAction(action, sentAction, output), mergeDialog: null }), target)
@@ -3734,10 +3769,23 @@ const titleEditMessageReceived = PullRequestDetailPanelDef.update('GotTitleEditM
 
 const runActionFromMenu = ($: PullRequestDetailPanelUpdate, actionsMenu: PullRequestActionsMenuState, action: PullRequestAction) => {
   const { target } = $.model
-  if (target === null || $.model.action.running !== null || closeReopenIsRunning($.model.review.closeReopen)) {
+  if (target === null || runningActionFor($.model.runningActions, target) !== null || closeReopenIsRunning($.model.review.closeReopen)) {
     return $.evolve({ actionsMenu })
   }
-  return $.evolve({ actionsMenu, action: startedPullRequestAction(action) }).run(RunPullRequestAction.make({ pullRequest: target, action }))
+  const read = actionFactsOf($.model)
+  if (
+    read === null ||
+    !menuEntriesOf(read.found.detail, read.found.capabilities, $.model.action).some(
+      row => row._tag === 'Entry' && row.choice._tag === 'Run' && samePullRequestAction(row.choice.action, action),
+    )
+  ) {
+    return $.evolve({ actionsMenu })
+  }
+  return $.evolve({
+    actionsMenu,
+    action: startedPullRequestAction(action),
+    runningActions: rememberRunningAction($.model.runningActions, target, action),
+  }).run(RunPullRequestAction.make({ pullRequest: target, action }))
 }
 
 const openMergeWindowFromMenu = ($: PullRequestDetailPanelUpdate, actionsMenu: PullRequestActionsMenuState) => $.evolve({ actionsMenu })
@@ -3758,7 +3806,6 @@ const handleMenuChoice = ($: PullRequestDetailPanelUpdate, actionsMenu: PullRequ
       return selectMergeMethodFromMenu($, actionsMenu, choice.method)
   }
 }
-
 
 const gotPullRequestActionsMenu = PullRequestDetailPanelDef.update('GotPullRequestActionsMenuMessage', ($, { message }) => {
   const { target, actionsMenu } = $.model
@@ -3982,6 +4029,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       loadFailure: null,
       linkCopy: 'idle',
       action: idlePullRequestActionState,
+      runningActions: initialRunningPullRequestActions,
       actionsMenu: initialPullRequestActionsMenuState,
       mergeDialog: null,
       threadStart: idleThreadStart,
@@ -4033,15 +4081,12 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
             ),
           ]
     const escapeSubscriptions =
-      activeConfirm === null && armedOn === null && choosingLines === null
+      activeConfirm !== null || (armedOn === null && choosingLines === null)
         ? []
         : [
             HtmlSubscription.onDocument('keydown', ({ key: pressed, defaultPrevented }) => {
               if (pressed !== 'Escape' || defaultPrevented) {
                 return undefined
-              }
-              if (activeConfirm !== null) {
-                return gotPullRequestActionsMenuMessage(PullRequestActionsMenuMessage.Disarmed())
               }
               return armedOn !== null ? reviewing(ReviewMessage.CancelledQuickApproval()) : reviewing(ReviewMessage.CancelledChooseLines())
             }),
@@ -4263,10 +4308,14 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
         const settled = reviewAfter($.model.review, ReviewMessage.SettledCloseReopen({ action: sentAction._tag, failure: message }), reviewFactsOf($.model))
         return readAfter($.evolve({ action: idlePullRequestActionState, mergeDialog: null, review: settled.review }), target)
       }
-      if (target === null || !samePullRequestTarget(pullRequest, target) || !tracksAction($.model.action, sentAction)) {
-        return readAfter($.evolve({}), target)
+      const remaining = forgetRunningAction($.model.runningActions, pullRequest, sentAction)
+      if (target === null || !samePullRequestTarget(pullRequest, target)) {
+        return remaining === $.model.runningActions ? $.evolve({}) : $.evolve({ runningActions: remaining })
       }
-      return readAfter($.evolve({ action: failedPullRequestAction($.model.action, message), mergeDialog: null }), target)
+      if (!tracksAction($.model.action, sentAction)) {
+        return readAfter($.evolve({ runningActions: remaining }), target)
+      }
+      return readAfter($.evolve({ runningActions: remaining, action: failedPullRequestAction($.model.action, message), mergeDialog: null }), target)
     },
     ClickedRetryPullRequestAction: clickedRetryAction,
     ClickedReviewNewCommits: clickedReviewNewCommits,

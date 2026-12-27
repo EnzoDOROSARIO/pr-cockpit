@@ -4,11 +4,20 @@ import { Subscription, UiSchema } from '@effect/ui'
 import { Locator } from '@effect/ui/testing'
 import { Dialog, DialogEvents } from '@effect/ui-kit'
 import { describe, expect, it } from '@effect/vitest'
-import { Effect, Schema, Stream } from 'effect'
+import { Effect, Fiber, Schema, Stream } from 'effect'
+import { afterEach, vi } from 'vitest'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import { makePullRequestDetail, FIXTURE_HEAD_SHA } from '../../testing/pull-request-fixtures.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
-import { inlineConfirmExpiredKey, inlineConfirmForScope, inlineConfirmSubscriptions, InlineConfirmState } from './inline-confirm.ts'
+import {
+  INLINE_CONFIRM_ESCAPE_SUBSCRIPTION,
+  inlineConfirmArmedKey,
+  inlineConfirmExpiredKey,
+  inlineConfirmForScope,
+  inlineConfirmSubscriptions,
+  InlineConfirmState,
+} from './inline-confirm.ts'
+import type { InlineConfirmKeyEvent, InlineConfirmWindow } from './inline-confirm.ts'
 import {
   initialPullRequestActionsMenuState,
   PULL_REQUEST_ACTIONS_MENU_ID,
@@ -18,6 +27,7 @@ import {
   pullRequestActionsMenuEntries,
   PullRequestActionsMenuState,
   pullRequestActionsMenuTransition,
+  reconcilePullRequestActionsMenu,
 } from './pull-request-actions-menu.ts'
 import type { PullRequestActionsMenuRow } from './pull-request-actions-menu.ts'
 
@@ -25,6 +35,65 @@ const scopeKey = 'github.com/octo-org/octo-repo#7'
 const otherScopeKey = 'github.com/octo-org/octo-repo#8'
 const seenHead = FIXTURE_HEAD_SHA
 const harnessKey = Subscription.keyOf('harness', [])
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+class FakeWindow implements InlineConfirmWindow {
+  readonly listeners: Array<(event: InlineConfirmKeyEvent) => void> = []
+
+  addEventListener(type: 'keydown', listener: (event: InlineConfirmKeyEvent) => void, capture: boolean) {
+    if (type === 'keydown' && capture) {
+      this.listeners.push(listener)
+    }
+  }
+
+  removeEventListener(type: 'keydown', listener: (event: InlineConfirmKeyEvent) => void, capture: boolean) {
+    if (type === 'keydown' && capture) {
+      const index = this.listeners.indexOf(listener)
+      if (index >= 0) {
+        this.listeners.splice(index, 1)
+      }
+    }
+  }
+
+  pressEscape() {
+    const event = {
+      key: 'Escape',
+      defaultPrevented: false,
+      propagationStopped: false,
+      preventDefault() {
+        event.defaultPrevented = true
+      },
+      stopPropagation() {
+        event.propagationStopped = true
+      },
+    }
+    for (const listener of [...this.listeners]) {
+      listener(event)
+    }
+    return event
+  }
+}
+
+const windowEscape = (s: MenuScene, window: FakeWindow) =>
+  Effect.gen(function* () {
+    const message = HarnessMessage.GotMenu({ message: PullRequestActionsMenuMessage.Disarmed() })
+    const escape = inlineConfirmSubscriptions({ scopeKey, actionId: 'enable-auto-merge' }, scopeKey, {
+      expired: () => message,
+      disarmed: () => message,
+    }).find(subscription => subscription.name === INLINE_CONFIRM_ESCAPE_SUBSCRIPTION)
+    expect(escape).toBeDefined()
+    if (escape === undefined) {
+      return { s, event: window.pressEscape() }
+    }
+    const listening = yield* escape.stream.pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped({ startImmediately: true }))
+    yield* Effect.yieldNow
+    const event = window.pressEscape()
+    const [disarmed] = yield* Fiber.join(listening)
+    return { s: s.subscription(harnessKey, disarmed), event }
+  })
 
 const enableAutoMerge = PullRequestAction.cases['enable-auto-merge'].make({ method: 'squash', expectedHeadSha: seenHead })
 const deleteBranch = PullRequestAction.cases['delete-branch'].make({ expectedHeadSha: seenHead })
@@ -94,14 +163,10 @@ const Harness = Html.component({
     const active = inlineConfirmForScope(actionsMenu.confirm, scope)
     return [
       Subscription.make('harness', [], () => Stream.never),
-      ...(active === null
-        ? []
-        : [
-            HtmlSubscription.onDocument('keydown', ({ key: pressed, defaultPrevented }) =>
-              pressed === 'Escape' && !defaultPrevented ? got(PullRequestActionsMenuMessage.Disarmed()) : undefined,
-            ),
-            HtmlSubscription.onWindow('blur', () => got(PullRequestActionsMenuMessage.Disarmed())),
-          ]),
+      HtmlSubscription.onDocument('keydown', ({ key: pressed, defaultPrevented }) =>
+        pressed === 'Escape' && !defaultPrevented && actionsMenu.open ? got(PullRequestActionsMenuMessage.Closed()) : undefined,
+      ),
+      ...(active === null ? [] : [HtmlSubscription.onWindow('blur', () => got(PullRequestActionsMenuMessage.Disarmed()))]),
       ...inlineConfirmSubscriptions(actionsMenu.confirm, scope, {
         expired: state => got(PullRequestActionsMenuMessage.Expired({ scopeKey: state.scopeKey, actionId: state.actionId })),
         disarmed: () => got(PullRequestActionsMenuMessage.Disarmed()),
@@ -212,7 +277,7 @@ describe('PullRequestActionsMenu', () => {
       s.click(menuButton('Enable auto-merge'))
         .expect(menuButton('Confirm auto-merge?'))
         .toExist()
-        .expect(Locator.attr('data-pr-inline-confirm-armed', 'enable-auto-merge'))
+        .expect(Locator.attr('data-pr-inline-confirm-armed', inlineConfirmArmedKey({ scopeKey, actionId: 'enable-auto-merge' })))
         .toExist()
         .click(menuButton('Confirm auto-merge?'))
         .expect(menu)
@@ -235,7 +300,7 @@ describe('PullRequestActionsMenu', () => {
         .click(menuButton('Revert changes'))
         .expect(menuButton('Confirm revert?'))
         .toExist()
-        .expect(Locator.attr('data-pr-inline-confirm-armed', 'revert'))
+        .expect(Locator.attr('data-pr-inline-confirm-armed', inlineConfirmArmedKey({ scopeKey, actionId: 'revert' })))
         .toExist()
         .expect(menuButton('Confirm auto-merge?'))
         .toBeAbsent()
@@ -263,8 +328,15 @@ describe('PullRequestActionsMenu', () => {
       expectDisarmed(outside)
 
       const escape = yield* armedMenu()
-      escape.fireDocument('keydown', { key: 'Escape' })
-      expectDisarmed(escape)
+      const window = new FakeWindow()
+      vi.stubGlobal('window', window)
+      const firstEscape = yield* windowEscape(escape, window)
+      expect(firstEscape.event.defaultPrevented).toBe(true)
+      expect(firstEscape.event.propagationStopped).toBe(true)
+      firstEscape.s.expect(menu).toExist()
+      expectDisarmed(firstEscape.s)
+      expect(window.listeners).toEqual([])
+      firstEscape.s.fireDocument('keydown', { key: 'Escape', defaultPrevented: false }).expect(menu).toBeAbsent()
 
       const blurredWindow = yield* armedMenu()
       blurredWindow.fireWindow('blur')
@@ -292,6 +364,20 @@ describe('PullRequestActionsMenu', () => {
       expectDisarmed(moved)
     }),
   )
+
+  it('releases an armed entry the new detail no longer offers, and closes a menu with no entry left', () => {
+    const confirm = { scopeKey, actionId: 'revert' }
+    const state = { open: true, confirm }
+    const stillOffered = entries.filter(row => row._tag === 'Entry' && row.id === 'revert')
+    expect(reconcilePullRequestActionsMenu(state, stillOffered)).toBe(state)
+    expect(
+      reconcilePullRequestActionsMenu(
+        state,
+        entries.filter(row => row._tag !== 'Entry' || row.id !== 'revert'),
+      ),
+    ).toEqual({ open: true, confirm: null })
+    expect(reconcilePullRequestActionsMenu(state, [])).toEqual({ open: false, confirm: null })
+  })
 
   it('stores the armed confirmation keyed by the pull request scope in the menu state schema', () => {
     const state = { scopeKey, actionId: 'revert' }
