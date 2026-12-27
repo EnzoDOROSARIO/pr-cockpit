@@ -29,6 +29,15 @@ const styles = {
     minWidth: 0,
     overflowWrap: 'anywhere',
   }),
+  leadingEditing: css.class({
+    display: 'inline-flex',
+    flex: 'none',
+    alignSelf: 'flex-start',
+    alignItems: 'center',
+    height: '32px',
+    marginInlineStart: '-1.5',
+    phone: { height: '44px' },
+  }),
   pencilWrap: css.class({
     display: 'inline-flex',
     flex: 'none',
@@ -208,7 +217,8 @@ export const PullRequestTitleHeader = <C extends View.Children<PullRequestDetail
           h.div
             .class(`${panelClasses.titleRow} ${styles.titleRow}`)
             .children(
-              !(options.leading === undefined || options.leading.length === 0) && h.span.class(panelClasses.leading).children(options.leading),
+              !(options.leading === undefined || options.leading.length === 0) &&
+                h.span.class(editor === null ? panelClasses.leading : styles.leadingEditing).children(options.leading),
               title,
               editButton,
             ),
