@@ -161,7 +161,7 @@ describe('Pull request panel: chosen lines story', () => {
       s.send(press(subject)).expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
       expect(s.model.handoff.running?._tag).toBe('Reading')
       s.resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } })).expectExact(
-        StartPullRequestThread.make({ pullRequest: target }),
+        StartPullRequestThread.make({ pullRequest: target, prompt }),
       )
       s.resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: startedThread }))
         .emitted(...threadHandoff({ threadId: 't9', title: '#7 Add the merge queue' }, prompt))

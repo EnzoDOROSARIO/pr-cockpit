@@ -1,21 +1,21 @@
-import { Html, HtmlCommand } from '@effect/ui/html'
+import { HtmlCommand } from '@effect/ui/html'
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Locator } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
 import { Effect, Schema } from 'effect'
 import { IslandEvents } from '@notrecode/web-plugin'
-import { makePullRequestDetail, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
+import { PullRequestTarget, pullRequestTargetKey } from '../../domain/pull-request-target.ts'
+import { makePullRequestDetail, makePullRequestTarget, makeRepositoryRef } from '../../testing/pull-request-fixtures.ts'
 import type { PullRequestDetailOverrides } from '../../testing/pull-request-fixtures.ts'
 import { makeFoundChecksPage, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
 import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
 import { PullRequestDetailPanel, ReadPullRequestDetail, ReadPullRequestPanelParams } from './pull-request-detail-panel.ts'
-import { titleHeaderFactsOf } from './pull-request-detail-view.ts'
 import { FocusTitleInputIfFree } from './focus-title-input.ts'
 import { gotTitleEditMessage, PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { writePullRequestPanelParams } from './pull-request-panel-params.ts'
 import { EditPullRequestTitle } from './pull-request-title-edit-commands.ts'
-import { initialTitleEditState, TitleEditMessage, TitleSaveRequest } from './pull-request-title-edit.ts'
-import { PullRequestTitleHeader, TitleEditButtonRef, TitleEditInputRef } from './pull-request-title-editor.ts'
+import { TitleEditMessage, TitleSaveRequest } from './pull-request-title-edit.ts'
+import { TitleEditButtonRef, TitleEditInputRef } from './pull-request-title-editor.ts'
 
 const target = makePullRequestTarget(7)
 const detailTimer = 'pull-request-detail-timer:"github.com/octo-org/octo-repo#7"'
@@ -78,20 +78,47 @@ describe('PullRequestDetailPanel title editor', () => {
     }),
   )
 
-  it.effect('shows no pencil on a pull request whose held detail belongs to another pull request', () =>
+  it.effect('shows the pencil and edits the title when the detail comes back from a renamed repository', () =>
     Effect.gen(function* () {
-      const heldSeven = detailOf()
-      const HeaderOfAnother = Html.component({
-        name: 'TitleHeaderOfAnother',
-        model: Schema.Struct({}),
-        message: PullRequestDetailPanelMessage,
-      }).make({
-        init: () => ({}),
-        update: $ => $.model,
-        view: h => PullRequestTitleHeader(h, titleHeaderFactsOf(heldSeven, makePullRequestTarget(8), initialTitleEditState)),
+      const openedTarget = PullRequestTarget.make({ ...target, repository: 'old-org/repo' })
+      const renamed = detailOf({ repository: makeRepositoryRef({ owner: 'new-org', name: 'repo' }) })
+      const s = yield* HtmlScene.make(PullRequestDetailPanel, {})
+      s.resolve(
+        ReadPullRequestPanelParams,
+        PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(openedTarget) }),
+      )
+      const loaded = settleDetailReads(s, {
+        detail: makeFoundDetailPage(renamed),
+        checks: makeFoundChecksPage([], renamed.headSha),
+        linkedThreads: [],
       })
-      const s = yield* HtmlScene.make(HeaderOfAnother, {})
-      s.expect(button('Edit title')).toBeAbsent()
+      loaded.expect(button('Edit title')).toExist()
+      const opened = loaded.click(button('Edit title')).resolve(HtmlCommand.Focus, { found: true })
+      const saving = opened
+        .type(input(), 'Title for the moved repository')
+        .click(button('Save'))
+        .emitted(IslandEvents.TitleChanged({ title: '#7 Title for the moved repository' }))
+      const request = pendingTitleSave(saving)!
+      expect(request).toEqual({
+        pullRequest: openedTarget,
+        saveId: 1,
+        title: 'Title for the moved repository',
+        draft: 'Title for the moved repository',
+        expectedTitle: 'Add the merge queue',
+      })
+      const done = saving
+        .resolve(HtmlCommand.Focus, { found: true })
+        .resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.SucceededSave({ request, output: { _tag: 'Done' } })))
+        .expectExact(ReadPullRequestDetail.make({ pullRequest: openedTarget }))
+        .resolve(
+          ReadPullRequestDetail,
+          PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+            pullRequest: openedTarget,
+            page: makeFoundDetailPage({ ...renamed, title: 'Title for the moved repository' }),
+          }),
+        )
+      done.expectNone()
+      done.expect(HtmlLocator.role('heading', { level: 1 })).toHaveText('Title for the moved repository')
     }),
   )
 
@@ -100,8 +127,9 @@ describe('PullRequestDetailPanel title editor', () => {
       const s = yield* sceneWith()
       s.expect(button('Edit title')).toExist()
       const opened = s.click(button('Edit title')).expect(input()).toHaveValue('Add the merge queue').expect(input()).toHaveAttribute('maxlength', '256')
-      expect(pendingFocusKey(opened)).toBe(TitleEditInputRef.key)
+      expect(pendingFocusKey(opened)).toBe(TitleEditInputRef.at(pullRequestTargetKey(target)).key)
       opened.expect(button('Edit title')).toBeAbsent()
+      opened.expect(Locator.attr('data-pr-title-input')).toHaveAttribute('data-pr-title-input', pullRequestTargetKey(target))
       opened.resolve(HtmlCommand.Focus, { found: true })
       opened.expect(button('Cancel')).toExist()
       opened.expect(button('Save')).toExist()
@@ -127,7 +155,7 @@ describe('PullRequestDetailPanel title editor', () => {
       })
       saved.expect(input()).toBeAbsent()
       saved.expect(HtmlLocator.role('heading', { level: 1 })).toHaveText('New title')
-      expect(pendingFocusKey(saved)).toBe(TitleEditButtonRef.key)
+      expect(pendingFocusKey(saved)).toBe(TitleEditButtonRef.at(pullRequestTargetKey(target)).key)
 
       const request = pendingTitleSave(saved)!
       saved
@@ -170,7 +198,7 @@ describe('PullRequestDetailPanel title editor', () => {
       expect(pendingTitleSave(cancelled)).toBeUndefined()
       cancelled.expect(input()).toBeAbsent()
       cancelled.expect(HtmlLocator.role('heading', { level: 1 })).toHaveText('Add the merge queue')
-      expect(pendingFocusKey(cancelled)).toBe(TitleEditButtonRef.key)
+      expect(pendingFocusKey(cancelled)).toBe(TitleEditButtonRef.at(pullRequestTargetKey(target)).key)
       cancelled.resolve(HtmlCommand.Focus, { found: true }).expectNone()
     }),
   )
@@ -214,7 +242,7 @@ describe('PullRequestDetailPanel title editor', () => {
       expect(pendingTitleSave(closed)).toBeUndefined()
       closed.expect(input()).toBeAbsent()
       closed.expect(HtmlLocator.role('heading', { level: 1 })).toHaveText('Add the merge queue')
-      expect(pendingFocusKey(closed)).toBe(TitleEditButtonRef.key)
+      expect(pendingFocusKey(closed)).toBe(TitleEditButtonRef.at(pullRequestTargetKey(target)).key)
       closed.resolve(HtmlCommand.Focus, { found: true })
     }),
   )
@@ -228,7 +256,7 @@ describe('PullRequestDetailPanel title editor', () => {
       expect(pendingTitleSave(unchanged)).toBeUndefined()
       unchanged.expect(input()).toBeAbsent()
       unchanged.expect(HtmlLocator.role('heading', { level: 1 })).toHaveText('Add the merge queue')
-      expect(pendingFocusKey(unchanged)).toBe(TitleEditButtonRef.key)
+      expect(pendingFocusKey(unchanged)).toBe(TitleEditButtonRef.at(pullRequestTargetKey(target)).key)
       unchanged.resolve(HtmlCommand.Focus, { found: true }).expectNone()
     }),
   )
@@ -252,7 +280,9 @@ describe('PullRequestDetailPanel title editor', () => {
 
       failed.expect(input()).toHaveValue('  My new title  ')
       failed.expect(Locator.attr('data-pr-title-edit-error')).toHaveText(/The title could not be saved.*The repository is archived\./u)
-      expect(failed.current.pending.some(entry => entry.command.name === 'pr-cockpit/FocusTitleInputIfFree')).toBe(true)
+      expect(failed.current.pending.find(entry => entry.command.name === 'pr-cockpit/FocusTitleInputIfFree')?.command.args).toEqual({
+        panelKey: pullRequestTargetKey(target),
+      })
       failed.resolve(...titleInputFocus)
 
       const reopened = failed.click(button('Cancel'))

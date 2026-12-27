@@ -28,7 +28,7 @@ import { parsePullRequestRemarkLink } from '../../domain/pull-request-remark-lin
 import { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import type { DiffLineRef, ReviewAnchor } from '../../domain/pull-request-review.ts'
 import type { PatchHunk } from '../../domain/unified-patch.ts'
-import { PullRequestTarget, pullRequestTargetKey, pullRequestTargetOf, samePullRequestTarget } from '../../domain/pull-request-target.ts'
+import { PullRequestTarget, pullRequestTargetKey, samePullRequestTarget } from '../../domain/pull-request-target.ts'
 import { permittedPullRequestActions } from '../../domain/forge-capabilities.ts'
 import { copyTextToClipboard } from '../components/copy-to-clipboard.ts'
 import {
@@ -639,18 +639,24 @@ export class RunPullRequestAction extends Command.Service<RunPullRequestAction>(
 }
 
 export class StartPullRequestThread extends Command.Service<StartPullRequestThread>()('pr-cockpit/StartPullRequestThread', {
-  args: { pullRequest: PullRequestTarget },
+  args: { pullRequest: PullRequestTarget, prompt: Schema.optionalKey(Schema.String) },
   success: PullRequestDetailPanelMessage,
   mode: 'queue',
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* KernelClient
-      return ({ pullRequest }) =>
+      return ({ pullRequest, prompt }) =>
         client.invoke(prCockpitPullRequestsStartThread, { pullRequest }).pipe(
           Effect.match({
-            onSuccess: output => PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ pullRequest, output }),
-            onFailure: error => PullRequestDetailPanelMessage.FailedStartPullRequestThread({ pullRequest, message: explainError(error).text }),
+            onSuccess: output =>
+              PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ pullRequest, ...(prompt === undefined ? null : { prompt }), output }),
+            onFailure: error =>
+              PullRequestDetailPanelMessage.FailedStartPullRequestThread({
+                pullRequest,
+                ...(prompt === undefined ? null : { prompt }),
+                message: explainError(error).text,
+              }),
           }),
         )
     }),
@@ -868,7 +874,6 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
   const restored = $.evolve({
     restored: true,
     target,
-    tabTitle: sameTarget ? $.model.tabTitle : null,
     ...(remark === null ? null : { view: 'conversation' as const }),
     timelineAnswered: false,
     titleEdit: sameTarget ? $.model.titleEdit : resetTitleEditState($.model.titleEdit),
@@ -2410,7 +2415,7 @@ const linkedThreadsRead = ($: PullRequestDetailPanelUpdate, output: PullRequestL
                 },
               },
             })
-            .run(StartPullRequestThread.make({ pullRequest: target }))
+            .run(StartPullRequestThread.make({ pullRequest: target, prompt: resolved.prompt }))
         }
         return answered.evolve({
           handoff: {
@@ -3607,18 +3612,14 @@ const reactorMessageReceived = PullRequestDetailPanelDef.update('GotReactorMessa
   return next
 })
 
-const foundDetailOfTarget = (model: Pick<PullRequestDetailPanelModel, 'target' | 'detail'>) => {
-  const found = foundDetailOf(latestValueOf(model.detail))
-  return found !== null && model.target !== null && samePullRequestTarget(pullRequestTargetOf(found), model.target) ? found : null
-}
-
 const titleEditMessageReceived = PullRequestDetailPanelDef.update('GotTitleEditMessage', ($, { message }) => {
   const { target } = $.model
-  const found = foundDetailOfTarget($.model)
-  const focusPencil = (state: TitleEditState) =>
-    $.evolve({ titleEdit: state }).run(HtmlCommand.focus(TitleEditButtonRef, () => gotTitleEditMessage(TitleEditMessage.FocusSettled())))
-  const focusInput = (state: TitleEditState) =>
-    $.evolve({ titleEdit: state }).run(HtmlCommand.focus(TitleEditInputRef, () => gotTitleEditMessage(TitleEditMessage.FocusSettled())))
+  const found = foundDetailOf(latestValueOf($.model.detail))
+  const panelKey = target === null ? null : pullRequestTargetKey(target)
+  const focusPencil = (step: PullRequestDetailPanelStep) =>
+    panelKey === null ? step : step.run(HtmlCommand.focus(TitleEditButtonRef.at(panelKey), () => gotTitleEditMessage(TitleEditMessage.FocusSettled())))
+  const focusInput = (step: PullRequestDetailPanelStep) =>
+    panelKey === null ? step : step.run(HtmlCommand.focus(TitleEditInputRef.at(panelKey), () => gotTitleEditMessage(TitleEditMessage.FocusSettled())))
   const settledStep = (request: { readonly pullRequest: PullRequestTarget; readonly expectedTitle: string }, settlement: TitleSaveSettlement) => {
     if (target === null || !samePullRequestTarget(target, request.pullRequest) || settlement.outcome === 'stale') {
       return $.model
@@ -3630,7 +3631,11 @@ const titleEditMessageReceived = PullRequestDetailPanelDef.update('GotTitleEditM
       settlement.outcome === 'saved'
         ? step.evolve({ detail: readingAnswer, detailReadSeq: step.model.detailReadSeq + 1 }).run(ReadPullRequestDetail.make({ pullRequest: target }))
         : settlement.outcome === 'failed' || settlement.outcome === 'changed'
-          ? step.run(FocusTitleInputIfFree.make().pipe(Command.map(() => gotTitleEditMessage(TitleEditMessage.FocusSettled()))))
+          ? step.run(
+              FocusTitleInputIfFree.make({ panelKey: pullRequestTargetKey(target) }).pipe(
+                Command.map(() => gotTitleEditMessage(TitleEditMessage.FocusSettled())),
+              ),
+            )
           : step
     return tabTitle === $.model.tabTitle ? settled : settled.evolve({ tabTitle }).emit(IslandEvents.TitleChanged({ title: tabTitle }))
   }
@@ -3640,7 +3645,7 @@ const titleEditMessageReceived = PullRequestDetailPanelDef.update('GotTitleEditM
         return $.model
       }
       const title = shownTitleOf($.model.titleEdit, found.title)
-      return focusInput(beginTitleEdit($.model.titleEdit, title))
+      return focusInput($.evolve({ titleEdit: beginTitleEdit($.model.titleEdit, title) }))
     }
     case 'TypedTitle':
       return $.evolve({ titleEdit: typeTitle($.model.titleEdit, message.text) })
@@ -3648,18 +3653,18 @@ const titleEditMessageReceived = PullRequestDetailPanelDef.update('GotTitleEditM
       if ($.model.titleEdit.editor === null) {
         return $.model
       }
-      return focusPencil(cancelTitleEdit($.model.titleEdit))
+      return focusPencil($.evolve({ titleEdit: cancelTitleEdit($.model.titleEdit) }))
     case 'ClickedSave': {
       if (target === null) {
         return $.model
       }
       const saved = titleSaveOf($.model.titleEdit, target)
       if (saved.request === null) {
-        return saved.state === $.model.titleEdit ? $.model : focusPencil(saved.state)
+        return saved.state === $.model.titleEdit ? $.model : focusPencil($.evolve({ titleEdit: saved.state }))
       }
       const tabTitle = titleTabOf(found?.number ?? target.number, saved.request.title)
       const step = $.evolve({ titleEdit: saved.state }).run(EditPullRequestTitle.make({ ...saved.request }))
-      const focused = step.run(HtmlCommand.focus(TitleEditButtonRef, () => gotTitleEditMessage(TitleEditMessage.FocusSettled())))
+      const focused = focusPencil(step)
       return tabTitle === $.model.tabTitle ? focused : focused.evolve({ tabTitle }).emit(IslandEvents.TitleChanged({ title: tabTitle }))
     }
     case 'SucceededSave':
@@ -3774,8 +3779,18 @@ const threadStartProblemOf = (output: Exclude<StartPullRequestThreadOutput, { re
 
 const threadLinkFailureProblem = (linkFailure: string): string => `The thread started, but is not linked to this pull request: ${linkFailure}`
 
-const succeededStartThread = PullRequestDetailPanelDef.update('SucceededStartPullRequestThread', ($, { output }) => {
+const succeededStartThread = PullRequestDetailPanelDef.update('SucceededStartPullRequestThread', ($, { pullRequest, prompt, output }) => {
   const { model } = $
+  if (!answerConcernsTarget(model.target, pullRequest)) {
+    if (output._tag !== 'Started') {
+      return $.model
+    }
+    return $.evolve({}).emit(
+      ...(prompt === undefined
+        ? [IslandEvents.RunCommand({ command: THREAD_OPEN_PAGE_COMMAND, input: { threadId: output.threadId, title: output.title } })]
+        : threadHandoffEvents({ threadId: output.threadId, threadTitle: output.title, prompt })),
+    )
+  }
   const running = model.handoff.running
   if (running !== null && running._tag === 'Starting') {
     const nextHandoff = { ...model.handoff, running: null, problem: null }
@@ -3807,11 +3822,18 @@ const succeededStartThread = PullRequestDetailPanelDef.update('SucceededStartPul
   })
   const { target } = model
   const reread = target === null ? started : started.evolve({ linkedThreads: readingAnswer }).run(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
-  return reread.emit(IslandEvents.RunCommand({ command: THREAD_OPEN_PAGE_COMMAND, input: { threadId: output.threadId, title: output.title } }))
+  return reread.emit(
+    ...(prompt === undefined
+      ? [IslandEvents.RunCommand({ command: THREAD_OPEN_PAGE_COMMAND, input: { threadId: output.threadId, title: output.title } })]
+      : threadHandoffEvents({ threadId: output.threadId, threadTitle: output.title, prompt })),
+  )
 })
 
-const failedStartThread = PullRequestDetailPanelDef.update('FailedStartPullRequestThread', ($, { message }) => {
+const failedStartThread = PullRequestDetailPanelDef.update('FailedStartPullRequestThread', ($, { pullRequest, message }) => {
   const { model } = $
+  if (!answerConcernsTarget(model.target, pullRequest)) {
+    return $.model
+  }
   const running = model.handoff.running
   if (running !== null && running._tag === 'Starting') {
     return $.evolve({
@@ -4141,8 +4163,8 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     ClickedFixChecks: $ => handedOff($, 'fix'),
     ClickedResolveConflicts: $ => handedOff($, 'resolve'),
     ClickedStartThread: clickedStartThread,
-    SucceededStartPullRequestThread: ($, message) => (answerConcernsTarget($.model.target, message.pullRequest) ? succeededStartThread($, message) : $.model),
-    FailedStartPullRequestThread: ($, message) => (answerConcernsTarget($.model.target, message.pullRequest) ? failedStartThread($, message) : $.model),
+    SucceededStartPullRequestThread: succeededStartThread,
+    FailedStartPullRequestThread: failedStartThread,
     SucceededReadPullRequestTimeline: succeededTimeline,
     FailedReadPullRequestTimeline: failedTimeline,
     ClickedLoadEarlierEvents: clickedLoadEarlierEvents,

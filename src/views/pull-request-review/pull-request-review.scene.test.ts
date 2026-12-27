@@ -1127,7 +1127,7 @@ describe('Pull request panel: conversation', () => {
         .click(button('Fix in new thread'))
         .expectExact(readLinkedThreads)
         .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
-        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target, prompt }))
         .expect(button('Fix in new thread'))
         .toHaveAttribute('aria-busy', 'true')
         .expect(button('Fix in new thread'))
@@ -1135,7 +1135,7 @@ describe('Pull request panel: conversation', () => {
         .expect(button('Fix in new thread'))
         .toHaveAttribute('disabled', false)
         .click(button('Fix in new thread'))
-        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target, prompt }))
         .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: startedThread }))
         .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
         .emitted(
@@ -1203,7 +1203,7 @@ describe('Pull request panel: conversation', () => {
       s.click(inThread('thread-1', button('Fix in new thread')))
         .expectExact(readLinkedThreads)
         .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
-        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target, prompt }))
         .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: startedThread }))
         .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
         .emitted(
@@ -1359,6 +1359,7 @@ describe('Pull request panel: conversation', () => {
   it.effect('keeps a failed-start message when a later read of the links succeeds', () =>
     Effect.gen(function* () {
       const comment = makePullRequestComment()
+      const prompt = fixFindingPrompt(detail, { url: comment.url, place: null, diffHunk: null, comments: [comment], unread: false })
       const message = "NOTREcode could not fetch origin in /work/octo-repo: error: unknown option `no-color'"
       const activity = makePullRequestActivity({ comments: [comment] })
       const s = yield* conversationScene(activity)
@@ -1367,7 +1368,7 @@ describe('Pull request panel: conversation', () => {
       s.click(fix)
         .expectExact(readLinkedThreads)
         .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
-        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target, prompt }))
         .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: { _tag: 'StartFailed', message } }))
         .expect(problem)
         .toHaveText(message)
@@ -1673,7 +1674,7 @@ describe('Pull request panel: conversation', () => {
           s.click(fix).expectExact(readLinkedThreads).expect(problem).toBeAbsent()
           if (each.kind === 'none') {
             s.resolve(ReadPullRequestLinkedThreads, handoffRead([]))
-              .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+              .expectExact(StartPullRequestThread.make({ pullRequest: target, prompt }))
               .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: startedThread }))
               .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
               .emitted(
@@ -1809,7 +1810,7 @@ describe('Pull request panel: conversation', () => {
       s.click(inRemark('comment-1', button('Fix in new thread')))
         .expectExact(readLinkedThreads)
         .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
-        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target, prompt }))
         .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: { ...startedThread, linkFailure } }))
         .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
         .emitted(
@@ -1837,7 +1838,7 @@ describe('Pull request panel: conversation', () => {
       s.click(fix)
         .expectExact(readLinkedThreads)
         .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
-        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target, prompt }))
         .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: { _tag: 'StartFailed', message } }))
         .expect(problem)
         .toHaveText(message)
@@ -1851,7 +1852,7 @@ describe('Pull request panel: conversation', () => {
         .expect(problem)
         .toBeAbsent()
         .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
-        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target, prompt }))
         .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: startedThread }))
         .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
         .emitted(
@@ -1877,7 +1878,7 @@ describe('Pull request panel: conversation', () => {
       s.click(inRemark('comment-1', button('Add to new thread')))
         .expectExact(readLinkedThreads)
         .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
-        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target, prompt }))
         .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: startedThread }))
         .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
         .emitted(...threadHandoff({ threadId: 't9', title: '#7 Add the merge queue' }, prompt))
@@ -2029,7 +2030,7 @@ describe('Pull request panel: conversation', () => {
       s.click(inRemark('comment-1', button('Add to new thread')))
         .expectExact(readLinkedThreads)
         .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
-        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target, prompt }))
         .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: startedThread }))
         .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
         .emitted(...threadHandoff({ threadId: 't9', title: '#7 Add the merge queue' }, prompt))
@@ -2513,7 +2514,7 @@ describe('Pull request panel: fix all open remarks', () => {
         .click(fixAllButton)
         .expectExact(readLinkedThreads)
         .resolve(ReadPullRequestLinkedThreads, handoffRead([]))
-        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target, prompt }))
         .resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: startedThread }))
         .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
         .emitted(...threadHandoff({ threadId: 't9', title: '#7 Add the merge queue' }, prompt))

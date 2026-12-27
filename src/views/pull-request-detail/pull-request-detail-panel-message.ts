@@ -133,8 +133,16 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   ClickedFixChecks: {},
   ClickedResolveConflicts: {},
   ClickedStartThread: {},
-  SucceededStartPullRequestThread: { pullRequest: Schema.optionalKey(PullRequestTarget), output: StartPullRequestThreadOutput },
-  FailedStartPullRequestThread: { pullRequest: Schema.optionalKey(PullRequestTarget), message: Schema.String },
+  SucceededStartPullRequestThread: {
+    pullRequest: Schema.optionalKey(PullRequestTarget),
+    prompt: Schema.optionalKey(Schema.String),
+    output: StartPullRequestThreadOutput,
+  },
+  FailedStartPullRequestThread: {
+    pullRequest: Schema.optionalKey(PullRequestTarget),
+    prompt: Schema.optionalKey(Schema.String),
+    message: Schema.String,
+  },
 })
 export type PullRequestDetailPanelMessage = typeof PullRequestDetailPanelMessage.Type
 

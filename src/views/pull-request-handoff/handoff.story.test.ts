@@ -160,7 +160,7 @@ describe('PullRequestDetailPanel handoff story', () => {
       s.send(pressed)
         .expectExact(ReadPullRequestLinkedThreads.make({ pullRequest: target }))
         .resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }))
-        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target, prompt: unreadPrompt }))
       expect(s.model.handoff.running).toEqual({ _tag: 'Starting', subject, prompt: unreadPrompt, unread: true, cut: false })
 
       s.send(PullRequestDetailPanelMessage.SucceededReadPullRequestActivity({ page: makeFoundActivityPage(makePullRequestActivity()) }))
@@ -183,10 +183,10 @@ describe('PullRequestDetailPanel handoff story', () => {
       expect(s.model.handoff.running?._tag).toBe('Reading')
 
       s.resolve(ReadPullRequestLinkedThreads, PullRequestDetailPanelMessage.SucceededReadPullRequestLinkedThreads({ output: { threads: [] } }))
-      s.expectExact(StartPullRequestThread.make({ pullRequest: target }))
+      s.expectExact(StartPullRequestThread.make({ pullRequest: target, prompt }))
       s.send(pressed)
         .send(PullRequestDetailPanelMessage.ClickedStartThread())
-        .expectExact(StartPullRequestThread.make({ pullRequest: target }))
+        .expectExact(StartPullRequestThread.make({ pullRequest: target, prompt }))
       expect(s.model.handoff.running).toEqual({ _tag: 'Starting', subject, prompt, unread: false, cut: false })
 
       s.resolve(StartPullRequestThread, PullRequestDetailPanelMessage.SucceededStartPullRequestThread({ output: startedThread }))

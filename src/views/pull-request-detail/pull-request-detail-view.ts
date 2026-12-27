@@ -16,7 +16,7 @@ import { headBranchLabelOf } from '../../domain/pull-request-branch-checkout.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import type { PullRequestTimelineState } from '../pull-request-timeline/timeline-state.ts'
 import type { ChecksState } from '../../domain/pull-request.ts'
-import { pullRequestTargetOf, samePullRequestTarget } from '../../domain/pull-request-target.ts'
+import { pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
 import { localMentionSuggestions } from '../../domain/writing-completion.ts'
@@ -617,15 +617,12 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
   }
 }
 
-export const titleHeaderFactsOf = (detail: PullRequestDetail, openedPullRequest: PullRequestTarget, titleEdit: TitleEditState) => {
-  const current = samePullRequestTarget(pullRequestTargetOf(detail), openedPullRequest)
-  return {
-    number: detail.number,
-    detailTitle: detail.title,
-    viewerMayEdit: current && detail.viewerMayEdit,
-    titleEdit,
-  }
-}
+export const titleHeaderFactsOf = (detail: PullRequestDetail, titleEdit: TitleEditState) => ({
+  number: detail.number,
+  detailTitle: detail.title,
+  viewerMayEdit: detail.viewerMayEdit,
+  titleEdit,
+})
 
 const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
   const { detail } = options.found
@@ -659,7 +656,8 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
   }
   return [
     PullRequestTitleHeader(h, {
-      ...titleHeaderFactsOf(detail, options.openedPullRequest, options.titleEdit),
+      ...titleHeaderFactsOf(detail, options.titleEdit),
+      panelKey: pullRequestTargetKey(options.openedPullRequest),
       leading: [PullRequestStateIcon(h, detail)],
       actions: [RefreshButton(h, { refreshing: options.refreshing, onPress: PullRequestDetailPanelMessage.ClickedRefresh() })],
     }),

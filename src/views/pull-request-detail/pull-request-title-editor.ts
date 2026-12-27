@@ -88,6 +88,7 @@ const styles = {
 export const PullRequestTitleHeader = <C extends View.Children<PullRequestDetailPanelMessage>>(
   h: Html.H<PullRequestDetailPanelMessage>,
   options: {
+    readonly panelKey: string
     readonly number: number
     readonly detailTitle: string
     readonly viewerMayEdit: boolean
@@ -96,7 +97,7 @@ export const PullRequestTitleHeader = <C extends View.Children<PullRequestDetail
     readonly actions?: C
   },
 ) => {
-  const { titleEdit } = options
+  const { panelKey, titleEdit } = options
   const shownTitle = shownTitleOf(titleEdit, options.detailTitle)
   const editor = titleEdit.editor
   const saving = titleEdit.saving !== null
@@ -110,10 +111,10 @@ export const PullRequestTitleHeader = <C extends View.Children<PullRequestDetail
         h.button
           .attr('type', 'button')
           .class(`${buttonClasses.ghostXs} ${phoneTargets}`)
-          .ref(TitleEditButtonRef)
+          .ref(TitleEditButtonRef.at(panelKey))
           .attr('aria-label', 'Edit title')
           .attr('data-tip', 'Edit title')
-          .attr('data-pr-title-edit-button', '')
+          .attr('data-pr-title-edit-button', panelKey)
           .on('click', gotTitleEditMessage(TitleEditMessage.ClickedEdit({ title: shownTitle })))
           .children(h.span.class(styles.pencilGlyph).attr('aria-hidden', 'true')),
       )
@@ -123,12 +124,12 @@ export const PullRequestTitleHeader = <C extends View.Children<PullRequestDetail
       : h.div.class(styles.editor).children(
           h.input
             .class(`${panelClasses.input} ${styles.input}`)
-            .ref(TitleEditInputRef)
+            .ref(TitleEditInputRef.at(panelKey))
             .attr('type', 'text')
             .attr('aria-label', 'Pull request title')
             .attr('autocomplete', 'off')
             .attr('maxlength', String(PULL_REQUEST_TITLE_MAX_LENGTH))
-            .attr('data-pr-title-input', '')
+            .attr('data-pr-title-input', panelKey)
             .value(editor.draft)
             .on('input', ({ value }) => gotTitleEditMessage(TitleEditMessage.TypedTitle({ text: value })))
             .on(
@@ -177,7 +178,7 @@ export const PullRequestTitleHeader = <C extends View.Children<PullRequestDetail
               .attr('type', 'button')
               .class(`${buttonClasses.ghostXs} ${phoneTargets}`)
               .disabled(saving)
-              .attr('data-pr-title-cancel', '')
+              .attr('data-pr-title-cancel', panelKey)
               .on('keydown', ({ key, composing }) => (key === 'Escape' && !composing ? gotTitleEditMessage(TitleEditMessage.ClickedCancel()) : undefined), {
                 preventDefault: true,
               })
@@ -188,7 +189,7 @@ export const PullRequestTitleHeader = <C extends View.Children<PullRequestDetail
               .class(`${buttonClasses.secondarySm} ${phoneTargets}`)
               .disabled(saving || editor.draft.trim() === '')
               .attr('aria-busy', String(saving))
-              .attr('data-pr-title-save', '')
+              .attr('data-pr-title-save', panelKey)
               .on('keydown', ({ key, composing }) => (key === 'Escape' && !composing ? gotTitleEditMessage(TitleEditMessage.ClickedCancel()) : undefined), {
                 preventDefault: true,
               })
