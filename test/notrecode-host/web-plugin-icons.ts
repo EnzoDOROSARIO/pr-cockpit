@@ -22,6 +22,7 @@ export const iconMasks = {
   file: 'icon-file',
   filter: 'icon-filter',
   arrowDown: 'icon-arrow-down',
+  pencil: 'icon-pencil',
   link: 'icon-link',
   merge: 'icon-merge',
   pullRequest: 'icon-pull-request',

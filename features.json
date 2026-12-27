@@ -6480,6 +6480,124 @@
           "test": "treats a revert whose call got no answer as unknown, with no Retry and the result-unknown wording"
         }
       ]
+    },
+    {
+      "id": "edit-pull-request-description",
+      "title": "Edit a pull request’s description in place",
+      "summary": "The Summary view shows a pencil named Edit description beside the description, on hover, focus and always on touch, only while the detail allows editing; without that right there is no pencil and description task boxes stay disabled. Pressing it opens an editor with Write and Preview tabs, a six-row textarea labelled Pull request description with the placeholder Describe this pull request, and Cancel and Save buttons; empty text is allowed, Preview renders the Markdown or shows its empty state, Cancel and Escape close it except while saving, while saving disables the controls and Save reads Saving..., and Cmd/Ctrl+Enter saves. Untouched text whose textarea normalised CRLF is not a change and closes without writing; an edited save sends the typed body with the exact original text, CRLF included, as expectedBody. Success closes at once and shows the saved description until the next host read; a failed save keeps the editor and typed text and says Could not save the description with the reason, and a lost answer does the same. When the forge changed the description, the editor keeps the typed text, warns that it changed on the forge and shows the forge’s present description beside it, and saving again is an explicit choice compared with that present text. A background refresh while the editor is open keeps the typed text and the expected original text. Another pull request shown in the panel never receives this one’s typed description text, and a save that answers after the person left for another pull request changes nothing of the one now shown, even when that one has its own editor open.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.editText"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "keeps the exact original expected body across CRLF and does not count an untouched textarea as changed"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "keeps the typed text on ChangedOnForge, compares the second save with the present text, and shows it beside the editor"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "shows the pencil and tickable boxes only with the right to edit"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "opens the editor with Write and Preview, six rows, its label and placeholder, and previews Markdown or Nothing to preview."
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "saves an empty description with the button, closes, and says No description provided."
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "saves with the button and with Cmd/Ctrl+Enter, closing on success and showing the new text at once"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "cancels with Cancel and Escape, and ignores Escape while saving"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "closes without a write for an untouched CRLF text, and keeps the exact original expectedBody when edited"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "keeps the editor and typed text on failure, saying Could not save the description and why"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "on ChangedOnForge keeps the typed text, shows the warning and present text, then saves again compared with it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "keeps the typed text and the expected original across a refresh while the editor is open"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-description.story.test.ts",
+          "test": "keeps one pull request’s typed text out of another and ignores its late write answers"
+        }
+      ]
+    },
+    {
+      "id": "tick-pull-request-description-tasks",
+      "title": "Tick task boxes in a pull request’s description",
+      "summary": "Task boxes of the description are tickable with the right to edit the pull request, and stay read-only without it, in comments and reviews, and in the editor’s preview. A tick changes the box at once and writes the whole description with the exact text the box was ticked from as expectedBody; two quick ticks write one after the other, the second compared with the text the first left and its offset computed on that text. The ticked text stays shown through a host read during a write and until the first host read after the writes finish. A refused or failed tick puts the box back and says Could not save the description with the reason, keeping earlier successful ticks. When the description changed on the forge, the box goes back, the warning says the description changed on the forge, the forge’s new description is shown, and nothing is overwritten or queued. Ticks are off while the editor is open.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.editText"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "keeps the optimistic body across a host read during a save and clears it on the next read"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "sends two quick ticks one after the other, each compared with the body the previous one left"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "puts the box back and says why when a tick fails, keeping earlier successful ticks"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "shows the forge text and warns on a tick ChangedOnForge, dropping queued ticks without overwriting"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "ticks at once, writes the whole text, and sends two quick ticks one after the other compared with what the first left"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "puts the box back and says so when a tick is refused"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "on a tick ChangedOnForge puts the box back, warns, shows the new text and writes nothing more"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "keeps boxes disabled in the editor preview, re-enables them after Cancel, and leaves comment boxes disabled"
+        }
+      ]
     }
   ]
 }

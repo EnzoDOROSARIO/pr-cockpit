@@ -309,6 +309,21 @@ import {
 import type { TitleSaveSettlement } from './pull-request-title-edit.ts'
 import { TitleEditButtonRef, TitleEditInputRef } from './pull-request-title-editor.ts'
 import { ChangedImageMessage } from './changed-image-message.ts'
+import { EditPullRequestDescription } from './description-edit-commands.ts'
+import type { DescriptionMessage } from './description-edit-message.ts'
+import {
+  cancelDescriptionEdit,
+  clickedDescriptionTask,
+  descriptionAfterDetailRead,
+  descriptionBodyOf,
+  initialDescriptionEditState,
+  openDescriptionEditor,
+  selectDescriptionMode,
+  settleDescriptionEdit,
+  submitDescriptionEdit,
+  typedDescriptionText,
+  DescriptionEditState,
+} from './description-edit-state.ts'
 import { HighlightPatchText, ReadPullRequestFileText } from './patch-expansion-commands.ts'
 import { HighlightLoadedDiff, ReadPullRequestFileDiff } from './loaded-diff-commands.ts'
 import { LoadedDiffMessage } from './loaded-diff-message.ts'
@@ -807,6 +822,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   reactors: ReactorsState,
   review: PullRequestReviewState,
   labels: PullRequestLabelsState,
+  description: DescriptionEditState,
   linkedThreads: RemoteAnswer(PullRequestLinkedThreadsOutput, PullRequestLinkedThreadsUnreadable),
   handoff: PullRequestHandoffState,
 })
@@ -861,6 +877,7 @@ type PullRequestPanelCommands =
   | StartPullRequestThread
   | KeepDiffSettings
   | EditPullRequestTitle
+  | EditPullRequestDescription
 
 type PullRequestDetailPanelStep = Component.Step<PullRequestDetailPanelModel, PullRequestDetailPanelMessage, IslandEvents, PullRequestPanelCommands>
 
@@ -3657,6 +3674,102 @@ const clickedRemarkLink = ($: PullRequestDetailPanelUpdate, address: string): Pu
   )
 }
 
+const descriptionAfterRead = (
+  result: PullRequestDetailPanelModel | PullRequestDetailPanelStep,
+  page: PullRequestDetailPage,
+): PullRequestDetailPanelModel | PullRequestDetailPanelStep => {
+  const model = 'evolve' in result ? result.model : result
+  if (page.answer._tag !== 'Found' || model.target === null) {
+    return result
+  }
+  const description = descriptionAfterDetailRead(model.description, pullRequestTargetKey(model.target))
+  return 'evolve' in result ? result.evolve({ description }) : { ...result, description }
+}
+
+const descriptionMessageReceived = ($: PullRequestDetailPanelUpdate, message: DescriptionMessage): PullRequestDetailPanelStep => {
+  const { target } = $.model
+  if (message._tag === 'SucceededEdit' || message._tag === 'FailedEdit') {
+    const next = settleDescriptionEdit($.model.description, message)
+    if (next.state === $.model.description) {
+      return $.evolve({})
+    }
+    const evolved = $.evolve({ description: next.state })
+    return next.start === null
+      ? evolved
+      : evolved.run(
+          EditPullRequestDescription.make({
+            pullRequest: message.pullRequest,
+            writeId: next.start.id,
+            body: next.start.body,
+            expectedBody: next.start.expectedBody,
+          }),
+        )
+  }
+  if (target === null || !samePullRequestTarget(target, message.pullRequest)) {
+    return $.evolve({})
+  }
+  const key = pullRequestTargetKey(target)
+  const detail = foundDetailOf(latestValueOf($.model.detail))
+  switch (message._tag) {
+    case 'ClickedEdit': {
+      if (detail === null || !detail.viewerMayEdit) {
+        return $.evolve({})
+      }
+      const body = descriptionBodyOf(detail.body, $.model.description, key)
+      return $.evolve({ description: openDescriptionEditor($.model.description, key, body) })
+    }
+    case 'Typed': {
+      const next = typedDescriptionText($.model.description, key, message.text)
+      return next === $.model.description ? $.evolve({}) : $.evolve({ description: next })
+    }
+    case 'SelectedMode': {
+      const next = selectDescriptionMode($.model.description, key, message.mode)
+      return next === $.model.description ? $.evolve({}) : $.evolve({ description: next })
+    }
+    case 'Submitted': {
+      const next = submitDescriptionEdit($.model.description, key)
+      if (next.state === $.model.description) {
+        return $.evolve({})
+      }
+      const evolved = $.evolve({ description: next.state })
+      return next.start === null
+        ? evolved
+        : evolved.run(
+            EditPullRequestDescription.make({
+              pullRequest: target,
+              writeId: next.start.id,
+              body: next.start.body,
+              expectedBody: next.start.expectedBody,
+            }),
+          )
+    }
+    case 'Cancelled': {
+      const next = cancelDescriptionEdit($.model.description, key)
+      return next === $.model.description ? $.evolve({}) : $.evolve({ description: next })
+    }
+    case 'ClickedTask': {
+      if (detail === null || !detail.viewerMayEdit) {
+        return $.evolve({})
+      }
+      const next = clickedDescriptionTask($.model.description, key, detail.body, true, message.markerOffset, message.checked)
+      if (next.state === $.model.description) {
+        return $.evolve({})
+      }
+      const evolved = $.evolve({ description: next.state })
+      return next.start === null
+        ? evolved
+        : evolved.run(
+            EditPullRequestDescription.make({
+              pullRequest: target,
+              writeId: next.start.id,
+              body: next.start.body,
+              expectedBody: next.start.expectedBody,
+            }),
+          )
+    }
+  }
+}
+
 const gotReviewMessage = PullRequestDetailPanelDef.update('GotReviewMessage', ($, { message }) => {
   const { target } = $.model
   if (target === null || (message._tag === 'RestoredDrafts' && !answerConcernsTarget(target, message.pullRequest))) {
@@ -4163,6 +4276,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       labels: initialLabelsState,
       timelineAnswered: false,
       review: initialReviewState,
+      description: initialDescriptionEditState,
       linkedThreads: notAskedAnswer,
       handoff: idleHandoffState,
     }).run(ReadPullRequestPanelParams.make()),
@@ -4260,7 +4374,9 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
   update: {
     CompletedReadPullRequestPanelParams: readParamsCompleted,
     SucceededReadPullRequestDetail: ($, message) =>
-      answerConcernsTarget($.model.target, message.pullRequest) ? afterFileTreeFilesChanged($.model, detailRead($, message)) : $.model,
+      answerConcernsTarget($.model.target, message.pullRequest)
+        ? descriptionAfterRead(afterFileTreeFilesChanged($.model, detailRead($, message)), message.page)
+        : $.model,
     FailedReadPullRequestDetail: ($, message) => {
       if (!answerConcernsTarget($.model.target, message.pullRequest)) {
         return $.model
@@ -4318,6 +4434,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     },
     GotReviewMessage: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(gotReviewMessage($, message))),
     GotLabelsMessage: labelsMessageReceived,
+    GotDescriptionMessage: ($, { message }) => descriptionMessageReceived($, message),
     GotReactorMessage: reactorMessageReceived,
     GotTitleEditMessage: titleEditMessageReceived,
     GotPullRequestActionsMenuMessage: gotPullRequestActionsMenu,
@@ -4527,6 +4644,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           threadStart: model.threadStart,
           handoffTargets: handoffTargetsOf(model.linkedThreads),
           handoffState: model.handoff,
+          description: model.description,
         }),
       )
     const treeOpen = !model.fileTree.compact && model.diffSettings.showFileTree
@@ -4583,6 +4701,7 @@ export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
       StartPullRequestThread.layer,
       KeepDiffSettings.layer,
       EditPullRequestTitle.layer,
+      EditPullRequestDescription.layer,
     ],
     { local: true },
   ),

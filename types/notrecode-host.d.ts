@@ -604,6 +604,7 @@ declare module '@notrecode/web-plugin/icons' {
       | 'file'
       | 'filter'
       | 'arrowDown'
+      | 'pencil'
       | 'link'
       | 'merge'
       | 'pullRequest'

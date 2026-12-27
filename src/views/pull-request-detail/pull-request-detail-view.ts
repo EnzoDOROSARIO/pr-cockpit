@@ -21,7 +21,6 @@ import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
 import { localMentionSuggestions } from '../../domain/writing-completion.ts'
 import { ForgeSignInState } from '../components/forge-sign-in-state.ts'
-import { Markdown, parseMarkdown } from '../components/markdown.ts'
 import { PullRequestBranches } from '../components/pull-request-branches.ts'
 import { AuthorMark, ChangeSize, LabelChips } from '../components/pull-request-meta.ts'
 import {
@@ -80,7 +79,8 @@ import { MaybeSentNotice, DraftStorageNotices } from '../pull-request-review/rev
 import { SubmitReviewDialog } from '../pull-request-review/submit-review-dialog.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import type { PullRequestPanelView } from './pull-request-detail-panel-message.ts'
-import { remarkLinkMessageFor } from './remark-link-press.ts'
+import { DescriptionContent } from './description-edit-view.ts'
+import type { DescriptionEditState } from './description-edit-state.ts'
 import type { DiffSettings } from './diff-settings-storage.ts'
 import type { PullRequestFileTones } from './pull-request-file-tones.ts'
 import { ReviewersLine } from './reviewers-line.ts'
@@ -370,32 +370,25 @@ const PullRequestLinks = (h: H, found: FoundPullRequest, linkCopy: 'idle' | 'cop
       .children(linkCopy === 'copied' ? 'Link copied' : linkCopy === 'failed' ? 'Could not copy the link: select it in your browser and copy it.' : ''),
   )
 
-const parsedDescriptions = new Map<string, { readonly body: string; readonly document: ReturnType<typeof parseMarkdown> }>()
-
-const parsedDescriptionOf = (detail: PullRequestDetail) => {
-  const held = parsedDescriptions.get(detail.url)
-  if (held?.body === detail.body) {
-    return held.document
-  }
-  const document = parseMarkdown(detail.body)
-  parsedDescriptions.set(detail.url, { body: detail.body, document })
-  return document
-}
-
-const DescriptionSection = (h: H, detail: PullRequestDetail, pullRequest: PullRequestTarget) =>
+const DescriptionSection = (
+  h: H,
+  options: {
+    readonly detail: PullRequestDetail
+    readonly pullRequest: PullRequestTarget
+    readonly forgeName: string
+    readonly description: DescriptionEditState
+  },
+) =>
   Section(h, {
     key: 'description',
     title: 'Description',
     children: [
-      detail.body.trim() === ''
-        ? h.p.class(styles.quiet).children('No description provided.')
-        : Markdown(h, {
-            document: parsedDescriptionOf(detail),
-            baseUrl: detail.url,
-            pullRequest,
-            imageText: { _tag: 'Description' },
-            onRemarkLink: address => remarkLinkMessageFor(address, pullRequest),
-          }).attr('data-pr-description', ''),
+      DescriptionContent(h, {
+        detail: options.detail,
+        pullRequest: options.pullRequest,
+        forgeName: options.forgeName,
+        state: options.description,
+      }),
     ],
   })
 
@@ -543,6 +536,7 @@ export interface FoundPullRequestOptions {
   readonly mergeDialog: MergeDialogState | null
   readonly deleteBranchDialog: DeleteBranchDialogState | null
   readonly threadStart: ThreadStartView
+  readonly description: DescriptionEditState
 }
 
 const actionMessages = {
@@ -607,7 +601,12 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
             options.activity._tag === 'Loading' ? 'unknown' : options.activity._tag === 'Found' && context.permissions.requestReviewers ? 'allowed' : 'none',
           allShown: context.review.allReviewersShown,
         }),
-        DescriptionSection(h, detail, context.pullRequest),
+        DescriptionSection(h, {
+          detail,
+          pullRequest: context.pullRequest,
+          forgeName: options.found.forgeName,
+          description: options.description,
+        }),
         LabelsSection(h, detail, options.labels, context.pullRequest),
         ChecksSection(h, options.checks),
         CommentsSection(h, detail),

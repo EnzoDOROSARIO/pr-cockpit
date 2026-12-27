@@ -12,6 +12,7 @@ import { DeleteBranchMessage } from '../pull-request-actions/delete-branch-dialo
 import { PullRequestActionsMenuMessage } from '../pull-request-actions/pull-request-actions-menu.ts'
 import { ChosenLinesMessage } from '../pull-request-handoff/chosen-lines-message.ts'
 import { ChangedImageMessage } from './changed-image-message.ts'
+import { DescriptionMessage } from './description-edit-message.ts'
 import { PatchExpansionMessage } from './patch-expansion-message.ts'
 import { LoadedDiffMessage } from './loaded-diff-message.ts'
 import { HandoffMessage } from '../pull-request-handoff/handoff-message.ts'
@@ -80,6 +81,7 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   ClickedTimelineCommit: { sha: Schema.String },
   GotReviewMessage: { message: ReviewMessage },
   GotLabelsMessage: { message: LabelMessage },
+  GotDescriptionMessage: { message: DescriptionMessage },
   GotReactorMessage: { message: ReactorMessage },
   GotTitleEditMessage: { message: TitleEditMessage },
   GotPullRequestActionsMenuMessage: { message: PullRequestActionsMenuMessage },
@@ -159,6 +161,8 @@ export const gotPullRequestActionsMenuMessage = (message: PullRequestActionsMenu
 export const gotDeleteBranchMessage = (message: DeleteBranchMessage) => PullRequestDetailPanelMessage.GotDeleteBranchMessage({ message })
 
 export const gotViewedFilesMessage = (message: ViewedFilesMessage) => PullRequestDetailPanelMessage.GotViewedFilesMessage({ message })
+
+export const gotDescriptionMessage = (message: DescriptionMessage) => PullRequestDetailPanelMessage.GotDescriptionMessage({ message })
 
 export const gotConversationMessage = (message: ConversationMessage) => PullRequestDetailPanelMessage.GotConversationMessage({ message })
 

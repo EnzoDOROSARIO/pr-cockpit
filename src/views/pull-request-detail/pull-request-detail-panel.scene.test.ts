@@ -172,7 +172,7 @@ describe('PullRequestDetailPanel scene', () => {
       s.expect(Locator.inside(Locator.inside(description, Locator.tag('p')), Locator.tag('code'))).toHaveText('queue()')
       expect(s.all(Locator.inside(Locator.inside(description, Locator.tag('p')), Locator.tag('br')))).toHaveLength(1)
       s.expect(Locator.inside(description, Locator.tag('pre'))).toHaveText('const a = 1')
-      expect(namesOf(s, Locator.inside(description, HtmlLocator.role('checkbox')))).toEqual(['Done', 'Not done'])
+      expect(namesOf(s, Locator.inside(description, HtmlLocator.role('checkbox')))).toEqual(['Toggle task', 'Toggle task'])
       expect(s.all(Locator.inside(description, Locator.tag('th'))).map(node => Locator.textOf(node))).toEqual(['File', 'Lines'])
       expect(s.all(Locator.inside(description, Locator.tag('td'))).map(node => Locator.textOf(node))).toEqual(['queue.ts', '12'])
       s.expect(Locator.inside(description, HtmlLocator.role('link', { name: 'https://ci.example/runs/9' })))
