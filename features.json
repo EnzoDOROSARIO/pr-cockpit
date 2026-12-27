@@ -6291,7 +6291,7 @@
     {
       "id": "pull-request-revert",
       "title": "Revert a merged pull request from the actions menu",
-      "summary": "On a merged pull request whose forge capabilities and viewer permissions allow it, the More pull request actions menu offers Revert changes with a counter-clockwise arrow. The first click arms the entry and changes its words to Confirm revert? in destructive tone; a second click on the same entry sends the revert action once, pinned to the pull request, and closes the menu. The entry stays Revert changes, disabled, while the revert runs. The outcome note says Revert pull request opened on success, or Could not open a revert pull request with the reason and T3’s hint on refusal. A known failure offers Retry, while a lost answer says the result is unknown and to look at the pull request list first, and offers no Retry button.",
+      "summary": "On a merged pull request whose forge capabilities and viewer permissions allow it, the More pull request actions menu offers Revert changes with a counter-clockwise arrow. The first click arms the entry and changes its words to Confirm revert? in destructive tone; a second click right after the first does not confirm, and after the guard delay a second click on the same entry sends the revert action once, pinned to the pull request, and closes the menu. The entry stays Revert changes, disabled, while the revert runs. The outcome note says Revert pull request opened on success, or Could not open a revert pull request with the reason and T3’s hint on refusal. A known failure offers Retry, while a lost answer says the result is unknown and to look at the pull request list first, and offers no Retry button.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.runAction"],
       "proof": [
@@ -6308,12 +6308,12 @@
         {
           "kind": "unit",
           "file": "src/server/github/github-pull-request-revert.test.ts",
-          "test": "reports a forbidden mutation as not permitted, and another refusal with GitHub’s words"
+          "test": "reports a forbidden mutation as not permitted, and every other refusal type with GitHub’s words"
         },
         {
           "kind": "unit",
           "file": "src/server/github/github-pull-request-revert.test.ts",
-          "test": "answers a lost answer as unknown"
+          "test": "answers a timed-out or failed call as unknown"
         },
         {
           "kind": "unit",
@@ -6338,7 +6338,7 @@
         {
           "kind": "scene",
           "file": "src/views/pull-request-actions/revert.scene.test.ts",
-          "test": "arms on Revert changes, confirms on a second click, sends revert once and shows the success note"
+          "test": "arms on Revert changes, ignores a double click, then sends revert once after the guard delay and shows the success note"
         },
         {
           "kind": "scene",

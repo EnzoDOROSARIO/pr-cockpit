@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 import { ForgeAction, MergeMethod } from './forge-capabilities.ts'
 import { PullRequestListEntry } from './pull-request.ts'
 
@@ -24,7 +24,7 @@ export const PullRequestMergeFacts = Schema.Struct({
   allowedMergeMethods: Schema.Array(MergeMethod),
   defaultMergeMethod: Schema.NullOr(MergeMethod),
   viewerPermissions: Schema.Array(ForgeAction),
-  autoMergeAllowed: Schema.Boolean,
+  autoMergeAllowed: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 })
 export type PullRequestMergeFacts = typeof PullRequestMergeFacts.Type
 

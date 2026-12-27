@@ -9,6 +9,7 @@ import type { InMemoryForgeStrategy } from '../../testing/in-memory-forge-strate
 import type { InMemoryThread } from '../../testing/in-memory-thread-kernel.ts'
 import { makePullRequestDetail, makePullRequestTarget, makeRepositoryRef } from '../../testing/pull-request-fixtures.ts'
 import type { PullRequestDetailOverrides } from '../../testing/pull-request-fixtures.ts'
+import { legacyPullRequestSnapshotJson } from '../../testing/thread-link-fixtures.ts'
 import { makeThreadLinksTestServer } from '../../testing/thread-links-test-server.ts'
 
 const NOW = Date.parse('2026-12-13T12:00:00Z')
@@ -107,6 +108,27 @@ describe('ThreadLinkSweep', () => {
 
       yield* advance(1200)
       expect(forge.detailReads()).toHaveLength(4)
+    }),
+  )
+
+  it.effect('refreshes a legacy snapshot without autoMergeAllowed from the forge instead of failing the sweep', () =>
+    Effect.gen(function* () {
+      const forge = forgeWith()
+      const server = yield* serverWith({ forge })
+      yield* server.store.linkManually({ threadId, pullRequest: seven, url: sevenOf().url, linkedAt: DateTime.makeUnsafe(NOW) })
+      yield* server.writeThreadSnapshotJson(
+        threadId,
+        legacyPullRequestSnapshotJson({
+          updatedAt: '2026-12-13T11:55:00.000Z',
+          syncedAt: '2026-12-13T11:57:00.000Z',
+        }),
+      )
+      expect((yield* server.store.listThreadLinks(threadId))[0]?.snapshot?.merge.autoMergeAllowed).toBe(false)
+
+      yield* followFeed(server)
+
+      expect(forge.detailReads()).toContainEqual(seven)
+      expect((yield* server.store.listThreadLinks(threadId))[0]?.snapshot?.merge.autoMergeAllowed).toBe(true)
     }),
   )
 

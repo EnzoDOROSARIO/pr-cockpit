@@ -352,7 +352,7 @@ describe('PullRequestDetailPanel actions story', () => {
   it.effect('closes and disarms the actions menu when another pull request opens', () =>
     Effect.gen(function* () {
       const s = yield* storyWith()
-      const confirm = { scopeKey: pullRequestTargetKey(target), actionId: 'revert' }
+      const confirm = { scopeKey: pullRequestTargetKey(target), actionId: 'revert', confirmable: false }
       s.send(PullRequestDetailPanelMessage.GotPullRequestActionsMenuMessage({ message: PullRequestActionsMenuMessage.Opened() })).send(
         PullRequestDetailPanelMessage.GotPullRequestActionsMenuMessage({ message: PullRequestActionsMenuMessage.Armed(confirm) }),
       )
@@ -366,7 +366,7 @@ describe('PullRequestDetailPanel actions story', () => {
   it.effect('releases an armed entry and closes the menu when a new detail no longer offers it', () =>
     Effect.gen(function* () {
       const s = yield* storyWith()
-      const confirm = { scopeKey: pullRequestTargetKey(target), actionId: 'revert' }
+      const confirm = { scopeKey: pullRequestTargetKey(target), actionId: 'revert', confirmable: false }
       s.send(PullRequestDetailPanelMessage.GotPullRequestActionsMenuMessage({ message: PullRequestActionsMenuMessage.Opened() })).send(
         PullRequestDetailPanelMessage.GotPullRequestActionsMenuMessage({ message: PullRequestActionsMenuMessage.Armed(confirm) }),
       )

@@ -63,6 +63,7 @@ import {
   GitHubReopenPullRequestData,
   resultOfGitHubRefusal,
 } from './github-pull-request-actions.ts'
+import type { GitHubActionRefusal } from './github-pull-request-actions.ts'
 import {
   GITHUB_ACTIVITY_PAGE_LIMIT,
   GITHUB_PULL_REQUEST_ACTIVITY_QUERY,
@@ -88,7 +89,7 @@ import {
   toPullRequestRemarkReactors,
 } from './github-pull-request-reactors.ts'
 import { GITHUB_PULL_REQUEST_DETAIL_QUERY, GitHubPullRequestDetailData, toPullRequestDetail } from './github-pull-request-detail.ts'
-import { revertGitHubPullRequest } from './github-pull-request-revert.ts'
+import { gitHubRevertRefusalOf, revertGitHubPullRequest } from './github-pull-request-revert.ts'
 import type { GitHubRevertContext } from './github-pull-request-revert.ts'
 import {
   GITHUB_LABEL_CANDIDATES_QUERY,
@@ -135,7 +136,7 @@ import {
 } from './github-pull-request-images.ts'
 import type { GitHubRenderedImage } from './github-pull-request-images.ts'
 import { GITHUB_PULL_REQUEST_SEARCH_QUERY, GitHubPullRequestSearchData, toPullRequestListEntry } from './github-pull-request-mapping.ts'
-import type { GitHubGraphqlResponse, GitHubGraphqlVariables, GitHubPort, GitHubPortError } from './github-port.ts'
+import type { GitHubGraphqlError, GitHubGraphqlResponse, GitHubGraphqlVariables, GitHubPort, GitHubPortError } from './github-port.ts'
 import {
   acceptedBy,
   GITHUB_REVIEW_SUBJECT_QUERY,
@@ -752,12 +753,13 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     mutation: string,
     variables: GitHubGraphqlVariables,
     accepted: (data: unknown) => boolean,
+    refusalOf: (errors: ReadonlyArray<GitHubGraphqlError>) => GitHubActionRefusal | null = gitHubActionRefusalOf,
   ) {
     const sent = yield* Effect.result(port.graphql(mutation, variables))
     if (sent._tag === 'Failure') {
       const error = sent.failure
       if (error._tag === 'GitHubRequestFailed' && (error.status === null || error.status >= 500)) {
-        return { _tag: 'Unconfirmed', message: unconfirmedMessage(pullRequest, what.lost, error) } as const
+        return { _tag: 'Unconfirmed', message: unconfirmedMessage(pullRequest, what.lost, error), words: error.message } as const
       }
       return yield* toForgeError(error)
     }
@@ -765,9 +767,14 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     if (accepted(response.data)) {
       return { _tag: 'Accepted', data: response.data } as const
     }
-    const refusal = gitHubActionRefusalOf(response.errors)
+    const refusal = refusalOf(response.errors)
     if (refusal === null) {
-      return { _tag: 'Unconfirmed', message: `GitHub ${what.name} answer unreadable: neither done nor refused` } as const
+      const words = response.errors.map(error => error.message).join(' ')
+      return {
+        _tag: 'Unconfirmed',
+        message: `GitHub ${what.name} answer unreadable: neither done nor refused`,
+        ...(words === '' ? null : { words }),
+      } as const
     }
     if (refusal._tag === 'NotFound') {
       return yield* new ForgePullRequestNotFound({
@@ -785,7 +792,11 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
 
   const viewedFilesContext: GitHubViewedFilesContext = { runReadQuery, sendMutation, readActionTarget, unreadableAnswer, missingPullRequest }
 
-  const revertContext: GitHubRevertContext = { host, readActionTarget, sendMutation }
+  const revertContext: GitHubRevertContext = {
+    host,
+    readActionTarget,
+    sendMutation: (pullRequest, what, mutation, variables, accepted) => sendMutation(pullRequest, what, mutation, variables, accepted, gitHubRevertRefusalOf),
+  }
 
   const markReady = Effect.fnUntraced(function* (pullRequest: PullRequestTarget) {
     const found = yield* readActionTarget(pullRequest)

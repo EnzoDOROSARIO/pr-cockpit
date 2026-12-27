@@ -45,7 +45,6 @@ const actions: Readonly<Record<PullRequestAction['_tag'], PullRequestAction>> = 
 const implementedActionTags = ['ready', 'merge', 'close', 'reopen', 'revert'] as const
 type ImplementedActionTag = (typeof implementedActionTags)[number]
 
-/** What GitHub answers when it accepts each implemented action's mutation, as `runMutation` reads it. */
 const gitHubAccepts: Readonly<Record<ImplementedActionTag, { readonly field: string; readonly data: unknown }>> = {
   ready: { field: 'markPullRequestReadyForReview', data: { pullRequest: { isDraft: false } } },
   merge: { field: 'mergePullRequest', data: { pullRequest: { state: 'MERGED' } } },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { Effect, Fiber, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Stream } from 'effect'
 import { ForgeHost } from '../../domain/forge-repository.ts'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
@@ -446,6 +446,70 @@ describe('PullRequestActions.run', () => {
         forgeName: 'GitHub',
         message: 'GitHub could not be read: answered 502',
       })
+    }),
+  )
+
+  it.effect('finishes the action and announces it when the caller is interrupted during the write', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({ viewer: 'ada', forgeName: 'GitHub', details: [sevenWith()] })
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const wrapped = {
+        ...forge,
+        strategy: {
+          ...forge.strategy,
+          runAction: (pullRequest: Parameters<typeof forge.strategy.runAction>[0], action: Parameters<typeof forge.strategy.runAction>[1]) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(started, undefined)
+              yield* Deferred.await(release)
+              return yield* forge.strategy.runAction(pullRequest, action)
+            }),
+        },
+      }
+      const server = yield* makeThreadLinksTestServer({ threads: [], origins: {}, forges: [wrapped] })
+      const signals = yield* server.refetchSignals.signals.pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
+      yield* Effect.yieldNow
+      const caller = yield* Effect.forkChild(server.actions.run({ pullRequest: target, action: squash }))
+      yield* Deferred.await(started)
+      yield* Fiber.interrupt(caller)
+      yield* Deferred.succeed(release, undefined)
+      const announced = yield* Fiber.join(signals).pipe(Effect.timeout('2 seconds'))
+      expect(announced).toMatchObject([{ reason: 'invalidated', pullRequest: target }])
+      expect(forge.actionRuns()).toEqual([{ pullRequest: target, action: squash }])
+      const detail = yield* forge.strategy.pullRequestDetail(target)
+      expect(detail.state).toBe('merged')
+    }),
+  )
+
+  it.effect('finishes the action and announces it when the caller is interrupted during the fresh read', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({ viewer: 'ada', forgeName: 'GitHub', details: [sevenWith()] })
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const wrapped = {
+        ...forge,
+        strategy: {
+          ...forge.strategy,
+          pullRequestDetail: (pullRequest: Parameters<typeof forge.strategy.pullRequestDetail>[0]) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(started, undefined)
+              yield* Deferred.await(release)
+              return yield* forge.strategy.pullRequestDetail(pullRequest)
+            }),
+        },
+      }
+      const server = yield* makeThreadLinksTestServer({ threads: [], origins: {}, forges: [wrapped] })
+      const signals = yield* server.refetchSignals.signals.pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
+      yield* Effect.yieldNow
+      const caller = yield* Effect.forkChild(server.actions.run({ pullRequest: target, action: squash }))
+      yield* Deferred.await(started)
+      yield* Fiber.interrupt(caller)
+      yield* Deferred.succeed(release, undefined)
+      const announced = yield* Fiber.join(signals).pipe(Effect.timeout('2 seconds'))
+      expect(announced).toMatchObject([{ reason: 'invalidated', pullRequest: target }])
+      expect(forge.actionRuns()).toEqual([{ pullRequest: target, action: squash }])
+      const detail = yield* forge.strategy.pullRequestDetail(target)
+      expect(detail.state).toBe('merged')
     }),
   )
 

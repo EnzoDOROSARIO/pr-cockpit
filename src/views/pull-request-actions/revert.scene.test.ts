@@ -1,7 +1,7 @@
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Locator } from '@effect/ui/testing'
 import { Dialog, DialogEvents } from '@effect/ui-kit'
-import { describe, it } from '@effect/vitest'
+import { describe, expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import type { ForgeCapabilities } from '../../domain/forge-capabilities.ts'
 import { ForgeHost } from '../../domain/forge-repository.ts'
@@ -20,8 +20,8 @@ import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-reque
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import { GITHUB_CAPABILITIES, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
-import { inlineConfirmArmedKey } from './inline-confirm.ts'
-import { PULL_REQUEST_ACTIONS_MENU_ID } from './pull-request-actions-menu.ts'
+import { inlineConfirmArmedKey, inlineConfirmGuardKey } from './inline-confirm.ts'
+import { PULL_REQUEST_ACTIONS_MENU_ID, PullRequestActionsMenuMessage } from './pull-request-actions-menu.ts'
 
 const target = makePullRequestTarget(7)
 const head = 'df52a2691ec8df8e545c0762920b09795c74d3d2'
@@ -76,8 +76,17 @@ const settleAfterAction = (s: Scene, detail: PullRequestDetail, capabilities: Fo
 
 const scopeKey = pullRequestTargetKey(target)
 const detailTimer = `pull-request-detail-timer:${JSON.stringify(scopeKey)}`
-const armedRevertKey = inlineConfirmArmedKey({ scopeKey, actionId: 'revert' })
+const armedRevert = { scopeKey, actionId: 'revert', confirmable: false }
+const armedRevertKey = inlineConfirmArmedKey(armedRevert)
 const lostMessage = 'GitHub did not confirm whether the revert pull request for octo-org/octo-repo#7 was opened.'
+
+const guardRevert = (s: Scene) =>
+  s.subscription(
+    inlineConfirmGuardKey(armedRevert),
+    PullRequestDetailPanelMessage.GotPullRequestActionsMenuMessage({
+      message: PullRequestActionsMenuMessage.Confirmable({ scopeKey, actionId: 'revert' }),
+    }),
+  )
 
 describe('Revert changes menu entry', () => {
   it.effect('is offered only on a merged pull request when the forge and the viewer allow reverting', () =>
@@ -110,10 +119,10 @@ describe('Revert changes menu entry', () => {
     }),
   )
 
-  it.effect('arms on Revert changes, confirms on a second click, sends revert once and shows the success note', () =>
+  it.effect('arms on Revert changes, ignores a double click, then sends revert once after the guard delay and shows the success note', () =>
     Effect.gen(function* () {
       const s = yield* sceneOf(mergedOf())
-      openMenu(s)
+      const opened = openMenu(s)
         .expect(menuButton('Revert changes'))
         .toExist()
         .click(menuButton('Revert changes'))
@@ -121,6 +130,9 @@ describe('Revert changes menu entry', () => {
         .toExist()
         .expect(Locator.attr('data-pr-inline-confirm-armed', armedRevertKey))
         .toExist()
+      opened.click(menuButton('Confirm revert?')).expectIgnored()
+      opened.expect(menuButton('Confirm revert?')).toExist()
+      guardRevert(opened)
         .click(menuButton('Confirm revert?'))
         .expectExact(RunPullRequestAction.make({ pullRequest: target, action: revert }))
         .expect(menu)
@@ -136,10 +148,24 @@ describe('Revert changes menu entry', () => {
     }),
   )
 
+  it.effect('disarms held Enter on Confirm revert and keeps the entry the same through four repeats without sending a revert', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneOf(mergedOf())
+      openMenu(s).click(menuButton('Revert changes')).expect(menuButton('Confirm revert?')).toExist()
+      guardRevert(s)
+      for (let repeat = 0; repeat < 4; repeat += 1) {
+        s.keydown(menuButton(repeat === 0 ? 'Confirm revert?' : 'Revert changes'), 'Enter', { repeat: true }).expectDefaultPrevented(true)
+        s.expect(menuButton('Confirm revert?')).toBeAbsent().expect(menuButton('Revert changes')).toExist()
+        expect(s.pending.some(entry => entry.command.name === 'pr-cockpit/RunPullRequestAction')).toBe(false)
+      }
+    }),
+  )
+
   it.effect('keeps Revert changes disabled with its own words while the revert runs', () =>
     Effect.gen(function* () {
       const s = yield* sceneOf(mergedOf())
-      openMenu(s).click(menuButton('Revert changes')).click(menuButton('Confirm revert?'))
+      const opened = openMenu(s).click(menuButton('Revert changes'))
+      guardRevert(opened).click(menuButton('Confirm revert?'))
       s.expectExact(RunPullRequestAction.make({ pullRequest: target, action: revert }))
       openMenu(s)
         .expect(Locator.inside(menu, button('Revert changes')))
@@ -175,7 +201,8 @@ describe('Revert changes menu entry', () => {
   it.effect('shows a refused revert with T3’s failure title, reason and hint, and no Retry', () =>
     Effect.gen(function* () {
       const s = yield* sceneOf(mergedOf())
-      openMenu(s).click(menuButton('Revert changes')).click(menuButton('Confirm revert?'))
+      const opened = openMenu(s).click(menuButton('Revert changes'))
+      guardRevert(opened).click(menuButton('Confirm revert?'))
       s.resolve(
         RunPullRequestAction,
         PullRequestDetailPanelMessage.SucceededRunPullRequestAction({
@@ -195,7 +222,8 @@ describe('Revert changes menu entry', () => {
   it.effect('offers Retry after a known revert failure, without the unknown wording or host hint', () =>
     Effect.gen(function* () {
       const s = yield* sceneOf(mergedOf())
-      openMenu(s).click(menuButton('Revert changes')).click(menuButton('Confirm revert?'))
+      const opened = openMenu(s).click(menuButton('Revert changes'))
+      guardRevert(opened).click(menuButton('Confirm revert?'))
       s.resolve(
         RunPullRequestAction,
         PullRequestDetailPanelMessage.SucceededRunPullRequestAction({
@@ -224,7 +252,8 @@ describe('Revert changes menu entry', () => {
   it.effect('offers Retry when signed out, without the unknown wording or host hint', () =>
     Effect.gen(function* () {
       const s = yield* sceneOf(mergedOf())
-      openMenu(s).click(menuButton('Revert changes')).click(menuButton('Confirm revert?'))
+      const opened = openMenu(s).click(menuButton('Revert changes'))
+      guardRevert(opened).click(menuButton('Confirm revert?'))
       s.resolve(
         RunPullRequestAction,
         PullRequestDetailPanelMessage.SucceededRunPullRequestAction({
@@ -251,7 +280,8 @@ describe('Revert changes menu entry', () => {
   it.effect('offers no Retry after a lost revert answer and says the result is unknown, to look at the pull request list first', () =>
     Effect.gen(function* () {
       const s = yield* sceneOf(mergedOf())
-      openMenu(s).click(menuButton('Revert changes')).click(menuButton('Confirm revert?'))
+      const opened = openMenu(s).click(menuButton('Revert changes'))
+      guardRevert(opened).click(menuButton('Confirm revert?'))
       s.resolve(
         RunPullRequestAction,
         PullRequestDetailPanelMessage.SucceededRunPullRequestAction({
@@ -273,7 +303,8 @@ describe('Revert changes menu entry', () => {
   it.effect('treats a revert whose call got no answer as unknown, with no Retry and the result-unknown wording', () =>
     Effect.gen(function* () {
       const s = yield* sceneOf(mergedOf())
-      openMenu(s).click(menuButton('Revert changes')).click(menuButton('Confirm revert?'))
+      const opened = openMenu(s).click(menuButton('Revert changes'))
+      guardRevert(opened).click(menuButton('Confirm revert?'))
       s.resolve(
         RunPullRequestAction,
         PullRequestDetailPanelMessage.FailedRunPullRequestAction({ pullRequest: target, action: revert, message: 'Lost the connection to NOTREcode' }),

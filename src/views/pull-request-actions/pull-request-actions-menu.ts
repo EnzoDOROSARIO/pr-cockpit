@@ -12,7 +12,16 @@ import { css } from '../design/css.ts'
 import { choiceListClasses } from '../pull-requests/choice-list.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import type { PullRequestActionState } from './pull-request-action-state.ts'
-import { InlineConfirmState, inlineConfirmArmedKey, inlineConfirmForScope, isInlineConfirmArmed } from './inline-confirm.ts'
+import {
+  armInlineConfirm,
+  confirmGuardRepeatedKey,
+  InlineConfirmState,
+  inlineConfirmArmedKey,
+  inlineConfirmForScope,
+  isInlineConfirmArmed,
+  markInlineConfirmConfirmable,
+  pressInlineConfirm,
+} from './inline-confirm.ts'
 import { revertMenuEntries } from './revert-menu-entry.ts'
 
 export const PULL_REQUEST_ACTIONS_MENU_ID = 'pull-request-actions-menu'
@@ -53,6 +62,7 @@ export const PullRequestActionsMenuMessage = UiSchema.TaggedEnum({
   Opened: {},
   Closed: {},
   Armed: { scopeKey: Schema.String, actionId: Schema.String },
+  Confirmable: { scopeKey: Schema.String, actionId: Schema.String },
   Disarmed: {},
   Expired: { scopeKey: Schema.String, actionId: Schema.String },
   Chosen: { scopeKey: Schema.String, actionId: Schema.String, choice: PullRequestActionsMenuChoice },
@@ -85,7 +95,14 @@ export const pullRequestActionsMenuTransition = (
     case 'Armed':
       return message.scopeKey !== scopeKey
         ? { state, chosen: null }
-        : { state: { ...state, confirm: { scopeKey: message.scopeKey, actionId: message.actionId } }, chosen: null }
+        : { state: { ...state, confirm: armInlineConfirm(message.scopeKey, message.actionId) }, chosen: null }
+    case 'Confirmable': {
+      if (!isInlineConfirmArmed(state.confirm, message.scopeKey, message.actionId)) {
+        return { state, chosen: null }
+      }
+      const confirm = markInlineConfirmConfirmable(state.confirm, message.scopeKey, message.actionId)
+      return confirm === state.confirm ? { state, chosen: null } : { state: { ...state, confirm }, chosen: null }
+    }
     case 'Disarmed':
       return state.confirm === null ? { state, chosen: null } : { state: { ...state, confirm: null }, chosen: null }
     case 'Expired':
@@ -122,17 +139,11 @@ export const joinPullRequestActionsMenuGroups = (groups: ReadonlyArray<ReadonlyA
   return nonEmpty.flatMap((group, index) => [...(index === 0 ? [] : [{ _tag: 'Separator' as const, id: `separator-${index}` }]), ...group])
 }
 
-/** Entries of each group, in menu order. */
 const pullRequestActionsMenuGroups = (
   detail: PullRequestDetail,
   context: PullRequestActionsMenuContext,
 ): ReadonlyArray<ReadonlyArray<PullRequestActionsMenuRow>> => [revertMenuEntries(detail, context)]
 
-/**
- * Everything else the person can do with the pull request, behind the header's three-dot button.
- * The entries depend only on the pull request and its context, so a refresh can take one away
- * without leaving a stale click behind.
- */
 export const pullRequestActionsMenuEntries = (detail: PullRequestDetail, context: PullRequestActionsMenuContext): ReadonlyArray<PullRequestActionsMenuRow> =>
   joinPullRequestActionsMenuGroups(pullRequestActionsMenuGroups(detail, context))
 
@@ -232,7 +243,20 @@ const EntryRow = <M>(
     .attr('data-pr-inline-confirm-armed', armed ? inlineConfirmArmedKey({ scopeKey, actionId: entry.id }) : undefined)
     .disabled(disabled)
     .on('pointerdown', () => undefined)
-    .on('click', () => (disabled ? undefined : needsConfirm && !armed ? messages.armed(scopeKey, entry.id) : messages.chosen(scopeKey, entry.id, entry.choice)))
+    .on('click', () => {
+      if (disabled) {
+        return undefined
+      }
+      if (!needsConfirm) {
+        return messages.chosen(scopeKey, entry.id, entry.choice)
+      }
+      const press = pressInlineConfirm(confirm, scopeKey, entry.id)
+      if (press.confirms) {
+        return messages.chosen(scopeKey, entry.id, entry.choice)
+      }
+      return press.state === confirm ? undefined : messages.armed(scopeKey, entry.id)
+    })
+    .on('keydown', ({ key, repeat }) => (needsConfirm && confirmGuardRepeatedKey(key, repeat) ? messages.disarmed() : undefined), { preventDefault: true })
     .on('blur', () => (armed ? messages.disarmed() : undefined))
     .children(content)
   return h.li.key(entry.id).children(button)

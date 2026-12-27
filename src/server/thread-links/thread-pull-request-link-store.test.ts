@@ -6,7 +6,7 @@ import { layerInMemorySqlClient } from '../../../test/node-sqlite-sql-client.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { ThreadId } from '../../domain/thread-pull-request-link.ts'
 import { makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
-import { makePullRequestSnapshot } from '../../testing/thread-link-fixtures.ts'
+import { legacyPullRequestSnapshotJson, makePullRequestSnapshot } from '../../testing/thread-link-fixtures.ts'
 import { makeSqlThreadPullRequestLinkStore, PR_COCKPIT_STORAGE_PLUGIN, threadPullRequestLinkMigrations } from './thread-pull-request-link-store.ts'
 
 const threadA = ThreadId.make('thread-a')
@@ -115,6 +115,23 @@ describe('thread pull request link store', () => {
           [7, false],
           [8, true],
         ])
+      }),
+    ),
+  )
+
+  it.effect('lists a legacy snapshot without autoMergeAllowed as false, and unlinks it', () =>
+    withStore(store =>
+      Effect.gen(function* () {
+        yield* store.linkManually(linkOf(threadA))
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`UPDATE pr_cockpit_thread_pull_requests SET snapshot = ${legacyPullRequestSnapshotJson()} WHERE thread_id = ${threadA}`
+
+        const links = yield* store.listThreadLinks(threadA)
+        expect(links[0]?.snapshot?.merge.autoMergeAllowed).toBe(false)
+        expect((yield* store.listAllLinks)[0]?.snapshot?.merge.autoMergeAllowed).toBe(false)
+        expect((yield* store.listPullRequestLinks(seven))[0]?.snapshot?.merge.autoMergeAllowed).toBe(false)
+        expect(yield* store.unlink(threadA, seven)).toEqual(Option.some('manual'))
+        expect(yield* store.listThreadLinks(threadA)).toEqual([])
       }),
     ),
   )

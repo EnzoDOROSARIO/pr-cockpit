@@ -1,13 +1,14 @@
 import { Html } from '@effect/ui/html'
 import type { PullRequestActivity, SubmittedReview } from '../../domain/pull-request-activity.ts'
 import { verdictFreshnessOf } from '../../domain/verdict-freshness.ts'
+import { CONFIRM_GUARD_MILLIS, confirmGuardSecondPress } from '../pull-request-actions/inline-confirm.ts'
 import { writeTaskKey } from './review-task-keys.ts'
 import { fieldTextOf, isTaskRunning, newCommitsOfReview, taskOf, unansweredWriteOf } from './pull-request-review-state.ts'
 import type { PullRequestReviewState, ReviewFacts } from './pull-request-review-state.ts'
 import type { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 
 export const APPROVAL_DOES_NOT_COUNT_TEXT = 'Your approval does not count toward the reviews this repository requires: you have no write access to it.'
-export const QUICK_APPROVAL_GUARD_MILLIS = 500
+export const QUICK_APPROVAL_GUARD_MILLIS = CONFIRM_GUARD_MILLIS
 export const QUICK_APPROVAL_CONFIRM_MILLIS = 3000
 export const QUICK_APPROVAL_GUARD_SUBSCRIPTION = 'quick-approval-can-confirm'
 export const QUICK_APPROVAL_EXPIRED_SUBSCRIPTION = 'quick-approval-expired'
@@ -148,16 +149,13 @@ export const quickApprovalClickOf = (review: PullRequestReviewState, facts: Revi
     if (standing._tag !== 'Ready' || standing.commit !== review.approvalArmedOn) {
       return { _tag: 'Cancel' }
     }
-    return review.approvalConfirmable ? { _tag: 'Send', commit: standing.commit } : { _tag: 'Ignore' }
+    return confirmGuardSecondPress(review.approvalConfirmable) === 'confirm' ? { _tag: 'Send', commit: standing.commit } : { _tag: 'Ignore' }
   }
   return standing._tag === 'Ready' ? { _tag: 'Arm', commit: standing.commit } : { _tag: 'Ignore' }
 }
 
-export const cancelQuickApprovalArmed = <Review extends Pick<PullRequestReviewState, 'approvalArmedOn' | 'approvalConfirmable'>>(review: Review): Review => ({
-  ...review,
-  approvalArmedOn: null,
-  approvalConfirmable: false,
-})
+export const cancelQuickApprovalArmed = <Review extends Pick<PullRequestReviewState, 'approvalArmedOn' | 'approvalConfirmable'>>(review: Review): Review =>
+  review.approvalArmedOn === null && !review.approvalConfirmable ? review : { ...review, approvalArmedOn: null, approvalConfirmable: false }
 
 export const clearAcceptedReview = <Review extends Pick<PullRequestReviewState, 'acceptedReview'>>(review: Review): Review => ({
   ...review,

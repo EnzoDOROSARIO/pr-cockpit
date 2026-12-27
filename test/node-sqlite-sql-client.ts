@@ -7,7 +7,7 @@
  */
 import { DatabaseSync } from 'node:sqlite'
 import type { SQLInputValue } from 'node:sqlite'
-import { Effect, Layer, Predicate, Semaphore, Stream } from 'effect'
+import { Context, Effect, Layer, Predicate, Semaphore, Stream } from 'effect'
 import { Reactivity } from 'effect/reactivity'
 import { SqlClient, SqlError, Statement } from 'effect/sql'
 import type { SqlConnection } from 'effect/sql'
@@ -86,3 +86,9 @@ export const layerInMemorySqlClient: Layer.Layer<SqlClient.SqlClient> = Layer.ef
     })
   }),
 ).pipe(Layer.provide(Reactivity.layer))
+
+/** Run one raw statement against the `SqlClient` in a built layer, for test setup outside an SQL effect. */
+export const testSqlExecutor = (services: Context.Context<SqlClient.SqlClient>) => {
+  const sql = Context.get(services, SqlClient.SqlClient)
+  return (statement: string, params: ReadonlyArray<unknown> = []): Effect.Effect<void, unknown> => Effect.asVoid(sql.unsafe(statement, params))
+}

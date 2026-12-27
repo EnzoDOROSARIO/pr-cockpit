@@ -14,6 +14,7 @@ import {
   inlineConfirmArmedKey,
   inlineConfirmExpiredKey,
   inlineConfirmForScope,
+  inlineConfirmGuardKey,
   inlineConfirmSubscriptions,
   InlineConfirmState,
 } from './inline-confirm.ts'
@@ -80,7 +81,8 @@ class FakeWindow implements InlineConfirmWindow {
 const windowEscape = (s: MenuScene, window: FakeWindow) =>
   Effect.gen(function* () {
     const message = HarnessMessage.GotMenu({ message: PullRequestActionsMenuMessage.Disarmed() })
-    const escape = inlineConfirmSubscriptions({ scopeKey, actionId: 'enable-auto-merge' }, scopeKey, {
+    const escape = inlineConfirmSubscriptions({ scopeKey, actionId: 'enable-auto-merge', confirmable: false }, scopeKey, {
+      confirmable: () => message,
       expired: () => message,
       disarmed: () => message,
     }).find(subscription => subscription.name === INLINE_CONFIRM_ESCAPE_SUBSCRIPTION)
@@ -167,6 +169,7 @@ const Harness = Html.component({
       ),
       ...(active === null ? [] : [HtmlSubscription.onWindow('blur', () => got(PullRequestActionsMenuMessage.Disarmed()))]),
       ...inlineConfirmSubscriptions(actionsMenu.confirm, scope, {
+        confirmable: state => got(PullRequestActionsMenuMessage.Confirmable({ scopeKey: state.scopeKey, actionId: state.actionId })),
         expired: state => got(PullRequestActionsMenuMessage.Expired({ scopeKey: state.scopeKey, actionId: state.actionId })),
         disarmed: () => got(PullRequestActionsMenuMessage.Disarmed()),
       }),
@@ -233,6 +236,10 @@ const armedMenu = () =>
 
 type MenuScene = Effect.Success<ReturnType<typeof openMenu>>
 
+const guard = (actionId = 'enable-auto-merge') => ({ scopeKey, actionId, confirmable: false })
+const deliverGuard = (s: MenuScene, actionId = 'enable-auto-merge') =>
+  s.subscription(inlineConfirmGuardKey(guard(actionId)), HarnessMessage.GotMenu({ message: PullRequestActionsMenuMessage.Confirmable({ scopeKey, actionId }) }))
+
 const expectDisarmed = (s: MenuScene) => s.expect(menuButton('Confirm auto-merge?')).toBeAbsent().expect(menuButton('Enable auto-merge')).toExist()
 
 describe('PullRequestActionsMenu', () => {
@@ -270,7 +277,7 @@ describe('PullRequestActionsMenu', () => {
     }),
   )
 
-  it.effect('arms on the first click, confirms on the second click of the same entry, and closes the menu', () =>
+  it.effect('arms on the first click, confirms on the second click after the guard delay, and closes the menu', () =>
     Effect.gen(function* () {
       const s = yield* openMenu()
       s.click(menuButton('Enable auto-merge'))
@@ -278,6 +285,7 @@ describe('PullRequestActionsMenu', () => {
         .toExist()
         .expect(Locator.attr('data-pr-inline-confirm-armed', inlineConfirmArmedKey({ scopeKey, actionId: 'enable-auto-merge' })))
         .toExist()
+      deliverGuard(s)
         .click(menuButton('Confirm auto-merge?'))
         .expect(menu)
         .toBeAbsent()
@@ -287,6 +295,39 @@ describe('PullRequestActionsMenu', () => {
         .toHaveAttribute('data-harness-chosen', 'enable-auto-merge')
         .expect(confirmText)
         .toHaveAttribute('data-harness-confirm', '')
+    }),
+  )
+
+  it.effect('ignores a quick double click and confirms only on a deliberate second press after the guard delay', () =>
+    Effect.gen(function* () {
+      const s = yield* openMenu()
+      s.click(menuButton('Enable auto-merge')).expect(menuButton('Confirm auto-merge?')).toExist()
+      s.click(menuButton('Confirm auto-merge?')).expectIgnored()
+      s.expect(menuButton('Confirm auto-merge?')).toExist()
+      s.expect(menuButton('Enable auto-merge')).toBeAbsent()
+      s.expect(chosenText).toHaveAttribute('data-harness-chosen', '')
+      s.expect(confirmText).toHaveAttribute('data-harness-confirm', 'enable-auto-merge')
+
+      deliverGuard(s)
+        .click(menuButton('Confirm auto-merge?'))
+        .expect(menu)
+        .toBeAbsent()
+        .expect(chosenText)
+        .toHaveAttribute('data-harness-chosen', 'enable-auto-merge')
+    }),
+  )
+
+  it.effect('disarms on held Enter and keeps the entry the same through four repeats without choosing it', () =>
+    Effect.gen(function* () {
+      const s = yield* openMenu()
+      s.click(menuButton('Enable auto-merge')).expect(menuButton('Confirm auto-merge?')).toExist()
+      deliverGuard(s)
+      for (let repeat = 0; repeat < 4; repeat += 1) {
+        s.keydown(menuButton(repeat === 0 ? 'Confirm auto-merge?' : 'Enable auto-merge'), 'Enter', { repeat: true }).expectDefaultPrevented(true)
+        expectDisarmed(s)
+        s.expect(chosenText).toHaveAttribute('data-harness-chosen', '')
+        s.expect(confirmText).toHaveAttribute('data-harness-confirm', '')
+      }
     }),
   )
 
@@ -346,7 +387,7 @@ describe('PullRequestActionsMenu', () => {
       expectDisarmed(blurredElement)
 
       const expired = yield* armedMenu()
-      const armed = { scopeKey, actionId: 'enable-auto-merge' }
+      const armed = guard()
       expired.subscription(inlineConfirmExpiredKey(armed), HarnessMessage.GotMenu({ message: PullRequestActionsMenuMessage.Expired(armed) }))
       expectDisarmed(expired)
 
@@ -365,7 +406,7 @@ describe('PullRequestActionsMenu', () => {
   )
 
   it('releases an armed entry the new detail no longer offers, and closes a menu with no entry left', () => {
-    const confirm = { scopeKey, actionId: 'revert' }
+    const confirm = guard('revert')
     const state = { open: true, confirm }
     const stillOffered = entries.filter(row => row._tag === 'Entry' && row.id === 'revert')
     expect(reconcilePullRequestActionsMenu(state, stillOffered)).toBe(state)
@@ -379,7 +420,7 @@ describe('PullRequestActionsMenu', () => {
   })
 
   it('stores the armed confirmation keyed by the pull request scope in the menu state schema', () => {
-    const state = { scopeKey, actionId: 'revert' }
+    const state = guard('revert')
     const decoded = Schema.decodeSync(InlineConfirmState)(state)
     expect(decoded).toEqual(state)
     expect(pullRequestActionsMenuTransition({ open: true, confirm: null }, otherScopeKey, PullRequestActionsMenuMessage.Armed(state))).toEqual({
@@ -387,7 +428,19 @@ describe('PullRequestActionsMenu', () => {
       chosen: null,
     })
     expect(
-      pullRequestActionsMenuTransition({ open: true, confirm: state }, scopeKey, PullRequestActionsMenuMessage.Expired({ ...state, actionId: 'other' })),
+      pullRequestActionsMenuTransition({ open: true, confirm: state }, scopeKey, PullRequestActionsMenuMessage.Expired({ scopeKey, actionId: 'other' })),
+    ).toEqual({
+      state: { open: true, confirm: state },
+      chosen: null,
+    })
+    expect(
+      pullRequestActionsMenuTransition({ open: true, confirm: state }, scopeKey, PullRequestActionsMenuMessage.Confirmable({ scopeKey, actionId: 'revert' })),
+    ).toEqual({
+      state: { open: true, confirm: { ...state, confirmable: true } },
+      chosen: null,
+    })
+    expect(
+      pullRequestActionsMenuTransition({ open: true, confirm: state }, scopeKey, PullRequestActionsMenuMessage.Confirmable({ scopeKey, actionId: 'other' })),
     ).toEqual({
       state: { open: true, confirm: state },
       chosen: null,

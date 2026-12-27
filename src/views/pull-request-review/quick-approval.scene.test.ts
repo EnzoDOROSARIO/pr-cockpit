@@ -441,9 +441,14 @@ describe('Pull request panel: quick approval', () => {
       s.click(button('Confirm approve?')).expectNone()
       s.expect(button(/^Confirm approve\?$/u)).toExist()
       s.expect(quick('sending')).toBeAbsent()
-      s.keydown(button('Confirm approve?'), 'Enter', { repeat: true }).expectNone()
-      s.expect(button('Confirm approve?')).toBeAbsent().expect(button('Approve')).toExist()
-      s.expect(quick('sending')).toBeAbsent()
+
+      const held = yield* sceneOf()
+      held.click(button('Approve')).expectNone()
+      for (let repeat = 0; repeat < 4; repeat += 1) {
+        held.keydown(button(repeat === 0 ? 'Confirm approve?' : 'Approve'), 'Enter', { repeat: true }).expectDefaultPrevented(true)
+        held.expect(button('Confirm approve?')).toBeAbsent().expect(button('Approve')).toExist()
+        held.expect(quick('sending')).toBeAbsent()
+      }
     }),
   )
 

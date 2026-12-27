@@ -4,11 +4,10 @@ import type { PullRequestActionResult } from '../../domain/pull-request-action.t
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { ForgeRequestFailed } from '../forge/forge-strategy.ts'
 import type { ForgeError, ForgePullRequestNotFound } from '../forge/forge-strategy.ts'
-import { resultOfGitHubRefusal } from './github-pull-request-actions.ts'
-import type { GitHubActionPullRequest } from './github-pull-request-actions.ts'
-import type { GitHubGraphqlVariables } from './github-port.ts'
+import { gitHubActionRefusalOf, resultOfGitHubRefusal } from './github-pull-request-actions.ts'
+import type { GitHubActionPullRequest, GitHubActionRefusal } from './github-pull-request-actions.ts'
+import type { GitHubGraphqlError, GitHubGraphqlVariables } from './github-port.ts'
 
-/** Creates a new pull request that reverses a merged pull request. */
 export const GITHUB_REVERT_PULL_REQUEST_MUTATION = `mutation PrCockpitRevertPullRequest($pullRequestId: ID!) {
   revertPullRequest(input: { pullRequestId: $pullRequestId }) {
     revertPullRequest { id }
@@ -27,9 +26,22 @@ const decodeRevertData = Schema.decodeUnknownOption(GitHubRevertPullRequestData)
 
 export type GitHubRevertMutationOutcome =
   | { readonly _tag: 'Accepted'; readonly data: unknown }
-  | { readonly _tag: 'Unconfirmed'; readonly message: string }
+  | { readonly _tag: 'Unconfirmed'; readonly message: string; readonly words?: string }
   | { readonly _tag: 'Forbidden'; readonly message: string }
   | { readonly _tag: 'Refused'; readonly message: string }
+
+const GITHUB_REVERT_REFUSAL_TYPES: ReadonlySet<string> = new Set([
+  'FORBIDDEN',
+  'INSUFFICIENT_SCOPES',
+  'NOT_FOUND',
+  'RATE_LIMIT',
+  'RATE_LIMITED',
+  'STALE_DATA',
+  'UNPROCESSABLE',
+])
+
+export const gitHubRevertRefusalOf = (errors: ReadonlyArray<GitHubGraphqlError>): GitHubActionRefusal | null =>
+  errors.length > 0 && errors.every(error => error.type !== undefined && GITHUB_REVERT_REFUSAL_TYPES.has(error.type)) ? gitHubActionRefusalOf(errors) : null
 
 export interface GitHubRevertContext {
   readonly host: ForgeHost
@@ -43,8 +55,10 @@ export interface GitHubRevertContext {
   ) => Effect.Effect<GitHubRevertMutationOutcome, ForgeError | ForgePullRequestNotFound>
 }
 
-export const gitHubRevertLostMessage = (pullRequest: PullRequestTarget): string =>
-  `GitHub did not confirm whether the revert pull request for ${pullRequest.repository}#${pullRequest.number} was opened.`
+export const gitHubRevertLostMessage = (pullRequest: PullRequestTarget, words?: string): string => {
+  const lost = `GitHub did not confirm whether the revert pull request for ${pullRequest.repository}#${pullRequest.number} was opened.`
+  return words === undefined || words === '' ? lost : `${lost} ${words}`
+}
 
 export const revertGitHubPullRequest = (
   context: GitHubRevertContext,
@@ -69,7 +83,7 @@ export const revertGitHubPullRequest = (
       return { _tag: 'Done' } satisfies PullRequestActionResult
     }
     if (outcome._tag === 'Unconfirmed') {
-      return yield* new ForgeRequestFailed({ host: context.host, message: gitHubRevertLostMessage(pullRequest), unknown: true })
+      return yield* new ForgeRequestFailed({ host: context.host, message: gitHubRevertLostMessage(pullRequest, outcome.words), unknown: true })
     }
     return resultOfGitHubRefusal(outcome)
   })

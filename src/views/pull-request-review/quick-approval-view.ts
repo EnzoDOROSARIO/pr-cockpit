@@ -1,3 +1,4 @@
+import { confirmGuardRepeatedKey } from '../pull-request-actions/inline-confirm.ts'
 import { oneCommitCoverageTextOf } from '../pull-request-commits/commits-state.ts'
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { css } from '../design/css.ts'
@@ -85,9 +86,13 @@ export const QuickApproval = (h: ReviewH, context: ReviewContext) => {
     .attr('data-pr-quick-approval-block', standing._tag === 'Blocked' ? standing.block._tag : undefined)
     .on('click', reviewing(ReviewMessage.ClickedQuickApproval()))
     .on('blur', reviewing(ReviewMessage.CancelledQuickApproval()))
-    .on('keydown', ({ key, repeat }) => (key === 'Escape' || (key === 'Enter' && repeat) ? reviewing(ReviewMessage.CancelledQuickApproval()) : undefined), {
-      preventDefault: true,
-    })
+    .on(
+      'keydown',
+      ({ key, repeat }) => (key === 'Escape' || confirmGuardRepeatedKey(key, repeat) ? reviewing(ReviewMessage.CancelledQuickApproval()) : undefined),
+      {
+        preventDefault: true,
+      },
+    )
     .children(label)
   const block = standing._tag === 'Blocked' ? standing.block : null
   const loadable = headerOffersLoadNewCommits(review, facts)

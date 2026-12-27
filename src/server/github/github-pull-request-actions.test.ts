@@ -168,6 +168,30 @@ describe('GitHubStrategy.runAction', () => {
     }),
   )
 
+  it.effect('reports an untyped error on another write as a refusal with GitHub’s words', () =>
+    Effect.gen(function* () {
+      const blocked = yield* runWith(close, [
+        actionTarget({}),
+        refused('closePullRequest', undefined, 'Something went wrong while executing your query.'),
+        actionTarget({}),
+      ])
+      expect(blocked.result).toEqual({
+        _tag: 'Success',
+        success: { _tag: 'Blocked', message: 'Something went wrong while executing your query.' },
+      })
+
+      const readyBlocked = yield* runWith(ready, [
+        actionTarget({ isDraft: true }),
+        refused('markPullRequestReadyForReview', undefined, 'GitHub refused this without a type.'),
+        actionTarget({ isDraft: true }),
+      ])
+      expect(readyBlocked.result).toEqual({
+        _tag: 'Success',
+        success: { _tag: 'Blocked', message: 'GitHub refused this without a type.' },
+      })
+    }),
+  )
+
   it.effect('reports a pull request GitHub does not show as not found, before any mutation', () =>
     Effect.gen(function* () {
       const { result, calls } = yield* runWith(squash, [

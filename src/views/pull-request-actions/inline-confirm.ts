@@ -1,7 +1,9 @@
 import { Subscription } from '@effect/ui'
 import { Effect, Queue, Schema, Stream } from 'effect'
 
+export const CONFIRM_GUARD_MILLIS = 500
 export const INLINE_CONFIRM_MILLIS = 3000
+export const INLINE_CONFIRM_GUARD_SUBSCRIPTION = 'inline-confirm-can-confirm'
 export const INLINE_CONFIRM_EXPIRED_SUBSCRIPTION = 'inline-confirm-expired'
 export const INLINE_CONFIRM_OUTSIDE_SUBSCRIPTION = 'inline-confirm-outside'
 export const INLINE_CONFIRM_ESCAPE_SUBSCRIPTION = 'inline-confirm-escape'
@@ -10,17 +12,21 @@ export const INLINE_CONFIRM_ARMED_ATTRIBUTE = 'data-pr-inline-confirm-armed'
 export const InlineConfirmState = Schema.Struct({
   scopeKey: Schema.String,
   actionId: Schema.String,
+  confirmable: Schema.Boolean,
 })
 export type InlineConfirmState = typeof InlineConfirmState.Type
 
 export const initialInlineConfirmState: InlineConfirmState | null = null
 
-export const inlineConfirmArmedKey = (state: InlineConfirmState): string => `${encodeURIComponent(state.scopeKey)}/${encodeURIComponent(state.actionId)}`
+export const armInlineConfirm = (scopeKey: string, actionId: string): InlineConfirmState => ({ scopeKey, actionId, confirmable: false })
+
+export const inlineConfirmArmedKey = (state: Pick<InlineConfirmState, 'scopeKey' | 'actionId'>): string =>
+  `${encodeURIComponent(state.scopeKey)}/${encodeURIComponent(state.actionId)}`
 
 export const inlineConfirmForScope = (state: InlineConfirmState | null, scopeKey: string): InlineConfirmState | null =>
   state !== null && state.scopeKey === scopeKey ? state : null
 
-export const isInlineConfirmArmed = (state: InlineConfirmState | null, scopeKey: string, actionId: string): boolean =>
+export const isInlineConfirmArmed = (state: InlineConfirmState | null, scopeKey: string, actionId: string): state is InlineConfirmState =>
   state !== null && state.scopeKey === scopeKey && state.actionId === actionId
 
 export interface InlineConfirmPress {
@@ -28,8 +34,21 @@ export interface InlineConfirmPress {
   readonly confirms: boolean
 }
 
-export const pressInlineConfirm = (state: InlineConfirmState | null, scopeKey: string, actionId: string): InlineConfirmPress =>
-  isInlineConfirmArmed(state, scopeKey, actionId) ? { state: null, confirms: true } : { state: { scopeKey, actionId }, confirms: false }
+export type ConfirmGuardSecondPress = 'ignore' | 'confirm'
+
+export const confirmGuardSecondPress = (confirmable: boolean): ConfirmGuardSecondPress => (confirmable ? 'confirm' : 'ignore')
+
+export const confirmGuardRepeatedKey = (key: string, repeat: boolean): boolean => key === 'Enter' && repeat
+
+export const pressInlineConfirm = (state: InlineConfirmState | null, scopeKey: string, actionId: string): InlineConfirmPress => {
+  if (!isInlineConfirmArmed(state, scopeKey, actionId)) {
+    return { state: armInlineConfirm(scopeKey, actionId), confirms: false }
+  }
+  return confirmGuardSecondPress(state.confirmable) === 'confirm' ? { state: null, confirms: true } : { state, confirms: false }
+}
+
+export const markInlineConfirmConfirmable = (state: InlineConfirmState | null, scopeKey: string, actionId: string): InlineConfirmState | null =>
+  isInlineConfirmArmed(state, scopeKey, actionId) && !state.confirmable ? { ...state, confirmable: true } : state
 
 export const disarmInlineConfirm = (_state: InlineConfirmState | null): InlineConfirmState | null => null
 
@@ -104,6 +123,7 @@ const inlineConfirmWindow = (): InlineConfirmWindow | undefined => {
 }
 
 export interface InlineConfirmMessageSink<Msg> {
+  readonly confirmable: (state: InlineConfirmState) => Msg
   readonly expired: (state: InlineConfirmState) => Msg
   readonly disarmed: () => Msg
 }
@@ -118,6 +138,13 @@ export const inlineConfirmSubscriptions = <Msg>(
     return []
   }
   return [
+    ...(active.confirmable
+      ? []
+      : [
+          Subscription.make(INLINE_CONFIRM_GUARD_SUBSCRIPTION, [active.scopeKey, active.actionId], () =>
+            afterDelay(CONFIRM_GUARD_MILLIS, messages.confirmable(active)),
+          ),
+        ]),
     Subscription.make(INLINE_CONFIRM_EXPIRED_SUBSCRIPTION, [active.scopeKey, active.actionId], () =>
       afterDelay(INLINE_CONFIRM_MILLIS, messages.expired(active)),
     ),
@@ -147,6 +174,9 @@ export const inlineConfirmSubscriptions = <Msg>(
     ),
   ]
 }
+
+export const inlineConfirmGuardKey = (state: InlineConfirmState): string =>
+  Subscription.keyOf(INLINE_CONFIRM_GUARD_SUBSCRIPTION, [state.scopeKey, state.actionId])
 
 export const inlineConfirmExpiredKey = (state: InlineConfirmState): string =>
   Subscription.keyOf(INLINE_CONFIRM_EXPIRED_SUBSCRIPTION, [state.scopeKey, state.actionId])

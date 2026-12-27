@@ -6,6 +6,7 @@ import type { ThreadPullRequests } from '../thread-links/thread-pull-requests.ts
 import { PullRequestDetails, pullRequestReadFailureOf, unsupportedHost } from './pull-request-details.ts'
 import type { PullRequestList } from './pull-request-list.ts'
 import { makePullRequestWriteAnnouncement } from './pull-request-write-announcement.ts'
+import { runPullRequestWrite } from './pull-request-write.ts'
 
 export interface PullRequestActionsShape {
   readonly run: (input: RunPullRequestActionInput) => Effect.Effect<PullRequestActionOutput>
@@ -75,7 +76,7 @@ export const makePullRequestActions: Effect.Effect<PullRequestActionsShape, neve
       return output
     })
 
-    return PullRequestActions.of({ run })
+    return PullRequestActions.of({ run: input => runPullRequestWrite(run(input)) })
   })
 
 export const layerPullRequestActions = Layer.effect(PullRequestActions, makePullRequestActions)

@@ -25,6 +25,8 @@ const reverted = (id: string | null = 'PR_revert') =>
 const refused = (type: string | undefined, message: string) =>
   ({ _tag: 'Answer', data: { revertPullRequest: null }, errors: [{ message, type }] }) satisfies GraphqlReplay
 
+const errored = (type: string | undefined, message: string) => ({ _tag: 'Answer', data: null, errors: [{ message, type }] }) satisfies GraphqlReplay
+
 const runRevert = (answers: ReadonlyArray<GraphqlReplay>) =>
   Effect.gen(function* () {
     let next = 0
@@ -70,28 +72,75 @@ describe('GitHubStrategy revert', () => {
     }),
   )
 
-  it.effect('reports a forbidden mutation as not permitted, and another refusal with GitHub’s words', () =>
+  it.effect('reports a forbidden mutation as not permitted, and every other refusal type with GitHub’s words', () =>
     Effect.gen(function* () {
       const forbidden = yield* runRevert([actionTarget('MERGED'), refused('FORBIDDEN', 'ada may not revert this pull request')])
       expect(forbidden.result).toEqual({ _tag: 'Success', success: { _tag: 'NotPermitted', message: 'ada may not revert this pull request' } })
 
-      const blocked = yield* runRevert([actionTarget('MERGED'), refused('UNPROCESSABLE', 'The base branch changed.')])
-      expect(blocked.result).toEqual({ _tag: 'Success', success: { _tag: 'Blocked', message: 'The base branch changed.' } })
+      for (const type of ['INSUFFICIENT_SCOPES', 'RATE_LIMIT', 'RATE_LIMITED', 'STALE_DATA', 'UNPROCESSABLE'] as const) {
+        const outcome = yield* runRevert([actionTarget('MERGED'), refused(type, `Refused with ${type}.`)])
+        expect(outcome.result, type).toEqual({ _tag: 'Success', success: { _tag: 'Blocked', message: `Refused with ${type}.` } })
+      }
     }),
   )
 
-  it.effect('answers a lost answer as unknown', () =>
+  it.effect('treats untyped, internal and service answers without revert data as unknown, not refused, keeping GitHub’s words', () =>
     Effect.gen(function* () {
+      for (const type of [undefined, 'INTERNAL', 'SERVICE_UNAVAILABLE', 'UNKNOWN'] as const) {
+        const lost = yield* runRevert([actionTarget('MERGED'), errored(type, 'Something went wrong while executing your query.')])
+        expect(lost.result._tag, String(type)).toBe('Failure')
+        if (lost.result._tag === 'Failure') {
+          expect(lost.result.failure).toMatchObject({ _tag: 'ForgeRequestFailed', host, unknown: true })
+          expect(lost.result.failure.message).toBe(
+            'GitHub did not confirm whether the revert pull request for octo-org/octo-repo#7 was opened. Something went wrong while executing your query.',
+          )
+        }
+      }
+    }),
+  )
+
+  it.effect('keeps GitHub’s joined error messages, request id included, when the revert result is unknown', () =>
+    Effect.gen(function* () {
+      const requestId = '7571:3FF6:552G94B:69F45B7:5913BBEQ'
+      const first = `Something went wrong while executing your query. Please include \`${requestId}\` when reporting this issue.`
+      const second = 'Internal server error.'
       const lost = yield* runRevert([
         actionTarget('MERGED'),
-        { _tag: 'Failure', error: new GitHubRequestFailed({ host, status: 500, message: 'graphql answered 500' }) },
+        {
+          _tag: 'Answer',
+          data: null,
+          errors: [
+            { message: first, type: undefined },
+            { message: second, type: 'INTERNAL' },
+          ],
+        },
       ])
       expect(lost.result._tag).toBe('Failure')
       if (lost.result._tag === 'Failure') {
         expect(lost.result.failure).toMatchObject({ _tag: 'ForgeRequestFailed', host, unknown: true })
-        expect(lost.result.failure.message).toContain('GitHub did not confirm whether the revert pull request for octo-org/octo-repo#7 was opened.')
+        expect(lost.result.failure.message).toBe(
+          `GitHub did not confirm whether the revert pull request for octo-org/octo-repo#7 was opened. ${first} ${second}`,
+        )
       }
-      expect(lost.calls.map(call => call.operationName)).toEqual(['PrCockpitPullRequestActionTarget', 'PrCockpitRevertPullRequest'])
+    }),
+  )
+
+  it.effect('answers a timed-out or failed call as unknown', () =>
+    Effect.gen(function* () {
+      for (const status of [null, 500] as const) {
+        const lost = yield* runRevert([
+          actionTarget('MERGED'),
+          { _tag: 'Failure', error: new GitHubRequestFailed({ host, status, message: `graphql answered ${String(status)}` }) },
+        ])
+        expect(lost.result._tag, String(status)).toBe('Failure')
+        if (lost.result._tag === 'Failure') {
+          expect(lost.result.failure).toMatchObject({ _tag: 'ForgeRequestFailed', host, unknown: true })
+          expect(lost.result.failure.message).toBe(
+            `GitHub did not confirm whether the revert pull request for octo-org/octo-repo#7 was opened. graphql answered ${String(status)}`,
+          )
+        }
+        expect(lost.calls.map(call => call.operationName)).toEqual(['PrCockpitPullRequestActionTarget', 'PrCockpitRevertPullRequest'])
+      }
     }),
   )
 
@@ -110,6 +159,12 @@ describe('GitHubStrategy revert', () => {
       expect(missing.result._tag).toBe('Failure')
       if (missing.result._tag === 'Failure') {
         expect(missing.result.failure._tag).toBe('ForgePullRequestNotFound')
+      }
+
+      const goneBeforeMutation = yield* runRevert([actionTarget('MERGED'), refused('NOT_FOUND', 'Could not resolve to a PullRequest with the number of 7.')])
+      expect(goneBeforeMutation.result._tag).toBe('Failure')
+      if (goneBeforeMutation.result._tag === 'Failure') {
+        expect(goneBeforeMutation.result.failure._tag).toBe('ForgePullRequestNotFound')
       }
     }),
   )

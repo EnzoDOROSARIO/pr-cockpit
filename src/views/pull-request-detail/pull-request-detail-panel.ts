@@ -44,7 +44,7 @@ import {
   settledPullRequestAction,
   startedPullRequestAction,
 } from '../pull-request-actions/pull-request-action-state.ts'
-import { inlineConfirmForScope, inlineConfirmSubscriptions } from '../pull-request-actions/inline-confirm.ts'
+import { CONFIRM_GUARD_MILLIS, inlineConfirmForScope, inlineConfirmSubscriptions } from '../pull-request-actions/inline-confirm.ts'
 import {
   initialPullRequestActionsMenuState,
   PullRequestActionsMenuMessage,
@@ -231,7 +231,6 @@ import { findingOf } from '../pull-request-review/review-finding.ts'
 import {
   QUICK_APPROVAL_CONFIRM_MILLIS,
   QUICK_APPROVAL_EXPIRED_SUBSCRIPTION,
-  QUICK_APPROVAL_GUARD_MILLIS,
   QUICK_APPROVAL_GUARD_SUBSCRIPTION,
   cancelQuickApprovalArmed,
   clearAcceptedReview,
@@ -4062,6 +4061,8 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     const confirm = $.model.actionsMenu.confirm
     const activeConfirm = inlineConfirmForScope(confirm, key)
     const confirmSubscriptions = inlineConfirmSubscriptions(confirm, key, {
+      confirmable: active =>
+        gotPullRequestActionsMenuMessage(PullRequestActionsMenuMessage.Confirmable({ scopeKey: active.scopeKey, actionId: active.actionId })),
       expired: active => gotPullRequestActionsMenuMessage(PullRequestActionsMenuMessage.Expired({ scopeKey: active.scopeKey, actionId: active.actionId })),
       disarmed: () => gotPullRequestActionsMenuMessage(PullRequestActionsMenuMessage.Disarmed()),
     })
@@ -4073,7 +4074,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
               ? []
               : [
                   Subscription.make(QUICK_APPROVAL_GUARD_SUBSCRIPTION, [key, armedOn], () =>
-                    afterDelay(QUICK_APPROVAL_GUARD_MILLIS, reviewing(ReviewMessage.QuickApprovalCanConfirm({ commit: armedOn }))),
+                    afterDelay(CONFIRM_GUARD_MILLIS, reviewing(ReviewMessage.QuickApprovalCanConfirm({ commit: armedOn }))),
                   ),
                 ]),
             Subscription.make(QUICK_APPROVAL_EXPIRED_SUBSCRIPTION, [key, armedOn], () =>

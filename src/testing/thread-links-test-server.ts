@@ -1,6 +1,6 @@
 import { Context, Effect, Layer } from 'effect'
 import type { Scope } from 'effect'
-import { layerInMemorySqlClient } from '../../test/node-sqlite-sql-client.ts'
+import { layerInMemorySqlClient, testSqlExecutor } from '../../test/node-sqlite-sql-client.ts'
 import type { RepositoryRef } from '../domain/forge-repository.ts'
 import { ForgeRateLimits, layerForgeRateLimits } from '../server/forge/forge-rate-limits.ts'
 import type { ForgeRateLimitsShape } from '../server/forge/forge-rate-limits.ts'
@@ -58,6 +58,7 @@ export interface ThreadLinksTestServer {
   readonly refetchSignals: RefetchSignalsShape
   readonly threadKernel: InMemoryThreadKernel
   readonly provideDirectory: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, Exclude<R, ThreadDirectory>>
+  readonly writeThreadSnapshotJson: (threadId: string, snapshotJson: string) => Effect.Effect<void, unknown>
 }
 
 export const makeThreadLinksTestServer = (options: ThreadLinksTestServerOptions): Effect.Effect<ThreadLinksTestServer, never, Scope.Scope> =>
@@ -88,9 +89,10 @@ export const makeThreadLinksTestServer = (options: ThreadLinksTestServerOptions)
         Layer.provideMerge(layerPullRequestDetails),
         Layer.provideMerge(layerPullRequestList),
         Layer.provideMerge(layerForges),
-        Layer.provide(layerInMemorySqlClient),
+        Layer.provideMerge(layerInMemorySqlClient),
       ),
     )
+    const executeSql = testSqlExecutor(services)
     return {
       threadPullRequests: Context.get(services, ThreadPullRequests),
       badges: Context.get(services, ThreadPullRequestBadges),
@@ -107,5 +109,7 @@ export const makeThreadLinksTestServer = (options: ThreadLinksTestServerOptions)
       refetchSignals: Context.get(services, RefetchSignals),
       threadKernel,
       provideDirectory: effect => Effect.provideService(effect, ThreadDirectory, directory),
+      writeThreadSnapshotJson: (threadId, snapshotJson) =>
+        executeSql('UPDATE pr_cockpit_thread_pull_requests SET snapshot = ? WHERE thread_id = ?', [snapshotJson, threadId]),
     }
   })
