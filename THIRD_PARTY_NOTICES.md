@@ -23,6 +23,8 @@
 
 `src/views/pull-request-actions/pull-request-action-view.ts` includes failure hint wording from `apps/web/src/components/pullRequest/PullRequestDetailPanel.tsx`.
 
+`src/server/github/github-auto-merge.ts` adapts the auto-merge refusal hints from `apps/web/src/components/pullRequest/PullRequestDetailPanel.tsx`.
+
 MIT License
 
 Copyright (c) 2026 T3 Tools Inc.

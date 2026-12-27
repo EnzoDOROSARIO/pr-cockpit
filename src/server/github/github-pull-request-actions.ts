@@ -4,7 +4,7 @@ import type { PullRequestActionResult } from '../../domain/pull-request-action.t
 import type { GitHubGraphqlError } from './github-port.ts'
 
 export const GITHUB_PULL_REQUEST_ACTION_TARGET_QUERY = `query PrCockpitPullRequestActionTarget($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) { pullRequest(number: $number) { id state isDraft headRefOid } }
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { id state isDraft headRefOid autoMergeRequest { mergeMethod } } }
 }`
 
 export const GITHUB_MARK_PULL_REQUEST_READY_MUTATION = `mutation PrCockpitMarkPullRequestReady($pullRequestId: ID!) {
@@ -29,6 +29,7 @@ const GitHubActionPullRequest = Schema.Struct({
   state: Schema.Literals(['OPEN', 'CLOSED', 'MERGED']),
   isDraft: Schema.Boolean,
   headRefOid: Schema.String,
+  autoMergeRequest: Schema.optionalKey(Schema.NullOr(Schema.Struct({ mergeMethod: Schema.Literals(['MERGE', 'SQUASH', 'REBASE']) }))),
 })
 export type GitHubActionPullRequest = typeof GitHubActionPullRequest.Type
 
