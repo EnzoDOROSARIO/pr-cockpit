@@ -156,6 +156,11 @@ const viewerPermissionsOf = (repository: GitHubDetailRepository, pullRequest: Gi
   ]
 }
 
+const viewerMayLabelOf = (repository: GitHubDetailRepository): boolean => {
+  const permission = repository.viewerPermission
+  return permission === 'ADMIN' || permission === 'MAINTAIN' || permission === 'WRITE' || permission === 'TRIAGE'
+}
+
 const allowedMergeMethodsOf = (repository: GitHubDetailRepository): ReadonlyArray<MergeMethod> => [
   ...(repository.mergeCommitAllowed ? (['merge'] as const) : []),
   ...(repository.squashMergeAllowed ? (['squash'] as const) : []),
@@ -182,4 +187,5 @@ export const toPullRequestDetail = (
     defaultMergeMethod: mergeMethods[repository.viewerDefaultMergeMethod],
     viewerPermissions: viewerPermissionsOf(repository, pullRequest),
   },
+  viewerMayLabel: viewerMayLabelOf(repository),
 })

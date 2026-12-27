@@ -68,6 +68,7 @@ export const makePullRequestDetail = (overrides: PullRequestDetailOverrides = {}
     commitCount = 1,
     headSha = FIXTURE_HEAD_SHA,
     merge,
+    viewerMayLabel = true,
     ...entryOverrides
   } = overrides
   return PullRequestDetail.make({
@@ -86,6 +87,7 @@ export const makePullRequestDetail = (overrides: PullRequestDetailOverrides = {}
       defaultMergeMethod: 'squash',
       viewerPermissions: ['merge', 'ready', 'close', 'reopen'],
     },
+    viewerMayLabel,
   })
 }
 

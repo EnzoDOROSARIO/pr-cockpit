@@ -12,6 +12,7 @@ import { prCockpitPullRequestsFilterOptions } from './contracts/pull-request-fil
 import { prCockpitPullRequestsChangedImage, prCockpitPullRequestsImage } from './contracts/pull-request-image-contract.ts'
 import { prCockpitPullRequestsFileText } from './contracts/pull-request-file-text-contract.ts'
 import { prCockpitPullRequestsFileDiff } from './contracts/pull-request-file-diff-contract.ts'
+import { prCockpitPullRequestsChangeLabels, prCockpitPullRequestsLabelCandidates } from './contracts/pull-request-label-contracts.ts'
 import { prCockpitPullRequestsLinkedThreads } from './contracts/pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
@@ -37,6 +38,16 @@ export const prCockpitViewExposures: ReadonlyArray<ViewExposure> = [
     _tag: 'View',
     operation: prCockpitPullRequestsDetail.id,
     reason: 'The PR Cockpit Pull request panel reads it; agents have their own forge tools.',
+  },
+  {
+    _tag: 'View',
+    operation: prCockpitPullRequestsLabelCandidates.id,
+    reason: 'The PR Cockpit Pull request panel’s label picker lists the repository’s labels with it.',
+  },
+  {
+    _tag: 'View',
+    operation: prCockpitPullRequestsChangeLabels.id,
+    reason: 'The PR Cockpit Pull request panel’s label picker, pressed by a person; never an agent tool, so no agent changes labels through it.',
   },
   { _tag: 'View', operation: prCockpitPullRequestsChecks.id, reason: 'The PR Cockpit Pull request panel lists the checks it reads.' },
   { _tag: 'View', operation: prCockpitPullRequestsFiles.id, reason: 'The PR Cockpit Pull request panel draws the diffs it reads.' },

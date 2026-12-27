@@ -66,6 +66,8 @@ import type { PullRequestReviewState, ReviewFacts } from '../pull-request-review
 import { loadedHeadShaOf, refusalNamesLoadedCommit, taskOf } from '../pull-request-review/pull-request-review-state.ts'
 import { noReviewPermissions } from '../pull-request-review/review-context.ts'
 import type { ActivityDisplay, ReviewContext } from '../pull-request-review/review-context.ts'
+import { LabelFailureNotice, LabelPicker } from '../pull-request-labels/labels-view.ts'
+import type { PullRequestLabelsState } from '../pull-request-labels/labels-state.ts'
 import { ReviewerPickerDialog } from '../pull-request-review/reviewer-picker-dialog.ts'
 import { ReviewActions } from '../pull-request-review/review-actions.ts'
 import { ViewButtonRef } from '../pull-request-review/closed-text-view.ts'
@@ -272,6 +274,7 @@ const styles = {
     fontSize: 'sm',
     fontWeight: 'medium',
   }),
+  labelsRow: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, minWidth: 0 }),
   links: css.class({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }),
   linkIcon: css.class({ marginInlineEnd: 0.5 }),
   copyNote: css.class({ color: 'fg-muted', fontSize: 'sm' }),
@@ -390,11 +393,19 @@ const DescriptionSection = (h: H, detail: PullRequestDetail, pullRequest: PullRe
     ],
   })
 
-const LabelsSection = (h: H, detail: PullRequestDetail) =>
+const LabelsSection = (h: H, detail: PullRequestDetail, labels: PullRequestLabelsState) =>
   Section(h, {
     key: 'labels',
     title: 'Labels',
-    children: [detail.labels.length === 0 ? h.p.class(styles.quiet).children('No labels.') : LabelChips(h, detail.labels, detail.labels.length)],
+    children: [
+      h.div
+        .class(styles.labelsRow)
+        .children(
+          detail.labels.length === 0 ? h.span.class(styles.quiet).children('None') : LabelChips(h, detail.labels, detail.labels.length),
+          LabelPicker(h, { detail, labels }),
+        ),
+      LabelFailureNotice(h, labels.failure),
+    ],
   })
 
 export const describeChecksRollup = (checks: ReadonlyArray<PullRequestCheck>): string => {
@@ -511,6 +522,7 @@ export interface FoundPullRequestOptions {
   readonly reactors: ReactorsState
   readonly review: PullRequestReviewState
   readonly reviewFacts: ReviewFacts
+  readonly labels: PullRequestLabelsState
   readonly newestHeadSha: string | null
   readonly linkedThreads: ReadonlyArray<LinkedThread>
   readonly refreshing: boolean
@@ -573,7 +585,7 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
           allShown: context.review.allReviewersShown,
         }),
         DescriptionSection(h, detail, context.pullRequest),
-        LabelsSection(h, detail),
+        LabelsSection(h, detail, options.labels),
         ChecksSection(h, options.checks),
         CommentsSection(h, detail),
       ]

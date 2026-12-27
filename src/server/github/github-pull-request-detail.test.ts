@@ -93,6 +93,9 @@ const detailWith = (answer: GraphqlReplay, viewer: string | GitHubAuthUnavailabl
 const permissionsOf = (viewerPermission: string, flags: Readonly<Record<string, Schema.Json>>) =>
   detailWith(repositoryAnswer(detailNode(flags), { viewerPermission })).pipe(Effect.map(({ detail }) => detail.merge.viewerPermissions))
 
+const mayLabel = (permission: string) =>
+  detailWith(repositoryAnswer(detailNode(), { viewerPermission: permission })).pipe(Effect.map(({ detail }) => detail.viewerMayLabel))
+
 describe('GitHubStrategy.pullRequestDetail', () => {
   it.effect('asks GitHub for one pull request by owner, name and number', () =>
     Effect.gen(function* () {
@@ -145,6 +148,7 @@ describe('GitHubStrategy.pullRequestDetail', () => {
           defaultMergeMethod: 'squash',
           viewerPermissions: ['merge', 'ready', 'close', 'reopen'],
         },
+        viewerMayLabel: true,
       })
     }),
   )
@@ -250,6 +254,16 @@ describe('GitHubStrategy.pullRequestDetail', () => {
         'reopen',
       ])
       expect(yield* permissionsOf('ADMIN', { viewerCanUpdate: true, viewerCanClose: true, viewerCanReopen: true })).toContain('merge')
+    }),
+  )
+
+  it.effect('lets the viewer change labels with triage or write access, and not with read access', () =>
+    Effect.gen(function* () {
+      expect(yield* mayLabel('READ')).toBe(false)
+      expect(yield* mayLabel('TRIAGE')).toBe(true)
+      expect(yield* mayLabel('WRITE')).toBe(true)
+      expect(yield* mayLabel('MAINTAIN')).toBe(true)
+      expect(yield* mayLabel('ADMIN')).toBe(true)
     }),
   )
 

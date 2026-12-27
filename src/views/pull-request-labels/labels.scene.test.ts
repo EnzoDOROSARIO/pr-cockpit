@@ -1,0 +1,261 @@
+import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
+import { Locator } from '@effect/ui/testing'
+import { Dialog, DialogEvents } from '@effect/ui-kit'
+import { describe, expect, it } from '@effect/vitest'
+import { Effect } from 'effect'
+import type { LabelCandidatesOutput } from '../../contracts/pull-request-label-contracts.ts'
+import type { PullRequestLabelCandidate } from '../../domain/pull-request-labels.ts'
+import type { PullRequestDetailOverrides } from '../../testing/pull-request-fixtures.ts'
+import { makePullRequestDetail, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
+import { makeFoundChecksPage, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
+import { ChangePullRequestLabels, ReadPullRequestLabelCandidates } from './labels-commands.ts'
+import { PullRequestDetailPanel, ReadPullRequestDetail, ReadPullRequestPanelParams } from '../pull-request-detail/pull-request-detail-panel.ts'
+import { gotLabelsMessage, PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
+import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
+import { LabelMessage } from './labels-state.ts'
+import { LABEL_CHANGE_DISABLED_REASON, LABEL_PICKER_DIALOG_ID } from './labels-view.ts'
+
+const target = makePullRequestTarget(7)
+const detail = (overrides: PullRequestDetailOverrides = {}) =>
+  makePullRequestDetail({ number: 7, title: 'Add the merge queue', labels: [{ name: 'bug', color: 'd73a4a' }], ...overrides })
+
+const candidates = [
+  { name: 'area/web', color: '0000ff', description: 'The web area' },
+  { name: 'bug', color: 'd73a4a', description: null },
+  { name: 'good first issue', color: '00ff00', description: 'A small start' },
+  { name: '🎉 party', color: 'ff00ff', description: null },
+] as const
+
+const sceneOf = (pullRequest = detail()) =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(PullRequestDetailPanel, {})
+    s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
+    return settleDetailReads(s, { detail: makeFoundDetailPage(pullRequest), checks: makeFoundChecksPage([]) })
+  })
+
+type Scene = Effect.Success<ReturnType<typeof sceneOf>>
+
+const button = (name: string | RegExp) => HtmlLocator.role('button', { name })
+const popover = Locator.attr('data-pr-labels-popover')
+const searchbox = () => Locator.inside(popover, HtmlLocator.role('searchbox', { name: 'Search labels', hidden: true }))
+const option = (name: string) => Locator.inside(popover, Locator.attr('data-pr-label-option', name))
+const section = HtmlLocator.role('region', { name: 'Labels' })
+
+const found = (labels: ReadonlyArray<PullRequestLabelCandidate> = candidates, hasMore = false): LabelCandidatesOutput => ({
+  _tag: 'Found',
+  labels: [...labels],
+  hasMore,
+})
+
+const openPicker = (s: Scene, output: LabelCandidatesOutput = found()) => {
+  const opened = s
+    .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedOpen({ triggerId: LABEL_PICKER_DIALOG_ID }))
+    .expectExact(ReadPullRequestLabelCandidates.make({ pullRequest: target }))
+  return opened.resolve(ReadPullRequestLabelCandidates, gotLabelsMessage(LabelMessage.LoadedLabelCandidates({ pullRequest: target, output })))
+}
+
+describe('labels picker scene', () => {
+  it.effect('shows None when empty and a disabled Change labels trigger with its tooltip without triage access', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneOf(detail({ labels: [], viewerMayLabel: false }))
+      s.expect(Locator.inside(section, Locator.text('None', { exact: true }))).toExist()
+      s.expect(button('Change labels'))
+        .toHaveAttribute('aria-disabled', 'true')
+        .expect(button('Change labels'))
+        .toHaveAttribute('data-tip', LABEL_CHANGE_DISABLED_REASON)
+        .expect(popover)
+        .toBeAbsent()
+    }),
+  )
+
+  it.effect('opens on Change labels, shows four ghost rows while loading, then lists labels with descriptions and Applied marks', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneOf()
+      const opened = s
+        .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedOpen({ triggerId: LABEL_PICKER_DIALOG_ID }))
+        .expectExact(ReadPullRequestLabelCandidates.make({ pullRequest: target }))
+      opened.expect(Locator.attr('data-pr-labels-loading')).toExist()
+      const bars = opened.all(Locator.inside(Locator.attr('data-pr-labels-loading'), Locator.tag('span')))
+      expect(bars).toHaveLength(4)
+      const loaded = opened.resolve(
+        ReadPullRequestLabelCandidates,
+        gotLabelsMessage(LabelMessage.LoadedLabelCandidates({ pullRequest: target, output: found() })),
+      )
+      loaded
+        .expect(option('bug'))
+        .toHaveAttribute('aria-selected', 'true')
+        .expect(option('area/web'))
+        .toHaveText(/The web area/)
+        .expect(Locator.inside(option('bug'), HtmlLocator.role('img', { name: 'Applied', hidden: true })))
+        .toExist()
+        .expect(Locator.inside(option('area/web'), HtmlLocator.role('img', { name: 'Applied', hidden: true })))
+        .toBeAbsent()
+    }),
+  )
+
+  it.effect('shows the empty, no-match, unreadable and truncated states', () =>
+    Effect.gen(function* () {
+      const empty = yield* sceneOf(detail({ labels: [] }))
+      openPicker(empty, found([]))
+      empty.expect(Locator.inside(popover, Locator.text('This repository has no labels.'))).toExist()
+
+      const noMatch = yield* sceneOf()
+      openPicker(noMatch)
+      noMatch
+        .type(searchbox(), 'no such label')
+        .expect(Locator.inside(popover, Locator.text('No label matches that.')))
+        .toExist()
+
+      const unreadable = yield* sceneOf()
+      unreadable
+        .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedOpen({ triggerId: LABEL_PICKER_DIALOG_ID }))
+        .resolve(
+          ReadPullRequestLabelCandidates,
+          gotLabelsMessage(
+            LabelMessage.LoadedLabelCandidates({
+              pullRequest: target,
+              output: { _tag: 'ForgeRequestFailed', host: target.host, forgeName: 'GitHub', message: 'offline' },
+            }),
+          ),
+        )
+        .expect(Locator.inside(popover, Locator.text('The labels could not be read.')))
+        .toExist()
+
+      const truncated = yield* sceneOf()
+      openPicker(truncated, found(candidates, true))
+        .expect(Locator.inside(popover, Locator.text('This repository has more labels than are listed here. Apply the rest on the host.')))
+        .toExist()
+    }),
+  )
+
+  it.effect('searches names and descriptions ignoring accents and case, toggles rows while staying open, and toggles with Enter', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneOf(detail({ labels: [] }))
+      const opened = s.childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedOpen({ triggerId: LABEL_PICKER_DIALOG_ID }))
+      opened.resolve(
+        ReadPullRequestLabelCandidates,
+        gotLabelsMessage(
+          LabelMessage.LoadedLabelCandidates({
+            pullRequest: target,
+            output: found([
+              { name: 'area/web', color: '0000ff', description: 'Café and croissants' },
+              { name: '🎉 party', color: 'ff00ff', description: 'Ship it' },
+            ]),
+          }),
+        ),
+      )
+      opened.type(searchbox(), 'CAFE').expect(option('area/web')).toExist().expect(option('🎉 party')).toBeAbsent()
+      opened.click(option('area/web')).expect(popover).toExist()
+      opened
+        .expect(Locator.inside(option('area/web'), HtmlLocator.role('img', { name: 'Applied', hidden: true })))
+        .toExist()
+        .expect(option('area/web'))
+        .toHaveAttribute('aria-selected', 'true')
+      opened.type(searchbox(), 'ship').expect(option('🎉 party')).toExist().keydown(searchbox(), 'Enter')
+      opened
+        .expect(Locator.inside(option('🎉 party'), HtmlLocator.role('img', { name: 'Applied', hidden: true })))
+        .toExist()
+        .expect(popover)
+        .toExist()
+    }),
+  )
+
+  it.effect('closes with Escape and with a press outside, sending additions and removals chosen in the draft', () =>
+    Effect.gen(function* () {
+      const escapeChange = { add: ['good first issue'], remove: ['bug'] }
+      const escaped = yield* sceneOf()
+      openPicker(escaped)
+      escaped.click(option('good first issue')).click(option('bug'))
+      const escapedChange = escaped
+        .keydown(searchbox(), 'Escape')
+        .expect(popover)
+        .toBeAbsent()
+        .expectExact(ChangePullRequestLabels.make({ pullRequest: target, ...escapeChange }))
+        .resolve(
+          ChangePullRequestLabels,
+          gotLabelsMessage(LabelMessage.SucceededChangeLabels({ pullRequest: target, change: escapeChange, output: { _tag: 'Done' } })),
+        )
+      settleDetailReads(escapedChange, {
+        detail: makeFoundDetailPage(detail({ labels: [{ name: 'good first issue', color: '00ff00' }] })),
+        checks: makeFoundChecksPage([]),
+      })
+
+      const outsideChange = { add: ['area/web'], remove: [] }
+      const pressedOutside = yield* sceneOf()
+      openPicker(pressedOutside)
+      const outsideClosed = pressedOutside
+        .click(option('area/web'))
+        .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedClose({ reason: 'outside-press' }))
+        .expect(popover)
+        .toBeAbsent()
+        .expectExact(ChangePullRequestLabels.make({ pullRequest: target, ...outsideChange }))
+        .resolve(
+          ChangePullRequestLabels,
+          gotLabelsMessage(LabelMessage.SucceededChangeLabels({ pullRequest: target, change: outsideChange, output: { _tag: 'Done' } })),
+        )
+      settleDetailReads(outsideClosed, {
+        detail: makeFoundDetailPage(
+          detail({
+            labels: [
+              { name: 'area/web', color: '0000ff' },
+              { name: 'bug', color: 'd73a4a' },
+            ],
+          }),
+        ),
+        checks: makeFoundChecksPage([]),
+      })
+    }),
+  )
+
+  it.effect('sends nothing when nothing changed, and does not undo a label somebody else changed meanwhile', () =>
+    Effect.gen(function* () {
+      const unchanged = yield* sceneOf()
+      openPicker(unchanged)
+      unchanged.childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedClose({ reason: 'escape-key' }))
+      expect(unchanged.pending.some(entry => entry.command.name === 'pr-cockpit/ChangePullRequestLabels')).toBe(false)
+
+      const changedElsewhere = yield* sceneOf()
+      openPicker(changedElsewhere)
+      changedElsewhere
+        .click(option('bug'))
+        .subscription(`pull-request-detail-timer:"github.com/octo-org/octo-repo#7"`, PullRequestDetailPanelMessage.TickedDetailTimer())
+        .resolve(
+          ReadPullRequestDetail,
+          PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+            page: makeFoundDetailPage(detail({ labels: [] })),
+          }),
+        )
+        .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedClose({ reason: 'escape-key' }))
+      expect(changedElsewhere.pending.some(entry => entry.command.name === 'pr-cockpit/ChangePullRequestLabels')).toBe(false)
+    }),
+  )
+
+  it.effect('shows a partial failure, keeps the other changes, and re-reads the panel after the write', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneOf(detail({ labels: [] }))
+      openPicker(s)
+      s.click(option('bug')).click(option('good first issue')).keydown(searchbox(), 'Escape')
+      const change = { add: ['bug', 'good first issue'], remove: [] }
+      s.expectExact(ChangePullRequestLabels.make({ pullRequest: target, ...change })).resolve(
+        ChangePullRequestLabels,
+        gotLabelsMessage(
+          LabelMessage.SucceededChangeLabels({
+            pullRequest: target,
+            change,
+            output: { _tag: 'PartlyChanged', refused: [{ name: 'bug', change: 'add', message: 'Nope' }] },
+          }),
+        ),
+      )
+      s.expect(Locator.inside(section, HtmlLocator.role('alert'))).toHaveText(
+        /Could not put bug on.*The host refused it\. Check that you have triage access on this repository\./,
+      )
+      expect(s.pending.some(entry => entry.command.name === 'pr-cockpit/ReadPullRequestDetail')).toBe(true)
+      settleDetailReads(s, {
+        detail: makeFoundDetailPage(detail({ labels: [{ name: 'good first issue', color: '00ff00' }] })),
+        checks: makeFoundChecksPage([]),
+      })
+      s.expect(Locator.inside(section, Locator.attr('data-pull-request-label', 'good first issue'))).toExist()
+      s.expect(Locator.inside(section, Locator.attr('data-pull-request-label', 'bug'))).toBeAbsent()
+    }),
+  )
+})

@@ -10,6 +10,7 @@ import { makeGitHubStrategy } from './github/github-strategy.ts'
 import { layerPullRequestActions } from './pull-requests/pull-request-actions.ts'
 import { layerPullRequestDetails } from './pull-requests/pull-request-details.ts'
 import { layerPullRequestFilterChoices } from './pull-requests/pull-request-filter-choices.ts'
+import { layerPullRequestLabels } from './pull-requests/pull-request-labels.ts'
 import { layerPullRequestList } from './pull-requests/pull-request-list.ts'
 import { layerPullRequestReviews } from './pull-requests/pull-request-reviews.ts'
 import { layerPullRequestTextEdits } from './pull-requests/pull-request-text-edits.ts'
@@ -43,6 +44,7 @@ export const layerThreadLinks = Layer.mergeAll(layerThreadPullRequests, layerThr
 export const layerPrCockpitServer = Layer.mergeAll(
   layerPullRequestActions,
   layerPullRequestFilterChoices,
+  layerPullRequestLabels,
   layerPullRequestReviews,
   layerPullRequestTextEdits,
   layerPullRequestThreadStart,

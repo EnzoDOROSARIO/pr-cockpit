@@ -21,6 +21,7 @@ import { prCockpitPullRequestsChangedImage, prCockpitPullRequestsImage } from '.
 import { prCockpitPullRequestsTimeline } from './contracts/pull-request-timeline-contract.ts'
 import { prCockpitPullRequestsFileText } from './contracts/pull-request-file-text-contract.ts'
 import { prCockpitPullRequestsFileDiff } from './contracts/pull-request-file-diff-contract.ts'
+import { prCockpitPullRequestsChangeLabels, prCockpitPullRequestsLabelCandidates } from './contracts/pull-request-label-contracts.ts'
 import { prCockpitPullRequestsLinkedThreads } from './contracts/pull-request-linked-threads-contract.ts'
 import { prCockpitPullRequestsList } from './contracts/pull-request-list-contract.ts'
 import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } from './contracts/pull-request-refresh-contracts.ts'
@@ -45,6 +46,7 @@ import type { DiskFolders } from './server/projects/project-directory.ts'
 import { PullRequestActions } from './server/pull-requests/pull-request-actions.ts'
 import { PullRequestDetails } from './server/pull-requests/pull-request-details.ts'
 import { PullRequestFilterChoices } from './server/pull-requests/pull-request-filter-choices.ts'
+import { PullRequestLabels } from './server/pull-requests/pull-request-labels.ts'
 import { readPullRequestChangedImage } from './server/pull-requests/pull-request-changed-image.ts'
 import { readPullRequestFileText } from './server/pull-requests/pull-request-file-text.ts'
 import { readPullRequestFileDiff } from './server/pull-requests/pull-request-file-diff.ts'
@@ -107,6 +109,7 @@ export default definePlugin({
     const refetchSignals = Context.get(services, RefetchSignals)
     const pullRequestDetails = Context.get(services, PullRequestDetails)
     const pullRequestFilterChoices = Context.get(services, PullRequestFilterChoices)
+    const pullRequestLabels = Context.get(services, PullRequestLabels)
     const pullRequestActions = Context.get(services, PullRequestActions)
     const pullRequestReviews = Context.get(services, PullRequestReviews)
     const pullRequestTextEdits = Context.get(services, PullRequestTextEdits)
@@ -130,6 +133,8 @@ export default definePlugin({
       }),
       contribute(prCockpitReviewRequestCount).impl({ name: 'pr-cockpit', run: () => withCallerProjects(disk, pullRequestList.reviewRequestCount) }),
       contribute(prCockpitPullRequestsDetail).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.detail(input) }),
+      contribute(prCockpitPullRequestsLabelCandidates).impl({ name: 'pr-cockpit', run: input => pullRequestLabels.labelCandidates(input) }),
+      contribute(prCockpitPullRequestsChangeLabels).impl({ name: 'pr-cockpit', run: input => pullRequestLabels.changeLabels(input) }),
       contribute(prCockpitPullRequestsChecks).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.checks(input) }),
       contribute(prCockpitPullRequestsFiles).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.files(input) }),
       contribute(prCockpitPullRequestsCommits).impl({ name: 'pr-cockpit', run: input => pullRequestDetails.commits(input) }),

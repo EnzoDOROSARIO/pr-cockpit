@@ -15,6 +15,7 @@ import { LoadedDiffMessage } from './loaded-diff-message.ts'
 import { HandoffMessage } from '../pull-request-handoff/handoff-message.ts'
 import { CommitsMessage } from '../pull-request-commits/commits-message.ts'
 import { ConversationMessage } from '../pull-request-conversation/conversation-message.ts'
+import { LabelMessage } from '../pull-request-labels/labels-state.ts'
 import { ReactorMessage } from '../pull-request-reactors/reactor-state.ts'
 import { TitleEditMessage } from './pull-request-title-edit.ts'
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
@@ -76,6 +77,7 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   ClickedRetryTimeline: {},
   ClickedTimelineCommit: { sha: Schema.String },
   GotReviewMessage: { message: ReviewMessage },
+  GotLabelsMessage: { message: LabelMessage },
   GotReactorMessage: { message: ReactorMessage },
   GotTitleEditMessage: { message: TitleEditMessage },
   GotHandoffMessage: { message: HandoffMessage },
@@ -154,6 +156,7 @@ export const gotReactorMessage = (message: ReactorMessage) => PullRequestDetailP
 
 export const gotTitleEditMessage = (message: TitleEditMessage) => PullRequestDetailPanelMessage.GotTitleEditMessage({ message })
 
+export const gotLabelsMessage = (message: LabelMessage) => PullRequestDetailPanelMessage.GotLabelsMessage({ message })
 export const gotChangedImageMessage = (message: ChangedImageMessage) => PullRequestDetailPanelMessage.GotChangedImageMessage({ message })
 
 export const gotPatchExpansionMessage = (message: PatchExpansionMessage) => PullRequestDetailPanelMessage.GotPatchExpansionMessage({ message })

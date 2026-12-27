@@ -137,6 +137,9 @@ import {
   startCommitsListRead,
 } from '../pull-request-commits/commits-state.ts'
 import { KeepDiffSettings } from './diff-settings-commands.ts'
+import { ChangePullRequestLabels, ReadPullRequestLabelCandidates } from '../pull-request-labels/labels-commands.ts'
+import { initialLabelsState, labelsAfter, PullRequestLabelsState } from '../pull-request-labels/labels-state.ts'
+import type { LabelMessage } from '../pull-request-labels/labels-state.ts'
 import { ReadPullRequestReactors } from '../pull-request-reactors/reactor-commands.ts'
 import {
   initialReactorsState,
@@ -772,6 +775,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   timelineAnswered: Schema.Boolean,
   reactors: ReactorsState,
   review: PullRequestReviewState,
+  labels: PullRequestLabelsState,
   linkedThreads: RemoteAnswer(PullRequestLinkedThreadsOutput, PullRequestLinkedThreadsUnreadable),
   handoff: PullRequestHandoffState,
 })
@@ -811,6 +815,8 @@ type PullRequestPanelCommands =
   | RestoreReviewDrafts
   | ChangeConversationChoice
   | WritePullRequestReview
+  | ReadPullRequestLabelCandidates
+  | ChangePullRequestLabels
   | ReadReviewThreadComments
   | FindPullRequestReviewers
   | WaitWritingCompletion
@@ -921,6 +927,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
           threadStart: idleThreadStart,
           handoff: idleHandoffState,
         }),
+    labels: initialLabelsState,
     review: resetQuickApproval(sameTarget ? $.model.review : { ...$.model.review, discardQuestion: null, writing: noWritingState, closeReopen: null }),
   })
   const step = target === null ? restored : seedViewedFolds(startViewedReadWhenShown(readPullRequestAgain(restored, target), target))
@@ -3599,6 +3606,27 @@ const reactorSignaturesOf = (model: Pick<PullRequestDetailPanelModel, 'activity'
   return page?.answer._tag === 'Found' ? reactorSignaturesOfActivity(page.answer.activity, model.review) : {}
 }
 
+const labelsMessageReceived = PullRequestDetailPanelDef.update('GotLabelsMessage', ($, { message }: { readonly message: LabelMessage }) => {
+  const { target } = $.model
+  const detail = foundDetailOf(latestValueOf($.model.detail))
+  const stepped = labelsAfter($.model.labels, message, { pullRequest: target, labels: detail?.labels ?? [] })
+  let next: PullRequestDetailPanelStep = $.evolve({ labels: stepped.state })
+  if (stepped.readCandidates && target !== null) {
+    next = next.run(ReadPullRequestLabelCandidates.make({ pullRequest: target }))
+  }
+  if (stepped.change !== null && target !== null) {
+    next = next.run(ChangePullRequestLabels.make({ pullRequest: target, ...stepped.change }))
+  }
+  if (
+    (message._tag === 'SucceededChangeLabels' || message._tag === 'FailedChangeLabels') &&
+    target !== null &&
+    samePullRequestTarget(message.pullRequest, target)
+  ) {
+    next = readPullRequestAgain(next, target)
+  }
+  return next
+})
+
 const reactorMessageReceived = PullRequestDetailPanelDef.update('GotReactorMessage', ($, { message }) => {
   const { target } = $.model
   if (target === null) {
@@ -3899,6 +3927,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       activity: notAskedAnswer,
       timeline: initialTimelineState,
       reactors: initialReactorsState,
+      labels: initialLabelsState,
       timelineAnswered: false,
       review: initialReviewState,
       linkedThreads: notAskedAnswer,
@@ -4046,6 +4075,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       return advanceRemarkArrival(normal, { _tag: 'ActivityFailed', message: failure.message })
     },
     GotReviewMessage: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(gotReviewMessage($, message))),
+    GotLabelsMessage: labelsMessageReceived,
     GotReactorMessage: reactorMessageReceived,
     GotTitleEditMessage: titleEditMessageReceived,
     GotHandoffMessage: ($, { message }) => gotHandoffMessage($, message),
@@ -4234,6 +4264,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           reactors: model.reactors,
           review: model.review,
           reviewFacts: reviewFactsOf(model),
+          labels: model.labels,
           newestHeadSha: model.newestHead?.sha ?? null,
           linkedThreads: linkedThreadsOf(model.linkedThreads),
           refreshing: model.refreshing,
@@ -4284,6 +4315,8 @@ export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
       RestoreReviewDrafts.layer,
       ChangeConversationChoice.layer,
       WritePullRequestReview.layer,
+      ReadPullRequestLabelCandidates.layer,
+      ChangePullRequestLabels.layer,
       ReadReviewThreadComments.layer,
       FindPullRequestReviewers.layer,
       WaitWritingCompletion.layer,

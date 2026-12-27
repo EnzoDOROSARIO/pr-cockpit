@@ -7,6 +7,8 @@ import type { ForgeRateLimitsShape } from '../server/forge/forge-rate-limits.ts'
 import { ForgeRegistry, makeForgeRegistry } from '../server/forge/forge-registry.ts'
 import { layerPullRequestActions, PullRequestActions } from '../server/pull-requests/pull-request-actions.ts'
 import type { PullRequestActionsShape } from '../server/pull-requests/pull-request-actions.ts'
+import { layerPullRequestLabels, PullRequestLabels } from '../server/pull-requests/pull-request-labels.ts'
+import type { PullRequestLabelsShape } from '../server/pull-requests/pull-request-labels.ts'
 import { layerPullRequestReviews, PullRequestReviews } from '../server/pull-requests/pull-request-reviews.ts'
 import type { PullRequestReviewsShape } from '../server/pull-requests/pull-request-reviews.ts'
 import { layerPullRequestTextEdits, PullRequestTextEdits } from '../server/pull-requests/pull-request-text-edits.ts'
@@ -46,6 +48,7 @@ export interface ThreadLinksTestServer {
   readonly sweep: ThreadLinkSweepShape
   readonly store: ThreadPullRequestLinkStoreShape
   readonly details: PullRequestDetailsShape
+  readonly labels: PullRequestLabelsShape
   readonly actions: PullRequestActionsShape
   readonly reviews: PullRequestReviewsShape
   readonly textEdits: PullRequestTextEditsShape
@@ -79,7 +82,7 @@ export const makeThreadLinksTestServer = (options: ThreadLinksTestServerOptions)
       layerForgeRateLimits,
     )
     const services = yield* Layer.build(
-      Layer.mergeAll(layerPullRequestActions, layerPullRequestReviews, layerPullRequestTextEdits, layerPullRequestThreadStart).pipe(
+      Layer.mergeAll(layerPullRequestActions, layerPullRequestLabels, layerPullRequestReviews, layerPullRequestTextEdits, layerPullRequestThreadStart).pipe(
         Layer.provideMerge(layerThreadLinks),
         Layer.orDie,
         Layer.provideMerge(layerPullRequestDetails),
@@ -94,6 +97,7 @@ export const makeThreadLinksTestServer = (options: ThreadLinksTestServerOptions)
       sweep: Context.get(services, ThreadLinkSweep),
       store: Context.get(services, ThreadPullRequestLinkStore),
       details: Context.get(services, PullRequestDetails),
+      labels: Context.get(services, PullRequestLabels),
       actions: Context.get(services, PullRequestActions),
       reviews: Context.get(services, PullRequestReviews),
       textEdits: Context.get(services, PullRequestTextEdits),

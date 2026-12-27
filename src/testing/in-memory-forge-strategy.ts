@@ -35,6 +35,8 @@ import type {
   PullRequestImageRef,
   PullRequestImageText,
 } from '../domain/pull-request-image.ts'
+import { pullRequestLabelsChangeRefusal } from '../domain/pull-request-labels.ts'
+import type { ChangeLabelsResult, PullRequestLabelCandidate, PullRequestLabelsChange } from '../domain/pull-request-labels.ts'
 import { pullRequestReviewWriteRefusal } from '../domain/pull-request-review.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidate } from '../domain/pull-request-review.ts'
 import { matchesMention, referenceNumberFor, withoutGitHubSearchSyntax } from '../domain/writing-completion.ts'
@@ -125,6 +127,9 @@ export interface InMemoryForgeOptions {
     readonly mergeBaseSha: string | null
   }>
   readonly reviewerCandidates?: ReadonlyArray<ReviewerCandidate>
+  readonly labelCandidates?: ReadonlyArray<PullRequestLabelCandidate>
+  readonly labelsHasMore?: boolean
+  readonly failLabelCandidates?: (pullRequest: PullRequestTarget) => ForgeError | undefined
   readonly writingPeople?: ReadonlyArray<MentionSuggestion>
   readonly writingReferences?: ReadonlyArray<ReferenceSuggestion & { readonly updatedAt?: number }>
   readonly failWritingCompletion?: (request: { readonly kind: CompletionKind; readonly search: string }) => ForgeError | undefined
@@ -172,6 +177,11 @@ export interface InMemoryActivityRead {
   readonly continued: boolean
 }
 
+export interface InMemoryLabelChangeRun {
+  readonly pullRequest: PullRequestTarget
+  readonly change: PullRequestLabelsChange
+}
+
 export interface InMemoryFileTextRead {
   readonly pullRequest: PullRequestTarget
   readonly request: PullRequestFileTextRequest
@@ -204,6 +214,9 @@ export interface InMemoryForgeStrategy {
   readonly activityReads: () => ReadonlyArray<PullRequestTarget>
   readonly activityRequests: () => ReadonlyArray<InMemoryActivityRead>
   readonly reactorReads: () => ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly subjectId: string | null }>
+  readonly labelCandidateReads: () => ReadonlyArray<PullRequestTarget>
+  readonly labelChangeRuns: () => ReadonlyArray<InMemoryLabelChangeRun>
+  readonly answerNextChangeLabels: (answer: ChangeLabelsResult | ForgeError) => void
   readonly reviewWrites: () => ReadonlyArray<InMemoryReviewWrite>
   readonly answerNextReviewWrite: (answer: PullRequestReviewResult | ForgeError) => void
   readonly textEdits: () => ReadonlyArray<InMemoryTextEdit>
@@ -384,6 +397,56 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     Effect.suspend(() => {
       detailReads.push(pullRequest)
       return findDetail(pullRequest)
+    })
+
+  const labelCandidateReads: Array<PullRequestTarget> = []
+  const labelChangeRuns: Array<InMemoryLabelChangeRun> = []
+  let nextChangeLabelsAnswer: ChangeLabelsResult | ForgeError | undefined
+  const labelCatalog: ReadonlyArray<PullRequestLabelCandidate> = options.labelCandidates ?? []
+
+  const labelCandidates = (pullRequest: PullRequestTarget) =>
+    Effect.suspend(() => {
+      labelCandidateReads.push(pullRequest)
+      const failure = options.failLabelCandidates?.(pullRequest)
+      if (failure !== undefined) {
+        return Effect.fail(failure)
+      }
+      return Effect.map(findDetail(pullRequest), detail => {
+        const listedNames = new Set(labelCatalog.map(label => label.name))
+        const missing = detail.labels.filter(label => !listedNames.has(label.name)).map(label => ({ name: label.name, color: label.color, description: null }))
+        return { labels: [...missing, ...labelCatalog], hasMore: options.labelsHasMore === true }
+      })
+    })
+
+  const changeLabels = (
+    pullRequest: PullRequestTarget,
+    change: PullRequestLabelsChange,
+  ): Effect.Effect<ChangeLabelsResult, ForgeError | ForgePullRequestNotFound> =>
+    Effect.suspend(() => {
+      labelChangeRuns.push({ pullRequest, change })
+      const scripted = nextChangeLabelsAnswer
+      nextChangeLabelsAnswer = undefined
+      if (scripted !== undefined) {
+        return scripted._tag === 'ForgeSignInRequired' || scripted._tag === 'ForgeRequestFailed' ? Effect.fail(scripted) : Effect.succeed(scripted)
+      }
+      return Effect.map(findDetail(pullRequest), (detail): ChangeLabelsResult => {
+        const refusal = pullRequestLabelsChangeRefusal({ viewerMayLabel: detail.viewerMayLabel, forgeName, number: detail.number })
+        if (refusal !== null) {
+          return { _tag: 'NotPermitted', message: refusal }
+        }
+        const labels = new Map(detail.labels.map(label => [label.name, label]))
+        const catalog = new Map(labelCatalog.map(label => [label.name, label]))
+        for (const name of change.add) {
+          if (!labels.has(name)) {
+            labels.set(name, { name, color: catalog.get(name)?.color ?? '000000' })
+          }
+        }
+        for (const name of change.remove) {
+          labels.delete(name)
+        }
+        details.set(pullRequestTargetKey(pullRequestTargetOf(detail)), { ...detail, labels: [...labels.values()] })
+        return { _tag: 'Done' }
+      })
     })
 
   const pullRequestChecks = (pullRequest: PullRequestTarget) =>
@@ -959,6 +1022,8 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     listPullRequests,
     pullRequestFilterOptions,
     pullRequestDetail,
+    labelCandidates,
+    changeLabels,
     pullRequestChecks,
     pullRequestFiles,
     pullRequestCommits,
@@ -1009,6 +1074,11 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     activityReads: () => [...activityReads],
     activityRequests: () => [...activityRequests],
     reactorReads: () => [...reactorReads],
+    labelCandidateReads: () => [...labelCandidateReads],
+    labelChangeRuns: () => [...labelChangeRuns],
+    answerNextChangeLabels: answer => {
+      nextChangeLabelsAnswer = answer
+    },
     reviewWrites: () => [...reviewWrites],
     answerNextReviewWrite: answer => {
       nextReviewWriteAnswer = answer

@@ -14,6 +14,7 @@ import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import type { PullRequestFiles, PullRequestFilesReadRequest } from '../../domain/pull-request-files.ts'
 import type { PullRequestFilterOptionKind, PullRequestFilterOptions } from '../../domain/pull-request-filter-options.ts'
 import type { PullRequestFilters } from '../../domain/pull-request-filters.ts'
+import type { ChangeLabelsResult, PullRequestLabelCandidates, PullRequestLabelsChange } from '../../domain/pull-request-labels.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidates } from '../../domain/pull-request-review.ts'
 import type { CompletionKind, WritingCompletion } from '../../domain/writing-completion.ts'
 import type { PullRequestTimeline } from '../../domain/pull-request-timeline.ts'
@@ -148,6 +149,11 @@ export interface ForgeStrategy {
   readonly listPullRequests: (request: PullRequestSearchRequest) => Effect.Effect<PullRequestSearchPage, ForgeError>
   readonly pullRequestFilterOptions: (request: PullRequestFilterOptionsRequest) => Effect.Effect<PullRequestFilterOptionsAnswer, ForgeError>
   readonly pullRequestDetail: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestDetail, ForgeError | ForgePullRequestNotFound>
+  readonly labelCandidates: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestLabelCandidates, ForgeError | ForgePullRequestNotFound>
+  readonly changeLabels: (
+    pullRequest: PullRequestTarget,
+    change: PullRequestLabelsChange,
+  ) => Effect.Effect<ChangeLabelsResult, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestChecks: (pullRequest: PullRequestTarget) => Effect.Effect<PullRequestChecks, ForgeError | ForgePullRequestNotFound>
   readonly pullRequestFiles: (
     pullRequest: PullRequestTarget,

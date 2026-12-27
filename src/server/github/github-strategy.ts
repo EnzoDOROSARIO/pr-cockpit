@@ -16,6 +16,7 @@ import type { PullRequestFileTextRequest } from '../../domain/pull-request-file-
 import type { PullRequestFileDiffRequest } from '../../domain/pull-request-file-diff.ts'
 import { pullRequestReviewWriteRefusal } from '../../domain/pull-request-review.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
+import type { ChangeLabelsResult, LabelChangeRefusal } from '../../domain/pull-request-labels.ts'
 import type { PullRequestFileViewedWrite, PullRequestViewedFilesReadRequest } from '../../domain/pull-request-viewed-files.ts'
 import type { PullRequestCommitFilesReadRequest } from '../../domain/pull-request-commits.ts'
 import type { PullRequestTextEdit, PullRequestTextEditResult } from '../../domain/pull-request-text-edit.ts'
@@ -87,6 +88,13 @@ import {
   toPullRequestRemarkReactors,
 } from './github-pull-request-reactors.ts'
 import { GITHUB_PULL_REQUEST_DETAIL_QUERY, GitHubPullRequestDetailData, toPullRequestDetail } from './github-pull-request-detail.ts'
+import {
+  GITHUB_LABEL_CANDIDATES_QUERY,
+  GitHubLabelCandidatesData,
+  gitHubAddLabelsRequest,
+  gitHubRemoveLabelRequest,
+  toPullRequestLabelCandidates,
+} from './github-pull-request-labels.ts'
 import {
   GITHUB_FILTER_OPTIONS_REPOSITORY_LIMIT,
   GitHubAuthorOptionsData,
@@ -218,6 +226,7 @@ const decodeSearchData = Schema.decodeUnknownEffect(GitHubPullRequestSearchData)
 const decodeAuthorOptionsData = Schema.decodeUnknownEffect(GitHubAuthorOptionsData)
 const decodeLabelOptionsData = Schema.decodeUnknownEffect(GitHubLabelOptionsData)
 const decodeDetailData = Schema.decodeUnknownEffect(GitHubPullRequestDetailData)
+const decodeLabelCandidatesData = Schema.decodeUnknownEffect(GitHubLabelCandidatesData)
 const decodeChecksData = Schema.decodeUnknownEffect(GitHubPullRequestChecksData)
 const decodeFilesPage = Schema.decodeUnknownEffect(GitHubPullRequestFilesPage)
 const decodeForkParentData = Schema.decodeUnknownEffect(GitHubForkParentData)
@@ -467,6 +476,71 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
       return yield* missingPullRequest(pullRequest, response)
     }
     return toPullRequestDetail(repository, repository.pullRequest, { host, viewerLogin: login, searchedReviewRequests: false })
+  })
+
+  const labelCandidates = Effect.fn('GitHubStrategy.labelCandidates')(function* (pullRequest: PullRequestTarget) {
+    const { owner, name } = repositoryOfTarget(pullRequest)
+    const response = yield* runReadQuery(GITHUB_LABEL_CANDIDATES_QUERY, { owner, name, number: pullRequest.number })
+    const data = yield* decodeLabelCandidatesData(response.data).pipe(Effect.mapError(error => unreadableAnswer('labels', response, error.message)))
+    const repository = data.repository
+    if (repository === null || repository.pullRequest === null) {
+      return yield* missingPullRequest(pullRequest, response)
+    }
+    return toPullRequestLabelCandidates(repository)
+  })
+
+  const changeLabels = Effect.fn('GitHubStrategy.changeLabels')(function* (
+    pullRequest: PullRequestTarget,
+    change: { readonly add: ReadonlyArray<string>; readonly remove: ReadonlyArray<string> },
+  ) {
+    const refused: Array<LabelChangeRefusal> = []
+    if (change.add.length > 0) {
+      const sent = yield* Effect.result(port.rest(gitHubAddLabelsRequest(pullRequest, change.add)))
+      if (sent._tag === 'Failure') {
+        const error = sent.failure
+        if (error._tag === 'GitHubAuthUnavailable') {
+          return yield* toForgeError(error)
+        }
+        const message = error.refusal ?? error.message
+        if (error.status === 401 || error.status === 403) {
+          return { _tag: 'NotPermitted', message } satisfies ChangeLabelsResult
+        }
+        if (error.status === 404) {
+          return yield* new ForgePullRequestNotFound({
+            pullRequest,
+            message: `GitHub shows no pull request ${host}/${pullRequest.repository}#${pullRequest.number}: ${message}`,
+          })
+        }
+        if (error.status !== null && error.status >= 400 && error.status < 500) {
+          return { _tag: 'Blocked', message } satisfies ChangeLabelsResult
+        }
+        return yield* new ForgeRequestFailed({
+          host,
+          message: unconfirmedMessage(pullRequest, `putting ${change.add.join(', ')} on`, error),
+        })
+      }
+    }
+    for (const name of change.remove) {
+      const sent = yield* Effect.result(port.rest(gitHubRemoveLabelRequest(pullRequest, name)))
+      if (sent._tag === 'Success') {
+        continue
+      }
+      const error = sent.failure
+      if (error._tag === 'GitHubAuthUnavailable') {
+        return yield* toForgeError(error)
+      }
+      if (error.status === 404) {
+        continue
+      }
+      if (error.status === null || error.status >= 500) {
+        return yield* new ForgeRequestFailed({
+          host,
+          message: unconfirmedMessage(pullRequest, `taking ${name} off`, error),
+        })
+      }
+      refused.push({ name, change: 'remove', message: error.refusal ?? error.message })
+    }
+    return refused.length === 0 ? ({ _tag: 'Done' } satisfies ChangeLabelsResult) : ({ _tag: 'PartlyChanged', refused } satisfies ChangeLabelsResult)
   })
 
   const pullRequestChecks = Effect.fn('GitHubStrategy.pullRequestChecks')(function* (pullRequest: PullRequestTarget) {
@@ -1160,6 +1234,8 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     listPullRequests,
     pullRequestFilterOptions,
     pullRequestDetail,
+    labelCandidates,
+    changeLabels,
     pullRequestChecks,
     pullRequestFiles,
     pullRequestCommits,

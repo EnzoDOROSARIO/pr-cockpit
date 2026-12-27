@@ -6148,6 +6148,110 @@
           "test": "keeps a save identity unique across leaving and returning to a pull request"
         }
       ]
+    },
+    {
+      "id": "change-pull-request-labels",
+      "title": "Change the labels of a pull request",
+      "summary": "The Labels part of a pull request’s summary shows its chips or None and a Change labels trigger with the tag icon; without triage access or write on the repository the trigger is aria-disabled with the tooltip Changing labels needs triage access on this repository. The label picker lists the repository’s first 100 labels sorted by name, with applied labels missing from that page first so they stay removable, with spaces, slashes and emoji kept; it offers search across names and descriptions ignoring accents and case, rows with colour dot, name, description and an Applied mark, a four-row loading skeleton, empty, no-match, unreadable and truncated states, and toggles a draft without closing so arrow keys move the highlight, Enter toggles it and Escape or a press outside closes the picker. On close only the differences from the pull request’s latest labels are sent, additions first then removals, nothing when the draft changes nothing, and a host change made meanwhile is neither resent nor undone. Failures say Could not put X on or Could not take X off with the host-refused hint while the rest of the batch stays, and the panel reads the pull request again after the write. The changeLabels mutation checks triage or write access on a fresh read, calls the write announcement, refuses without permission, reports partly changed labels when only part landed, and GitHub adds labels in one POST and removes them one encoded DELETE at a time, treating a 404 removal as already off, creating no labels.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.labelCandidates", "prCockpit.pullRequests.changeLabels"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/domain/pull-request-labels.test.ts",
+          "test": "diffs a draft against the latest host labels, so changes made meanwhile are neither resent nor undone"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/pull-request-labels.test.ts",
+          "test": "matches label names and descriptions ignoring accents and case, keeping spaces, slashes and emoji"
+        },
+        {
+          "kind": "unit",
+          "file": "src/domain/pull-request-labels.test.ts",
+          "test": "refuses label changes without triage access or more"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-labels.test.ts",
+          "test": "keeps names with spaces, slash and emoji, puts applied labels missing from the repository page first, and reports hasMore"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-labels.test.ts",
+          "test": "adds labels together first, then takes each label off one at a time with its name encoded"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-labels.test.ts",
+          "test": "sends nothing when nothing changed, and treats a 404 on a removal as already off"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-labels.test.ts",
+          "test": "answers not permitted when GitHub forbids the addition and blocked when it rejects it"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-labels.test.ts",
+          "test": "keeps the other changes of the batch when one removal is refused"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-labels.test.ts",
+          "test": "adds and removes labels, reads the pull request fresh afterwards and tells every open view to read again"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-labels.test.ts",
+          "test": "refuses without triage access before asking the forge to write, and still reads again"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-labels.test.ts",
+          "test": "answers a refused part of the change, a blocked one and a lost answer as the forge answered them"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-labels/labels-state.test.ts",
+          "test": "closes with additions and removals compared with the latest labels of the pull request"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-labels/labels.scene.test.ts",
+          "test": "shows None when empty and a disabled Change labels trigger with its tooltip without triage access"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-labels/labels.scene.test.ts",
+          "test": "opens on Change labels, shows four ghost rows while loading, then lists labels with descriptions and Applied marks"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-labels/labels.scene.test.ts",
+          "test": "shows the empty, no-match, unreadable and truncated states"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-labels/labels.scene.test.ts",
+          "test": "searches names and descriptions ignoring accents and case, toggles rows while staying open, and toggles with Enter"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-labels/labels.scene.test.ts",
+          "test": "closes with Escape and with a press outside, sending additions and removals chosen in the draft"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-labels/labels.scene.test.ts",
+          "test": "sends nothing when nothing changed, and does not undo a label somebody else changed meanwhile"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-labels/labels.scene.test.ts",
+          "test": "shows a partial failure, keeps the other changes, and re-reads the panel after the write"
+        }
+      ]
     }
   ]
 }

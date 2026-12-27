@@ -38,5 +38,6 @@ export const PullRequestDetail = Schema.Struct({
   mergedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   closedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   merge: PullRequestMergeFacts,
+  viewerMayLabel: Schema.Boolean,
 })
 export type PullRequestDetail = typeof PullRequestDetail.Type
