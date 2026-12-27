@@ -19,6 +19,7 @@ import { prCockpitPullRequestsReactors } from './contracts/pull-request-reactors
 import { prCockpitPullRequestsReviewerCandidates, prCockpitPullRequestsWriteReview } from './contracts/pull-request-review-contracts.ts'
 import { prCockpitPullRequestsWritingCompletion } from './contracts/writing-completion-contract.ts'
 import { prCockpitPullRequestsStartThread } from './contracts/pull-request-start-thread-contract.ts'
+import { prCockpitPullRequestsEditText } from './contracts/pull-request-text-edit-contract.ts'
 import { prCockpitPullRequestsSetFileViewed, prCockpitPullRequestsViewedFiles } from './contracts/pull-request-viewed-files-contract.ts'
 import { prCockpitReviewRequestCount } from './contracts/review-request-count-contract.ts'
 import {
@@ -82,6 +83,11 @@ export const prCockpitViewExposures: ReadonlyArray<ViewExposure> = [
     _tag: 'View',
     operation: prCockpitPullRequestsRunAction.id,
     reason: 'The PR Cockpit Ready for review and Merge buttons, pressed by a person; never an agent tool, so no agent merges through it.',
+  },
+  {
+    _tag: 'View',
+    operation: prCockpitPullRequestsEditText.id,
+    reason: 'The PR Cockpit title and description edit forms, pressed by a person; never an agent tool, so no agent edits a title or description through it.',
   },
   {
     _tag: 'View',

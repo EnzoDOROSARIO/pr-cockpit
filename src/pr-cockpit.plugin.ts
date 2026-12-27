@@ -27,6 +27,7 @@ import { prCockpitPullRequestsInvalidate, prCockpitPullRequestsRefetchSignals } 
 import { prCockpitPullRequestsReviewerCandidates, prCockpitPullRequestsWriteReview } from './contracts/pull-request-review-contracts.ts'
 import { prCockpitPullRequestsWritingCompletion } from './contracts/writing-completion-contract.ts'
 import { prCockpitPullRequestsStartThread } from './contracts/pull-request-start-thread-contract.ts'
+import { prCockpitPullRequestsEditText } from './contracts/pull-request-text-edit-contract.ts'
 import { prCockpitPullRequestsSetFileViewed, prCockpitPullRequestsViewedFiles } from './contracts/pull-request-viewed-files-contract.ts'
 import { prCockpitReviewRequestCount } from './contracts/review-request-count-contract.ts'
 import {
@@ -51,6 +52,7 @@ import { readPullRequestImage } from './server/pull-requests/pull-request-image.
 import { readWritingCompletion } from './server/pull-requests/writing-completion.ts'
 import { PullRequestList } from './server/pull-requests/pull-request-list.ts'
 import { PullRequestReviews } from './server/pull-requests/pull-request-reviews.ts'
+import { PullRequestTextEdits } from './server/pull-requests/pull-request-text-edits.ts'
 import { PullRequestThreadStart } from './server/pull-requests/pull-request-thread-start.ts'
 import { PullRequestViewedFiles } from './server/pull-requests/pull-request-viewed-files.ts'
 import { RefetchSignals } from './server/pull-requests/refetch-signals.ts'
@@ -107,6 +109,7 @@ export default definePlugin({
     const pullRequestFilterChoices = Context.get(services, PullRequestFilterChoices)
     const pullRequestActions = Context.get(services, PullRequestActions)
     const pullRequestReviews = Context.get(services, PullRequestReviews)
+    const pullRequestTextEdits = Context.get(services, PullRequestTextEdits)
     const pullRequestViewedFiles = Context.get(services, PullRequestViewedFiles)
     const threadPullRequests = Context.get(services, ThreadPullRequests)
     const threadLinkSweep = Context.get(services, ThreadLinkSweep)
@@ -144,6 +147,7 @@ export default definePlugin({
       contribute(prCockpitPullRequestsReviewerCandidates).impl({ name: 'pr-cockpit', run: input => pullRequestReviews.reviewerCandidates(input) }),
       contribute(prCockpitPullRequestsWritingCompletion).impl({ name: 'pr-cockpit', run: input => readWritingCompletion(registry, input) }),
       contribute(prCockpitPullRequestsWriteReview).impl({ name: 'pr-cockpit', run: input => pullRequestReviews.write(input) }),
+      contribute(prCockpitPullRequestsEditText).impl({ name: 'pr-cockpit', run: input => pullRequestTextEdits.edit(input) }),
       contribute(prCockpitPullRequestsRunAction).impl({ name: 'pr-cockpit', run: input => pullRequestActions.run(input) }),
       contribute(prCockpitPullRequestsLinkedThreads).impl({
         name: 'pr-cockpit',

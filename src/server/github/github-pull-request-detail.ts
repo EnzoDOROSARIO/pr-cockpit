@@ -169,6 +169,7 @@ export const toPullRequestDetail = (
 ): PullRequestDetail => ({
   ...toPullRequestListEntry(pullRequest, context),
   body: pullRequest.body,
+  viewerMayEdit: pullRequest.viewerCanUpdate,
   reviewers: reviewersOf(pullRequest),
   commentCount: pullRequest.comments.totalCount,
   commitCount: pullRequest.commits.totalCount,

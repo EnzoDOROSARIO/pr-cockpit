@@ -3,6 +3,7 @@ import { Effect } from 'effect'
 import type { ForgeAction } from '../../domain/forge-capabilities.ts'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
+import type { PullRequestTextEdit } from '../../domain/pull-request-text-edit.ts'
 import type { PullRequestFileViewedWrite } from '../../domain/pull-request-viewed-files.ts'
 import type { PullRequestState } from '../../domain/pull-request.ts'
 import { makePng } from '../../testing/image-fixtures.ts'
@@ -505,6 +506,55 @@ describe('the in-memory forge answers viewed-file writes as the GitHub strategy 
         const inMemory = yield* inMemoryViewedWriteAnswer(scenario)
 
         expect({ gitHub, inMemory }).toEqual({ gitHub: scenario.expected, inMemory: scenario.expected })
+      }),
+    )
+  }
+})
+
+const settledTextEditTag = (strategy: ForgeStrategy, edit: PullRequestTextEdit) =>
+  Effect.map(Effect.result(strategy.editPullRequestText(target, edit)), settled => (settled._tag === 'Success' ? settled.success._tag : settled.failure._tag))
+
+const gitHubTextEditAnswer = (permitted: boolean, edit: PullRequestTextEdit) =>
+  Effect.gen(function* () {
+    const replaying = makeReplayingGitHubPort({
+      viewer: 'ada',
+      answerRest: () =>
+        permitted
+          ? { _tag: 'Answer', body: {} }
+          : {
+              _tag: 'Failure',
+              error: new GitHubRequestFailed({ host: target.host, status: 403, message: 'answered 403', refusal: 'ada may not edit this pull request' }),
+            },
+    })
+    return yield* settledTextEditTag(yield* makeGitHubStrategy(replaying.port), edit)
+  })
+
+const inMemoryTextEditAnswer = (permitted: boolean, edit: PullRequestTextEdit) => {
+  const forge = makeInMemoryForgeStrategy({
+    viewer: 'ada',
+    details: [makePullRequestDetail({ number: 7, title: 'Add the merge queue', viewerMayEdit: permitted })],
+  })
+  return settledTextEditTag(forge.strategy, edit)
+}
+
+describe('the in-memory forge answers text edits as the GitHub strategy does', () => {
+  const textEdits: ReadonlyArray<PullRequestTextEdit> = [
+    { _tag: 'Title', title: 'New title', expectedTitle: 'Add the merge queue' },
+    { _tag: 'Description', body: 'New body\r\nline', expectedBody: 'Old body' },
+  ]
+
+  for (const edit of textEdits) {
+    it.effect(`${edit._tag}: same outcome whether the viewer may edit or not`, () =>
+      Effect.gen(function* () {
+        const mismatches: Array<string> = []
+        for (const permitted of BOTH) {
+          const gitHub = yield* gitHubTextEditAnswer(permitted, edit)
+          const inMemory = yield* inMemoryTextEditAnswer(permitted, edit)
+          if (gitHub !== inMemory) {
+            mismatches.push(`viewer ${permitted ? 'permitted' : 'forbidden'}: GitHub ${gitHub}, in-memory ${inMemory}`)
+          }
+        }
+        expect(mismatches).toEqual([])
       }),
     )
   }

@@ -30,6 +30,7 @@ export type PullRequestMergeFacts = typeof PullRequestMergeFacts.Type
 export const PullRequestDetail = Schema.Struct({
   ...PullRequestListEntry.fields,
   body: Schema.String,
+  viewerMayEdit: Schema.Boolean,
   reviewers: Schema.Array(PullRequestReviewer),
   commentCount: Schema.Int,
   commitCount: Schema.Int,

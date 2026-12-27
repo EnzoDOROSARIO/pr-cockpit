@@ -18,6 +18,7 @@ import { prCockpitPullRequestsReactors } from './pull-request-reactors-contract.
 import { prCockpitPullRequestsReviewerCandidates, prCockpitPullRequestsWriteReview } from './pull-request-review-contracts.ts'
 import { prCockpitPullRequestsWritingCompletion } from './writing-completion-contract.ts'
 import { prCockpitPullRequestsStartThread } from './pull-request-start-thread-contract.ts'
+import { prCockpitPullRequestsEditText } from './pull-request-text-edit-contract.ts'
 import { prCockpitPullRequestsSetFileViewed, prCockpitPullRequestsViewedFiles } from './pull-request-viewed-files-contract.ts'
 import { prCockpitReviewRequestCount } from './review-request-count-contract.ts'
 import {
@@ -49,6 +50,7 @@ export const prCockpitOperations = [
   prCockpitPullRequestsReviewerCandidates,
   prCockpitPullRequestsWritingCompletion,
   prCockpitPullRequestsWriteReview,
+  prCockpitPullRequestsEditText,
   prCockpitForgesList,
   prCockpitProjectsList,
   prCockpitPullRequestsInvalidate,

@@ -9,6 +9,8 @@ import { layerPullRequestActions, PullRequestActions } from '../server/pull-requ
 import type { PullRequestActionsShape } from '../server/pull-requests/pull-request-actions.ts'
 import { layerPullRequestReviews, PullRequestReviews } from '../server/pull-requests/pull-request-reviews.ts'
 import type { PullRequestReviewsShape } from '../server/pull-requests/pull-request-reviews.ts'
+import { layerPullRequestTextEdits, PullRequestTextEdits } from '../server/pull-requests/pull-request-text-edits.ts'
+import type { PullRequestTextEditsShape } from '../server/pull-requests/pull-request-text-edits.ts'
 import { layerPullRequestDetails, PullRequestDetails } from '../server/pull-requests/pull-request-details.ts'
 import type { PullRequestDetailsShape } from '../server/pull-requests/pull-request-details.ts'
 import { layerPullRequestList, PullRequestList } from '../server/pull-requests/pull-request-list.ts'
@@ -46,6 +48,7 @@ export interface ThreadLinksTestServer {
   readonly details: PullRequestDetailsShape
   readonly actions: PullRequestActionsShape
   readonly reviews: PullRequestReviewsShape
+  readonly textEdits: PullRequestTextEditsShape
   readonly threadStart: PullRequestThreadStartShape
   readonly pullRequestList: PullRequestListShape
   readonly rateLimits: ForgeRateLimitsShape
@@ -76,7 +79,7 @@ export const makeThreadLinksTestServer = (options: ThreadLinksTestServerOptions)
       layerForgeRateLimits,
     )
     const services = yield* Layer.build(
-      Layer.mergeAll(layerPullRequestActions, layerPullRequestReviews, layerPullRequestThreadStart).pipe(
+      Layer.mergeAll(layerPullRequestActions, layerPullRequestReviews, layerPullRequestTextEdits, layerPullRequestThreadStart).pipe(
         Layer.provideMerge(layerThreadLinks),
         Layer.orDie,
         Layer.provideMerge(layerPullRequestDetails),
@@ -93,6 +96,7 @@ export const makeThreadLinksTestServer = (options: ThreadLinksTestServerOptions)
       details: Context.get(services, PullRequestDetails),
       actions: Context.get(services, PullRequestActions),
       reviews: Context.get(services, PullRequestReviews),
+      textEdits: Context.get(services, PullRequestTextEdits),
       threadStart: Context.get(services, PullRequestThreadStart),
       pullRequestList: Context.get(services, PullRequestList),
       rateLimits: Context.get(services, ForgeRateLimits),

@@ -42,6 +42,7 @@ import type { CompletionKind, MentionSuggestion, ReferenceSuggestion, WritingCom
 import type { PullRequestTimeline } from '../domain/pull-request-timeline.ts'
 import type { PullRequestFileViewedWrite, PullRequestViewedFilesReadRequest, ViewedFileState } from '../domain/pull-request-viewed-files.ts'
 import { PullRequestTarget as PullRequestTargetSchema, pullRequestTargetKey, pullRequestTargetOf, repositoryOfTarget } from '../domain/pull-request-target.ts'
+import type { PullRequestTextEdit, PullRequestTextEditResult } from '../domain/pull-request-text-edit.ts'
 import type { PullRequestTarget } from '../domain/pull-request-target.ts'
 import type { PullRequestAuthor, PullRequestLabel, PullRequestListEntry } from '../domain/pull-request.ts'
 import { ForgeCommitNotFound, ForgePullRequestNotFound, ForgeRepositoryNotFound, ForgeRequestFailed } from '../server/forge/forge-strategy.ts'
@@ -145,6 +146,11 @@ export interface InMemoryActionRun {
   readonly action: PullRequestAction
 }
 
+export interface InMemoryTextEdit {
+  readonly pullRequest: PullRequestTarget
+  readonly edit: PullRequestTextEdit
+}
+
 export interface InMemoryCommitFilesRead {
   readonly pullRequest: PullRequestTarget
   readonly sha: string
@@ -200,6 +206,8 @@ export interface InMemoryForgeStrategy {
   readonly reactorReads: () => ReadonlyArray<{ readonly pullRequest: PullRequestTarget; readonly subjectId: string | null }>
   readonly reviewWrites: () => ReadonlyArray<InMemoryReviewWrite>
   readonly answerNextReviewWrite: (answer: PullRequestReviewResult | ForgeError) => void
+  readonly textEdits: () => ReadonlyArray<InMemoryTextEdit>
+  readonly answerNextTextEdit: (answer: PullRequestTextEditResult | ForgeError) => void
 }
 
 const decodeOffsetCursor = Schema.decodeOption(Schema.FiniteFromString)
@@ -918,6 +926,29 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       return Effect.flatMap(findDetail(pullRequest), detail => applyReviewWrite(detail, write))
     })
 
+  const textEdits: Array<InMemoryTextEdit> = []
+  let nextTextEditAnswer: PullRequestTextEditResult | ForgeError | undefined
+
+  const applyTextEdit = (detail: PullRequestDetail, edit: PullRequestTextEdit): PullRequestTextEditResult => {
+    if (!detail.viewerMayEdit) {
+      return { _tag: 'NotPermitted', message: 'In-memory forge: the viewer may not edit this pull request' }
+    }
+    const key = pullRequestTargetKey(pullRequestTargetOf(detail))
+    details.set(key, edit._tag === 'Title' ? { ...detail, title: edit.title } : { ...detail, body: edit.body })
+    return done
+  }
+
+  const editPullRequestText = (pullRequest: PullRequestTarget, edit: PullRequestTextEdit) =>
+    Effect.suspend(() => {
+      textEdits.push({ pullRequest, edit })
+      const scripted = nextTextEditAnswer
+      nextTextEditAnswer = undefined
+      if (scripted !== undefined) {
+        return scripted._tag === 'ForgeSignInRequired' || scripted._tag === 'ForgeRequestFailed' ? Effect.fail(scripted) : Effect.succeed(scripted)
+      }
+      return Effect.map(findDetail(pullRequest), detail => applyTextEdit(detail, edit))
+    })
+
   const strategy: ForgeStrategy = {
     host,
     sshOnlyHosts: (options.sshOnlyHosts ?? []).map(sshHost => ForgeHost.make(sshHost)),
@@ -948,6 +979,7 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     reviewerCandidates,
     writingCompletion,
     runReviewWrite,
+    editPullRequestText,
   }
   return {
     strategy,
@@ -980,6 +1012,10 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
     reviewWrites: () => [...reviewWrites],
     answerNextReviewWrite: answer => {
       nextReviewWriteAnswer = answer
+    },
+    textEdits: () => [...textEdits],
+    answerNextTextEdit: answer => {
+      nextTextEditAnswer = answer
     },
   }
 }

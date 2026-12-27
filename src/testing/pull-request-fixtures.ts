@@ -62,6 +62,7 @@ export const makePullRequestDetail = (overrides: PullRequestDetailOverrides = {}
     mergedAt = null,
     closedAt = null,
     body = '',
+    viewerMayEdit = true,
     reviewers = [],
     commentCount = 0,
     commitCount = 1,
@@ -72,6 +73,7 @@ export const makePullRequestDetail = (overrides: PullRequestDetailOverrides = {}
   return PullRequestDetail.make({
     ...makePullRequestListEntry(entryOverrides),
     body,
+    viewerMayEdit,
     reviewers,
     commentCount,
     commitCount,

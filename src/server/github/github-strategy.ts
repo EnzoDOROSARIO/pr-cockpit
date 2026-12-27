@@ -18,6 +18,7 @@ import { pullRequestReviewWriteRefusal } from '../../domain/pull-request-review.
 import type { PullRequestReviewResult, PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import type { PullRequestFileViewedWrite, PullRequestViewedFilesReadRequest } from '../../domain/pull-request-viewed-files.ts'
 import type { PullRequestCommitFilesReadRequest } from '../../domain/pull-request-commits.ts'
+import type { PullRequestTextEdit, PullRequestTextEditResult } from '../../domain/pull-request-text-edit.ts'
 import { pullRequestTargetKey, pullRequestTargetOf, repositoryOfTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
@@ -133,6 +134,7 @@ import {
   subjectIdOf,
 } from './github-review-mutations.ts'
 import { batchRepositoriesForGitHubSearch, gitHubSearchCanMatch, gitHubSearchQueryFor } from './github-search-query.ts'
+import { gitHubPullRequestTextEditRequest } from './github-text-edit.ts'
 import { readGitHubViewedFiles, setGitHubFileViewed } from './github-viewed-files.ts'
 import type { GitHubViewedFilesContext } from './github-viewed-files.ts'
 import {
@@ -1124,6 +1126,30 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     }
   })
 
+  const editPullRequestText = Effect.fn('GitHubStrategy.editPullRequestText')(function* (pullRequest: PullRequestTarget, edit: PullRequestTextEdit) {
+    // GitHub's PATCH has no "only if unchanged": a change between the service's fresh read and this write cannot be seen.
+    return yield* port.rest(gitHubPullRequestTextEditRequest(pullRequest, edit)).pipe(
+      Effect.as<PullRequestTextEditResult>({ _tag: 'Done' }),
+      Effect.catch((error): Effect.Effect<PullRequestTextEditResult, ForgeError> => {
+        if (error._tag === 'GitHubAuthUnavailable') {
+          return Effect.fail(toForgeError(error))
+        }
+        const message = error.refusal ?? error.message
+        if (error.status === 403 || error.status === 404) {
+          return Effect.succeed({ _tag: 'NotPermitted', message })
+        }
+        if (error.status === 422) {
+          return Effect.succeed({ _tag: 'Blocked', message })
+        }
+        return Effect.fail(
+          error.status === null || error.status >= 500
+            ? new ForgeRequestFailed({ host, message: unconfirmedMessage(pullRequest, 'the edit of', error) })
+            : toForgeError(error),
+        )
+      }),
+    )
+  })
+
   const strategy: ForgeStrategy = {
     host,
     sshOnlyHosts: host === 'github.com' ? [GITHUB_SSH_OVER_HTTPS_PORT_HOST] : [],
@@ -1154,6 +1180,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     reviewerCandidates,
     writingCompletion,
     runReviewWrite,
+    editPullRequestText,
   }
   return strategy
 })

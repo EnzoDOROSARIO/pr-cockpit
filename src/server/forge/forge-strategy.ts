@@ -26,6 +26,7 @@ import type {
 import type { PullRequestChangedImage, PullRequestChangedImageRequest, PullRequestImageRef, PullRequestImageResult } from '../../domain/pull-request-image.ts'
 import type { PullRequestFileText, PullRequestFileTextRequest } from '../../domain/pull-request-file-text.ts'
 import type { PullRequestFileDiff, PullRequestFileDiffRequest } from '../../domain/pull-request-file-diff.ts'
+import type { PullRequestTextEdit, PullRequestTextEditResult } from '../../domain/pull-request-text-edit.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestListEntry } from '../../domain/pull-request.ts'
 
@@ -208,4 +209,8 @@ export interface ForgeStrategy {
     pullRequest: PullRequestTarget,
     write: PullRequestReviewWrite,
   ) => Effect.Effect<PullRequestReviewResult, ForgeError | ForgePullRequestNotFound>
+  readonly editPullRequestText: (
+    pullRequest: PullRequestTarget,
+    edit: PullRequestTextEdit,
+  ) => Effect.Effect<PullRequestTextEditResult, ForgeError | ForgePullRequestNotFound>
 }

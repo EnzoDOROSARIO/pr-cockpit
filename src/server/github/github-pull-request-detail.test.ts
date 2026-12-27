@@ -130,6 +130,7 @@ describe('GitHubStrategy.pullRequestDetail', () => {
         updatedAt: Date.parse('2026-12-12T15:30:00Z'),
         involvement: 'other',
         body: '## Summary\n- Queue merges.\n\nFixes #6.',
+        viewerMayEdit: true,
         reviewers: 5,
         commentCount: 2,
         commitCount: 3,
@@ -145,6 +146,15 @@ describe('GitHubStrategy.pullRequestDetail', () => {
           viewerPermissions: ['merge', 'ready', 'close', 'reopen'],
         },
       })
+    }),
+  )
+
+  it.effect('says the viewer may edit only when GitHub lets them update the pull request', () =>
+    Effect.gen(function* () {
+      const editable = yield* detailWith(repositoryAnswer(detailNode({ viewerCanUpdate: true })))
+      const readOnly = yield* detailWith(repositoryAnswer(detailNode({ viewerCanUpdate: false })))
+
+      expect([editable.detail.viewerMayEdit, readOnly.detail.viewerMayEdit]).toEqual([true, false])
     }),
   )
 
