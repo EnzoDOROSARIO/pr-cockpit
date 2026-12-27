@@ -10,6 +10,8 @@
 `src/views/pull-request-actions/pull-request-action-state.ts` and `src/views/pull-request-actions/pull-request-action-view.ts` take action words from `apps/web/src/components/pullRequest/usePullRequestActions.ts` and `apps/web/src/components/pullRequest/PullRequestDetailPanel.tsx`.
 `src/views/pull-request-actions/revert-menu-entry.ts` adapted from `apps/web/src/components/pullRequest/PullRequestActionsMenu.tsx`.
 `src/server/github/github-pull-request-revert.ts` adapted from `packages/source-control-github/src/server/GitHubPullRequestApi.ts` and its `revertPullRequest` mutation.
+`src/domain/markdown-task-edits.ts` adapted from `packages/shared/src/markdownTaskEdits.ts`.
+`src/views/components/markdown.ts` task checkbox handling adapted from `apps/web/src/markdown/wordsHast.ts` and `apps/web/src/components/ChatMarkdown.tsx`.
 
 `src/server/github/github-branch-deletion.ts` adapted from `packages/source-control-github/src/server/GitHubPullRequestApi.ts`.
 

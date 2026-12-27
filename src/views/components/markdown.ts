@@ -11,6 +11,7 @@ import { toHast } from 'mdast-util-to-hast'
 import { gfm } from 'micromark-extension-gfm'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestImageText } from '../../domain/pull-request-image.ts'
+import { taskListMarkerOffset } from '../../domain/markdown-task-edits.ts'
 import { css } from '../design/css.ts'
 import { firstAddressOfSrcset, schemeOfMedia } from './image-sources.ts'
 import type { ImageSource } from './image-sources.ts'
@@ -134,8 +135,82 @@ const DRAWN_TAGS = [
   'th',
 ]
 
+const TASK_MARKER_ATTRIBUTE = 'dataPrTaskMarker'
+const TASK_OFFSET_ATTRIBUTE = 'dataPrTaskOffset'
+const taskMarkerOffsets = new WeakMap<Element, number>()
+
 /** GitHub's own allowlist, less the elements `Markdown` does not draw: those leave their content. */
-const SANITIZE_SCHEMA = { ...defaultSchema, tagNames: DRAWN_TAGS, strip: ['script', 'style', 'title', 'textarea', 'iframe', 'noscript'] }
+const SANITIZE_SCHEMA = {
+  ...defaultSchema,
+  tagNames: DRAWN_TAGS,
+  strip: ['script', 'style', 'title', 'textarea', 'iframe', 'noscript'],
+  attributes: {
+    ...defaultSchema.attributes,
+    input: [...(defaultSchema.attributes?.['input'] ?? []), TASK_MARKER_ATTRIBUTE, TASK_OFFSET_ATTRIBUTE],
+  },
+}
+
+/** A per-parse token keeps raw HTML inputs from claiming a generated task checkbox's marker offset. */
+const newTaskMarkerToken = (): string => [...globalThis.crypto.getRandomValues(new Uint32Array(3))].map(part => part.toString(36)).join('-')
+
+const visitElements = (node: Nodes, visit: (element: Element) => void): void => {
+  if (node.type === 'element') {
+    visit(node)
+  }
+  if (node.type === 'element' || node.type === 'root') {
+    node.children.forEach(child => visitElements(child, visit))
+  }
+}
+
+const firstElementChild = (node: Element): Element | undefined => node.children.find((child): child is Element => child.type === 'element')
+
+const taskCheckboxOf = (item: Element): Element | undefined => {
+  const first = firstElementChild(item)
+  if (first?.tagName === 'input') {
+    return first.properties['type'] === 'checkbox' ? first : undefined
+  }
+  if (first?.tagName !== 'p') {
+    return undefined
+  }
+  const inside = firstElementChild(first)
+  return inside?.tagName === 'input' && inside.properties['type'] === 'checkbox' ? inside : undefined
+}
+
+const markTaskCheckboxes = (source: string, tree: Nodes, token: string): void => {
+  visitElements(tree, node => {
+    const className = node.properties['className']
+    if (node.tagName !== 'li' || !Array.isArray(className) || !className.includes('task-list-item')) {
+      return
+    }
+    const checkbox = taskCheckboxOf(node)
+    const start = node.position?.start.offset
+    if (checkbox === undefined || start === undefined) {
+      return
+    }
+    const markerOffset = taskListMarkerOffset(source, start)
+    if (markerOffset !== null) {
+      checkbox.properties[TASK_MARKER_ATTRIBUTE] = token
+      checkbox.properties[TASK_OFFSET_ATTRIBUTE] = String(markerOffset)
+    }
+  })
+}
+
+const collectTaskMarkerOffsets = (tree: Nodes, token: string): void => {
+  visitElements(tree, node => {
+    if (node.tagName !== 'input') {
+      return
+    }
+    const properties = node.properties
+    if (properties[TASK_MARKER_ATTRIBUTE] === token) {
+      const offset = Number(properties[TASK_OFFSET_ATTRIBUTE])
+      if (Number.isInteger(offset)) {
+        taskMarkerOffsets.set(node, offset)
+      }
+    }
+    delete properties[TASK_MARKER_ATTRIBUTE]
+    delete properties[TASK_OFFSET_ATTRIBUTE]
+  })
+}
 
 /**
  * Parses a description written in GitHub's dialect: a line break in the source is one on the page, and the HTML it
@@ -146,7 +221,12 @@ export const parseMarkdown = (source: string): Nodes => {
   try {
     const document = fromMarkdown(source, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] })
     newlineToBreak(document)
-    return sanitize(raw(toHast(document, { allowDangerousHtml: true })), SANITIZE_SCHEMA)
+    const tree = toHast(document, { allowDangerousHtml: true })
+    const token = newTaskMarkerToken()
+    markTaskCheckboxes(source, tree, token)
+    const sanitized = sanitize(raw(tree), SANITIZE_SCHEMA)
+    collectTaskMarkerOffsets(sanitized, token)
+    return sanitized
   } catch {
     return { type: 'text', value: source }
   }
@@ -188,10 +268,11 @@ export const Markdown = <M>(
     readonly pullRequest: PullRequestTarget
     readonly imageText: PullRequestImageText
     readonly onRemarkLink?: (address: string) => M | undefined
+    readonly onTaskListChange?: ((change: { readonly markerOffset: number; readonly checked: boolean }) => M | undefined) | undefined
   },
 ) => {
   type Content = View.Children<M, KernelClient>[number]
-  const { document, baseUrl, pullRequest, imageText, onRemarkLink } = options
+  const { document, baseUrl, pullRequest, imageText, onRemarkLink, onTaskListChange } = options
   let imageCount = 0
 
   const link = (href: string, children: ReadonlyArray<Content>): Content => {
@@ -288,15 +369,29 @@ export const Markdown = <M>(
         return [h.ol.attr('start', textOf(properties, 'start')).children(children())]
       case 'li':
         return [h.li.class(Array.isArray(properties['className']) ? styles.task : undefined).children(children())]
-      case 'input':
+      case 'input': {
+        const checked = properties['checked'] === true
+        const markerOffset = taskMarkerOffsets.get(node)
+        if (onTaskListChange === undefined || markerOffset === undefined) {
+          return [
+            h.input
+              .class(styles.checkbox)
+              .attr('type', 'checkbox')
+              .attr('aria-label', checked ? 'Done' : 'Not done')
+              .attr('checked', checked ? '' : undefined)
+              .disabled(true),
+          ]
+        }
         return [
           h.input
             .class(styles.checkbox)
             .attr('type', 'checkbox')
-            .attr('aria-label', properties['checked'] === true ? 'Done' : 'Not done')
-            .attr('checked', properties['checked'] === true ? '' : undefined)
-            .disabled(true),
+            .attr('name', 'markdown-task')
+            .attr('aria-label', 'Toggle task')
+            .checked(checked)
+            .on('change', ({ checked: wanted }) => onTaskListChange({ markerOffset, checked: wanted })),
         ]
+      }
       case 'table':
         return [h.div.class(styles.tableScroll).children(h.table.class(styles.table).children(children()))]
       case 'th':
