@@ -5557,30 +5557,9 @@ export const StopReason = Schema.Literals([
   "model_context_window_exceeded"
 ]).annotate({ "identifier": "StopReason" })
 
-export type RefusalCategory = "cyber" | "bio" | "frontier_llm" | "reasoning_extraction" | "general_harms"
+export type RefusalCategory = string
 
-export const RefusalCategory = Schema.Union([
-  Schema.Literal("cyber").annotate({
-    "description":
-      "The request could enable cyber harm, such as malware or exploit development. Benign cybersecurity work can also trigger this category."
-  }),
-  Schema.Literal("bio").annotate({
-    "description":
-      "The request could enable biological harm, such as dangerous lab methods. Beneficial life sciences work can also trigger this category."
-  }),
-  Schema.Literal("frontier_llm").annotate({
-    "description":
-      "The request could assist the development of competing AI models, which is restricted under [Anthropic's commercial terms](https://www.anthropic.com/legal/commercial-terms). Benign machine learning work can also trigger this category."
-  }),
-  Schema.Literal("reasoning_extraction").annotate({
-    "description":
-      "The request asks the model to reproduce its internal reasoning in the response text. To get reasoning in a structured form instead, use [adaptive thinking](https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking)."
-  }),
-  Schema.Literal("general_harms").annotate({
-    "description":
-      "The request could be related to an area that was determined as harmful. Benign work might sometimes trigger this category."
-  })
-]).annotate({
+export const RefusalCategory = Schema.String.annotate({
   "title": "RefusalCategory",
   "description": "The policy category that triggered a refusal.",
   "identifier": "RefusalCategory"
@@ -5961,67 +5940,118 @@ export const Message = Schema.Struct({
   })
 }).annotate({ "title": "Message", "identifier": "Message" })
 
-export type InvalidRequestError = { readonly "message": string; readonly "type": "invalid_request_error" }
+export type ErrorDetails = { readonly "error_code"?: string }
+
+export const ErrorDetails = Schema.Struct({ "error_code": Schema.optionalKey(Schema.String) }).annotate({
+  "identifier": "ErrorDetails"
+})
+
+export type InvalidRequestError = {
+  readonly "message": string
+  readonly "type": "invalid_request_error"
+  readonly "details"?: ErrorDetails | null
+}
 
 export const InvalidRequestError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Invalid request" }),
-  "type": Schema.Literal("invalid_request_error").annotate({ "title": "Type", "default": "invalid_request_error" })
+  "type": Schema.Literal("invalid_request_error").annotate({ "title": "Type", "default": "invalid_request_error" }),
+  "details": Schema.optionalKey(Schema.Union([ErrorDetails, Schema.Null]))
 }).annotate({ "title": "InvalidRequestError", "identifier": "InvalidRequestError" })
 
-export type AuthenticationError = { readonly "message": string; readonly "type": "authentication_error" }
+export type AuthenticationError = {
+  readonly "message": string
+  readonly "type": "authentication_error"
+  readonly "details"?: ErrorDetails | null
+}
 
 export const AuthenticationError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Authentication error" }),
-  "type": Schema.Literal("authentication_error").annotate({ "title": "Type", "default": "authentication_error" })
+  "type": Schema.Literal("authentication_error").annotate({ "title": "Type", "default": "authentication_error" }),
+  "details": Schema.optionalKey(Schema.Union([ErrorDetails, Schema.Null]))
 }).annotate({ "title": "AuthenticationError", "identifier": "AuthenticationError" })
 
-export type BillingError = { readonly "message": string; readonly "type": "billing_error" }
+export type BillingError = {
+  readonly "message": string
+  readonly "type": "billing_error"
+  readonly "details"?: ErrorDetails | null
+}
 
 export const BillingError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Billing error" }),
-  "type": Schema.Literal("billing_error").annotate({ "title": "Type", "default": "billing_error" })
+  "type": Schema.Literal("billing_error").annotate({ "title": "Type", "default": "billing_error" }),
+  "details": Schema.optionalKey(Schema.Union([ErrorDetails, Schema.Null]))
 }).annotate({ "title": "BillingError", "identifier": "BillingError" })
 
-export type PermissionError = { readonly "message": string; readonly "type": "permission_error" }
+export type PermissionError = {
+  readonly "message": string
+  readonly "type": "permission_error"
+  readonly "details"?: ErrorDetails | null
+}
 
 export const PermissionError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Permission denied" }),
-  "type": Schema.Literal("permission_error").annotate({ "title": "Type", "default": "permission_error" })
+  "type": Schema.Literal("permission_error").annotate({ "title": "Type", "default": "permission_error" }),
+  "details": Schema.optionalKey(Schema.Union([ErrorDetails, Schema.Null]))
 }).annotate({ "title": "PermissionError", "identifier": "PermissionError" })
 
-export type NotFoundError = { readonly "message": string; readonly "type": "not_found_error" }
+export type NotFoundError = {
+  readonly "message": string
+  readonly "type": "not_found_error"
+  readonly "details"?: ErrorDetails | null
+}
 
 export const NotFoundError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Not found" }),
-  "type": Schema.Literal("not_found_error").annotate({ "title": "Type", "default": "not_found_error" })
+  "type": Schema.Literal("not_found_error").annotate({ "title": "Type", "default": "not_found_error" }),
+  "details": Schema.optionalKey(Schema.Union([ErrorDetails, Schema.Null]))
 }).annotate({ "title": "NotFoundError", "identifier": "NotFoundError" })
 
-export type RateLimitError = { readonly "message": string; readonly "type": "rate_limit_error" }
+export type RateLimitError = {
+  readonly "message": string
+  readonly "type": "rate_limit_error"
+  readonly "details"?: ErrorDetails | null
+}
 
 export const RateLimitError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Rate limited" }),
-  "type": Schema.Literal("rate_limit_error").annotate({ "title": "Type", "default": "rate_limit_error" })
+  "type": Schema.Literal("rate_limit_error").annotate({ "title": "Type", "default": "rate_limit_error" }),
+  "details": Schema.optionalKey(Schema.Union([ErrorDetails, Schema.Null]))
 }).annotate({ "title": "RateLimitError", "identifier": "RateLimitError" })
 
-export type GatewayTimeoutError = { readonly "message": string; readonly "type": "timeout_error" }
+export type GatewayTimeoutError = {
+  readonly "message": string
+  readonly "type": "timeout_error"
+  readonly "details"?: ErrorDetails | null
+}
 
 export const GatewayTimeoutError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Request timeout" }),
-  "type": Schema.Literal("timeout_error").annotate({ "title": "Type", "default": "timeout_error" })
+  "type": Schema.Literal("timeout_error").annotate({ "title": "Type", "default": "timeout_error" }),
+  "details": Schema.optionalKey(Schema.Union([ErrorDetails, Schema.Null]))
 }).annotate({ "title": "GatewayTimeoutError", "identifier": "GatewayTimeoutError" })
 
-export type APIError = { readonly "message": string; readonly "type": "api_error" }
+export type APIError = {
+  readonly "message": string
+  readonly "type": "api_error"
+  readonly "details"?: ErrorDetails | null
+}
 
 export const APIError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Internal server error" }),
-  "type": Schema.Literal("api_error").annotate({ "title": "Type", "default": "api_error" })
+  "type": Schema.Literal("api_error").annotate({ "title": "Type", "default": "api_error" }),
+  "details": Schema.optionalKey(Schema.Union([ErrorDetails, Schema.Null]))
 }).annotate({ "title": "APIError", "identifier": "APIError" })
 
-export type OverloadedError = { readonly "message": string; readonly "type": "overloaded_error" }
+export type OverloadedError = {
+  readonly "message": string
+  readonly "type": "overloaded_error"
+  readonly "details"?: ErrorDetails | null
+}
 
 export const OverloadedError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Overloaded" }),
-  "type": Schema.Literal("overloaded_error").annotate({ "title": "Type", "default": "overloaded_error" })
+  "type": Schema.Literal("overloaded_error").annotate({ "title": "Type", "default": "overloaded_error" }),
+  "details": Schema.optionalKey(Schema.Union([ErrorDetails, Schema.Null]))
 }).annotate({ "title": "OverloadedError", "identifier": "OverloadedError" })
 
 export type ErrorResponse = {
@@ -14391,30 +14421,9 @@ export const BetaResponseFallbackHopInfo = Schema.Struct({ "model": Model }).ann
   "identifier": "BetaResponseFallbackHopInfo"
 })
 
-export type BetaRefusalCategory = "cyber" | "bio" | "frontier_llm" | "reasoning_extraction" | "general_harms"
+export type BetaRefusalCategory = string
 
-export const BetaRefusalCategory = Schema.Union([
-  Schema.Literal("cyber").annotate({
-    "description":
-      "The request could enable cyber harm, such as malware or exploit development. Benign cybersecurity work can also trigger this category."
-  }),
-  Schema.Literal("bio").annotate({
-    "description":
-      "The request could enable biological harm, such as dangerous lab methods. Beneficial life sciences work can also trigger this category."
-  }),
-  Schema.Literal("frontier_llm").annotate({
-    "description":
-      "The request could assist the development of competing AI models, which is restricted under [Anthropic's commercial terms](https://www.anthropic.com/legal/commercial-terms). Benign machine learning work can also trigger this category."
-  }),
-  Schema.Literal("reasoning_extraction").annotate({
-    "description":
-      "The request asks the model to reproduce its internal reasoning in the response text. To get reasoning in a structured form instead, use [adaptive thinking](https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking)."
-  }),
-  Schema.Literal("general_harms").annotate({
-    "description":
-      "The request could be related to an area that was determined as harmful. Benign work might sometimes trigger this category."
-  })
-]).annotate({
+export const BetaRefusalCategory = Schema.String.annotate({
   "title": "RefusalCategory",
   "description": "The policy category that triggered a refusal.",
   "identifier": "BetaRefusalCategory"
@@ -15466,67 +15475,112 @@ export const BetaMessage = Schema.Struct({
   )
 }).annotate({ "title": "Message", "identifier": "BetaMessage" })
 
-export type BetaInvalidRequestError = { readonly "message": string; readonly "type": "invalid_request_error" }
+export type BetaInvalidRequestError = {
+  readonly "message": string
+  readonly "type": "invalid_request_error"
+  readonly "details"?: ErrorDetails | null
+}
 
 export const BetaInvalidRequestError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Invalid request" }),
-  "type": Schema.Literal("invalid_request_error").annotate({ "title": "Type", "default": "invalid_request_error" })
+  "type": Schema.Literal("invalid_request_error").annotate({ "title": "Type", "default": "invalid_request_error" }),
+  "details": Schema.optionalKey(Schema.Union([ErrorDetails, Schema.Null]))
 }).annotate({ "title": "InvalidRequestError", "identifier": "BetaInvalidRequestError" })
 
-export type BetaAuthenticationError = { readonly "message": string; readonly "type": "authentication_error" }
+export type BetaAuthenticationError = {
+  readonly "message": string
+  readonly "type": "authentication_error"
+  readonly "details"?: ErrorDetails | null
+}
 
 export const BetaAuthenticationError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Authentication error" }),
-  "type": Schema.Literal("authentication_error").annotate({ "title": "Type", "default": "authentication_error" })
+  "type": Schema.Literal("authentication_error").annotate({ "title": "Type", "default": "authentication_error" }),
+  "details": Schema.optionalKey(Schema.Union([ErrorDetails, Schema.Null]))
 }).annotate({ "title": "AuthenticationError", "identifier": "BetaAuthenticationError" })
 
-export type BetaBillingError = { readonly "message": string; readonly "type": "billing_error" }
+export type BetaBillingError = {
+  readonly "message": string
+  readonly "type": "billing_error"
+  readonly "details"?: ErrorDetails | null
+}
 
 export const BetaBillingError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Billing error" }),
-  "type": Schema.Literal("billing_error").annotate({ "title": "Type", "default": "billing_error" })
+  "type": Schema.Literal("billing_error").annotate({ "title": "Type", "default": "billing_error" }),
+  "details": Schema.optionalKey(Schema.Union([ErrorDetails, Schema.Null]))
 }).annotate({ "title": "BillingError", "identifier": "BetaBillingError" })
 
-export type BetaPermissionError = { readonly "message": string; readonly "type": "permission_error" }
+export type BetaPermissionError = {
+  readonly "message": string
+  readonly "type": "permission_error"
+  readonly "details"?: ErrorDetails | null
+}
 
 export const BetaPermissionError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Permission denied" }),
-  "type": Schema.Literal("permission_error").annotate({ "title": "Type", "default": "permission_error" })
+  "type": Schema.Literal("permission_error").annotate({ "title": "Type", "default": "permission_error" }),
+  "details": Schema.optionalKey(Schema.Union([ErrorDetails, Schema.Null]))
 }).annotate({ "title": "PermissionError", "identifier": "BetaPermissionError" })
 
-export type BetaNotFoundError = { readonly "message": string; readonly "type": "not_found_error" }
+export type BetaNotFoundError = {
+  readonly "message": string
+  readonly "type": "not_found_error"
+  readonly "details"?: ErrorDetails | null
+}
 
 export const BetaNotFoundError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Not found" }),
-  "type": Schema.Literal("not_found_error").annotate({ "title": "Type", "default": "not_found_error" })
+  "type": Schema.Literal("not_found_error").annotate({ "title": "Type", "default": "not_found_error" }),
+  "details": Schema.optionalKey(Schema.Union([ErrorDetails, Schema.Null]))
 }).annotate({ "title": "NotFoundError", "identifier": "BetaNotFoundError" })
 
-export type BetaRateLimitError = { readonly "message": string; readonly "type": "rate_limit_error" }
+export type BetaRateLimitError = {
+  readonly "message": string
+  readonly "type": "rate_limit_error"
+  readonly "details"?: ErrorDetails | null
+}
 
 export const BetaRateLimitError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Rate limited" }),
-  "type": Schema.Literal("rate_limit_error").annotate({ "title": "Type", "default": "rate_limit_error" })
+  "type": Schema.Literal("rate_limit_error").annotate({ "title": "Type", "default": "rate_limit_error" }),
+  "details": Schema.optionalKey(Schema.Union([ErrorDetails, Schema.Null]))
 }).annotate({ "title": "RateLimitError", "identifier": "BetaRateLimitError" })
 
-export type BetaGatewayTimeoutError = { readonly "message": string; readonly "type": "timeout_error" }
+export type BetaGatewayTimeoutError = {
+  readonly "message": string
+  readonly "type": "timeout_error"
+  readonly "details"?: ErrorDetails | null
+}
 
 export const BetaGatewayTimeoutError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Request timeout" }),
-  "type": Schema.Literal("timeout_error").annotate({ "title": "Type", "default": "timeout_error" })
+  "type": Schema.Literal("timeout_error").annotate({ "title": "Type", "default": "timeout_error" }),
+  "details": Schema.optionalKey(Schema.Union([ErrorDetails, Schema.Null]))
 }).annotate({ "title": "GatewayTimeoutError", "identifier": "BetaGatewayTimeoutError" })
 
-export type BetaAPIError = { readonly "message": string; readonly "type": "api_error" }
+export type BetaAPIError = {
+  readonly "message": string
+  readonly "type": "api_error"
+  readonly "details"?: ErrorDetails | null
+}
 
 export const BetaAPIError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Internal server error" }),
-  "type": Schema.Literal("api_error").annotate({ "title": "Type", "default": "api_error" })
+  "type": Schema.Literal("api_error").annotate({ "title": "Type", "default": "api_error" }),
+  "details": Schema.optionalKey(Schema.Union([ErrorDetails, Schema.Null]))
 }).annotate({ "title": "APIError", "identifier": "BetaAPIError" })
 
-export type BetaOverloadedError = { readonly "message": string; readonly "type": "overloaded_error" }
+export type BetaOverloadedError = {
+  readonly "message": string
+  readonly "type": "overloaded_error"
+  readonly "details"?: ErrorDetails | null
+}
 
 export const BetaOverloadedError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Overloaded" }),
-  "type": Schema.Literal("overloaded_error").annotate({ "title": "Type", "default": "overloaded_error" })
+  "type": Schema.Literal("overloaded_error").annotate({ "title": "Type", "default": "overloaded_error" }),
+  "details": Schema.optionalKey(Schema.Union([ErrorDetails, Schema.Null]))
 }).annotate({ "title": "OverloadedError", "identifier": "BetaOverloadedError" })
 
 export type BetaErrorResponse = {
@@ -17121,6 +17175,52 @@ export const SucceededResult = Schema.Struct({
   "message": Message,
   "type": Schema.Literal("succeeded").annotate({ "title": "Type", "default": "succeeded" })
 }).annotate({ "title": "SucceededResult", "identifier": "SucceededResult" })
+
+export type BetaMessageBatchIndividualResponse = {
+  readonly "custom_id": string
+  readonly "result": BetaSucceededResult | BetaErroredResult | BetaCanceledResult | BetaExpiredResult
+}
+
+export const BetaMessageBatchIndividualResponse = Schema.Struct({
+  "custom_id": Schema.String.annotate({
+    "title": "Custom Id",
+    "description":
+      "Developer-provided ID created for each request in a Message Batch. Useful for matching results to requests, as results may be given out of request order.\n\nMust be unique for each request within the Message Batch."
+  }),
+  "result": Schema.Union([BetaSucceededResult, BetaErroredResult, BetaCanceledResult, BetaExpiredResult], {
+    mode: "oneOf"
+  }).annotate({
+    "title": "Result",
+    "description":
+      "Processing result for this request.\n\nContains a Message output if processing was successful, an error response if processing failed, or the reason why processing was not attempted, such as cancellation or expiration."
+  })
+}).annotate({
+  "title": "MessageBatchIndividualResponse",
+  "description": "This is a single line in the response `.jsonl` file and does not represent the response as a whole.",
+  "identifier": "BetaMessageBatchIndividualResponse"
+})
+
+export type MessageBatchIndividualResponse = {
+  readonly "custom_id": string
+  readonly "result": SucceededResult | ErroredResult | CanceledResult | ExpiredResult
+}
+
+export const MessageBatchIndividualResponse = Schema.Struct({
+  "custom_id": Schema.String.annotate({
+    "title": "Custom Id",
+    "description":
+      "Developer-provided ID created for each request in a Message Batch. Useful for matching results to requests, as results may be given out of request order.\n\nMust be unique for each request within the Message Batch."
+  }),
+  "result": Schema.Union([SucceededResult, ErroredResult, CanceledResult, ExpiredResult], { mode: "oneOf" }).annotate({
+    "title": "Result",
+    "description":
+      "Processing result for this request.\n\nContains a Message output if processing was successful, an error response if processing failed, or the reason why processing was not attempted, such as cancellation or expiration."
+  })
+}).annotate({
+  "title": "MessageBatchIndividualResponse",
+  "description": "This is a single line in the response `.jsonl` file and does not represent the response as a whole.",
+  "identifier": "MessageBatchIndividualResponse"
+})
 
 export type BetaMemoryTool_20250818_CreateCommand = {
   readonly "command": "create"
@@ -20210,11 +20310,29 @@ export const make = <E, R>(
               "anthropic-workspace-id": options?.params?.["anthropic-workspace-id"] ?? undefined
             }),
             withResponse(options?.config)(HttpClientResponse.matchStatus({
+              "2xx": decodeBinary,
               "4xx": decodeError("MessageBatchesResults4XX", MessageBatchesResults4XX),
               orElse: unexpectedStatus
             }))
           )
         )
+      ),
+    "messageBatchesResultsStream": (messageBatchId, options) =>
+      Stream.unwrap(
+        __makePathRequest(HttpClientRequest.get, [messageBatchId], () =>
+          "/v1/messages/batches/" + __encodePathParam(messageBatchId) + "/results")
+          .pipe(
+            Effect.map((request) =>
+              request.pipe(
+                HttpClientRequest.setHeaders({
+                  "anthropic-version": options?.params?.["anthropic-version"] ?? undefined,
+                  "x-api-key": options?.params?.["x-api-key"] ?? undefined,
+                  "anthropic-workspace-id": options?.params?.["anthropic-workspace-id"] ?? undefined
+                }),
+                binaryRequest
+              )
+            )
+          )
       ),
     "messagesCountTokensPost": (options: Parameters<AnthropicClient["messagesCountTokensPost"]>[0]) =>
       HttpClientRequest.post("/v1/messages/count_tokens").pipe(
@@ -20698,11 +20816,30 @@ export const make = <E, R>(
               "anthropic-workspace-id": options?.params?.["anthropic-workspace-id"] ?? undefined
             }),
             withResponse(options?.config)(HttpClientResponse.matchStatus({
+              "2xx": decodeBinary,
               "4xx": decodeError("BetaMessageBatchesResults4XX", BetaMessageBatchesResults4XX),
               orElse: unexpectedStatus
             }))
           )
         )
+      ),
+    "betaMessageBatchesResultsStream": (messageBatchId, options) =>
+      Stream.unwrap(
+        __makePathRequest(HttpClientRequest.get, [messageBatchId], () =>
+          "/v1/messages/batches/" + __encodePathParam(messageBatchId) +
+          "/results?beta=true").pipe(
+            Effect.map((request) =>
+              request.pipe(
+                HttpClientRequest.setHeaders({
+                  "anthropic-beta": options?.params?.["anthropic-beta"] ?? undefined,
+                  "anthropic-version": options?.params?.["anthropic-version"] ?? undefined,
+                  "x-api-key": options?.params?.["x-api-key"] ?? undefined,
+                  "anthropic-workspace-id": options?.params?.["anthropic-workspace-id"] ?? undefined
+                }),
+                binaryRequest
+              )
+            )
+          )
       ),
     "betaMessagesCountTokensPost": (options: Parameters<AnthropicClient["betaMessagesCountTokensPost"]>[0]) =>
       HttpClientRequest.post("/v1/messages/count_tokens?beta=true").pipe(
@@ -21393,7 +21530,7 @@ export interface AnthropicClient<E = HttpClientError.HttpClientError, R = never>
       messageBatchId: string,
       options: { readonly params?: typeof MessageBatchesResultsParams.Encoded | undefined; readonly config: Config }
     ): Effect.Effect<
-      WithOptionalResponse<void, Config>,
+      WithOptionalResponse<Uint8Array, Config>,
       | E
       | HttpClientError.HttpClientError
       | SchemaError
@@ -21407,7 +21544,7 @@ export interface AnthropicClient<E = HttpClientError.HttpClientError, R = never>
         readonly config?: Config | undefined
       } | undefined
     ): Effect.Effect<
-      WithOptionalResponse<void, Config | undefined>,
+      WithOptionalResponse<Uint8Array, Config | undefined>,
       | E
       | HttpClientError.HttpClientError
       | SchemaError
@@ -21415,6 +21552,17 @@ export interface AnthropicClient<E = HttpClientError.HttpClientError, R = never>
       R
     >
   }
+  /**
+   * Streams the results of a Message Batch as a `.jsonl` file.
+   *
+   * Each line in the file is a JSON object containing the result of a single request in the Message Batch. Results are not guaranteed to be in the same order as requests. Use the `custom_id` field to match results to requests.
+   *
+   * Learn more about the Message Batches API in our [user guide](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
+   */
+  readonly "messageBatchesResultsStream": (
+    messageBatchId: string,
+    options: { readonly params?: typeof MessageBatchesResultsParams.Encoded | undefined } | undefined
+  ) => Stream.Stream<Uint8Array, E | HttpClientError.HttpClientError, R>
   /**
    * Count the number of tokens in a Message.
    *
@@ -22177,7 +22325,7 @@ export interface AnthropicClient<E = HttpClientError.HttpClientError, R = never>
       messageBatchId: string,
       options: { readonly params?: typeof BetaMessageBatchesResultsParams.Encoded | undefined; readonly config: Config }
     ): Effect.Effect<
-      WithOptionalResponse<void, Config>,
+      WithOptionalResponse<Uint8Array, Config>,
       | E
       | HttpClientError.HttpClientError
       | SchemaError
@@ -22191,7 +22339,7 @@ export interface AnthropicClient<E = HttpClientError.HttpClientError, R = never>
         readonly config?: Config | undefined
       } | undefined
     ): Effect.Effect<
-      WithOptionalResponse<void, Config | undefined>,
+      WithOptionalResponse<Uint8Array, Config | undefined>,
       | E
       | HttpClientError.HttpClientError
       | SchemaError
@@ -22199,6 +22347,17 @@ export interface AnthropicClient<E = HttpClientError.HttpClientError, R = never>
       R
     >
   }
+  /**
+   * Streams the results of a Message Batch as a `.jsonl` file.
+   *
+   * Each line in the file is a JSON object containing the result of a single request in the Message Batch. Results are not guaranteed to be in the same order as requests. Use the `custom_id` field to match results to requests.
+   *
+   * Learn more about the Message Batches API in our [user guide](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
+   */
+  readonly "betaMessageBatchesResultsStream": (
+    messageBatchId: string,
+    options: { readonly params?: typeof BetaMessageBatchesResultsParams.Encoded | undefined } | undefined
+  ) => Stream.Stream<Uint8Array, E | HttpClientError.HttpClientError, R>
   /**
    * Count the number of tokens in a Message.
    *

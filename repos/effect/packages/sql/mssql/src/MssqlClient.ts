@@ -280,11 +280,6 @@ interface MssqlConnection extends Connection {
   readonly rollback: (name?: string) => Effect.Effect<void, SqlError>
 }
 
-const TransactionConnection = Client.TransactionConnection as unknown as (clientId: number) => Context.Service<
-  readonly [conn: MssqlConnection, counter: number],
-  readonly [conn: MssqlConnection, counter: number]
->
-
 let clientIdCounter = 0
 
 /**
@@ -312,13 +307,13 @@ export const make = (
         options.transformResultNames
       ).array :
       undefined
-    const spanAttributes: ReadonlyArray<[string, unknown]> = [
-      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
-      [ATTR_DB_SYSTEM_NAME, "microsoft.sql_server"],
-      [ATTR_DB_NAMESPACE, options.database ?? "master"],
-      [ATTR_SERVER_ADDRESS, options.server],
-      [ATTR_SERVER_PORT, options.port ?? 1433]
-    ]
+    const spanAttributes = Object.entries({
+      [ATTR_DB_SYSTEM_NAME]: "microsoft.sql_server",
+      [ATTR_DB_NAMESPACE]: options.database ?? "master",
+      [ATTR_SERVER_ADDRESS]: options.server,
+      [ATTR_SERVER_PORT]: options.port ?? 1433,
+      ...options.spanAttributes
+    })
 
     // oxlint-disable-next-line prefer-const
     let pool: Pool.Pool<MssqlConnection, SqlError>
@@ -648,7 +643,9 @@ export const make = (
       })
     )
 
-    const transactionService = TransactionConnection(clientIdCounter++)
+    const transactionService = Context.Service<readonly [conn: MssqlConnection, counter: number]>(
+      `@effect/sql-mssql/MssqlClient/MssqlTransaction/${clientIdCounter++}`
+    )
     // Inside `withTransaction`, statements and procedures use its connection.
     const getConnection = Effect.flatMap(
       Effect.serviceOption(transactionService),

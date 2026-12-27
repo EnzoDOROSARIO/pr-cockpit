@@ -434,6 +434,159 @@ describe("PgConnection in-process server", () => {
       assert.deepStrictEqual(frontendTags(writes[1]), ["P", "B", "D", "E", "S", "P", "B", "D", "E", "S"])
     }))
 
+  describe("batch", () => {
+    const makeScripted = (reply: (write: Buffer) => Buffer) => {
+      const writes: Array<Buffer> = []
+      const socket: Duplex = new Duplex({
+        read() {},
+        write(chunk: Buffer, _encoding, callback) {
+          const message = Buffer.from(chunk)
+          writes.push(message)
+          queueMicrotask(() =>
+            socket.push(
+              writes.length === 1 ? Buffer.concat([authenticationOk, backendKeyData, readyForQuery]) : reply(message)
+            )
+          )
+          callback()
+        }
+      })
+      return { socket, writes }
+    }
+
+    const column = (name: string, oid: number) =>
+      backendMessage(
+        "T",
+        Buffer.concat([
+          int16(1),
+          Buffer.from(`${name}\0`),
+          int32(0),
+          int16(0),
+          int32(oid),
+          int16(-1),
+          int32(-1),
+          int16(1)
+        ])
+      )
+    const statementResult = (description: Buffer, value: Buffer) =>
+      Buffer.concat([
+        backendMessage("1", Buffer.alloc(0)),
+        backendMessage("2", Buffer.alloc(0)),
+        description,
+        backendMessage("D", Buffer.concat([int16(1), int32(value.length), value])),
+        backendMessage("C", Buffer.from("SELECT 1\0"))
+      ])
+
+    it.effect("sends every statement unnamed in one write closed by a single Sync", () =>
+      Effect.gen(function*() {
+        const { socket, writes } = makeScripted(() =>
+          Buffer.concat([
+            statementResult(column("org", 25), Buffer.from("acme")),
+            statementResult(column("n", 23), int32(7)),
+            readyForQuery
+          ])
+        )
+        const connection = yield* PgConnection.make({ username: "test", stream: () => socket })
+
+        const results = yield* connection.batch([
+          { sql: "SELECT set_config('app.org', $1, true) AS org", params: ["acme"] },
+          { sql: "SELECT 7::int4 AS n" }
+        ])
+
+        assert.strictEqual(writes.length, 2)
+        assert.deepStrictEqual(frontendTags(writes[1]), ["P", "B", "D", "E", "P", "B", "D", "E", "S"])
+        assert.deepStrictEqual(frontendPreparedNames(writes[1]), ["", ""])
+        assert.deepStrictEqual(results.map((result) => result.rows), [[{ org: "acme" }], [{ n: 7 }]])
+      }))
+
+    it.effect("is never retried", () =>
+      Effect.gen(function*() {
+        const { socket, writes } = makeScripted((write) =>
+          frontendTags(write).length === 5 ? emptyQueryResult : Buffer.concat([
+            backendMessage("1", Buffer.alloc(0)),
+            errorResponse([["S", "ERROR"], ["C", "0A000"], ["M", "not supported"]]),
+            readyForQuery
+          ])
+        )
+        const connection = yield* PgConnection.make({ username: "test", stream: () => socket })
+        yield* connection.query("SELECT 1")
+
+        const error = yield* Effect.flip(connection.batch([{ sql: "SELECT 1" }, { sql: "SELECT 1" }]))
+
+        assert.propertyVal(error.reason.cause, "code", "0A000")
+        assert.strictEqual(writes.length, 3)
+      }))
+
+    it.effect("returns no results without writing for an empty batch", () =>
+      Effect.gen(function*() {
+        const { socket, writes } = makeScripted(() => emptyQueryResult)
+        const connection = yield* PgConnection.make({ username: "test", stream: () => socket })
+
+        assert.deepStrictEqual(yield* connection.batch([]), [])
+        assert.strictEqual(writes.length, 1)
+      }))
+
+    it.live("drains an interrupted batch whose statements return different column types", () =>
+      Effect.gen(function*() {
+        const { socket, writes } = makeScripted(() =>
+          writes.length === 2 ? statementResult(column("n", 23), int32(7)) : emptyQueryResult
+        )
+        // A cancel opens its own stream; give it one that goes nowhere.
+        let streams = 0
+        const connection = yield* PgConnection.make({
+          username: "test",
+          stream: () =>
+            streams++ === 0 ? socket : new Duplex({ read() {}, write: (_chunk, _encoding, callback) => callback() })
+        })
+
+        const batch = yield* Effect.forkChild(
+          connection.batch([{ sql: "SELECT 7::int4 AS n" }, { sql: "SELECT 'x'::text AS t" }])
+        )
+        // Let the first statement's int4 result arrive before interrupting.
+        yield* Effect.sleep("5 millis")
+        const interrupting = yield* Effect.forkChild(Fiber.interrupt(batch))
+        yield* Effect.yieldNow
+        // The second statement's text result arrives while the batch drains.
+        socket.push(Buffer.concat([statementResult(column("t", 25), Buffer.from("x")), readyForQuery]))
+        yield* Fiber.join(interrupting)
+
+        assert.deepStrictEqual((yield* connection.query("SELECT 1")).rows, [])
+      }))
+
+    it.effect("drains subsequent statements after a row decode failure", () =>
+      Effect.gen(function*() {
+        const { socket } = makeScripted(() =>
+          Buffer.concat([
+            statementResult(column("n", 23), Buffer.from([0, 1])),
+            statementResult(column("t", 25), Buffer.from("x")),
+            readyForQuery,
+            statementResult(column("m", 23), int32(7)),
+            readyForQuery
+          ])
+        )
+        const connection = yield* PgConnection.make({ username: "test", stream: () => socket, multiplex: true })
+
+        const [error, following] = yield* Effect.all([
+          Effect.flip(connection.batch([{ sql: "SELECT 1::int4 AS n" }, { sql: "SELECT 'x'::text AS t" }])),
+          connection.query("SELECT 7::int4 AS m")
+        ], { concurrency: "unbounded" })
+
+        assert.strictEqual(error.reason._tag, "UnknownError")
+        assert.deepStrictEqual(following.rows, [{ m: 7 }])
+      }))
+
+    it.effect("returns no results when a statement list is cleared before execution", () =>
+      Effect.gen(function*() {
+        const { socket, writes } = makeScripted(() => readyForQuery)
+        const connection = yield* PgConnection.make({ username: "test", stream: () => socket })
+        const statements: Array<PgConnection.BatchStatement> = [{ sql: "SELECT 1" }]
+        const batch = connection.batch(statements)
+        statements.length = 0
+
+        assert.deepStrictEqual(yield* batch, [])
+        assert.strictEqual(writes.length, 1)
+      }))
+  })
+
   it.effect("uses distinct prepared statement names across connections", () =>
     Effect.gen(function*() {
       const writes: Array<Array<Buffer>> = []
@@ -643,6 +796,98 @@ describe("PgConnection in-process server", () => {
         }
       })
   )
+
+  it.live("releases connection ownership when pin is interrupted during acquisition", () =>
+    Effect.gen(function*() {
+      let writes = 0
+      const socket: Duplex = new Duplex({
+        read() {},
+        write(_chunk: Buffer, _encoding, callback) {
+          if (++writes === 1) {
+            queueMicrotask(() => socket.push(Buffer.concat([authenticationOk, backendKeyData, readyForQuery])))
+          }
+          callback()
+        }
+      })
+      const connection = yield* PgConnection.make({ username: "test", stream: () => socket })
+
+      for (let yields = 0; yields < 100; yields++) {
+        const fiber = yield* Effect.forkChild(
+          Effect.provideService(Effect.scoped(connection.pin), Scheduler.MaxOpsBeforeYield, 1)
+        )
+        for (let i = 0; i < yields; i++) {
+          yield* Effect.yieldNow
+        }
+        yield* Fiber.interrupt(fiber)
+
+        const repinned = yield* Effect.scoped(connection.pin).pipe(Effect.timeoutOption("250 millis"))
+        assert.isTrue(Option.isSome(repinned), `pin wedged connection when interrupted after ${yields} yields`)
+      }
+    }))
+
+  it.effect("releases connection ownership when a pin times out before its scope closes", () =>
+    Effect.gen(function*() {
+      let writes = 0
+      const socket: Duplex = new Duplex({
+        read() {},
+        write(_chunk: Buffer, _encoding, callback) {
+          if (++writes === 1) {
+            queueMicrotask(() => socket.push(Buffer.concat([authenticationOk, backendKeyData, readyForQuery])))
+          }
+          callback()
+        }
+      })
+      const connection = yield* PgConnection.make({ username: "test", stream: () => socket, multiplex: true })
+
+      // The unanswered query keeps the pin waiting for the pipeline to drain.
+      const query = yield* Effect.forkChild(connection.query("SELECT 1"), { startImmediately: true })
+      const pin = yield* Effect.forkChild(Effect.timeoutOption(connection.pin, "1 second"), { startImmediately: true })
+      yield* TestClock.adjust("1 second")
+      assert.isTrue(Option.isNone(yield* Fiber.join(pin)))
+
+      socket.push(emptyQueryResult)
+      yield* Fiber.join(query)
+      const repinned = yield* Effect.forkChild(Effect.timeoutOption(connection.pin, "1 second"), {
+        startImmediately: true
+      })
+      yield* TestClock.adjust("1 second")
+      assert.isTrue(Option.isSome(yield* Fiber.join(repinned)), "timed out pin kept the connection")
+    }))
+
+  it.live("keeps the next pin usable when a waiting pin's scope closes", () =>
+    Effect.gen(function*() {
+      let writes = 0
+      const socket: Duplex = new Duplex({
+        read() {},
+        write(_chunk: Buffer, _encoding, callback) {
+          if (++writes === 1) {
+            queueMicrotask(() => socket.push(Buffer.concat([authenticationOk, backendKeyData, readyForQuery])))
+          }
+          callback()
+        }
+      })
+      const connection = yield* PgConnection.make({ username: "test", stream: () => socket, multiplex: true })
+
+      const scope = yield* Scope.make()
+      const start = { startImmediately: true }
+      const query = yield* Effect.forkChild(connection.query("SELECT 1"), start)
+      // Let the first pin reach the pipeline wait, then delay its resumption.
+      const first = yield* Effect.forkChild(
+        Effect.provideService(Scope.provide(connection.pin, scope), Scheduler.MaxOpsBeforeYield, 1),
+        start
+      )
+      for (let i = 0; i < 100; i++) yield* Effect.yieldNow
+      yield* Scope.close(scope, Exit.void)
+
+      const second = yield* Effect.forkChild(Effect.flatMap(connection.pin, (c) => c.query("SELECT 2")), start)
+      socket.push(emptyQueryResult)
+      yield* Fiber.join(query)
+      yield* Fiber.await(first)
+      for (let i = 0; i < 100; i++) yield* Effect.yieldNow
+      socket.push(emptyQueryResult)
+      const result = yield* Fiber.join(second)
+      assert.strictEqual(result.rowCount, 0)
+    }))
 
   describe("TLS servername", () => {
     const cases: ReadonlyArray<{
@@ -1024,31 +1269,41 @@ describe("PgConnection in-process server", () => {
       }
     })))
 
-  it.live("preserves a FATAL ErrorResponse sent before the server closes the connection", () =>
-    Effect.scoped(Effect.gen(function*() {
-      const { port } = yield* withTcpServer((socket) => {
-        consumeFrontend(socket, (tag) => {
-          if (tag === undefined) {
-            socket.write(Buffer.concat([authenticationOk, backendKeyData, readyForQuery]))
-          } else if (tag === "S") {
-            socket.end(errorResponse([
-              ["S", "FATAL"],
-              ["C", "25P04"],
-              ["M", "terminating connection due to transaction timeout"]
-            ]))
-          }
+  for (
+    const [severity, fields] of [
+      ["FATAL", [["S", "FATAL"]]],
+      ["PANIC", [["S", "PANIK"], ["V", "PANIC"]]]
+    ] as const
+  ) {
+    it.live(`fails the query and closes the socket on ${severity} without waiting for the server`, () =>
+      Effect.gen(function*() {
+        let closed!: Promise<void>
+        const { port } = yield* withTcpServer((socket) => {
+          consumeFrontend(socket, (tag) => {
+            if (tag === undefined) {
+              socket.write(Buffer.concat([authenticationOk, backendKeyData, readyForQuery]))
+            } else if (tag === "S") {
+              closed = new Promise<void>((resolve) => socket.once("close", resolve))
+              socket.write(errorResponse([
+                ...fields,
+                ["C", "25P04"],
+                ["M", "terminating connection due to transaction timeout"]
+              ]))
+            }
+          })
         })
-      })
-      const connection = yield* PgConnection.make({ host: "127.0.0.1", port, username: "test" })
+        const connection = yield* PgConnection.make({ host: "127.0.0.1", port, username: "test" })
 
-      const error = yield* Effect.flip(connection.query("SELECT pg_sleep(1)"))
+        const error = yield* Effect.flip(connection.query("SELECT pg_sleep(1)"))
 
-      assert.strictEqual(error.reason._tag, "UnknownError")
-      assert.strictEqual(error.reason.message, "PgConnection: Query failed")
-      assert.instanceOf(error.reason.cause, Error)
-      assert.strictEqual(error.reason.cause.message, "terminating connection due to transaction timeout")
-      assert.strictEqual((error.reason.cause as { readonly code?: string }).code, "25P04")
-    })))
+        assert.strictEqual(error.reason._tag, "UnknownError")
+        assert.strictEqual(error.reason.message, "PgConnection: Query failed")
+        assert.instanceOf(error.reason.cause, Error)
+        assert.strictEqual(error.reason.cause.message, "terminating connection due to transaction timeout")
+        assert.strictEqual((error.reason.cause as { readonly code?: string }).code, "25P04")
+        yield* Effect.promise(() => closed)
+      }))
+  }
 
   it.live("sends Terminate when the connection scope closes", () =>
     Effect.scoped(Effect.gen(function*() {

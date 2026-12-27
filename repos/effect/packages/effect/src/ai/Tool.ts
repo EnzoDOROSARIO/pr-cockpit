@@ -1222,7 +1222,9 @@ export interface HandlerResult<Tool extends Any> {
    */
   readonly encodedResult: unknown
   /**
-   * The output of the tool's `toModelOutput` mapping for a successful result.
+   * The model-facing output parts for a successful result, set by the handler
+   * via `HandlerContext.modelOutput` or produced by the tool's `toModelOutput`
+   * mapping.
    */
   readonly modelOutput?: ReadonlyArray<Prompt.ToolModelOutputPart> | undefined
   /**
@@ -2232,6 +2234,41 @@ export const Idempotent = Context.Reference<boolean>("effect/ai/Tool/Idempotent"
  */
 export const OpenWorld = Context.Reference<boolean>("effect/ai/Tool/OpenWorld", {
   defaultValue: constTrue
+})
+
+/**
+ * Annotation indicating whether a tool's definition may be loaded on demand
+ * instead of being included in the model's initial context.
+ *
+ * **When to use**
+ *
+ * Use to keep rarely needed tools out of the initial context of a large
+ * toolkit, without tying the toolkit to one provider.
+ *
+ * **Details**
+ *
+ * This is a hint, and unannotated tools default to `false`. A provider defers
+ * the tool only when it supports deferred loading and the request includes a
+ * way to discover deferred tools, such as Anthropic's tool search tools.
+ * Otherwise the tool is loaded normally.
+ *
+ * **Example** (Deferring a rarely used tool)
+ *
+ * ```ts import.meta.vitest
+ * import { Context } from "effect"
+ * import { Tool } from "effect/ai"
+ *
+ * const deferredTool = Tool.make("issue_refund")
+ *   .annotate(Tool.DeferLoading, true)
+ * Context.get(deferredTool.annotations, Tool.DeferLoading) // => true
+ * ```
+ *
+ * @stability unstable
+ * @category services
+ * @since 4.2.2
+ */
+export const DeferLoading = Context.Reference<boolean>("effect/ai/Tool/DeferLoading", {
+  defaultValue: constFalse
 })
 
 /**

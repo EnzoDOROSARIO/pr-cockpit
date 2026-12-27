@@ -352,6 +352,20 @@ describe("Effect", () => {
         assert.strictEqual(trace.name, "test span")
       }))
 
+    it("failure keeps the stack frame of the innermost traced call", () => {
+      const inner = Effect.fn("inner")(function*() {
+        return yield* Effect.fail("boom")
+      })
+      const outer = Effect.fn("outer")(function*() {
+        return yield* inner()
+      })
+      const exit = Effect.runSyncExit(outer())
+      assert.isTrue(Exit.isFailure(exit))
+      if (Exit.isFailure(exit)) {
+        assert.strictEqual(Context.getUnsafe(Cause.annotations(exit.cause), Cause.StackTrace).name, "inner")
+      }
+    })
+
     it("failure without a current frame has no stack annotation and reuses the original exit", () => {
       const failure = Exit.fail("boom")
       const exit = Effect.runFork(failure).pollUnsafe()
@@ -385,32 +399,39 @@ describe("Effect", () => {
     assert.strictEqual(result, 1)
   })
 
-  it("acquireUseRelease interrupt", async () => {
-    let acquire = false
-    let use = false
-    let release = false
-    const fiber = Effect.acquireUseRelease(
-      Effect.sync(() => {
-        acquire = true
-        return 123
-      }).pipe(Effect.delay(100)),
-      () =>
-        Effect.sync(() => {
-          use = true
-        }),
-      (_) =>
-        Effect.sync(() => {
-          assert.strictEqual(_, 123)
-          release = true
-        })
-    ).pipe(Effect.runFork)
+  const assertInterruptedAtGate = Effect.fnUntraced(function*(
+    run: (wait: Effect.Effect<void>) => Effect.Effect<unknown>
+  ) {
+    const gate = yield* Deferred.make<void>()
+    const fiber = yield* Effect.forkChild(run(Deferred.await(gate)), { startImmediately: true })
     fiber.interruptUnsafe()
-    const result = await Effect.runPromise(Fiber.await(fiber))
-    assert.deepStrictEqual(result, Exit.failCause(Cause.interrupt()))
-    assert.isTrue(acquire)
-    assert.isFalse(use)
-    assert.isTrue(release)
+    yield* Deferred.succeed(gate, undefined)
+    assert.deepStrictEqual(yield* Fiber.await(fiber), Exit.failCause(Cause.interrupt()))
   })
+
+  for (const mode of ["interrupt", "uninterruptible"] as const) {
+    it.effect(`acquireUseRelease ${mode}`, () =>
+      Effect.gen(function*() {
+        let used = false
+        const released: Array<number> = []
+        yield* assertInterruptedAtGate((wait) => {
+          const program = Effect.acquireUseRelease(
+            Effect.as(wait, 123),
+            () =>
+              Effect.sync(() => {
+                used = true
+              }),
+            (resource) =>
+              Effect.sync(() => {
+                released.push(resource)
+              })
+          )
+          return mode === "uninterruptible" ? Effect.uninterruptible(program) : program
+        })
+        assert.strictEqual(used, mode === "uninterruptible")
+        assert.deepStrictEqual(released, [123])
+      }))
+  }
 
   it.effect("acquireUseRelease runs release when use throws", () =>
     Effect.gen(function*() {
@@ -440,39 +461,24 @@ describe("Effect", () => {
       assertExitDefect(releaseExit, defect)
     }))
 
-  it("acquireUseRelease uninterruptible", async () => {
-    let acquire = false
-    let use = false
-    let release = false
-    const fiber = Effect.acquireUseRelease(
-      Effect.sync(() => {
-        acquire = true
-        return 123
-      }).pipe(Effect.delay(100)),
-      (_) =>
-        Effect.sync(() => {
-          use = true
-          return _
-        }),
-      (_) =>
-        Effect.sync(() => {
-          assert.strictEqual(_, 123)
-          release = true
-        })
-    ).pipe(Effect.uninterruptible, Effect.runFork)
-    fiber.interruptUnsafe()
-    const result = await Effect.runPromise(Fiber.await(fiber))
-    assert.deepStrictEqual(result, Exit.failCause(Cause.interrupt()))
-    assert.isTrue(acquire)
-    assert.isTrue(use)
-    assert.isTrue(release)
-  })
-
   it.effect("Context.Service", () =>
     ATag.pipe(
       Effect.tap((_) => Effect.sync(() => assert.strictEqual(_, "A"))),
       Effect.provideService(ATag, "A")
     ))
+
+  it.effect("provideService call forms", () =>
+    Effect.gen(function*() {
+      class Name extends Context.Service<Name, string>()("Name") {}
+      const greet = Effect.map(Name, (name) => `hello ${name}`)
+      const provide = Effect.provideService(Name)
+      assert.deepStrictEqual([
+        yield* Effect.provideService(greet, Name, "first"),
+        yield* greet.pipe(Effect.provideService(Name, "last")),
+        yield* provide(greet, "curried first"),
+        yield* greet.pipe(provide("curried last"))
+      ], ["hello first", "hello last", "hello curried first", "hello curried last"])
+    }))
 
   describe("fromOption", () => {
     it.effect("from a some", () =>
@@ -970,6 +976,32 @@ describe("Effect", () => {
         assert.deepStrictEqual(done, [1, 2, 3])
       }))
 
+    it.effect("skips the mapped effect when the mapper fails a running sibling", () =>
+      Effect.gen(function*() {
+        const gate = yield* Deferred.make<void, string>()
+        const pending = vi.fn()
+        const exit = yield* Effect.forEach([0, 1], (i) => {
+          if (i === 0) return Deferred.await(gate)
+          Deferred.doneUnsafe(gate, Effect.fail("failure"))
+          return Effect.sync(pending)
+        }, { concurrency: 2 }).pipe(Effect.exit)
+
+        assertExitFailure(exit, Cause.fail("failure"))
+        assert.strictEqual(pending.mock.calls.length, 0)
+      }))
+
+    it.effect("preserves a failed Exit returned by a mapper that fails a sibling", () =>
+      Effect.gen(function*() {
+        const gate = yield* Deferred.make<void, string>()
+        const exit = yield* Effect.forEach([0, 1], (i) => {
+          if (i === 0) return Deferred.await(gate)
+          Deferred.doneUnsafe(gate, Effect.fail("sibling"))
+          return Effect.fail("mapper")
+        }, { concurrency: 2 }).pipe(Effect.exit)
+
+        assertExitFailure(exit, Cause.combine(Cause.fail("sibling"), Cause.fail("mapper")))
+      }))
+
     it.effect("interrupts started workers when the mapper throws during initial pumping", () =>
       Effect.gen(function*() {
         const interruptStarted = yield* Deferred.make<void>()
@@ -1053,10 +1085,51 @@ describe("Effect", () => {
         assertExitDefect(exit!, defect)
       }))
 
+    it.effect("sequential reads arrays like the array iterator", () =>
+      Effect.gen(function*() {
+        const lengths = [1, 2, 2.5]
+        let reads = 0
+        const target = ["a"]
+        target[2] = "c"
+        const items = new Proxy(target, {
+          get: (target, key) => key === "length" ? lengths[reads++] : Reflect.get(target, key)
+        })
+        const results = yield* Effect.forEach(items, (s, i) => Effect.succeed([s, i]))
+        assert.deepStrictEqual(results, [["a", 0], [undefined, 1]])
+        assert.strictEqual(reads, 3)
+
+        const bytes = new Uint8Array([40, 41])
+        Object.defineProperty(bytes, "length", { value: 1 })
+        Object.defineProperty(bytes, Symbol.iterator, { value: Array.prototype[Symbol.iterator] })
+        assert.deepStrictEqual(yield* Effect.forEach(bytes, (n) => Effect.succeed(n)), [40, 41])
+      }))
+
+    it.effect("sequential looks up the iterator once", () =>
+      Effect.gen(function*() {
+        let lookups = 0
+        const items = [1, 2, 3]
+        const values = function*() {
+          yield 3
+          yield 2
+        }
+        Object.defineProperty(values, "call", { value: undefined })
+        Object.defineProperty(items, Symbol.iterator, {
+          get() {
+            lookups++
+            return values
+          }
+        })
+        assert.deepStrictEqual(yield* Effect.forEach(items, (n) => Effect.succeed(n)), [3, 2])
+        assert.strictEqual(lookups, 1)
+      }))
+
     it.effect("length = 0", () =>
       Effect.gen(function*() {
-        const results = yield* Effect.forEach([], (_) => Effect.succeed(_))
+        const effect = Effect.forEach([], (_) => Effect.succeed(_))
+        const results = yield* effect
         assert.deepStrictEqual(results, [])
+        assert.notStrictEqual(yield* effect, results)
+        assert.isUndefined(yield* Effect.forEach([], (_) => Effect.succeed(_), { discard: true }))
       }))
 
     it.effect("string", () =>
@@ -1154,6 +1227,40 @@ describe("Effect", () => {
         assert.deepStrictEqual(results, [1, 2, 3])
       }))
 
+    it.effect("record reads every field when each execution starts", () =>
+      Effect.gen(function*() {
+        let reads = 0
+        const all = Effect.all({
+          a: Effect.fail("boom"),
+          get b() {
+            reads++
+            return Effect.void
+          }
+        })
+        assert.strictEqual(reads, 0)
+        yield* Effect.flip(all)
+        yield* Effect.flip(all)
+        assert.strictEqual(reads, 2)
+      }))
+
+    it.effect("record defines inherited keys as own properties", () =>
+      Effect.gen(function*() {
+        const key = Symbol("inherited")
+        // oxlint-disable-next-line no-extend-native
+        Object.defineProperty(Object.prototype, key, { set() {}, configurable: true })
+        try {
+          const out = yield* Effect.all(
+            Object.fromEntries([["__proto__", Effect.succeed(1)], [key, Effect.succeed(2)]])
+          )
+          assert.deepStrictEqual(Object.getOwnPropertyDescriptors(out), {
+            ["__proto__"]: { value: 1, writable: true, enumerable: true, configurable: true },
+            [key]: { value: 2, writable: true, enumerable: true, configurable: true }
+          })
+        } finally {
+          delete (Object.prototype as any)[key]
+        }
+      }))
+
     it.effect("record", () =>
       Effect.gen(function*() {
         const results = (yield* Effect.all({
@@ -1241,6 +1348,67 @@ describe("Effect", () => {
           b: Result.fail("boom"),
           c: Result.succeed(true)
         })
+      }))
+
+    it.effect("skips pending work when a sibling fails during startup", () =>
+      Effect.gen(function*() {
+        const gate = yield* Deferred.make<void, string>()
+        const pending = vi.fn()
+        const exit = yield* Effect.all([
+          Deferred.await(gate),
+          Deferred.fail(gate, "failure"),
+          Effect.sync(pending)
+        ], { concurrency: 2 }).pipe(Effect.exit)
+
+        assertExitFailure(exit, Cause.fail("failure"))
+        assert.strictEqual(pending.mock.calls.length, 0)
+      }))
+
+    it.effect("preserves both failures when a worker fails a sibling during startup", () =>
+      Effect.gen(function*() {
+        const gate = yield* Deferred.make<void, string>()
+        const exit = yield* Effect.all([
+          Deferred.await(gate),
+          Deferred.fail(gate, "sibling").pipe(Effect.andThen(Effect.fail("worker")))
+        ], { concurrency: 2 }).pipe(Effect.exit)
+
+        assertExitFailure(exit, Cause.combine(Cause.fail("sibling"), Cause.fail("worker")))
+      }))
+
+    it.effect("waits for interrupted workers when a sibling fails during startup", () =>
+      Effect.gen(function*() {
+        const gate = yield* Deferred.make<void, string>()
+        const release = yield* Deferred.make<void>()
+        const fiber = yield* Effect.all([
+          Deferred.await(gate),
+          Deferred.fail(gate, "failure").pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.await(release))
+          )
+        ], { concurrency: 2 }).pipe(Effect.forkChild({ startImmediately: true }))
+
+        assert.isUndefined(fiber.pollUnsafe())
+        yield* Deferred.succeed(release, void 0)
+        assertExitFailure(yield* Fiber.await(fiber), Cause.fail("failure"))
+      }))
+
+    it.effect("joins a worker that interrupts its parent during refill", () =>
+      Effect.gen(function*() {
+        const gate = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const parent: Fiber.Fiber<unknown> = yield* Effect.all([
+          Deferred.await(gate),
+          Effect.never,
+          Effect.sync(() => parent.interruptUnsafe()).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.await(release))
+          )
+        ], { concurrency: 2 }).pipe(Effect.forkChild({ startImmediately: true }))
+
+        yield* Deferred.succeed(gate, void 0)
+        assert.isUndefined(parent.pollUnsafe())
+        yield* Deferred.succeed(release, void 0)
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(parent)))
       }))
 
     it.effect("concurrency interrupts started siblings on failure", () =>
@@ -1480,22 +1648,19 @@ describe("Effect", () => {
   })
 
   describe("acquireRelease", () => {
-    it.live("releases on interrupt", () =>
+    it.effect("releases on interrupt", () =>
       Effect.gen(function*() {
-        let release = false
-        const fiber = yield* Effect.acquireRelease(
-          Effect.delay(Effect.succeed("foo"), 100),
-          () =>
-            Effect.sync(() => {
-              release = true
-            })
-        ).pipe(
-          Effect.scoped,
-          Effect.forkChild({ startImmediately: true })
+        let released = false
+        yield* assertInterruptedAtGate((wait) =>
+          Effect.acquireRelease(
+            wait,
+            () =>
+              Effect.sync(() => {
+                released = true
+              })
+          ).pipe(Effect.scoped)
         )
-        fiber.interruptUnsafe()
-        yield* Fiber.await(fiber)
-        assert.strictEqual(release, true)
+        assert.isTrue(released)
       }))
 
     it.effect("supports release dependencies", () =>
@@ -2734,24 +2899,20 @@ describe("Effect", () => {
         assert.strictEqual(counter, 2)
       }))
 
-    it.live("acquireUseRelease use inherits interrupt status", () =>
+    it.effect("acquireUseRelease use inherits interrupt status", () =>
       Effect.gen(function*() {
-        let ref = false
-        const fiber = yield* Effect.acquireUseRelease(
-          Effect.succeed(123),
-          (_) =>
-            Effect.sync(() => {
-              ref = true
-            }).pipe(
-              Effect.delay(10)
-            ),
-          () => Effect.void
-        ).pipe(
-          Effect.uninterruptible,
-          Effect.forkChild({ startImmediately: true })
+        let used = false
+        yield* assertInterruptedAtGate((wait) =>
+          Effect.acquireUseRelease(
+            Effect.void,
+            () =>
+              Effect.map(wait, () => {
+                used = true
+              }),
+            () => Effect.void
+          ).pipe(Effect.uninterruptible)
         )
-        yield* Fiber.interrupt(fiber)
-        assert.isTrue(ref)
+        assert.isTrue(used)
       }))
 
     it.effect("acquireUseRelease release runs when use is interrupted", () =>
@@ -2839,6 +3000,28 @@ describe("Effect", () => {
         ).pipe(Effect.forkChild({ startImmediately: true }))
         yield* Fiber.interrupt(fiber)
         assert.isTrue(cleanedUp)
+      }))
+
+    it.effect("callback cleanup that suspends and then dies is awaited and added to the interruption", () =>
+      Effect.gen(function*() {
+        const events: Array<string> = []
+        const fiber = yield* Effect.callback<void>((_resume, signal) => {
+          signal.addEventListener("abort", () => events.push("abort"))
+          return Effect.yieldNow.pipe(
+            Effect.andThen(Effect.sync(() => events.push("cleanup"))),
+            Effect.andThen(Effect.die("cleanup defect"))
+          )
+        }).pipe(
+          Effect.onExit(() => Effect.sync(() => events.push("outer finalizer"))),
+          Effect.forkChild({ startImmediately: true })
+        )
+        const exit = yield* Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber)))
+        assert.deepStrictEqual(events, ["abort", "cleanup", "outer finalizer"])
+        assert.isTrue(Exit.hasInterrupts(exit))
+        assert.isTrue(
+          Exit.isFailure(exit) &&
+            exit.cause.reasons.some((reason) => Cause.isDieReason(reason) && reason.defect === "cleanup defect")
+        )
       }))
 
     describe("uninterruptibleMask", () => {
@@ -3142,6 +3325,34 @@ describe("Effect", () => {
       }))
   })
 
+  it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
+    "a finished fiber releases its continuations, however it ends",
+    () =>
+      Effect.gen(function*() {
+        const invalid = Effect.flatMap(Effect.void, () => 42 as unknown as Effect.Effect<never>)
+        const references: Array<WeakRef<object>> = []
+        const fibers: Array<Fiber.Fiber<unknown, unknown>> = []
+        const nested = <A, E>(self: Effect.Effect<A, E>) => {
+          const continuation = (a: A) => a
+          references.push(new WeakRef(continuation))
+          return self.pipe(
+            Effect.map(continuation),
+            Effect.onExit(() => Effect.void),
+            Effect.ensuring(Effect.yieldNow),
+            Effect.as(1)
+          )
+        }
+        for (const body of [Effect.succeed(0), Effect.fail("boom"), Effect.die("defect"), Effect.never, invalid]) {
+          const fiber = yield* Effect.forkChild(nested(body), { startImmediately: true })
+          yield* Fiber.interrupt(fiber)
+          fibers.push(fiber)
+        }
+        yield* collectGarbage
+        assert.isTrue(fibers.every((fiber) => fiber.pollUnsafe() !== undefined))
+        for (const reference of references) assert.isUndefined(reference.deref())
+      })
+  )
+
   describe("fork options", () => {
     for (const name of ["forkChild", "forkDetach", "forkIn", "forkScoped"] as const) {
       it.effect(`${name} defers startup by default and starts synchronously when requested`, () =>
@@ -3379,6 +3590,17 @@ describe("Effect", () => {
       )
     })
 
+    it("deeply nested generators complete, with and without an asynchronous innermost step", async () => {
+      const nest = (n: number, innermost: Effect.Effect<number, string>): Effect.Effect<number, string> =>
+        n === 0 ? innermost : Effect.gen(function*() {
+          return (yield* nest(n - 1, innermost)) + 1
+        })
+      assert.strictEqual(Effect.runSync(nest(100_000, Effect.succeed(0))), 100_000)
+      assert.strictEqual(await Effect.runPromise(nest(100_000, Effect.as(Effect.yieldNow, 1))), 100_001)
+      const failing = nest(100_000, Effect.fail("innermost"))
+      assert.deepStrictEqual(Effect.runSyncExit(failing), Exit.fail("innermost"))
+    })
+
     it("lazily nested map continuations", () => {
       const loop = (n: number): Effect.Effect<number> =>
         n === 0 ? Effect.succeed(0) : Effect.map(Effect.suspend(() => loop(n - 1)), (n) => n + 1)
@@ -3400,6 +3622,24 @@ describe("Effect", () => {
           result,
           Exit.failCause(Cause.combine(Cause.die("body failure"), Cause.die("finalizer defect")))
         )
+      }))
+
+    it.effect("onExit keeps the original exit unless its finalizer fails, whether the finalizer suspends or returns an exit", () =>
+      Effect.gen(function*() {
+        const suspending = <A, E>(result: Effect.Effect<A, E>) => () => Effect.andThen(Effect.yieldNow, result)
+        const finalizers = [
+          [suspending(Effect.succeed("ignored")), suspending(Effect.fail("finalizer"))],
+          [() => Exit.succeed("ignored"), () => Exit.fail("finalizer")]
+        ] as const
+        for (const [passing, failing] of finalizers) {
+          assert.deepStrictEqual(yield* Effect.exit(Effect.onExit(Effect.succeed(1), passing)), Exit.succeed(1))
+          assert.deepStrictEqual(yield* Effect.exit(Effect.onExit(Effect.fail("body"), passing)), Exit.fail("body"))
+          assert.deepStrictEqual(yield* Effect.exit(Effect.onExit(Effect.succeed(1), failing)), Exit.fail("finalizer"))
+          assert.deepStrictEqual(
+            yield* Effect.exit(Effect.onExit(Effect.fail("body"), failing)),
+            Exit.failCause(Cause.combine(Cause.fail("body"), Cause.fail("finalizer")))
+          )
+        }
       }))
 
     it.effect("onExit reports a thrown finalizer on success", () =>
@@ -3576,26 +3816,6 @@ describe("Effect", () => {
           result,
           Exit.failCause(Cause.combine(Cause.fail("usage failure"), Cause.fail("release failure")))
         )
-      }))
-
-    it.effect("rethrown caught error in acquisition", () =>
-      Effect.gen(function*() {
-        const result = yield* Effect.acquireUseRelease(
-          Effect.fail(ExampleError),
-          () => Effect.void,
-          () => Effect.void
-        ).pipe(Effect.flip)
-        assert.deepEqual(result, ExampleError)
-      }))
-
-    it.effect("rethrown caught error in usage", () =>
-      Effect.gen(function*() {
-        const result = yield* Effect.acquireUseRelease(
-          Effect.void,
-          () => Effect.fail(ExampleError),
-          () => Effect.void
-        ).pipe(Effect.exit)
-        assert.deepEqual(result, Exit.fail(ExampleError))
       }))
 
     it.effect("onResult - ensures that a cleanup function runs when an effect fails", () =>
@@ -3997,6 +4217,28 @@ describe("Effect", () => {
         Effect.runSyncExit(Effect.match(Effect.die(boom), { onFailure: () => "handled", onSuccess: () => "ok" })),
         boom
       )
+    })
+  })
+
+  describe("matchCauseEffect", () => {
+    it("reads handlers eagerly and passes only the outcome with an undefined receiver", () => {
+      function unary(this: unknown, _outcome: unknown) {
+        // eslint-disable-next-line prefer-rest-params
+        return Effect.succeed(["unary", this, arguments.length])
+      }
+      function nullary(this: unknown) {
+        // eslint-disable-next-line prefer-rest-params
+        return Effect.succeed(["nullary", this, arguments.length])
+      }
+      for (const [onSuccessHandler, onFailureHandler] of [[unary, nullary], [nullary, unary]] as const) {
+        const options = { onFailure: onFailureHandler, onSuccess: onSuccessHandler }
+        const onSuccess = Effect.matchCauseEffect(Effect.succeed(1), options)
+        const onFailure = Effect.matchCauseEffect(Effect.fail("error"), options)
+        options.onSuccess = () => Effect.succeed(["mutated", undefined, 0])
+        options.onFailure = () => Effect.succeed(["mutated", undefined, 0])
+        assert.deepStrictEqual(Effect.runSync(onSuccess), [onSuccessHandler.name, undefined, 1])
+        assert.deepStrictEqual(Effect.runSync(onFailure), [onFailureHandler.name, undefined, 1])
+      }
     })
   })
 
@@ -4550,6 +4792,33 @@ describe("Effect", () => {
   })
 
   describe("catchCause", () => {
+    it("passes handlers only the cause or error, however many parameters they declare", () => {
+      class Boom extends Data.TaggedError("Boom") {}
+      const failing: Effect.Effect<never, Boom> = Effect.fail(new Boom())
+      const argsOf = (...args: Array<unknown>) => Effect.succeed(args.length)
+      function nullary() {
+        // eslint-disable-next-line prefer-rest-params
+        return Effect.succeed(arguments.length)
+      }
+      function unary(this: unknown, _cause: unknown) {
+        // eslint-disable-next-line prefer-rest-params
+        return Effect.succeed([this, arguments.length])
+      }
+      assert.deepStrictEqual(
+        [
+          Effect.runSync(Effect.catchCause(failing, argsOf)),
+          Effect.runSync(Effect.catchCause(failing, nullary)),
+          Effect.runSync(Effect.catchCause(failing, unary)),
+          Effect.runSync(Effect.catch(failing, argsOf)),
+          Effect.runSync(Effect.catchTag(failing, "Boom", argsOf)),
+          Effect.runSync(Effect.catchIf(failing, () => true, argsOf)),
+          Effect.runSync(Effect.catchCauseIf(failing, () => true, argsOf)),
+          Effect.runSync(Effect.sandbox(failing).pipe(Effect.catch(argsOf)))
+        ],
+        [1, 1, [undefined, 1], 1, 1, 1, 1, 1]
+      )
+    })
+
     it.effect("recovers from Effect.interrupt with the current fiber as interruptor", () =>
       Effect.gen(function*() {
         const id = yield* Effect.fiberId
@@ -5079,6 +5348,26 @@ describe("Effect", () => {
         assert.include(first.parent?.stack(), "Effect.test.ts")
         assert.strictEqual(first.parent?.stack(), second.parent?.stack())
         assert.notStrictEqual(first.stack(), second.stack())
+      })
+    })
+
+    it.effect("should skip the call-site stack when captureStackTrace is false", () => {
+      const traced = Effect.fn("traced", { captureStackTrace: false })(function*() {
+        const span = yield* Effect.currentSpan
+        return { span: span.name, frame: (yield* References.CurrentStackFrame)! }
+      })
+      const caller = Effect.fn("caller")(() => traced())
+      return Effect.gen(function*() {
+        const { frame, span } = yield* caller()
+        assert.strictEqual(span, "traced")
+        assert.strictEqual(frame.name, "traced (definition)")
+        assert.include(frame.stack(), "Effect.test.ts")
+        assert.strictEqual(frame.parent?.name, "caller")
+
+        const unnamed = Effect.fn({ captureStackTrace: false })(function*() {
+          return (yield* References.CurrentStackFrame)!
+        })
+        assert.strictEqual((yield* unnamed()).name, "Effect.fn (definition)")
       })
     })
   })
@@ -5775,6 +6064,24 @@ describe("Effect", () => {
         })
       })
     }
+
+    it("resumes a fiber whose captured async context can no longer be entered", () => {
+      let resume!: (effect: Effect.Effect<string>) => void
+      const fiber = Effect.runFork(Effect.callback<string>((cb) => {
+        resume = cb
+      }))
+      // Cloudflare Workers refuses to enter a context captured during a request that has ended.
+      // The resume is synchronous, so the global mock is restored before other tests run.
+      const spy = vi.spyOn(AsyncResource.prototype, "runInAsyncScope").mockImplementation(() => {
+        throw new Error("Cannot call this AsyncLocalStorage bound function outside of the request")
+      })
+      try {
+        resume(Effect.succeed("resumed"))
+      } finally {
+        spy.mockRestore()
+      }
+      assert.deepStrictEqual(fiber.pollUnsafe(), Exit.succeed("resumed"))
+    })
 
     // Bun's async_hooks report no trigger ids or destroy events, so any process.nextTick
     // in the worker, including from concurrent tests, would count as a leak.
