@@ -64,7 +64,9 @@ their calls to the new server code, and a panel can stay on its loading rows wit
 
 ## Editor
 
-`@effect/tsgo` patches `typescript`, `oxlint` and `oxlint-tsgolint` on `pnpm install` (`prepare`), so `oxlint` reports
-Effect's diagnostics. In VS Code or Cursor, `.vscode/settings.json` selects the workspace's patched TypeScript 7;
-install the Oxc extension to see lint findings as you type. Other editors: `npx effect-tsgo setup --nvim` (or `--emacs`).
-`@effect/tsgo` patches only the versions it lists: bump it with `typescript`, `oxlint` and `oxlint-tsgolint`.
+`@effect/tsgo` patches `tsrs` and `oxlint` on `pnpm install` (`prepare`), so `oxlint` reports Effect's diagnostics.
+The Effect plugin in `tsconfig.json` runs with `diagnostics: false`, so that a finding is reported once, by `oxlint`.
+In VS Code or Cursor, `.vscode/settings.json` selects the workspace's patched `tsrs`; install the Oxc extension to see
+lint findings as you type. Other editors: start the workspace's patched `tsrs` as their language server with
+`node_modules/.bin/tsrs --lsp -stdio`. `@effect/tsgo` patches only the versions it lists: bump it with `tsrs` and
+`oxlint`.

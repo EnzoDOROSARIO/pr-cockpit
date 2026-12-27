@@ -3,10 +3,6 @@ import { recommended as effect } from '@effect/tsgo/oxlint-presets'
 import { defineConfig } from 'oxlint'
 
 /**
- * Cloudflare's shared preset and the Effect Language Service's recommended rules (`effecttsgo/*`), both type-aware on
- * the `oxlint-tsgolint` that `effect-tsgo patch --oxlint` (the `prepare` script) patches; plus YumCSS's static-extraction
- * rules. The editor's Effect LSP (tsconfig `plugins`) runs with `diagnostics: false`, so a finding is reported once, here.
- *
  * NOTREcode keeps its YumCSS rules in apps/web/README.md ("Styling a view") and enforces them in tests; here they are
  * lint rules:
  *

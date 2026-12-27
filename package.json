@@ -6,10 +6,10 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "prepare": "effect-tsgo patch --oxlint",
+    "prepare": "effect-tsgo patch --oxlint --tsrs --no-typescript",
     "build": "node scripts/build-ui.ts",
     "dev": "node scripts/build-ui.ts --watch",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsrs --noEmit -p tsconfig.json",
     "lint": "oxlint --disable-nested-config",
     "lint:fix": "oxlint --disable-nested-config --fix",
     "fmt": "oxfmt . --config .oxfmtrc.json",
@@ -37,8 +37,7 @@
     "micromark-extension-gfm": "3.0.0",
     "oxfmt": "0.84.0",
     "oxlint": "1.99.0",
-    "oxlint-tsgolint": "7.1.2000",
-    "typescript": "7.1.2",
+    "tsrs": "7.1.0",
     "vite": "8.4.6",
     "vitest": "5.1.2",
     "yumcss": "0.2.6"
