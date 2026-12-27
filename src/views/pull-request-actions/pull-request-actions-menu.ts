@@ -166,13 +166,14 @@ export interface PullRequestActionsMenuOptions<M> {
 }
 
 const styles = {
-  anchor: css.class({ position: 'relative', flex: 'none' }),
+  anchor: css.class({ flex: 'none' }),
   trigger: css.class({ flex: 'none' }),
   place: css.class({
     position: 'absolute',
     top: 'calc(100% + 4px)',
-    right: 0,
+    left: 0,
     zIndex: 10,
+    maxWidth: '100%',
     phone: { position: 'fixed', top: 'auto', bottom: '4px', left: '4px', right: '4px', width: 'auto', maxWidth: 'none' },
   }),
   sheet: css.class({
@@ -181,7 +182,7 @@ const styles = {
     gap: 0.5,
     boxSizing: 'border-box',
     width: '240px',
-    maxWidth: 'calc(100vw - 24px)',
+    maxWidth: '100%',
     maxHeight: 'calc(100dvh - 16px)',
     overflowY: 'auto',
     padding: 0.5,

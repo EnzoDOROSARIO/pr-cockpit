@@ -251,7 +251,7 @@ const styles = {
     minWidth: 0,
     isolation: 'isolate',
   }),
-  actionRow: css.class({ display: 'flex', alignItems: 'flex-start', flexWrap: 'wrap', gap: 1, minWidth: 0 }),
+  actionRow: css.class({ position: 'relative', display: 'flex', alignItems: 'flex-start', flexWrap: 'wrap', gap: 1, minWidth: 0 }),
   facts: css.class({
     display: 'flex',
     alignItems: 'center',
