@@ -30,6 +30,7 @@ import type { DiffLineRef, ReviewAnchor } from '../../domain/pull-request-review
 import type { PatchHunk } from '../../domain/unified-patch.ts'
 import { PullRequestTarget, pullRequestTargetKey, samePullRequestTarget } from '../../domain/pull-request-target.ts'
 import { permittedPullRequestActions } from '../../domain/forge-capabilities.ts'
+import type { MergeMethod } from '../../domain/forge-capabilities.ts'
 import { copyTextToClipboard } from '../components/copy-to-clipboard.ts'
 import {
   failedPullRequestAction,
@@ -49,6 +50,7 @@ import {
   PullRequestActionsMenuState,
   pullRequestActionsMenuTransition,
 } from '../pull-request-actions/pull-request-actions-menu.ts'
+import type { PullRequestActionsMenuChoice } from '../pull-request-actions/pull-request-actions-menu.ts'
 import {
   failingChecksOf,
   fixChecksPrompt,
@@ -3730,6 +3732,34 @@ const titleEditMessageReceived = PullRequestDetailPanelDef.update('GotTitleEditM
   }
 })
 
+const runActionFromMenu = ($: PullRequestDetailPanelUpdate, actionsMenu: PullRequestActionsMenuState, action: PullRequestAction) => {
+  const { target } = $.model
+  if (target === null || $.model.action.running !== null || closeReopenIsRunning($.model.review.closeReopen)) {
+    return $.evolve({ actionsMenu })
+  }
+  return $.evolve({ actionsMenu, action: startedPullRequestAction(action) }).run(RunPullRequestAction.make({ pullRequest: target, action }))
+}
+
+const openMergeWindowFromMenu = ($: PullRequestDetailPanelUpdate, actionsMenu: PullRequestActionsMenuState) => $.evolve({ actionsMenu })
+
+const askDeleteBranchFromMenu = ($: PullRequestDetailPanelUpdate, actionsMenu: PullRequestActionsMenuState) => $.evolve({ actionsMenu })
+
+const selectMergeMethodFromMenu = ($: PullRequestDetailPanelUpdate, actionsMenu: PullRequestActionsMenuState, _method: MergeMethod) => $.evolve({ actionsMenu })
+
+const handleMenuChoice = ($: PullRequestDetailPanelUpdate, actionsMenu: PullRequestActionsMenuState, choice: PullRequestActionsMenuChoice) => {
+  switch (choice._tag) {
+    case 'Run':
+      return runActionFromMenu($, actionsMenu, choice.action)
+    case 'OpenMergeWindow':
+      return openMergeWindowFromMenu($, actionsMenu)
+    case 'AskDeleteBranch':
+      return askDeleteBranchFromMenu($, actionsMenu)
+    case 'SelectMergeMethod':
+      return selectMergeMethodFromMenu($, actionsMenu, choice.method)
+  }
+}
+
+
 const gotPullRequestActionsMenu = PullRequestDetailPanelDef.update('GotPullRequestActionsMenuMessage', ($, { message }) => {
   const { target, actionsMenu } = $.model
   if (target === null) {
@@ -3739,12 +3769,7 @@ const gotPullRequestActionsMenu = PullRequestDetailPanelDef.update('GotPullReque
   if (transition.chosen === null) {
     return transition.state === actionsMenu ? $.model : $.evolve({ actionsMenu: transition.state })
   }
-  if ($.model.action.running !== null || closeReopenIsRunning($.model.review.closeReopen)) {
-    return $.evolve({ actionsMenu: transition.state })
-  }
-  return $.evolve({ actionsMenu: transition.state, action: startedPullRequestAction(transition.chosen) }).run(
-    RunPullRequestAction.make({ pullRequest: target, action: transition.chosen }),
-  )
+  return handleMenuChoice($, transition.state, transition.chosen)
 })
 
 const finishActivityArrival = (step: PullRequestDetailPanelStep): PullRequestDetailPanelStep => advanceRemarkArrival(step, { _tag: 'ActivitySucceeded' })

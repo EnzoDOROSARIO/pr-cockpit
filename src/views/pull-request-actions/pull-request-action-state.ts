@@ -144,8 +144,8 @@ const actionFailureWords: Readonly<Record<PullRequestAction['_tag'], string>> = 
   merge: 'Could not merge this pull request',
   close: 'Could not close this pull request',
   reopen: 'Could not reopen this pull request',
-  'enable-auto-merge': 'Could not enable auto-merge',
-  'disable-auto-merge': 'Could not disable auto-merge',
+  'enable-auto-merge': 'Could not turn on auto-merge',
+  'disable-auto-merge': 'Could not turn off auto-merge',
   'delete-branch': 'Could not delete this branch',
   revert: 'Could not open a revert pull request',
 }

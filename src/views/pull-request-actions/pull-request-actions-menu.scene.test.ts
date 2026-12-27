@@ -13,6 +13,7 @@ import {
   initialPullRequestActionsMenuState,
   PULL_REQUEST_ACTIONS_MENU_ID,
   PullRequestActionsMenu,
+  PullRequestActionsMenuChoice,
   PullRequestActionsMenuMessage,
   pullRequestActionsMenuEntries,
   PullRequestActionsMenuState,
@@ -38,7 +39,8 @@ const entries: ReadonlyArray<PullRequestActionsMenuRow> = [
     tone: 'normal',
     confirmWords: 'Confirm auto-merge?',
     pendingWords: 'Enabling…',
-    message: enableAutoMerge,
+    runs: 'enable-auto-merge',
+    choice: PullRequestActionsMenuChoice.cases.Run.make({ action: enableAutoMerge }),
   },
   { _tag: 'Separator', id: 'separator-1' },
   {
@@ -48,7 +50,8 @@ const entries: ReadonlyArray<PullRequestActionsMenuRow> = [
     secondLine: 'feature-7',
     tone: 'destructive',
     pendingWords: 'Deleting branch…',
-    message: deleteBranch,
+    runs: 'delete-branch',
+    choice: PullRequestActionsMenuChoice.cases.Run.make({ action: deleteBranch }),
   },
   {
     _tag: 'Entry',
@@ -58,7 +61,8 @@ const entries: ReadonlyArray<PullRequestActionsMenuRow> = [
     confirmWords: 'Confirm revert?',
     confirmTone: 'destructive',
     pendingWords: 'Reverting…',
-    message: revert,
+    runs: 'revert',
+    choice: PullRequestActionsMenuChoice.cases.Run.make({ action: revert }),
   },
 ]
 
@@ -66,13 +70,15 @@ const HarnessMessage = UiSchema.TaggedEnum({
   GotMenu: { message: PullRequestActionsMenuMessage },
   ChangedPullRequest: { scopeKey: Schema.String },
   SetRunning: { action: Schema.NullOr(PullRequestAction) },
+  SetDisabled: { disabled: Schema.Boolean },
 })
 
 const HarnessModel = Schema.Struct({
   scopeKey: Schema.String,
   actionsMenu: PullRequestActionsMenuState,
-  chosen: Schema.NullOr(PullRequestAction),
+  chosen: Schema.NullOr(PullRequestActionsMenuChoice),
   running: Schema.NullOr(PullRequestAction),
+  disabled: Schema.Boolean,
 })
 
 const got = (message: PullRequestActionsMenuMessage) => HarnessMessage.GotMenu({ message })
@@ -82,7 +88,7 @@ const Harness = Html.component({
   model: HarnessModel,
   message: HarnessMessage,
 }).make({
-  init: () => ({ scopeKey, actionsMenu: initialPullRequestActionsMenuState, chosen: null, running: null }),
+  init: () => ({ scopeKey, actionsMenu: initialPullRequestActionsMenuState, chosen: null, running: null, disabled: false }),
   subscriptions: $ => {
     const { scopeKey: scope, actionsMenu } = $.model
     const active = inlineConfirmForScope(actionsMenu.confirm, scope)
@@ -112,6 +118,7 @@ const Harness = Html.component({
     },
     ChangedPullRequest: ($, { scopeKey: nextScope }) => $.evolve({ scopeKey: nextScope, actionsMenu: initialPullRequestActionsMenuState, chosen: null }),
     SetRunning: ($, { action }) => $.evolve({ running: action }),
+    SetDisabled: ($, { disabled }) => $.evolve({ disabled }),
   },
   view: (h, model) =>
     h.div(
@@ -121,16 +128,19 @@ const Harness = Html.component({
         confirm: model.actionsMenu.confirm,
         entries,
         runningAction: model.running,
+        disabled: model.disabled,
         messages: {
           opened: HarnessMessage.GotMenu({ message: PullRequestActionsMenuMessage.Opened() }),
           closed: HarnessMessage.GotMenu({ message: PullRequestActionsMenuMessage.Closed() }),
           armed: (armedScope, actionId) => HarnessMessage.GotMenu({ message: PullRequestActionsMenuMessage.Armed({ scopeKey: armedScope, actionId }) }),
           disarmed: () => HarnessMessage.GotMenu({ message: PullRequestActionsMenuMessage.Disarmed() }),
-          chosen: (chosenScope, actionId, message) =>
-            HarnessMessage.GotMenu({ message: PullRequestActionsMenuMessage.Chosen({ scopeKey: chosenScope, actionId, message }) }),
+          chosen: (chosenScope, actionId, choice) =>
+            HarnessMessage.GotMenu({ message: PullRequestActionsMenuMessage.Chosen({ scopeKey: chosenScope, actionId, choice }) }),
         },
       }),
-      h.p.attr('data-harness-chosen', model.chosen === null ? '' : model.chosen._tag).children(model.chosen === null ? 'none' : model.chosen._tag),
+      h.p
+        .attr('data-harness-chosen', model.chosen === null ? '' : model.chosen._tag === 'Run' ? model.chosen.action._tag : model.chosen._tag)
+        .children(model.chosen === null ? 'none' : model.chosen._tag === 'Run' ? model.chosen.action._tag : model.chosen._tag),
       h.p
         .attr('data-harness-confirm', model.actionsMenu.confirm === null ? '' : model.actionsMenu.confirm.actionId)
         .children(model.actionsMenu.confirm === null ? 'none' : model.actionsMenu.confirm.actionId),
@@ -164,7 +174,13 @@ const expectDisarmed = (s: MenuScene) => s.expect(menuButton('Confirm auto-merge
 describe('PullRequestActionsMenu', () => {
   it('keeps the entry list empty for now, until an action adds its entry', () => {
     const detail = makePullRequestDetail({ number: 7 })
-    expect(pullRequestActionsMenuEntries(detail, { running: null, outcome: null, lastAction: null })).toEqual([])
+    expect(
+      pullRequestActionsMenuEntries(detail, {
+        capabilities: { actions: [], mergeMethods: [] },
+        actionState: { running: null, outcome: null, lastAction: null },
+        selectedMergeMethod: 'squash',
+      }),
+    ).toEqual([])
   })
 
   it.effect('opens with entries, separators, icons and second lines, and chooses an entry without inline confirm', () =>
@@ -227,6 +243,16 @@ describe('PullRequestActionsMenu', () => {
       const running = yield* openMenu()
       running.subscription(harnessKey, HarnessMessage.SetRunning({ action: enableAutoMerge }))
       running.expect(menuButton('Enabling…')).toHaveAttribute('aria-busy', 'true').expect(menuButton('Enable auto-merge')).toBeAbsent()
+
+      const disabled = yield* openMenu()
+      disabled.subscription(harnessKey, HarnessMessage.SetDisabled({ disabled: true }))
+      disabled
+        .expect(menuButton('Enable auto-merge'))
+        .toBeDisabled()
+        .expect(menuButton(/Delete branch/u))
+        .toBeDisabled()
+        .expect(menuButton('Revert changes'))
+        .toBeDisabled()
     }),
   )
 

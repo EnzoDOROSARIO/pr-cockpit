@@ -149,13 +149,13 @@ const reviewersOf = (pullRequest: GitHubDetailPullRequest): ReadonlyArray<PullRe
   return [...requested, ...reviewed]
 }
 
+const canWritePermission = (permission: string | null): boolean => permission === 'ADMIN' || permission === 'MAINTAIN' || permission === 'WRITE'
+
 /**
  * What the viewer may do, from GitHub's own answers: merge with write access or more (GitHub's repository rules may
  * still block a given merge), mark ready with `viewerCanUpdate` (the author or a writer), close and reopen with the
  * pull request's own flags.
  */
-const canWritePermission = (permission: string | null): boolean => permission === 'ADMIN' || permission === 'MAINTAIN' || permission === 'WRITE'
-
 const viewerPermissionsOf = (repository: GitHubDetailRepository, pullRequest: GitHubDetailPullRequest): ReadonlyArray<ForgeAction> => {
   const canWrite = canWritePermission(repository.viewerPermission)
   const canWriteHead = canWritePermission(pullRequest.headRepository?.viewerPermission ?? null)

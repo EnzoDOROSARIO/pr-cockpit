@@ -4,6 +4,8 @@ import { UiSchema } from '@effect/ui'
 import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { phoneTargets } from '@notrecode/web-plugin/design'
 import { Schema } from 'effect'
+import { MergeMethod } from '../../domain/forge-capabilities.ts'
+import type { ForgeCapabilities } from '../../domain/forge-capabilities.ts'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import { css } from '../design/css.ts'
@@ -14,6 +16,14 @@ import { InlineConfirmState, inlineConfirmForScope, isInlineConfirmArmed } from 
 
 export const PULL_REQUEST_ACTIONS_MENU_ID = 'pull-request-actions-menu'
 export const PULL_REQUEST_ACTIONS_BUTTON_ID = 'pull-request-actions-button'
+
+export const PullRequestActionsMenuChoice = Schema.TaggedUnion({
+  Run: { action: PullRequestAction },
+  OpenMergeWindow: {},
+  AskDeleteBranch: {},
+  SelectMergeMethod: { method: MergeMethod },
+})
+export type PullRequestActionsMenuChoice = typeof PullRequestActionsMenuChoice.Type
 
 export type PullRequestActionsMenuTone = 'normal' | 'destructive'
 
@@ -27,7 +37,8 @@ export interface PullRequestActionsMenuEntry {
   readonly confirmWords?: string
   readonly confirmTone?: PullRequestActionsMenuTone
   readonly pendingWords: string
-  readonly message: PullRequestAction
+  readonly runs?: PullRequestAction['_tag']
+  readonly choice: PullRequestActionsMenuChoice
 }
 
 export interface PullRequestActionsMenuSeparator {
@@ -43,7 +54,7 @@ export const PullRequestActionsMenuMessage = UiSchema.TaggedEnum({
   Armed: { scopeKey: Schema.String, actionId: Schema.String },
   Disarmed: {},
   Expired: { scopeKey: Schema.String, actionId: Schema.String },
-  Chosen: { scopeKey: Schema.String, actionId: Schema.String, message: PullRequestAction },
+  Chosen: { scopeKey: Schema.String, actionId: Schema.String, choice: PullRequestActionsMenuChoice },
 })
 export type PullRequestActionsMenuMessage = typeof PullRequestActionsMenuMessage.Type
 
@@ -57,7 +68,7 @@ export const initialPullRequestActionsMenuState: PullRequestActionsMenuState = {
 
 export interface PullRequestActionsMenuTransition {
   readonly state: PullRequestActionsMenuState
-  readonly chosen: PullRequestAction | null
+  readonly chosen: PullRequestActionsMenuChoice | null
 }
 
 export const pullRequestActionsMenuTransition = (
@@ -81,23 +92,41 @@ export const pullRequestActionsMenuTransition = (
         ? { state: { ...state, confirm: null }, chosen: null }
         : { state, chosen: null }
     case 'Chosen':
-      return message.scopeKey !== scopeKey ? { state, chosen: null } : { state: { ...state, open: false, confirm: null }, chosen: message.message }
+      return message.scopeKey !== scopeKey ? { state, chosen: null } : { state: { ...state, open: false, confirm: null }, chosen: message.choice }
   }
 }
 
+export interface PullRequestActionsMenuContext {
+  readonly capabilities: ForgeCapabilities
+  readonly actionState: PullRequestActionState
+  readonly selectedMergeMethod: MergeMethod
+}
+
+export const joinPullRequestActionsMenuGroups = (groups: ReadonlyArray<ReadonlyArray<PullRequestActionsMenuRow>>): ReadonlyArray<PullRequestActionsMenuRow> => {
+  const nonEmpty = groups.filter(group => group.length > 0)
+  return nonEmpty.flatMap((group, index) => [...(index === 0 ? [] : [{ _tag: 'Separator' as const, id: `separator-${index}` }]), ...group])
+}
+
+/** Entries of each group, in order: auto-merge (M), revert (R), delete branch (X). */
+const pullRequestActionsMenuGroups = (
+  _detail: PullRequestDetail,
+  _context: PullRequestActionsMenuContext,
+): ReadonlyArray<ReadonlyArray<PullRequestActionsMenuRow>> => []
+
 /**
  * Everything else the person can do with the pull request, behind the header's three-dot button.
- * The entries depend only on the pull request and the action state, so a refresh can take one away
+ * The entries depend only on the pull request and its context, so a refresh can take one away
  * without leaving a stale click behind.
  */
-export const pullRequestActionsMenuEntries = (_detail: PullRequestDetail, _state: PullRequestActionState): ReadonlyArray<PullRequestActionsMenuRow> => []
+export const pullRequestActionsMenuEntries = (detail: PullRequestDetail, context: PullRequestActionsMenuContext): ReadonlyArray<PullRequestActionsMenuRow> =>
+  joinPullRequestActionsMenuGroups(pullRequestActionsMenuGroups(detail, context))
 
 export interface PullRequestActionsMenuMessages<M> {
   readonly opened: M
   readonly closed: M
   readonly armed: (scopeKey: string, actionId: string) => M
   readonly disarmed: () => M
-  readonly chosen: (scopeKey: string, actionId: string, message: PullRequestAction) => M
+  readonly chosen: (scopeKey: string, actionId: string, choice: PullRequestActionsMenuChoice) => M
 }
 
 export interface PullRequestActionsMenuOptions<M> {
@@ -106,6 +135,7 @@ export interface PullRequestActionsMenuOptions<M> {
   readonly confirm: InlineConfirmState | null
   readonly entries: ReadonlyArray<PullRequestActionsMenuRow>
   readonly runningAction: PullRequestAction | null
+  readonly disabled?: boolean
   readonly messages: PullRequestActionsMenuMessages<M>
 }
 
@@ -161,13 +191,14 @@ const EntryRow = <M>(
     readonly scopeKey: string
     readonly confirm: InlineConfirmState | null
     readonly runningAction: PullRequestAction | null
+    readonly disabled: boolean
     readonly messages: PullRequestActionsMenuMessages<M>
   },
 ) => {
   const { entry, scopeKey, confirm, runningAction, messages } = options
   const armed = isInlineConfirmArmed(confirm, scopeKey, entry.id)
-  const pending = runningAction !== null && runningAction._tag === entry.message._tag
-  const disabled = runningAction !== null
+  const pending = runningAction !== null && entry.runs !== undefined && entry.runs === runningAction._tag
+  const disabled = options.disabled || runningAction !== null
   const needsConfirm = entry.confirmWords !== undefined
   const shownLabel = pending ? entry.pendingWords : armed && entry.confirmWords !== undefined ? entry.confirmWords : entry.label
   const tone = armed && entry.confirmTone !== undefined ? entry.confirmTone : entry.tone
@@ -186,9 +217,7 @@ const EntryRow = <M>(
     .attr('data-pr-inline-confirm-armed', armed ? entry.id : undefined)
     .disabled(disabled)
     .on('pointerdown', () => undefined)
-    .on('click', () =>
-      disabled ? undefined : needsConfirm && !armed ? messages.armed(scopeKey, entry.id) : messages.chosen(scopeKey, entry.id, entry.message),
-    )
+    .on('click', () => (disabled ? undefined : needsConfirm && !armed ? messages.armed(scopeKey, entry.id) : messages.chosen(scopeKey, entry.id, entry.choice)))
     .on('blur', () => (armed ? messages.disarmed() : undefined))
     .children(content)
   return h.li.key(entry.id).children(button)
@@ -200,6 +229,7 @@ export const PullRequestActionsMenu = <M>(h: Html.H<M>, options: PullRequestActi
     return null
   }
   const active = inlineConfirmForScope(options.confirm, options.scopeKey)
+  const disabled = options.disabled === true
   return Dialog(h, {
     key: PULL_REQUEST_ACTIONS_MENU_ID,
     props: { open: options.open, id: PULL_REQUEST_ACTIONS_MENU_ID, modal: false, topLayer: false },
@@ -236,6 +266,7 @@ export const PullRequestActionsMenu = <M>(h: Html.H<M>, options: PullRequestActi
                           scopeKey: options.scopeKey,
                           confirm: options.confirm,
                           runningAction: options.runningAction,
+                          disabled,
                           messages,
                         }),
                   ),
