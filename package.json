@@ -19,8 +19,8 @@
     "test:watch": "vitest"
   },
   "devDependencies": {
-    "@cloudflare/oxlint-config": "0.3.0",
-    "@effect/tsgo": "0.77.1",
+    "@cloudflare/oxlint-config": "0.4.0",
+    "@effect/tsgo": "0.80.0",
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@4d6d7ec",
     "@effect/ui-kit": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@4d6d7ec",
     "@effect/vitest": "4.2.2",
@@ -35,10 +35,10 @@
     "mdast-util-newline-to-break": "2.0.0",
     "mdast-util-to-hast": "13.2.2",
     "micromark-extension-gfm": "3.0.0",
-    "oxfmt": "0.80.0",
-    "oxlint": "1.97.0",
-    "oxlint-tsgolint": "7.0.2009",
-    "typescript": "7.0.2",
+    "oxfmt": "0.84.0",
+    "oxlint": "1.99.0",
+    "oxlint-tsgolint": "7.1.2000",
+    "typescript": "7.1.2",
     "vite": "8.4.6",
     "vitest": "5.1.2",
     "yumcss": "0.2.6"

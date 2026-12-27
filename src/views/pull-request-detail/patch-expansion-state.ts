@@ -1,11 +1,10 @@
 import { Schema } from 'effect'
-import { pressGapOpening, splitPatchText } from '../../domain/patch-expansion.ts'
+import { patchTextMatchesHunks, pressGapOpening, splitPatchText } from '../../domain/patch-expansion.ts'
 import type { GapOpenings } from '../../domain/patch-expansion.ts'
 import { FileTextUnavailableReason } from '../../domain/pull-request-file-text.ts'
 import type { PullRequestFileTextOutput } from '../../contracts/pull-request-file-text-contract.ts'
 import type { PatchHunk } from '../../domain/unified-patch.ts'
 import { FileTones } from './pull-request-file-tones.ts'
-import { patchTextMatchesHunks } from '../../domain/patch-expansion.ts'
 
 export const PatchGapPress = Schema.Literals(['top', 'bottom', 'all'])
 export type PatchGapPress = typeof PatchGapPress.Type

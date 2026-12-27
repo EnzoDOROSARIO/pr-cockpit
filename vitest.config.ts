@@ -36,13 +36,6 @@ const HOST_MODULE_STAND_INS: Readonly<Record<string, string>> = {
 }
 
 /**
- * Runs `src/**` under plain vitest, outside NOTREcode. Inside `src/`, a bare `effect` import resolves to the shim
- * NOTREcode writes into `src/node_modules/` once it has loaded the plugin (it re-exports the host's copy and throws
- * anywhere else), so this resolves every `effect` entry point from the repository root instead: the same
- * `effect@4.1.7` that `@effect/vitest`, `@effect/ui` and the typecheck use. Each NOTREcode module a tested file imports resolves to its
- * stand-in under test/notrecode-host/. Any other `@notrecode/*` import fails loudly: give it a stand-in first.
- */
-/**
  * The third-party modules the page lends the views (`effect`, `@effect/ui`, `@effect/ui/html`, `@effect/ui-kit`…): a
  * view sees only what the page hands over, as `LENT` in scripts/lent-modules.ts lists it.
  */
@@ -109,6 +102,13 @@ const lentPackagesForViews = (): Plugin => ({
   },
 })
 
+/**
+ * Runs `src/**` under plain vitest, outside NOTREcode. Inside `src/`, a bare `effect` import resolves to the shim
+ * NOTREcode writes into `src/node_modules/` once it has loaded the plugin (it re-exports the host's copy and throws
+ * anywhere else), so this resolves every `effect` entry point from the repository root instead: the same copy that
+ * `@effect/vitest`, `@effect/ui` and the typecheck use. Each NOTREcode module a tested file imports resolves to its
+ * stand-in under test/notrecode-host/. Any other `@notrecode/*` import fails loudly: give it a stand-in first.
+ */
 const hostModulesForTests = (): Plugin => ({
   name: 'pr-cockpit-host-modules-for-tests',
   enforce: 'pre',

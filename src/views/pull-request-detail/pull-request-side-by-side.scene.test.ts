@@ -48,11 +48,10 @@ import { CommitsMessage } from '../pull-request-commits/commits-message.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import { initialChosenLinesState } from '../pull-request-handoff/chosen-lines-state.ts'
 import { initialReviewState } from '../pull-request-review/pull-request-review-state.ts'
-import { noReviewPermissions } from '../pull-request-review/review-context.ts'
+import { noReviewPermissions, reviewing } from '../pull-request-review/review-context.ts'
 import type { ReviewContext } from '../pull-request-review/review-context.ts'
 import { initialReactorsState } from '../pull-request-reactors/reactor-state.ts'
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
-import { reviewing } from '../pull-request-review/review-context.ts'
 
 const target = makePullRequestTarget(7)
 const head = '1111111111111111111111111111111111111111'

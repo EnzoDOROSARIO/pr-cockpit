@@ -10,6 +10,7 @@ import { css } from '../design/css.ts'
 import { ReviewMessage } from './pull-request-review-message.ts'
 import type { KeptComment, ReviewField } from './pull-request-review-message.ts'
 import {
+  FILE_NOT_LISTED_SENTENCE,
   fieldTextOf,
   isTaskRunning,
   loadedHeadShaOf,
@@ -21,7 +22,6 @@ import {
   taskOf,
   verdictInForce,
 } from './pull-request-review-state.ts'
-import { FILE_NOT_LISTED_SENTENCE } from './pull-request-review-state.ts'
 import type { ReviewFacts, ShownDraftStanding, SubmissionBlock, SubmissionStanding } from './pull-request-review-state.ts'
 import { reviewing } from './review-context.ts'
 import type { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'

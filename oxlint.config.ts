@@ -26,6 +26,7 @@ export default defineConfig({
   ignorePatterns: [...cloudflare.ignorePatterns, 'src/ui/**', 'src/node_modules/**', 'repos/**', 'eval/**'],
   jsPlugins: [{ name: 'yumcss-extraction', specifier: '@yumcss/lint-plugin' }],
   rules: {
+    'no-console': 'error',
     'yumcss-extraction/no-spreads': 'error',
     'yumcss-extraction/no-dynamic-values': 'error',
     'yumcss-extraction/no-dynamic-keyframes': 'error',

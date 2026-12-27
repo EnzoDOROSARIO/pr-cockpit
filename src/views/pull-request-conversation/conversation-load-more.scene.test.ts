@@ -21,7 +21,7 @@ import {
   ReadPullRequestActivity,
   ReadPullRequestPanelParams,
 } from '../pull-request-detail/pull-request-detail-panel.ts'
-import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
+import { PullRequestDetailPanelMessage, gotConversationMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import { ConversationHiddenLineRef, ConversationRemarkRef } from './conversation-load-more.ts'
@@ -29,7 +29,6 @@ import { ConversationMessage } from './conversation-message.ts'
 import { CONVERSATION_FILTER_BUTTON_ID, CONVERSATION_FILTER_MENU_ID } from './conversation-toolbar.ts'
 import { PullRequestActivityUnreadable } from '../queries/get-pull-request-activity.ts'
 import { makeFoundActivityPage, makeFoundDetailPage, settleActivityRead, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
-import { gotConversationMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 
 afterEach(() => {
   vi.unstubAllGlobals()

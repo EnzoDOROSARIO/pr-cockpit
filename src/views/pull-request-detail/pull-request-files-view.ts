@@ -42,7 +42,7 @@ import { PatchGapRow, PatchOpenedLines } from './patch-expansion-view.ts'
 import type { PatchExpansionRequestFields } from './patch-expansion-message.ts'
 import { LoadedDiffMessage } from './loaded-diff-message.ts'
 import type { LoadedDiffRequestFields } from './loaded-diff-message.ts'
-import { gotLoadedDiffMessage } from './pull-request-detail-panel-message.ts'
+import { PullRequestDetailPanelMessage, gotLoadedDiffMessage } from './pull-request-detail-panel-message.ts'
 import {
   filesWithoutLoadedPatches,
   initialLoadedDiffsState,
@@ -55,7 +55,6 @@ import type { LoadedDiffFile, LoadedDiffsState } from './loaded-diffs-state.ts'
 import { initialPatchExpansionState, patchExpansionFileOf } from './patch-expansion-state.ts'
 import type { PatchExpansionFile, PatchExpansionState } from './patch-expansion-state.ts'
 import type { ChangedImagesState } from './changed-images-state.ts'
-import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { parsedHunksOf } from './parsed-patch-hunks.ts'
 import { realRowsOf } from '../../domain/whitespace-changes.ts'
 import { HunkBlock } from './whitespace-diff-view.ts'

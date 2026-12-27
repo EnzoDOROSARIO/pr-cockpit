@@ -10,8 +10,8 @@ import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
 import { failingChecksOf, fixChecksPrompt, threadHandoffEvents } from '../pull-request-actions/thread-handoff.ts'
 import { PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import { makeFoundChecksPage, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
-import { PullRequestDetailPanel } from './pull-request-detail-panel.ts'
 import {
+  PullRequestDetailPanel,
   ReadPullRequestActivity,
   ReadPullRequestChecks,
   ReadPullRequestDetail,

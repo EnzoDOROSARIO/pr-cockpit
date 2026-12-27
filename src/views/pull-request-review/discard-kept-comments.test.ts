@@ -7,8 +7,7 @@ import type { KeptComment, ReviewDrafts, ReviewField } from './pull-request-revi
 import { initialReviewState, reviewAfter, reviewBeingSent, reviewSendNotConfirmed } from './pull-request-review-state.ts'
 import { isUnfinishedEditOf } from './review-drafts-change.ts'
 import { discardQuestionText } from './submit-review-dialog.ts'
-import type { PullRequestReviewState, ReviewFacts } from './pull-request-review-state.ts'
-import type { ReviewAsk } from './pull-request-review-state.ts'
+import type { PullRequestReviewState, ReviewAsk, ReviewFacts } from './pull-request-review-state.ts'
 
 const facts: ReviewFacts = {
   headSha: 'aaaa',

@@ -33,7 +33,7 @@ import {
   ReadPullRequestPanelParams,
   RefreshPullRequest,
 } from '../pull-request-detail/pull-request-detail-panel.ts'
-import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
+import { PullRequestDetailPanelMessage, gotViewedFilesMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
 import { FilesChanged } from '../pull-request-detail/pull-request-files-view.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
@@ -41,7 +41,7 @@ import { initialReviewState } from '../pull-request-review/pull-request-review-s
 import { initialReactorsState } from '../pull-request-reactors/reactor-state.ts'
 import { noReviewPermissions } from '../pull-request-review/review-context.ts'
 import type { ReviewContext } from '../pull-request-review/review-context.ts'
-import { initialChosenLinesState } from './chosen-lines-state.ts'
+import { chosenLineButtonKey, initialChosenLinesState } from './chosen-lines-state.ts'
 import { noReviewDrafts } from '../pull-request-review/review-drafts-change.ts'
 import type { ReviewDrafts } from '../pull-request-review/pull-request-review-message.ts'
 import {
@@ -54,11 +54,9 @@ import {
 } from '../testing/pull-request-detail-pages.ts'
 import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
 import { ChosenLinesBelowRef, ChosenLineButtonRef, ChosenLinesActionRef } from './chosen-lines-view.ts'
-import { chosenLineButtonKey } from './chosen-lines-state.ts'
 import { chosenLinesContext } from './handoff-messages.ts'
 import { CommitsMessage } from '../pull-request-commits/commits-message.ts'
 import { PullRequestActivityUnreadable } from '../queries/get-pull-request-activity.ts'
-import { gotViewedFilesMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { ReadPullRequestViewedFiles, WritePullRequestFileViewed } from '../pull-request-viewed-files/viewed-files-commands.ts'
 import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
 import { HighlightPullRequestCommitFiles, ReadPullRequestCommitFiles, ReadPullRequestCommits } from '../pull-request-commits/commits-commands.ts'
