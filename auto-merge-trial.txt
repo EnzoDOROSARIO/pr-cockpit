@@ -1,0 +1,1 @@
+Throwaway trial file for the PR Cockpit auto-merge pass.
