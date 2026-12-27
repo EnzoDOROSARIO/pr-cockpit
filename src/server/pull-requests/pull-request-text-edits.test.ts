@@ -65,6 +65,54 @@ describe('PullRequestTextEdits.edit', () => {
     }),
   )
 
+  it.effect('runs concurrent description edits for one pull request one after another in arrival order', () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const base = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        forgeName: 'GitHub',
+        details: [makePullRequestDetail({ number: 7, title: 'Add the merge queue', body: '- [ ] One\n- [ ] Two\n', headSha: head })],
+      })
+      let editCalls = 0
+      const wrapped = {
+        ...base,
+        strategy: {
+          ...base.strategy,
+          editPullRequestText: (
+            pullRequest: Parameters<typeof base.strategy.editPullRequestText>[0],
+            asked: Parameters<typeof base.strategy.editPullRequestText>[1],
+          ) =>
+            Effect.gen(function* () {
+              editCalls += 1
+              if (editCalls === 1) {
+                yield* Deferred.succeed(started, undefined)
+                yield* Deferred.await(release)
+              }
+              return yield* base.strategy.editPullRequestText(pullRequest, asked)
+            }),
+        },
+      }
+      const server = yield* makeThreadLinksTestServer({ threads: [], origins: {}, forges: [wrapped] })
+      const firstEdit = { _tag: 'Description' as const, body: '- [x] One\n- [ ] Two\n', expectedBody: '- [ ] One\n- [ ] Two\n' }
+      const secondEdit = { _tag: 'Description' as const, body: '- [x] One\n- [x] Two\n', expectedBody: '- [x] One\n- [ ] Two\n' }
+      const first = yield* Effect.forkChild(server.textEdits.edit({ pullRequest: target, edit: firstEdit }))
+      yield* Deferred.await(started)
+      const second = yield* Effect.forkChild(server.textEdits.edit({ pullRequest: target, edit: secondEdit }))
+      yield* Effect.repeat(Effect.yieldNow, { times: 20 })
+      expect(second.pollUnsafe()).toBeUndefined()
+      yield* Deferred.succeed(release, undefined)
+      expect(yield* Fiber.join(first)).toEqual({ _tag: 'Done' })
+      expect(yield* Fiber.join(second)).toEqual({ _tag: 'Done' })
+      expect(base.textEdits()).toEqual([
+        { pullRequest: target, edit: firstEdit },
+        { pullRequest: target, edit: secondEdit },
+      ])
+      const detail = yield* base.strategy.pullRequestDetail(target)
+      expect(detail.body).toBe(secondEdit.body)
+    }),
+  )
+
   it.effect('answers ChangedOnForge with the current title and writes nothing when the title changed on the forge', () =>
     Effect.gen(function* () {
       const { server, forge } = yield* serverWith()

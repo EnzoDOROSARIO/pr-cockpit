@@ -80,11 +80,25 @@ export const DescriptionDraft = Schema.Struct({
 })
 export type DescriptionDraft = typeof DescriptionDraft.Type
 
+export const DescriptionAccepted = Schema.Struct({
+  body: Schema.String,
+  atReadSeq: Schema.Int,
+})
+export type DescriptionAccepted = typeof DescriptionAccepted.Type
+
+export const DescriptionHost = Schema.Struct({
+  body: Schema.String,
+  readSeq: Schema.Int,
+})
+export type DescriptionHost = typeof DescriptionHost.Type
+
 export const DescriptionWrite = Schema.Struct({
   id: Schema.Int,
   kind: Schema.Literals(['Tick', 'Save']),
   body: Schema.String,
   expectedBody: Schema.String,
+  followsFailure: Schema.optionalKey(Schema.String),
+  waitingOn: Schema.optionalKey(Schema.Int),
 })
 export type DescriptionWrite = typeof DescriptionWrite.Type
 
@@ -98,8 +112,9 @@ export const DescriptionEditEntry = Schema.Struct({
   nextWriteId: Schema.Int,
   editor: Schema.NullOr(DescriptionEditor),
   draft: Schema.NullOr(DescriptionDraft),
+  accepted: Schema.NullOr(DescriptionAccepted),
+  host: Schema.NullOr(DescriptionHost),
   writes: Schema.Array(DescriptionWrite),
-  running: Schema.NullOr(Schema.Int),
   notice: Schema.NullOr(DescriptionNotice),
   writing: WritingState,
   writingRequestId: Schema.Int,
@@ -115,8 +130,9 @@ export const initialDescriptionEntry: DescriptionEditEntry = {
   nextWriteId: 1,
   editor: null,
   draft: null,
+  accepted: null,
+  host: null,
   writes: [],
-  running: null,
   notice: null,
   writing: noWritingState,
   writingRequestId: 1,
@@ -173,7 +189,31 @@ export const descriptionDraftOf = (state: DescriptionEditState, key: string): De
 
 export const descriptionBodyOf = (detailBody: string, state: DescriptionEditState, key: string): string => descriptionDraftOf(state, key)?.body ?? detailBody
 
-export const descriptionSavingOf = (state: DescriptionEditState, key: string): boolean => (state.entries[key]?.writes.length ?? 0) > 0
+const hasPendingSave = (entry: DescriptionEditEntry): boolean => entry.writes.some(write => write.kind === 'Save')
+
+const hostBaseOf = (entry: DescriptionEditEntry, fallback: string): string => {
+  if (entry.host !== null && (entry.accepted === null || entry.host.readSeq > entry.accepted.atReadSeq)) {
+    return entry.host.body
+  }
+  if (entry.accepted !== null) {
+    return entry.accepted.body
+  }
+  return fallback
+}
+
+/** The text known to be on the forge for this pull request, ignoring an unsent draft or pending write. */
+export const descriptionHostBodyOf = (detailBody: string, state: DescriptionEditState, key: string): string => {
+  const entry = state.entries[key]
+  return entry === undefined ? detailBody : hostBaseOf(entry, detailBody)
+}
+
+/** Whether a Save is in flight for this pull request; a tick in flight does not make the editor read-only. */
+export const descriptionSavingOf = (state: DescriptionEditState, key: string): boolean => {
+  const entry = state.entries[key]
+  return entry !== undefined && hasPendingSave(entry)
+}
+
+export const descriptionWaitingOf = (state: DescriptionEditState, key: string): boolean => (state.entries[key]?.writes.length ?? 0) > 0
 
 export const descriptionNoticeOf = (state: DescriptionEditState, key: string): DescriptionNotice | null => state.entries[key]?.notice ?? null
 
@@ -183,14 +223,14 @@ export const descriptionWritingOf = (state: DescriptionEditState, key: string): 
 export const descriptionWritingModeOf = (state: DescriptionEditState, key: string): WritingMode =>
   writingModeOf(descriptionEntryOf(state, key).writing, descriptionFieldKey(key))
 
-export const openDescriptionEditor = (state: DescriptionEditState, key: string, body: string): DescriptionEditState => {
+export const openDescriptionEditor = (state: DescriptionEditState, key: string, body: string, expectedBody: string = body): DescriptionEditState => {
   const entry = descriptionEntryOf(state, key)
   if (entry.editor !== null) {
     return state
   }
   return changeEntry(state, key, {
     ...entry,
-    editor: { body, expectedBody: body, failure: null, changedCurrent: null },
+    editor: { body, expectedBody, failure: null, changedCurrent: null },
     notice: null,
     writing: withoutWritingField(entry.writing, descriptionFieldKey(key)),
   })
@@ -198,7 +238,7 @@ export const openDescriptionEditor = (state: DescriptionEditState, key: string, 
 
 export const cancelDescriptionEdit = (state: DescriptionEditState, key: string): DescriptionEditState => {
   const entry = state.entries[key]
-  if (entry === undefined || entry.editor === null || entry.writes.length > 0) {
+  if (entry === undefined || entry.editor === null || hasPendingSave(entry)) {
     return state
   }
   const fieldKey = descriptionFieldKey(key)
@@ -234,7 +274,6 @@ export const submitDescriptionEdit = (state: DescriptionEditState, key: string):
       editor: { ...editor, failure: null },
       draft: { acceptedAtReadSeq: null, body: editor.body },
       writes: [write],
-      running: id,
       notice: null,
       writing: resetWritingField(entry.writing, fieldKey),
     }),
@@ -264,31 +303,52 @@ export const clickedDescriptionTask = (
   }
   const id = entry.nextWriteId
   const write: DescriptionWrite = { id, kind: 'Tick', body, expectedBody: before }
-  const start = entry.writes.length === 0 ? write : null
-  const running = entry.writes.length === 0 ? id : (entry.running ?? id)
   return step(
     changeEntry(state, key, {
       ...entry,
       nextWriteId: id + 1,
       draft: { acceptedAtReadSeq: null, body },
       writes: [...entry.writes, write],
-      running,
       notice: null,
     }),
-    start,
+    write,
   )
 }
 
-export const descriptionAfterDetailRead = (state: DescriptionEditState, key: string, detailReadSeq: number): DescriptionEditState => {
+export const descriptionAfterDetailRead = (state: DescriptionEditState, key: string, detailReadSeq: number, body: string): DescriptionEditState => {
   const entry = state.entries[key]
-  if (entry === undefined || entry.draft === null || entry.writes.length > 0) {
+  if (entry === undefined) {
     return state
   }
-  const accepted = entry.draft.acceptedAtReadSeq
-  if (accepted !== null && detailReadSeq <= accepted) {
-    return state
+  const freshRead = entry.accepted === null || detailReadSeq > entry.accepted.atReadSeq
+  const withHost = freshRead ? { ...entry, host: { body, readSeq: detailReadSeq } } : entry
+  if (withHost.writes.length > 0) {
+    return withHost === entry ? state : changeEntry(state, key, withHost)
   }
-  return changeEntry(state, key, { ...entry, draft: null })
+  if (withHost.draft === null) {
+    return withHost === entry ? state : changeEntry(state, key, withHost)
+  }
+  const acceptedAt = withHost.draft.acceptedAtReadSeq
+  if (acceptedAt !== null && detailReadSeq <= acceptedAt) {
+    return withHost === entry ? state : changeEntry(state, key, withHost)
+  }
+  return changeEntry(state, key, { ...withHost, draft: null, accepted: null })
+}
+
+const clearFollowsFailure = (write: DescriptionWrite): DescriptionWrite => {
+  if (write.followsFailure === undefined) {
+    return write
+  }
+  const { followsFailure: _followsFailure, ...rest } = write
+  return rest
+}
+
+const clearWaitingOn = (write: DescriptionWrite): DescriptionWrite => {
+  if (write.waitingOn === undefined) {
+    return write
+  }
+  const { waitingOn: _waitingOn, ...rest } = write
+  return rest
 }
 
 export const settleDescriptionEdit = (
@@ -298,54 +358,95 @@ export const settleDescriptionEdit = (
 ): DescriptionStep => {
   const key = pullRequestTargetKey(message.pullRequest)
   const entry = state.entries[key]
-  if (entry === undefined || entry.running !== message.writeId) {
+  if (entry === undefined) {
     return step(state)
   }
-  const write = entry.writes.find(each => each.id === message.writeId)
+  const writeIndex = entry.writes.findIndex(each => each.id === message.writeId)
+  const write = writeIndex < 0 ? undefined : entry.writes[writeIndex]
   if (write === undefined) {
     return step(state)
   }
   const answer = descriptionWriteAnswerOf(message)
   const remaining = entry.writes.filter(each => each.id !== message.writeId)
-  const nextWrite = remaining[0] ?? null
   const fieldKey = descriptionFieldKey(key)
+  const failureShown = entry.notice?._tag === 'Failed' || (entry.editor !== null && entry.editor.failure !== null)
 
   if (answer._tag === 'Done') {
+    const recovered = write.followsFailure !== undefined
+    let writesOut = recovered ? remaining.map(clearFollowsFailure) : remaining
+    let retryWrite: DescriptionWrite | null = null
+    const waitingIndex = writesOut.findIndex(each => each.waitingOn === write.id)
+    if (waitingIndex >= 0) {
+      const waiting = writesOut[waitingIndex]
+      if (waiting !== undefined) {
+        const retried = clearWaitingOn(waiting)
+        retryWrite = retried
+        writesOut = writesOut.map((each, index) => (index === waitingIndex ? retried : each))
+      }
+    }
+    const acceptedAt = writesOut.length > 0 ? null : detailReadSeq
+    const accepted = { body: write.body, atReadSeq: detailReadSeq }
+    const notice = recovered ? (entry.notice?._tag === 'ChangedOnForge' ? entry.notice : null) : failureShown ? entry.notice : null
     if (write.kind === 'Save') {
       return step(
         changeEntry(state, key, {
           ...entry,
           editor: null,
-          draft: { acceptedAtReadSeq: remaining.length > 0 ? null : detailReadSeq, body: write.body },
-          writes: remaining,
-          running: nextWrite?.id ?? null,
-          notice: null,
+          draft: { acceptedAtReadSeq: acceptedAt, body: write.body },
+          accepted,
+          writes: writesOut,
+          notice,
           writing: withoutWritingField(entry.writing, fieldKey),
         }),
-        nextWrite,
+        retryWrite,
       )
     }
+    const editor =
+      entry.editor === null
+        ? null
+        : {
+            ...entry.editor,
+            expectedBody: write.body,
+            ...(recovered ? { failure: null } : null),
+          }
+    const draftBody = writesOut.length > 0 ? (writesOut.at(-1)?.body ?? write.body) : write.body
     return step(
       changeEntry(state, key, {
         ...entry,
-        draft: { acceptedAtReadSeq: remaining.length > 0 ? null : detailReadSeq, body: entry.draft?.body ?? write.body },
-        writes: remaining,
-        running: nextWrite?.id ?? null,
+        editor,
+        draft: { acceptedAtReadSeq: acceptedAt, body: draftBody },
+        accepted,
+        writes: writesOut,
+        notice,
       }),
-      nextWrite,
+      retryWrite,
     )
   }
 
   if (answer._tag === 'ChangedOnForge') {
     const current = answer.current
-    const editor = entry.editor
+    if (write.followsFailure !== undefined && current === write.followsFailure) {
+      return step(changeEntry(state, key, { ...entry, writes: remaining }))
+    }
+    const earlier = writeIndex > 0 ? entry.writes[writeIndex - 1] : undefined
+    if (earlier !== undefined && write.kind === 'Tick' && earlier.kind === 'Tick' && current === earlier.expectedBody && write.expectedBody === earlier.body) {
+      const waiting: DescriptionWrite = { ...write, waitingOn: earlier.id }
+      const writes = entry.writes.map(each => (each.id === write.id ? waiting : each))
+      return step(changeEntry(state, key, { ...entry, writes }))
+    }
+    const shownCurrent = entry.notice?._tag === 'ChangedOnForge' || entry.editor?.changedCurrent === current
+    if (shownCurrent && entry.draft?.body === current) {
+      return step(changeEntry(state, key, { ...entry, writes: remaining }))
+    }
+    const acceptedAt = remaining.length > 0 ? null : detailReadSeq
+    const editor = entry.editor === null ? null : { ...entry.editor, expectedBody: current, changedCurrent: current, failure: null }
     return step(
       changeEntry(state, key, {
         ...entry,
-        editor: editor === null ? null : { ...editor, expectedBody: current, changedCurrent: current, failure: null },
-        draft: { acceptedAtReadSeq: detailReadSeq, body: current },
-        writes: [],
-        running: null,
+        editor,
+        draft: { acceptedAtReadSeq: acceptedAt, body: current },
+        accepted: { body: current, atReadSeq: detailReadSeq },
+        writes: remaining,
         notice: editor === null ? { _tag: 'ChangedOnForge' } : null,
         writing: resetWritingField(entry.writing, fieldKey),
       }),
@@ -353,51 +454,37 @@ export const settleDescriptionEdit = (
   }
 
   const reason = answer.reason
-  if (write.kind === 'Save') {
-    if (entry.editor !== null) {
-      return step(
-        changeEntry(state, key, {
-          ...entry,
-          editor: { ...entry.editor, failure: reason },
-          draft: null,
-          writes: [],
-          running: null,
-          notice: null,
-          writing: resetWritingField(entry.writing, fieldKey),
-        }),
-      )
+  if (write.followsFailure !== undefined) {
+    return step(changeEntry(state, key, { ...entry, writes: remaining }))
+  }
+  const afterFailure = new Set(entry.writes.slice(writeIndex + 1).map(each => each.id))
+  const writesOut: Array<DescriptionWrite> = []
+  for (const each of remaining) {
+    if (!afterFailure.has(each.id)) {
+      writesOut.push(each)
+      continue
     }
-    return step(
-      changeEntry(state, key, {
-        ...entry,
-        draft: { acceptedAtReadSeq: detailReadSeq, body: write.expectedBody },
-        writes: [],
-        running: null,
-        notice: { _tag: 'Failed', message: reason },
-      }),
-    )
+    if (each.waitingOn === write.id) {
+      continue
+    }
+    writesOut.push(each.followsFailure === undefined ? { ...each, followsFailure: write.expectedBody } : each)
   }
-
-  const draft = { acceptedAtReadSeq: detailReadSeq, body: write.expectedBody }
-  if (entry.editor !== null) {
-    return step(
-      changeEntry(state, key, {
-        ...entry,
-        editor: { ...entry.editor, failure: reason },
-        draft,
-        writes: [],
-        running: null,
-        notice: null,
-      }),
-    )
-  }
+  const rollbackBody = hostBaseOf(entry, write.expectedBody)
+  const editor =
+    entry.editor === null
+      ? null
+      : write.kind === 'Save'
+        ? { ...entry.editor, failure: reason }
+        : { ...entry.editor, expectedBody: write.expectedBody, failure: reason }
   return step(
     changeEntry(state, key, {
       ...entry,
-      draft,
-      writes: [],
-      running: null,
-      notice: { _tag: 'Failed', message: reason },
+      editor,
+      draft: { acceptedAtReadSeq: writesOut.length > 0 ? null : detailReadSeq, body: rollbackBody },
+      accepted: { body: rollbackBody, atReadSeq: detailReadSeq },
+      writes: writesOut,
+      notice: editor === null ? { _tag: 'Failed', message: reason } : null,
+      ...(write.kind === 'Save' ? { writing: resetWritingField(entry.writing, fieldKey) } : null),
     }),
   )
 }
@@ -424,7 +511,7 @@ export const descriptionWritingMessage = (state: DescriptionEditState, key: stri
 
   switch (message._tag) {
     case 'TypedText': {
-      if (editor === null) {
+      if (editor === null || hasPendingSave(entry)) {
         return unchanged
       }
       const previous = textareaTextOf(editor.body)
@@ -442,7 +529,7 @@ export const descriptionWritingMessage = (state: DescriptionEditState, key: stri
       return writingWithAsks(state, key, { ...entry, editor: { ...editor, body: text } }, written.writing, written.asks)
     }
     case 'SelectedWritingMode': {
-      if (editor === null || entry.writes.length > 0) {
+      if (editor === null || hasPendingSave(entry)) {
         return unchanged
       }
       const writing = withWritingMode(entry.writing, fieldKey, message.mode)
@@ -450,7 +537,7 @@ export const descriptionWritingMessage = (state: DescriptionEditState, key: stri
       return writingStep(next, { focus: message.mode === 'write' ? 'field' : null })
     }
     case 'MovedWritingTab': {
-      if (editor === null || entry.writes.length > 0) {
+      if (editor === null || hasPendingSave(entry)) {
         return unchanged
       }
       const writing = withWritingMode(entry.writing, fieldKey, message.mode)
@@ -469,7 +556,7 @@ export const descriptionWritingMessage = (state: DescriptionEditState, key: stri
       return writingStep(writing === entry.writing ? state : changeEntry(state, key, { ...entry, writing }))
     }
     case 'WritingComposed': {
-      if (editor === null) {
+      if (editor === null || hasPendingSave(entry)) {
         return unchanged
       }
       const writing = resetWritingField(entry.writing, fieldKey)
@@ -523,7 +610,7 @@ export const descriptionWritingMessage = (state: DescriptionEditState, key: stri
       return writingStep(writing === entry.writing ? state : changeEntry(state, key, { ...entry, writing }))
     }
     case 'WritingCompletionChosen': {
-      if (editor === null) {
+      if (editor === null || hasPendingSave(entry)) {
         return unchanged
       }
       const written = writingCompletionChosen(entry.writing, fieldKey, message.index, textareaTextOf(editor.body))
@@ -540,7 +627,7 @@ export const descriptionWritingMessage = (state: DescriptionEditState, key: stri
       return writingStep(submitted.state, { start: submitted.start })
     }
     case 'ClosedField': {
-      if (editor === null || entry.writes.length > 0) {
+      if (editor === null || hasPendingSave(entry)) {
         return unchanged
       }
       const next = changeEntry(state, key, {

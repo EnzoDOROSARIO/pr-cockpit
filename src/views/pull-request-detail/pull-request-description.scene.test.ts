@@ -86,9 +86,11 @@ const pendingWrite = (s: Scene) => {
   return decodeWriteArgs(entry.command.args)
 }
 
-const resolveWrite = (s: Scene, output: PullRequestTextEditOutput) => {
-  const args = pendingWrite(s)
-  return s.resolve(
+const pendingWriteArgs = (s: Scene) =>
+  s.pending.filter(entry => entry.command.name === 'pr-cockpit/EditPullRequestDescription').map(entry => decodeWriteArgs(entry.command.args))
+
+const resolveWriteFor = (s: Scene, args: ReturnType<typeof decodeWriteArgs>, output: PullRequestTextEditOutput) =>
+  s.resolve(
     EditPullRequestDescription,
     gotDescriptionMessage(
       DescriptionMessage.SucceededEdit({
@@ -100,13 +102,26 @@ const resolveWrite = (s: Scene, output: PullRequestTextEditOutput) => {
       }),
     ),
   )
+
+const resolveWrite = (s: Scene, output: PullRequestTextEditOutput) => resolveWriteFor(s, pendingWrite(s), output)
+
+const settleFreshRead = (s: Scene, body: string): Scene => {
+  const pending = s.pending.filter(entry => entry.command.name === 'pr-cockpit/ReadPullRequestDetail')
+  if (pending.length === 0) {
+    return s
+  }
+  return s.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detailOf({ body })) }))
 }
 
-const answerWrite = (s: Scene, output: PullRequestTextEditOutput) => resolveFocusPencil(resolveWrite(s, output))
+const answerWrite = (s: Scene, output: PullRequestTextEditOutput) => {
+  const args = pendingWrite(s)
+  const answered = resolveFocusPencil(resolveWriteFor(s, args, output))
+  return settleFreshRead(answered, output._tag === 'Done' ? args.body : output._tag === 'ChangedOnForge' ? output.current : args.expectedBody)
+}
 
 const failWrite = (s: Scene, message: string) => {
   const args = pendingWrite(s)
-  return s.resolve(
+  const failed = s.resolve(
     EditPullRequestDescription,
     gotDescriptionMessage(
       DescriptionMessage.FailedEdit({
@@ -118,6 +133,7 @@ const failWrite = (s: Scene, message: string) => {
       }),
     ),
   )
+  return settleFreshRead(failed, args.expectedBody)
 }
 
 const answerDone = (s: Scene) => answerWrite(s, { _tag: 'Done' })
@@ -294,7 +310,8 @@ describe('Pull request description', () => {
       saving.expect(textbox()).toBeDisabled()
       const stillSaving = saving
         .keydown(editor, 'Escape')
-        .expectDefaultPrevented(true)
+        .expectIgnored()
+        .expectDefaultPrevented(false)
         .expect(editor)
         .toExist()
         .expect(textbox())
@@ -315,7 +332,14 @@ describe('Pull request description', () => {
 
       const savingScene = yield* sceneWith()
       const saving = openEditor(savingScene).type(textbox(), 'Still here').click(button('Save'))
-      const afterEscape = saving.keydown(editor, 'Escape').expectDefaultPrevented(true).expect(editor).toExist().expect(textbox()).toHaveValue('Still here')
+      const afterEscape = saving
+        .keydown(editor, 'Escape')
+        .expectIgnored()
+        .expectDefaultPrevented(false)
+        .expect(editor)
+        .toExist()
+        .expect(textbox())
+        .toHaveValue('Still here')
       expect(afterEscape.pending.some(entry => entry.command.name === 'pr-cockpit/FocusDescriptionEditIfFree')).toBe(false)
       answerDone(afterEscape).expect(editor).toBeAbsent()
     }),
@@ -449,7 +473,7 @@ describe('Pull request description', () => {
       const pencilFocus = done.pending.filter(entry => entry.command.name === 'pr-cockpit/FocusDescriptionEditIfFree')
       expect(pencilFocus).toHaveLength(1)
       expect(pencilFocus[0]?.command.args).toEqual({ panelKey: targetKey })
-      resolveFocusPencil(done).expect(editor).toBeAbsent()
+      settleFreshRead(resolveFocusPencil(done), 'Mine').expect(editor).toBeAbsent()
 
       const second = yield* sceneWith()
       const cancelling = openEditor(second).type(textbox(), 'Draft').click(button('Cancel'))
@@ -515,7 +539,7 @@ describe('Pull request description', () => {
     }),
   )
 
-  it.effect('ticks at once, writes the whole text, and sends two quick ticks one after the other compared with what the first left', () =>
+  it.effect('sends every quick tick at once with the body it started from, and resolves both writes', () =>
     Effect.gen(function* () {
       const base = '- [ ] One\n- [ ] Two\n'
       const s = yield* sceneWith(detailOf({ body: base }))
@@ -532,30 +556,130 @@ describe('Pull request description', () => {
         .expect(nthCheckbox(0))
         .toBeChecked(true)
       const second = first.click(nthCheckbox(1)).expect(nthCheckbox(0)).toBeChecked(true).expect(nthCheckbox(1)).toBeChecked(true)
-      expect(second.pending.filter(entry => entry.command.name === 'pr-cockpit/EditPullRequestDescription')).toHaveLength(1)
+      const writes = pendingWriteArgs(second)
+      expect(writes).toEqual([
+        { pullRequest: target, writeId: 1, body: '- [x] One\n- [ ] Two\n', expectedBody: base },
+        { pullRequest: target, writeId: 2, body: '- [x] One\n- [x] Two\n', expectedBody: '- [x] One\n- [ ] Two\n' },
+      ])
+      expect(second.pending.filter(entry => entry.command.name === 'pr-cockpit/EditPullRequestDescription')).toHaveLength(2)
 
-      const firstDone = answerDone(second)
-      firstDone.expectExact(
+      const firstDone = resolveWriteFor(second, writes[0]!, { _tag: 'Done' })
+      expect(pendingWriteArgs(firstDone)).toEqual([writes[1]])
+      const secondDone = resolveWriteFor(firstDone, writes[1]!, { _tag: 'Done' })
+      secondDone.expect(nthCheckbox(0)).toBeChecked(true).expect(nthCheckbox(1)).toBeChecked(true)
+
+      const refreshed = secondDone.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(detailOf({ body: '- [x] One\n- [x] Two\n' })),
+        }),
+      )
+      refreshed.expect(nthCheckbox(0)).toBeChecked(true).expect(nthCheckbox(1)).toBeChecked(true)
+    }),
+  )
+
+  it.effect('keeps a second tick waiting when it is refused before the first answers, then sends it once', () =>
+    Effect.gen(function* () {
+      const base = '- [ ] One\n- [ ] Two\n'
+      const s = yield* sceneWith(detailOf({ body: base }))
+      const ticked = s.click(nthCheckbox(0)).click(nthCheckbox(1)).expect(nthCheckbox(0)).toBeChecked(true).expect(nthCheckbox(1)).toBeChecked(true)
+      const writes = pendingWriteArgs(ticked)
+      expect(writes).toHaveLength(2)
+      const second = writes[1]!
+      const first = writes[0]!
+      const refusedSecond = ticked.resolve(
+        EditPullRequestDescription.make(second),
+        gotDescriptionMessage(DescriptionMessage.SucceededEdit({ ...second, output: { _tag: 'ChangedOnForge', current: base } })),
+      )
+      refusedSecond
+        .expect(Locator.attr('data-pr-description-notice'))
+        .toBeAbsent()
+        .expect(nthCheckbox(0))
+        .toBeChecked(true)
+        .expect(nthCheckbox(1))
+        .toBeChecked(true)
+      expect(pendingWriteArgs(refusedSecond)).toEqual([first])
+      const firstDone = refusedSecond.resolve(
+        EditPullRequestDescription.make(first),
+        gotDescriptionMessage(DescriptionMessage.SucceededEdit({ ...first, output: { _tag: 'Done' } })),
+      )
+      expect(pendingWriteArgs(firstDone)).toEqual([second])
+      const secondDone = settleFreshRead(resolveWriteFor(firstDone, second, { _tag: 'Done' }), '- [x] One\n- [x] Two\n')
+      secondDone.expect(nthCheckbox(0)).toBeChecked(true).expect(nthCheckbox(1)).toBeChecked(true)
+    }),
+  )
+
+  it.effect('shows the first failed tick once, not changed on GitHub, when a later tick is refused by the same check', () =>
+    Effect.gen(function* () {
+      const base = '- [ ] One\n- [ ] Two\n'
+      const s = yield* sceneWith(detailOf({ body: base }))
+      const ticked = s.click(nthCheckbox(0)).click(nthCheckbox(1)).expect(nthCheckbox(0)).toBeChecked(true).expect(nthCheckbox(1)).toBeChecked(true)
+      const writes = pendingWriteArgs(ticked)
+      expect(writes).toHaveLength(2)
+      const failed = resolveWriteFor(ticked, writes[0]!, { _tag: 'Blocked', message: 'The branch is protected.' })
+      failed
+        .expect(Locator.attr('data-pr-description-notice'))
+        .toHaveAttribute('data-pr-description-notice', 'failed')
+        .expect(Locator.attr('data-pr-description-notice'))
+        .toHaveText('Could not save the description: The branch is protected.')
+        .expect(nthCheckbox(0))
+        .toBeChecked(false)
+        .expect(nthCheckbox(1))
+        .toBeChecked(false)
+      const refused = settleFreshRead(resolveWriteFor(failed, writes[1]!, { _tag: 'ChangedOnForge', current: base }), base)
+      expect(refused.all(Locator.attr('data-pr-description-notice'))).toHaveLength(1)
+      refused
+        .expect(Locator.attr('data-pr-description-notice'))
+        .toHaveAttribute('data-pr-description-notice', 'failed')
+        .expect(Locator.attr('data-pr-description-notice'))
+        .toHaveText('Could not save the description: The branch is protected.')
+        .expect(description)
+        .toHaveText('One Two')
+    }),
+  )
+
+  it.effect('after a tick fails with the editor open, Save writes what the editor shows compared with the text GitHub has', () =>
+    Effect.gen(function* () {
+      const base = '- [ ] One\n'
+      const s = yield* sceneWith(detailOf({ body: base }))
+      const ticked = s.click(nthCheckbox(0)).expect(nthCheckbox(0)).toBeChecked(true)
+      const opened = ticked.click(button('Edit description')).resolve(HtmlCommand.Focus, { found: true })
+      opened.expect(textbox()).toHaveValue('- [x] One\n')
+      const writes = pendingWriteArgs(opened)
+      expect(writes).toHaveLength(1)
+      const failed = settleFreshRead(resolveWriteFor(opened, writes[0]!, { _tag: 'Blocked', message: 'The branch is protected.' }), base)
+      failed
+        .expect(textbox())
+        .toHaveValue('- [x] One\n')
+        .expect(Locator.attr('data-pr-description-failure'))
+        .toHaveText('Could not save the description: The branch is protected.')
+      const save = failed.click(button('Save')).expectExact(
         EditPullRequestDescription.make({
           pullRequest: target,
           writeId: 2,
-          body: '- [x] One\n- [x] Two\n',
-          expectedBody: '- [x] One\n- [ ] Two\n',
+          body: '- [x] One\n',
+          expectedBody: base,
         }),
       )
-      const secondDone = answerDone(firstDone)
-      secondDone.expect(nthCheckbox(0)).toBeChecked(true).expect(nthCheckbox(1)).toBeChecked(true)
+      answerDone(save).expect(editor).toBeAbsent()
+    }),
+  )
 
-      const refreshed = secondDone
-        .subscription(detailTimer, PullRequestDetailPanelMessage.TickedDetailTimer())
-        .expectExact(ReadPullRequestDetail.make({ pullRequest: target }))
-        .resolve(
-          ReadPullRequestDetail,
-          PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
-            page: makeFoundDetailPage(detailOf({ body: '- [x] One\n- [x] Two\n' })),
-          }),
-        )
-      refreshed.expect(nthCheckbox(0)).toBeChecked(true).expect(nthCheckbox(1)).toBeChecked(true)
+  it.effect('opens the editor focused and writable while a tick waits, with Save disabled until it answers', () =>
+    Effect.gen(function* () {
+      const base = '- [ ] One\n'
+      const s = yield* sceneWith(detailOf({ body: base }))
+      const ticked = s.click(nthCheckbox(0)).expect(nthCheckbox(0)).toBeChecked(true)
+      const opening = ticked.click(button('Edit description'))
+      expect(opening.pending.filter(entry => entry.command.name === 'HtmlCommand.focus')).toHaveLength(1)
+      const opened = opening.resolve(HtmlCommand.Focus, { found: true })
+      opened.expect(textbox()).toBeDisabled(false).expect(button('Save')).toBeDisabled().expect(button('Cancel')).toBeDisabled(false)
+      const typed = opened.type(textbox(), '- [x] One\nTyped')
+      typed.expect(button('Save')).toBeDisabled()
+      const writes = pendingWriteArgs(typed)
+      expect(writes).toHaveLength(1)
+      const answered = settleFreshRead(resolveWriteFor(typed, writes[0]!, { _tag: 'Done' }), '- [x] One\n')
+      answered.expect(editor).toExist().expect(textbox()).toHaveValue('- [x] One\nTyped').expect(button('Save')).toBeDisabled(false)
     }),
   )
 

@@ -82,82 +82,74 @@ describe('description on a moving panel', () => {
     }),
   )
 
-  it.effect('keeps queued ticks for one pull request sent to it while another is shown and ticked', () =>
+  it.effect('sends every tick for one pull request at once and keeps its failures to that pull request', () =>
     Effect.gen(function* () {
       const base = '- [ ] One\n- [ ] Two\n'
+      const otherBase = '- [ ] Other\n'
       const s = yield* storyWith(makePullRequestDetail({ number: 7, title: 'Add the merge queue', body: base }))
+      const firstArgs = { pullRequest: target, writeId: 1, body: '- [x] One\n- [ ] Two\n', expectedBody: base }
+      const secondArgs = { pullRequest: target, writeId: 2, body: '- [x] One\n- [x] Two\n', expectedBody: '- [x] One\n- [ ] Two\n' }
       s.send(gotDescriptionMessage(DescriptionMessage.ClickedTask({ pullRequest: target, markerOffset: 2, checked: true }))).expectExact(
-        EditPullRequestDescription.make({ pullRequest: target, writeId: 1, body: '- [x] One\n- [ ] Two\n', expectedBody: base }),
+        EditPullRequestDescription.make(firstArgs),
       )
       s.send(gotDescriptionMessage(DescriptionMessage.ClickedTask({ pullRequest: target, markerOffset: 12, checked: true })))
       expect(descriptionEntryOf(s.model.description, key).writes).toHaveLength(2)
-      expect(s.pending.filter(entry => entry.command.name === 'pr-cockpit/EditPullRequestDescription')).toHaveLength(1)
+      expect(s.pending.filter(entry => entry.command.name === 'pr-cockpit/EditPullRequestDescription')).toHaveLength(2)
 
       s.send(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(otherTarget) }))
       settleDetailReads(s, {
-        detail: makeFoundDetailPage(makePullRequestDetail({ number: 8, title: 'Another pull request', body: '- [ ] Other\n' })),
+        detail: makeFoundDetailPage(makePullRequestDetail({ number: 8, title: 'Another pull request', body: otherBase })),
         linkedThreads: [],
       })
       s.send(gotDescriptionMessage(DescriptionMessage.ClickedTask({ pullRequest: otherTarget, markerOffset: 2, checked: true })))
       const pendingWrites = s.pending.filter(entry => entry.command.name === 'pr-cockpit/EditPullRequestDescription').map(entry => entry.command.args)
+      expect(pendingWrites).toContainEqual(EditPullRequestDescription.make(firstArgs).args)
+      expect(pendingWrites).toContainEqual(EditPullRequestDescription.make(secondArgs).args)
       expect(pendingWrites).toContainEqual(
-        EditPullRequestDescription.make({ pullRequest: otherTarget, writeId: 1, body: '- [x] Other\n', expectedBody: '- [ ] Other\n' }).args,
+        EditPullRequestDescription.make({ pullRequest: otherTarget, writeId: 1, body: '- [x] Other\n', expectedBody: otherBase }).args,
       )
       expect(descriptionEntryOf(s.model.description, key).writes).toHaveLength(2)
-      expect(s.pending.filter(entry => entry.command.name === 'pr-cockpit/EditPullRequestDescription')).toHaveLength(2)
+      expect(s.pending.filter(entry => entry.command.name === 'pr-cockpit/EditPullRequestDescription')).toHaveLength(3)
 
       s.resolve(
-        EditPullRequestDescription,
+        EditPullRequestDescription.make(firstArgs),
         gotDescriptionMessage(
           DescriptionMessage.SucceededEdit({
-            pullRequest: target,
-            writeId: 1,
-            body: '- [x] One\n- [ ] Two\n',
-            expectedBody: base,
+            ...firstArgs,
             output: { _tag: 'Done' },
           }),
         ),
       )
-      const secondSeven = EditPullRequestDescription.make({
-        pullRequest: target,
-        writeId: 2,
-        body: '- [x] One\n- [x] Two\n',
-        expectedBody: '- [x] One\n- [ ] Two\n',
-      })
-      const otherWrite = EditPullRequestDescription.make({
-        pullRequest: otherTarget,
-        writeId: 1,
-        body: '- [x] Other\n',
-        expectedBody: '- [ ] Other\n',
-      })
-      expect(s.pending.some(entry => JSON.stringify(entry.command.args) === JSON.stringify(secondSeven.args))).toBe(true)
+      expect(descriptionEntryOf(s.model.description, key).writes).toHaveLength(1)
+      const otherArgs = { pullRequest: otherTarget, writeId: 1, body: '- [x] Other\n', expectedBody: otherBase }
       s.resolve(
-        otherWrite,
+        EditPullRequestDescription.make(otherArgs),
         gotDescriptionMessage(
           DescriptionMessage.SucceededEdit({
-            pullRequest: otherTarget,
-            writeId: 1,
-            body: '- [x] Other\n',
-            expectedBody: '- [ ] Other\n',
+            ...otherArgs,
             output: { _tag: 'Done' },
           }),
         ),
       )
-      s.resolve(
-        secondSeven,
+      expect(descriptionEntryOf(s.model.description, otherKey).writes).toEqual([])
+      const otherRead = s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(makePullRequestDetail({ number: 8, title: 'Another pull request', body: '- [x] Other\n' })),
+        }),
+      )
+      otherRead.resolve(
+        EditPullRequestDescription.make(secondArgs),
         gotDescriptionMessage(
           DescriptionMessage.SucceededEdit({
-            pullRequest: target,
-            writeId: 2,
-            body: '- [x] One\n- [x] Two\n',
-            expectedBody: '- [x] One\n- [ ] Two\n',
+            ...secondArgs,
             output: { _tag: 'Done' },
           }),
         ),
       )
-      expect(descriptionNoticeOf(s.model.description, key)).toBeNull()
-      expect(descriptionBodyOf('- [x] Other\n', s.model.description, otherKey)).toBe('- [x] Other\n')
-      expect(descriptionBodyOf(base, s.model.description, key)).toBe('- [x] One\n- [x] Two\n')
+      expect(descriptionNoticeOf(otherRead.model.description, key)).toBeNull()
+      expect(descriptionBodyOf('- [x] Other\n', otherRead.model.description, otherKey)).toBe('- [x] Other\n')
+      expect(descriptionBodyOf(base, otherRead.model.description, key)).toBe('- [x] One\n- [x] Two\n')
     }),
   )
 
@@ -168,7 +160,10 @@ describe('description on a moving panel', () => {
       s.send(typed(target, 'New body'))
       s.send(PullRequestDetailPanelMessage.TickedDetailTimer())
       s.send(gotDescriptionMessage(DescriptionMessage.Submitted({ pullRequest: target })))
-      const done = s
+      const staleRead = s.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detail) }))
+      expect(descriptionBodyOf('Body seven', staleRead.model.description, key)).toBe('New body')
+
+      const done = staleRead
         .resolve(
           EditPullRequestDescription,
           gotDescriptionMessage(
@@ -182,17 +177,68 @@ describe('description on a moving panel', () => {
           ),
         )
         .resolve(FocusDescriptionEditIfFree, { found: true, focused: true })
-      const stale = done.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detail) }))
-      expect(descriptionBodyOf('Body seven', stale.model.description, key)).toBe('New body')
-
-      stale.send(PullRequestDetailPanelMessage.TickedDetailTimer())
-      const fresh = stale.resolve(
+      const fresh = done.resolve(
         ReadPullRequestDetail,
         PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
           page: makeFoundDetailPage(makePullRequestDetail({ number: 7, title: 'Add the merge queue', body: 'Body from forge' })),
         }),
       )
       expect(descriptionBodyOf('Body from forge', fresh.model.description, key)).toBe('Body from forge')
+    }),
+  )
+
+  it.effect('starts a fresh detail read when the last pending write settles, on success and on failure', () =>
+    Effect.gen(function* () {
+      const success = yield* storyWith()
+      success.send(gotDescriptionMessage(DescriptionMessage.ClickedEdit({ pullRequest: target }))).resolve(HtmlCommand.Focus, { found: true })
+      success.send(typed(target, 'New body'))
+      success.send(gotDescriptionMessage(DescriptionMessage.Submitted({ pullRequest: target })))
+      success.send(PullRequestDetailPanelMessage.TickedDetailTimer())
+      const sequenceBeforeSuccess = success.model.detailReadSeq
+      const successDone = success
+        .resolve(
+          EditPullRequestDescription,
+          gotDescriptionMessage(
+            DescriptionMessage.SucceededEdit({
+              pullRequest: target,
+              writeId: 1,
+              body: 'New body',
+              expectedBody: 'Body seven',
+              output: { _tag: 'Done' },
+            }),
+          ),
+        )
+        .resolve(FocusDescriptionEditIfFree, { found: true, focused: true })
+      expect(successDone.model.detailReadSeq).toBe(sequenceBeforeSuccess + 1)
+      expect(successDone.pending.some(entry => entry.command.name === 'pr-cockpit/ReadPullRequestDetail')).toBe(true)
+      successDone.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(makePullRequestDetail({ number: 7, title: 'Add the merge queue', body: 'New body' })),
+        }),
+      )
+
+      const failure = yield* storyWith()
+      failure.send(gotDescriptionMessage(DescriptionMessage.ClickedEdit({ pullRequest: target }))).resolve(HtmlCommand.Focus, { found: true })
+      failure.send(typed(target, 'Refused body'))
+      failure.send(gotDescriptionMessage(DescriptionMessage.Submitted({ pullRequest: target })))
+      failure.send(PullRequestDetailPanelMessage.TickedDetailTimer())
+      const sequenceBeforeFailure = failure.model.detailReadSeq
+      const failureDone = failure.resolve(
+        EditPullRequestDescription,
+        gotDescriptionMessage(
+          DescriptionMessage.SucceededEdit({
+            pullRequest: target,
+            writeId: 1,
+            body: 'Refused body',
+            expectedBody: 'Body seven',
+            output: { _tag: 'Blocked', message: 'The branch is protected.' },
+          }),
+        ),
+      )
+      expect(failureDone.model.detailReadSeq).toBe(sequenceBeforeFailure + 1)
+      expect(failureDone.pending.some(entry => entry.command.name === 'pr-cockpit/ReadPullRequestDetail')).toBe(true)
+      failureDone.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detail) }))
     }),
   )
 
@@ -230,6 +276,12 @@ describe('description on a moving panel', () => {
             output: { _tag: 'Done' },
           }),
         ),
+      )
+      s.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          page: makeFoundDetailPage(makePullRequestDetail({ number: 8, title: 'Another pull request', body: '- [x] Other\n' })),
+        }),
       )
     }),
   )

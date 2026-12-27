@@ -23,7 +23,6 @@ const insideDescriptionEditor = (node: FocusNode, panelKey: string): boolean => 
   return false
 }
 
-/** Whether focus may move to this panel’s pencil: nobody is focused, or focus is on this panel’s pencil or inside its editor. */
 export const descriptionPencilFocusIsFree = (panelKey: string, document: FocusDocument): boolean =>
   focusIsFree(document, node => insideDescriptionEditor(node, panelKey))
 

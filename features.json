@@ -6484,7 +6484,7 @@
     {
       "id": "edit-pull-request-description",
       "title": "Edit a pull request’s description in place",
-      "summary": "The Summary view shows a pencil named Edit description beside the description, on hover, focus and always on touch, only while the detail allows editing; without that right there is no pencil and description task boxes stay disabled. Pressing it opens the same writing surface as comment fields with Write and Preview tabs, six rows, a textarea labelled Pull request description with the placeholder Describe this pull request, people and reference completion with the usual keys, and Cancel and Save buttons, focusing the text field on opening and when returning from Preview; empty text is allowed, Preview renders the Markdown or shows its empty state, Cancel and Escape stay inside the editor and close it except while saving, while saving disables the controls and Save reads Saving..., and Cmd/Ctrl+Enter saves. Untouched text whose textarea normalised CRLF is not a change and closes without writing; an edited save sends the typed body with the exact original text, CRLF included, as expectedBody. Success closes at once, returns focus to the pencil only when focus is free or still in the editor, and shows the saved description until a host read started after the save finishes, while a read started before acceptance never brings the old text back; a failed save keeps the editor and typed text and says Could not save the description with the reason, and a lost answer does the same. When the forge changed the description, the editor keeps the typed text, warns that it changed on the forge and shows the forge’s present description beside it, and saving again is an explicit choice compared with that present text; when the forge already holds the text to save after a lost answer, the save counts as Done. A background refresh while the editor is open keeps the typed text and the expected original text. Each pull request keeps its own editor text and failure, so another pull request shown in the panel never receives this one’s typed description text, and a save that answers after the person left for another pull request changes nothing of the one now shown, even when that one has its own editor open. The description refs, ids and attributes are keyed by the pull request so two panels side by side do not interfere; the shown pull request is the panel’s target, never the repository text in the detail, so a description from a renamed repository stays editable. Between a switch to another pull request and its first detail answer nothing can be edited or ticked. Parsed descriptions are kept in a small fixed-size cache.",
+      "summary": "The Summary view shows a pencil named Edit description beside the description, on hover, focus and always on touch, only while the detail allows editing; without that right there is no pencil and description task boxes stay disabled. Pressing it opens the same writing surface as comment fields with Write and Preview tabs, six rows, a textarea labelled Pull request description with the placeholder Describe this pull request, people and reference completion with the usual keys, and Cancel and Save buttons, focusing the text field on opening and when returning from Preview; empty text is allowed, Preview renders the Markdown or shows its empty state, Cancel and Escape close it except while saving, while a Save runs the controls are disabled and Save reads Saving..., Escape while saving is left to the page, Cmd/Ctrl+Enter saves when no Save runs, and while only a tick is pending the field stays open and focused with Save waiting disabled. Untouched text whose textarea normalised CRLF is not a change and closes without writing; an edited save sends the typed body with the exact original text, CRLF included, as expectedBody. Success closes at once, returns focus to the pencil only when focus is free or still in the editor, and shows the saved description until a host read started after the last write settles, while a read started before acceptance never brings the old text back; when the last pending write settles, on success or failure, the panel starts a fresh detail read. A failed save keeps the editor and typed text and says Could not save the description with the reason, a lost answer does the same, the editor’s expected body is only a text the person saw and GitHub had (the editor’s own expected body for a failed Save, the first failed tick’s expected body for a failed tick, never a background read’s body), so Save writes what the person saw and a later forge change is refused with both texts, and cancelling after a failed save shows the last accepted text; a failure never hides a newer body already read during the write. Writes sent after a failed write are marked: a refusal with the body GitHub had before the failure is dropped without a message and never touches a newer draft or editor, and a marked write that answers Done clears the failure message. When a second tick is refused before the first answers with the body the first started from, it stays waiting and is sent once after the first answers Done, while any other body stays a changed-on-GitHub warning. When the forge changed the description, the editor keeps the typed text, warns that it changed on the forge and shows the forge’s present description beside it, and saving again is an explicit choice compared with that present text; when the forge already holds the text to save after a lost answer, the save counts as Done. A background refresh while the editor is open keeps the typed text and the expected original text. Each pull request keeps its own editor text and failure, so another pull request shown in the panel never receives this one’s typed description text, and a save that answers after the person left for another pull request changes nothing of the one now shown, even when that one has its own editor open. The description refs, ids and attributes are keyed by the pull request so two panels side by side do not interfere; the shown pull request is the panel’s target, never the repository text in the detail, so a description from a renamed repository stays editable. Between a switch to another pull request and its first detail answer nothing can be edited or ticked. Parsed descriptions are kept in a small fixed-size cache.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.editText"],
       "proof": [
@@ -6617,13 +6617,78 @@
           "kind": "unit",
           "file": "src/views/pull-request-detail/description-edit-focus.test.ts",
           "test": "gives each panel its own description field, pencil and writing tab refs"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "keeps a failed Save expectedBody as the editor saw it, never a newer background read"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "keeps the first failed tick expectedBody for the open editor, never a newer background read"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "drops a later marked refusal after opening the editor cleared the failure message, without touching the editor"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "clears the failure message when a marked tick answers Done, including box on, off, on"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "keeps a second tick waiting on the body the first tick started from, and sends it once after the first is Done"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "keeps a second tick waiting when it is refused before the first answers, then sends it once"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "keeps the last accepted text when a later Save fails and the editor is cancelled"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "keeps what the editor shows and sets its expected body to the host text after a failed tick"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "after a tick fails with the editor open, Save writes what the editor shows compared with the text GitHub has"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "never lets a failure hide a newer body already read during the write"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "opens the editor focused and writable while a tick waits, with Save disabled until it answers"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-description.story.test.ts",
+          "test": "starts a fresh detail read when the last pending write settles, on success and on failure"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-text-edits.test.ts",
+          "test": "runs concurrent description edits for one pull request one after another in arrival order"
         }
       ]
     },
     {
       "id": "tick-pull-request-description-tasks",
       "title": "Tick task boxes in a pull request’s description",
-      "summary": "Task boxes of the description are tickable with the right to edit the pull request, and stay read-only without it, in comments and reviews, and in the editor’s preview. A tick changes the box at once and writes the whole description with the exact text the box was ticked from as expectedBody; two quick ticks write one after the other, the second compared with the text the first left and its offset computed on that text, and each pull request keeps its own queue so waiting ticks and failures are sent to and kept by their own pull request even while another is shown, edited or ticked. The ticked text stays shown through a host read during a write and until a host read started after the writes finish, while a read started before acceptance never brings the old text back. A refused or failed tick puts the box back and says Could not save the description with the reason, keeping earlier successful ticks. When the description changed on the forge, the box goes back, the warning says the description changed on the forge, the forge’s new description is shown, and nothing is overwritten or queued. Ticks are off while the editor is open.",
+      "summary": "Task boxes of the description are tickable with the right to edit the pull request, and stay read-only without it, in comments and reviews, and in the editor’s preview. A tick changes the box at once and writes the whole description with the exact text the box was ticked from as expectedBody; every quick tick is sent when clicked with the body it started from as expectedBody, the server runs text writes of one pull request one after another in arrival order under a per-pull-request lock that leaves no entry behind when unused, and each pull request keeps its own ticks and failures even while another is shown, edited or ticked. The ticked text stays shown through a host read during a write and until a host read started after the last write settles, while a read started before acceptance never brings the old text back, and the panel starts a fresh detail read when the last pending write settles. A refused or failed tick puts the box back and says Could not save the description with the reason, keeping earlier successful ticks, except that a failure never hides a newer body already read during the write; when an earlier tick fails and a later tick is refused by the same check, the first failure shows once instead of changed on GitHub. When the description changed on the forge, the box goes back, the warning says the description changed on the forge, the forge’s new description is shown, and nothing is overwritten. A tick refused before an earlier still-waiting tick answers with the body that earlier tick started from keeps waiting and is sent once after the earlier tick answers Done, while a refusal with any other body stays changed on GitHub; writes sent after a failed tick are marked so their matching refusal is dropped silently and a marked tick answering Done clears the failure message. Ticks are off while the editor is open.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.editText"],
       "proof": [
@@ -6635,7 +6700,7 @@
         {
           "kind": "unit",
           "file": "src/views/pull-request-detail/description-edit-state.test.ts",
-          "test": "sends two quick ticks one after the other, each compared with the body the previous one left"
+          "test": "sends every quick tick at once, each compared with the body the previous one left"
         },
         {
           "kind": "unit",
@@ -6645,12 +6710,12 @@
         {
           "kind": "unit",
           "file": "src/views/pull-request-detail/description-edit-state.test.ts",
-          "test": "shows the forge text and warns on a tick ChangedOnForge, dropping queued ticks without overwriting"
+          "test": "shows the forge text and warns on a tick ChangedOnForge without overwriting, ignoring the later refused tick"
         },
         {
           "kind": "scene",
           "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
-          "test": "ticks at once, writes the whole text, and sends two quick ticks one after the other compared with what the first left"
+          "test": "sends every quick tick at once with the body it started from, and resolves both writes"
         },
         {
           "kind": "scene",
@@ -6670,17 +6735,52 @@
         {
           "kind": "unit",
           "file": "src/views/pull-request-detail/description-edit-state.test.ts",
-          "test": "sends queued ticks and failures for one pull request while another is edited or ticked"
+          "test": "sends ticks and failures for one pull request while another is edited or ticked"
         },
         {
           "kind": "story",
           "file": "src/views/pull-request-detail/pull-request-description.story.test.ts",
-          "test": "keeps queued ticks for one pull request sent to it while another is shown and ticked"
+          "test": "sends every tick for one pull request at once and keeps its failures to that pull request"
         },
         {
           "kind": "unit",
           "file": "src/views/pull-request-detail/description-edit-state.test.ts",
           "test": "keeps a saved or ticked body past a detail read started before acceptance, and lets a later read win"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "shows the first failed tick once and ignores a later tick refused by the same check"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "shows the first failed tick once, not changed on GitHub, when a later tick is refused by the same check"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-text-edits.test.ts",
+          "test": "runs concurrent description edits for one pull request one after another in arrival order"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "drops a later marked refusal after opening the editor cleared the failure message, without touching the editor"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "clears the failure message when a marked tick answers Done, including box on, off, on"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "keeps a second tick waiting on the body the first tick started from, and sends it once after the first is Done"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "keeps a second tick waiting when it is refused before the first answers, then sends it once"
         }
       ]
     }

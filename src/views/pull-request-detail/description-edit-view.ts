@@ -21,6 +21,7 @@ import {
   descriptionFieldOf,
   descriptionNoticeOf,
   descriptionSavingOf,
+  descriptionWaitingOf,
   descriptionWritingModeOf,
   descriptionWritingOf,
   textareaTextOf,
@@ -184,12 +185,13 @@ const DescriptionEditorView = (
     readonly forgeName: string
     readonly editor: DescriptionEditor
     readonly saving: boolean
+    readonly waiting: boolean
     readonly mode: WritingMode
     readonly writing: WritingFieldState
     readonly people: ReadonlyArray<MentionSuggestion>
   },
 ) => {
-  const { detail, pullRequest, forgeName, editor, saving, mode, writing, people } = options
+  const { detail, pullRequest, forgeName, editor, saving, waiting, mode, writing, people } = options
   const key = pullRequestTargetKey(pullRequest)
   return h.div
     .class(`${reviewFieldCardClass} ${styles.editor}`)
@@ -198,7 +200,7 @@ const DescriptionEditorView = (
     .on(
       'keydown',
       payload => {
-        if (payload.composing || payload.repeat) {
+        if (saving || payload.composing || payload.repeat) {
           return undefined
         }
         if (payload.key === 'Enter' && (payload.ctrl || payload.meta)) {
@@ -249,7 +251,7 @@ const DescriptionEditorView = (
           .attr('type', 'button')
           .class(`${buttonClasses.secondarySm} ${phoneTargets}`)
           .attr('aria-busy', String(saving))
-          .disabled(saving)
+          .disabled(saving || waiting)
           .on('click', gotDescriptionMessage(DescriptionMessage.Submitted({ pullRequest })))
           .children(saving ? 'Saving...' : 'Save'),
       ),
@@ -279,6 +281,7 @@ export const DescriptionContent = (
           forgeName: options.forgeName,
           editor,
           saving: descriptionSavingOf(options.state, key),
+          waiting: descriptionWaitingOf(options.state, key),
           mode: descriptionWritingModeOf(options.state, key),
           writing: descriptionWritingOf(options.state, key),
           people: options.people,

@@ -321,12 +321,14 @@ import {
   descriptionEditorOf,
   descriptionFieldKey,
   descriptionFieldOf,
+  descriptionHostBodyOf,
   descriptionKeyOfReviewMessage,
   descriptionWritingMessage,
   initialDescriptionEditState,
   openDescriptionEditor,
   settleDescriptionEdit,
   submitDescriptionEdit,
+  descriptionWaitingOf,
   DescriptionEditState,
 } from './description-edit-state.ts'
 import type { WritingAsk } from '../pull-request-review/writing-state.ts'
@@ -3693,7 +3695,7 @@ const descriptionAfterRead = (
     return result
   }
   const key = pullRequestTargetKey(target)
-  const description = descriptionAfterDetailRead(model.description, key, model.detailReadSeq)
+  const description = descriptionAfterDetailRead(model.description, key, model.detailReadSeq, page.answer.detail.body)
   if (description === model.description) {
     return result
   }
@@ -3786,6 +3788,7 @@ const descriptionMessageReceived = ($: PullRequestDetailPanelUpdate, message: De
   if (message._tag === 'SucceededEdit' || message._tag === 'FailedEdit') {
     const key = pullRequestTargetKey(message.pullRequest)
     const beforeEditor = descriptionEditorOf($.model.description, key) !== null
+    const wasWaiting = descriptionWaitingOf($.model.description, key)
     const next = settleDescriptionEdit($.model.description, message, $.model.detailReadSeq)
     if (next.state === $.model.description && next.start === null) {
       return $.evolve({})
@@ -3796,6 +3799,9 @@ const descriptionMessageReceived = ($: PullRequestDetailPanelUpdate, message: De
     }
     if (beforeEditor && descriptionEditorOf(next.state, key) === null && target !== null && pullRequestTargetKey(target) === key) {
       step = focusDescriptionPencil(step, key)
+    }
+    if (wasWaiting && !descriptionWaitingOf(next.state, key) && target !== null && pullRequestTargetKey(target) === key) {
+      step = step.evolve({ detail: readingAnswer, detailReadSeq: step.model.detailReadSeq + 1 }).run(ReadPullRequestDetail.make({ pullRequest: target }))
     }
     return step
   }
@@ -3813,7 +3819,8 @@ const descriptionMessageReceived = ($: PullRequestDetailPanelUpdate, message: De
         return $.evolve({})
       }
       const body = descriptionBodyOf(detail.body, $.model.description, key)
-      const next = openDescriptionEditor($.model.description, key, body)
+      const expectedBody = descriptionHostBodyOf(detail.body, $.model.description, key)
+      const next = openDescriptionEditor($.model.description, key, body, expectedBody)
       if (next === $.model.description) {
         return $.evolve({})
       }

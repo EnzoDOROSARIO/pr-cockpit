@@ -16,7 +16,7 @@ export class EditPullRequestDescription extends Command.Service<EditPullRequestD
   },
   success: PullRequestDetailPanelMessage,
   mode: 'queue',
-  group: ['pullRequest'],
+  group: ['pullRequest', 'writeId'],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {

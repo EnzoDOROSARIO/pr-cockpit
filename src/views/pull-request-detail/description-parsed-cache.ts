@@ -4,7 +4,6 @@ export const DESCRIPTION_PARSED_CACHE_LIMIT = 8
 
 const parsedDescriptions = new Map<string, ReturnType<typeof parseMarkdown>>()
 
-/** Parses a description for drawing, keeping only the most recently used few. */
 export const parsedDescriptionOf = (body: string): ReturnType<typeof parseMarkdown> => {
   const held = parsedDescriptions.get(body)
   if (held !== undefined) {
