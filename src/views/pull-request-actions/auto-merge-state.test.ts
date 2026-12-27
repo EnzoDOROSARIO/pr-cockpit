@@ -298,8 +298,8 @@ describe('auto-merge confirmation and method normalization', () => {
   })
 
   it('clears only the enable auto-merge confirmation when asked', () => {
-    const enable = { scopeKey: 'key', actionId: 'enable-auto-merge' }
-    const revert = { scopeKey: 'key', actionId: 'revert' }
+    const enable = { scopeKey: 'key', actionId: 'enable-auto-merge', confirmable: false }
+    const revert = { scopeKey: 'key', actionId: 'revert', confirmable: false }
     expect(clearEnableAutoMergeConfirm(enable, true)).toBeNull()
     expect(clearEnableAutoMergeConfirm(enable, false)).toBe(enable)
     expect(clearEnableAutoMergeConfirm(revert, true)).toBe(revert)

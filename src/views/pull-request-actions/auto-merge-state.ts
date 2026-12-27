@@ -163,7 +163,7 @@ export const autoMergeControlOf = (input: {
     forgeName: input.forgeName,
   })
   return {
-    control: standalone ?? input.baseControl,
+    control: input.baseControl === 'fix' ? 'fix' : (standalone ?? input.baseControl),
     selectedMethod,
     armedMethod: input.detail.state === 'open' && input.detail.autoMerge !== null ? input.detail.autoMerge.method : null,
     enableMethod: selectedMethod,

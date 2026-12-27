@@ -51,7 +51,14 @@ import {
   settledPullRequestAction,
   startedPullRequestAction,
 } from '../pull-request-actions/pull-request-action-state.ts'
-import { armInlineConfirm, CONFIRM_GUARD_MILLIS, inlineConfirmForScope, inlineConfirmSubscriptions, isInlineConfirmArmed } from '../pull-request-actions/inline-confirm.ts'
+import {
+  armInlineConfirm,
+  CONFIRM_GUARD_MILLIS,
+  inlineConfirmForScope,
+  inlineConfirmSubscriptions,
+  isInlineConfirmArmed,
+  pressInlineConfirm,
+} from '../pull-request-actions/inline-confirm.ts'
 import {
   AutoMergeState,
   autoMergeAfterConfirm,
@@ -824,6 +831,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   runningActions: RunningPullRequestActions,
   actionsMenu: PullRequestActionsMenuState,
   autoMerge: AutoMergeState,
+  autoMergeOutcomeReadSeq: Schema.NullOr(Schema.Int),
   mergeDialog: Schema.NullOr(MergeDialogState),
   deleteBranchDialog: Schema.NullOr(DeleteBranchDialogState),
   returnFocusAfterDeleteBranch: Schema.Boolean,
@@ -994,6 +1002,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
           action: runningAtTarget === null ? idlePullRequestActionState : startedPullRequestAction(runningAtTarget),
           actionsMenu: initialPullRequestActionsMenuState,
           autoMerge: initialAutoMergeState,
+          autoMergeOutcomeReadSeq: null,
           mergeDialog: null,
           deleteBranchDialog: null,
           returnFocusAfterDeleteBranch: false,
@@ -1245,13 +1254,44 @@ const filesOutsideView = (model: PullRequestDetailPanelModel): boolean =>
 
 const foundDetailOf = (page: PullRequestDetailPage | null) => (page?.answer._tag === 'Found' ? page.answer.detail : null)
 
-const settleAutoMergeOutcomeAfterRead = (action: PullRequestActionState, detail: PullRequestDetail | null): PullRequestActionState => {
-  const { outcome } = action
+const settleAutoMergeOutcomeAfterRead = (
+  action: PullRequestActionState,
+  detail: PullRequestDetail | null,
+  detailReadSeq: number,
+  settledAtReadSeq: number | null,
+  ignoreOlderRead = true,
+): { readonly action: PullRequestActionState; readonly settledAtReadSeq: number | null } => {
+  const { outcome, lastAction } = action
+  if (
+    detail !== null &&
+    detail.state !== 'open' &&
+    outcome !== null &&
+    (lastAction?._tag === 'enable-auto-merge' || lastAction?._tag === 'disable-auto-merge')
+  ) {
+    return { action: { ...action, outcome: null }, settledAtReadSeq: null }
+  }
+  if (outcome?._tag === 'Failed' && outcome.unknown && lastAction !== null && detail !== null) {
+    const wanted =
+      lastAction._tag === 'enable-auto-merge'
+        ? detail.autoMerge?.method === lastAction.method
+        : lastAction._tag === 'disable-auto-merge'
+          ? detail.autoMerge === null
+          : null
+    if (wanted === true) {
+      return {
+        action: { ...action, outcome: { _tag: lastAction._tag === 'enable-auto-merge' ? 'AutoMergeEnabled' : 'AutoMergeDisabled' } },
+        settledAtReadSeq: null,
+      }
+    }
+  }
   if (outcome === null || (outcome._tag !== 'AutoMergeEnabled' && outcome._tag !== 'AutoMergeDisabled')) {
-    return action
+    return { action, settledAtReadSeq }
+  }
+  if (ignoreOlderRead && settledAtReadSeq !== null && detailReadSeq <= settledAtReadSeq) {
+    return { action, settledAtReadSeq }
   }
   const reflected = detail !== null && (outcome._tag === 'AutoMergeEnabled' ? detail.autoMerge !== null : detail.autoMerge === null)
-  return reflected ? action : { ...action, outcome: null }
+  return { action: reflected ? action : { ...action, outcome: null }, settledAtReadSeq: reflected ? detailReadSeq : null }
 }
 
 const releaseArmedAutoMergeForHead = (model: Pick<PullRequestDetailPanelModel, 'autoMerge' | 'actionsMenu'>, headSha: string) => {
@@ -1446,8 +1486,15 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
             ? null
             : { actionsMenu: { ...normal.model.actionsMenu, confirm: null } }),
         })
+  const settledOutcome = settleAutoMergeOutcomeAfterRead(
+    withAutoMerge.model.action,
+    answer._tag === 'Found' ? answer.detail : null,
+    withAutoMerge.model.detailReadSeq,
+    withAutoMerge.model.autoMergeOutcomeReadSeq,
+  )
   const withAction = withAutoMerge.evolve({
-    action: action => settleAutoMergeOutcomeAfterRead(action, answer._tag === 'Found' ? answer.detail : null),
+    action: settledOutcome.action,
+    autoMergeOutcomeReadSeq: settledOutcome.settledAtReadSeq,
   })
   const readNow = actionFactsOf(withAction.model)
   const entries = readNow === null ? [] : menuEntriesOf(withAction.model)
@@ -2257,6 +2304,7 @@ const menuEntriesOf = (model: PullRequestDetailPanelModel): ReturnType<typeof pu
     actionState: model.action,
     selectedMergeMethod: read.facts.autoMerge.selectedMethod ?? detail.merge.defaultMergeMethod ?? detail.merge.allowedMergeMethods[0] ?? 'merge',
     checksRollup: read.checksRollup,
+    baseControl: read.facts.baseControl,
     forgeName,
   })
 }
@@ -2294,6 +2342,9 @@ const pressedEnableAutoMerge = ($: PullRequestDetailPanelUpdate) => {
       actionsMenu: { ...$.model.actionsMenu, open: false, confirm: armInlineConfirm(scopeKey, 'enable-auto-merge') },
       autoMerge: { ...$.model.autoMerge, armedHeadSha: detail.headSha, confirmMethod: method },
     })
+  }
+  if (!pressInlineConfirm($.model.actionsMenu.confirm, scopeKey, 'enable-auto-merge').confirms) {
+    return $.model
   }
   const { armedHeadSha, confirmMethod } = $.model.autoMerge
   if (armedHeadSha === null || confirmMethod === null || armedHeadSha !== detail.headSha || confirmMethod !== method) {
@@ -2412,7 +2463,10 @@ const succeededRunAction = PullRequestDetailPanelDef.update('SucceededRunPullReq
   if (!tracksAction(action, sentAction)) {
     return readAfter(heard, target)
   }
-  return readAfter(heard.evolve({ action: settledPullRequestAction(action, sentAction, output), mergeDialog: null }), target)
+  const acceptedAtReadSeq = heard.model.detailReadSeq
+  const settled = readAfter(heard.evolve({ action: settledPullRequestAction(action, sentAction, output), mergeDialog: null }), target)
+  const autoMergeSettled = output._tag === 'Done' && (sentAction._tag === 'enable-auto-merge' || sentAction._tag === 'disable-auto-merge')
+  return settled.evolve({ autoMergeOutcomeReadSeq: autoMergeSettled ? acceptedAtReadSeq : null })
 })
 
 const clickedRetryAction = PullRequestDetailPanelDef.update('ClickedRetryPullRequestAction', $ => {
@@ -4249,13 +4303,22 @@ const askDeleteBranchFromMenu = ($: PullRequestDetailPanelUpdate, actionsMenu: P
       })
 }
 
+const clearFailedEnableOutcome = (action: PullRequestActionState): PullRequestActionState =>
+  action.outcome?._tag === 'Failed' && action.lastAction?._tag === 'enable-auto-merge' ? { ...action, outcome: null } : action
+
 const selectMergeMethodFromMenu = ($: PullRequestDetailPanelUpdate, actionsMenu: PullRequestActionsMenuState, method: MergeMethod) => {
   const read = actionFactsOf($.model)
   const { target } = $.model
   const autoMerge = clearAutoMergeArmedHead($.model.autoMerge)
-  return read === null || target === null || runningActionFor($.model.runningActions, target) !== null || !read.facts.permitted.mergeMethods.includes(method)
-    ? $.evolve({ actionsMenu, autoMerge })
-    : $.evolve({ actionsMenu, autoMerge: { ...autoMerge, selectedMethod: method } })
+  if (read === null || target === null || runningActionFor($.model.runningActions, target) !== null || !read.facts.permitted.mergeMethods.includes(method)) {
+    return $.evolve({ actionsMenu, autoMerge })
+  }
+  const action = method !== read.facts.autoMerge.enableMethod ? clearFailedEnableOutcome($.model.action) : $.model.action
+  return $.evolve({
+    actionsMenu,
+    autoMerge: { ...autoMerge, selectedMethod: method },
+    ...(action === $.model.action ? null : { action }),
+  })
 }
 
 const handleMenuChoice = ($: PullRequestDetailPanelUpdate, actionsMenu: PullRequestActionsMenuState, choice: PullRequestActionsMenuChoice) => {
@@ -4340,8 +4403,10 @@ const autoMergeMessageReceived = PullRequestDetailPanelDef.update('GotAutoMergeM
         return $.evolve({ autoMerge: selected })
       }
       const confirm = clearEnableAutoMergeConfirm($.model.actionsMenu.confirm, true)
+      const action = clearFailedEnableOutcome($.model.action)
       return $.evolve({
         autoMerge: clearAutoMergeArmedHead(selected),
+        action,
         ...(confirm === $.model.actionsMenu.confirm ? null : { actionsMenu: { ...$.model.actionsMenu, confirm } }),
       })
     }
@@ -4567,6 +4632,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       runningActions: initialRunningPullRequestActions,
       actionsMenu: initialPullRequestActionsMenuState,
       autoMerge: initialAutoMergeState,
+      autoMergeOutcomeReadSeq: null,
       mergeDialog: null,
       deleteBranchDialog: null,
       returnFocusAfterDeleteBranch: false,
@@ -4704,7 +4770,8 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           return closeReopen === review.closeReopen ? review : { ...review, closeReopen }
         },
       })
-      return advanceRemarkArrival(normal.evolve({ action: action => settleAutoMergeOutcomeAfterRead(action, null) }))
+      const settledOutcome = settleAutoMergeOutcomeAfterRead(normal.model.action, null, normal.model.detailReadSeq, normal.model.autoMergeOutcomeReadSeq, false)
+      return advanceRemarkArrival(normal.evolve({ action: settledOutcome.action, autoMergeOutcomeReadSeq: settledOutcome.settledAtReadSeq }))
     },
     SucceededReadPullRequestChecks: ($, message) => (answerConcernsTarget($.model.target, message.pullRequest) ? checksRead($, message) : $.model),
     FailedReadPullRequestChecks: ($, message) =>
@@ -4865,7 +4932,15 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       if (!tracksAction($.model.action, sentAction)) {
         return readAfter($.evolve({ runningActions: remaining }), target)
       }
-      return readAfter($.evolve({ runningActions: remaining, action: failedPullRequestAction($.model.action, message, true), mergeDialog: null }), target)
+      return readAfter(
+        $.evolve({
+          runningActions: remaining,
+          action: failedPullRequestAction($.model.action, message, true),
+          autoMergeOutcomeReadSeq: null,
+          mergeDialog: null,
+        }),
+        target,
+      )
     },
     ClickedRetryPullRequestAction: clickedRetryAction,
     ClickedReviewNewCommits: clickedReviewNewCommits,

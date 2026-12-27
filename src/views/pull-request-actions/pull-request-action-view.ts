@@ -9,7 +9,7 @@ import { PullRequestStatusLineText } from '../components/pull-request-status-lin
 import type { PullRequestStatusLine } from '../components/pull-request-status-line.ts'
 import { css } from '../design/css.ts'
 import { autoMergeMethodLabel, autoMergeTooltip } from './auto-merge-state.ts'
-import { inlineConfirmArmedKey } from './inline-confirm.ts'
+import { confirmGuardRepeatedKey, inlineConfirmArmedKey } from './inline-confirm.ts'
 import type { MergeDialogState, PullRequestActionControl, PullRequestActionOutcome, PullRequestActionState } from './pull-request-action-state.ts'
 import { isNewPullRequestAction, pullRequestActionFailureWords } from './pull-request-action-state.ts'
 
@@ -27,6 +27,7 @@ export interface PullRequestAutoMergePlace<M> {
   readonly armedMethod: MergeMethod | null
   readonly enableMethod: MergeMethod | null
   readonly confirmArmed: boolean
+  readonly confirmable: boolean
   readonly settling?: boolean
   readonly clickedEnable: M
   readonly disarmed: M
@@ -119,7 +120,8 @@ const PrimaryControl = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<
         .attr('aria-description', armed ? undefined : autoMergeTooltip(label))
         .attr('data-tip', armed ? undefined : label)
         .disabled(options.disabled === true || options.state.running !== null)
-        .on('click', autoMerge.clickedEnable)
+        .on('click', () => (armed && !autoMerge.confirmable ? undefined : autoMerge.clickedEnable))
+        .on('keydown', ({ key, repeat }) => (confirmGuardRepeatedKey(key, repeat) ? autoMerge.disarmed : undefined), { preventDefault: true })
         .on('blur', () => (armed ? autoMerge.disarmed : undefined))
         .children(
           h.span.class(`${armed ? iconMasks.check : iconMasks.merge} ${styles.icon}`).attr('aria-hidden', 'true'),
@@ -245,7 +247,7 @@ export const PullRequestActionPlace = <M>(h: Html.H<M>, options: PullRequestActi
   const settling =
     outcome?._tag === 'MarkedReady' && options.control === 'ready'
       ? 'marked-ready'
-      : outcome?._tag === 'Merged' && options.control === 'merge'
+      : outcome?._tag === 'Merged' && (options.control === 'merge' || options.control === 'enable-auto-merge' || options.control === 'auto-merge-armed')
         ? 'merged'
         : outcome?._tag === 'AutoMergeEnabled' && options.autoMerge?.settling === true
           ? 'auto-merge-enabled'

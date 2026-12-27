@@ -704,6 +704,9 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       if (detail.isDraft) {
         return { _tag: 'Blocked', message: 'In-memory forge: the pull request is a draft' } satisfies PullRequestActionResult
       }
+      if (detail.autoMerge?.method === action.method) {
+        return done
+      }
       if (!may.includes('enable-auto-merge')) {
         return {
           _tag: 'NotPermitted',
@@ -724,9 +727,6 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
           _tag: 'Blocked',
           message: `In-memory forge: ${slug}#${detail.number} can be merged now, so auto-merge is not enabled`,
         } satisfies PullRequestActionResult
-      }
-      if (detail.autoMerge?.method === action.method) {
-        return done
       }
       const now = yield* DateTime.now
       details.set(key, { ...detail, autoMerge: { method: action.method }, updatedAt: now })

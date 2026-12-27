@@ -14,7 +14,7 @@ import { css } from '../design/css.ts'
 import { choiceListClasses } from '../pull-requests/choice-list.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import { autoMergeMenuEntries } from './auto-merge-menu-entries.ts'
-import type { PullRequestActionState } from './pull-request-action-state.ts'
+import type { PullRequestActionControl, PullRequestActionState } from './pull-request-action-state.ts'
 import { deleteBranchDialogIdOf } from './delete-branch-dialog.ts'
 import { PullRequestActionsButtonRef } from './delete-branch-focus.ts'
 import { deleteBranchMenuEntries } from './delete-branch-menu-entry.ts'
@@ -152,6 +152,7 @@ export interface PullRequestActionsMenuContext {
   readonly actionState: PullRequestActionState
   readonly selectedMergeMethod: MergeMethod
   readonly checksRollup?: ChecksState
+  readonly baseControl?: PullRequestActionControl
   readonly forgeName?: string
 }
 
@@ -159,7 +160,6 @@ export const joinPullRequestActionsMenuGroups = (groups: ReadonlyArray<ReadonlyA
   const nonEmpty = groups.filter(group => group.length > 0)
   return nonEmpty.flatMap((group, index) => [...(index === 0 ? [] : [{ _tag: 'Separator' as const, id: `separator-${index}` }]), ...group])
 }
-
 
 const pullRequestActionsMenuGroups = (
   detail: PullRequestDetail,

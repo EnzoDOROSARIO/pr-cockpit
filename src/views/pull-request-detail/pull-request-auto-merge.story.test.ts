@@ -65,7 +65,11 @@ describe('auto-merge state across pull requests', () => {
       const s = yield* storyWith()
       s.send(PullRequestDetailPanelMessage.GotAutoMergeMessage({ message: AutoMergeMessage.PressedEnableAutoMerge() }))
       expect(s.model.autoMerge).toEqual({ selectedMethod: null, armedHeadSha: seenHead, confirmMethod: 'squash' })
-      expect(s.model.actionsMenu.confirm).toEqual({ scopeKey: 'github.com/octo-org/octo-repo#7', actionId: 'enable-auto-merge' })
+      expect(s.model.actionsMenu.confirm).toEqual({
+        scopeKey: 'github.com/octo-org/octo-repo#7',
+        actionId: 'enable-auto-merge',
+        confirmable: false,
+      })
       const moved = moveToOther(s)
       expect(moved.model.autoMerge).toEqual({ selectedMethod: null, armedHeadSha: null, confirmMethod: null })
       expect(moved.model.actionsMenu.confirm).toBeNull()
@@ -93,7 +97,11 @@ describe('auto-merge state across pull requests', () => {
       s.send(PullRequestDetailPanelMessage.TickedChecksTimer()).expectExact(ReadPullRequestChecks.make({ pullRequest: target }))
       s.resolve(ReadPullRequestChecks, PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page: makeFoundChecksPage(pendingChecks(), seenHead) }))
       expect(s.model.autoMerge).toEqual({ selectedMethod: null, armedHeadSha: seenHead, confirmMethod: 'squash' })
-      expect(s.model.actionsMenu.confirm).toEqual({ scopeKey: 'github.com/octo-org/octo-repo#7', actionId: 'enable-auto-merge' })
+      expect(s.model.actionsMenu.confirm).toEqual({
+        scopeKey: 'github.com/octo-org/octo-repo#7',
+        actionId: 'enable-auto-merge',
+        confirmable: false,
+      })
       const newHead = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567'
       s.send(PullRequestDetailPanelMessage.TickedChecksTimer()).expectExact(ReadPullRequestChecks.make({ pullRequest: target }))
       s.resolve(ReadPullRequestChecks, PullRequestDetailPanelMessage.SucceededReadPullRequestChecks({ page: makeFoundChecksPage(pendingChecks(), newHead) }))

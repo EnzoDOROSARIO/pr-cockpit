@@ -41,7 +41,12 @@ export const autoMergeMenuEntries = (detail: PullRequestDetail, context: PullReq
       runs: 'disable-auto-merge',
       choice: PullRequestActionsMenuChoice.cases.Run.make({ action: PullRequestAction.cases['disable-auto-merge'].make({}) }),
     })
-  } else if (detail.autoMerge === null && control.control !== 'enable-auto-merge' && control.canEnable && control.selectedMethod !== null) {
+  } else if (
+    detail.autoMerge === null &&
+    (control.control !== 'enable-auto-merge' || context.baseControl === 'fix') &&
+    control.canEnable &&
+    control.selectedMethod !== null
+  ) {
     rows.push({
       _tag: 'Entry',
       id: 'enable-auto-merge',

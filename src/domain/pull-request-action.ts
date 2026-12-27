@@ -113,6 +113,9 @@ export const pullRequestActionRefusal = (
       if (context.isDraft) {
         return `#${number} is a draft: mark it ready for review before enabling auto-merge.`
       }
+      if (forgeDecidesAutoMergeState && context.autoMerge?.method === action.method) {
+        return null
+      }
       if (context.autoMerge !== null && !forgeDecidesAutoMergeState) {
         return `Auto-merge is already enabled on #${number}.`
       }

@@ -944,7 +944,7 @@
     {
       "id": "auto-merge-pull-request",
       "title": "Turn a pull request’s auto-merge on or off from its page",
-      "summary": "Sending a pull request to GitHub for automatic merging follows the same steps as T3 Code: when auto-merge is off, checks are known and not passing, and the pull request cannot merge at once, the primary control becomes Auto-merge with the repository’s method (or the one picked in the More pull request actions menu); pressing it confirms on the first press and runs on the second, pinned to the head commit on screen when the first press happened, and a refresh that brings a new head disarms the confirmation and sends nothing. When auto-merge is on, the page shows an info badge naming the armed method with its tooltip, beside any earlier control (merged, closed, conflicting, draft). The menu offers Merge now opening the present merge window pinned to the head seen and on the selected method, Disable auto-merge without confirmation, Enable auto-merge with confirmation when the primary control is not already that, and a radio group of merge methods when more than one is allowed; the selected method starts on the repository default, resets for another pull request and falls back to the default when a refresh disallows it. Turning auto-merge on pins the head commit seen and never merges silently when GitHub refuses because the pull request can already merge; refusals show “Could not turn on auto-merge” or “Could not turn off auto-merge” with GitHub’s reason and T3’s hint, HeadMoved uses the present words and Review new commits path, and every action refreshes the pull request. Only a person pressing the page runs it: the operation is never an agent or MCP tool.",
+      "summary": "Sending a pull request to GitHub for automatic merging follows the same steps as T3 Code: when auto-merge is off, checks are known and not passing, the pull request cannot merge at once, and no hand-over thread holds the main control, the primary control becomes Auto-merge with the repository’s method (or the one picked in the More pull request actions menu); pressing it arms through the shared guard (a quick double click is ignored and held Enter disarms), runs on the second deliberate press pinned to the head commit and method seen when the first press happened, and a refresh that brings a new head or method disarms the confirmation and sends nothing. When Fix checks is the main control, it stays the main control and Enable auto-merge is in the menu. When auto-merge is on, the page shows an info badge naming the armed method with its tooltip, beside any earlier control (merged, closed, conflicting, draft, Fix checks). The menu offers Merge now (including when Fix checks is the main control) opening the present merge window pinned to the head seen and on the selected method, Disable auto-merge without confirmation, Enable auto-merge with confirmation when the primary control is not already that, and a radio group of merge methods when more than one is allowed; choosing another method after a failed enable clears the failure and its Retry. The selected method starts on the repository default, resets for another pull request and falls back to the default when a refresh disallows it. Turning auto-merge on pins the head commit seen and never merges silently when GitHub refuses because the pull request can already merge; a retry when auto-merge is already on with the same method answers Done before the conflict or merge-now refusals. Refusals show “Could not turn on auto-merge” or “Could not turn off auto-merge” with GitHub’s reason and T3’s hint, HeadMoved uses the present words and Review new commits path, and every action refreshes the pull request. A lost answer never claims nothing happened; a later read showing the wanted state (the same merge method for enabling) replaces the failure with success. The first read after an auto-merge answer settles it, so a contrary answer clears the settling success and makes the menu usable. When a read shows the pull request is no longer open, any auto-merge outcome and its Retry clear. Merge now under an auto-merge control says Merged until the next read. Only a person pressing the page runs it: the operation is never an agent or MCP tool.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.runAction"],
       "proof": [
@@ -1022,6 +1022,51 @@
           "kind": "scene",
           "file": "src/views/pull-request-detail/pull-request-auto-merge.scene.test.ts",
           "test": "runs Disable auto-merge without confirmation, reads again and says Auto-merge disabled"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-auto-merge.scene.test.ts",
+          "test": "keeps Fix checks as the main control with Enable auto-merge in the menu and the armed badge beside it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-auto-merge.scene.test.ts",
+          "test": "clears the settling success when the first read after the answer says auto-merge is not on, and makes the menu usable"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-actions.test.ts",
+          "test": "answers Done for a retry when auto-merge is already on with the same method even if the pull request cannot wait any more"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-auto-merge.scene.test.ts",
+          "test": "clears a failed enable and its Retry when another merge method is chosen, and enables the new method"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-auto-merge.scene.test.ts",
+          "test": "ignores a quick double click on the main Auto-merge button and disarms on four held Enter repeats, then confirms after the guard delay"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-auto-merge.scene.test.ts",
+          "test": "shows Merged after Merge now under an enable-auto-merge primary and an armed auto-merge badge"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-auto-merge.scene.test.ts",
+          "test": "replaces a lost auto-merge failure with success when a later read shows the enabled or disabled state"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-auto-merge.scene.test.ts",
+          "test": "keeps a lost enable failure when a later read shows auto-merge on with another method"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-auto-merge.scene.test.ts",
+          "test": "clears an auto-merge outcome and its Retry when a read shows the pull request merged with auto-merge still set"
         },
         {
           "kind": "story",

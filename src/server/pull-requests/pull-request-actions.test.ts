@@ -388,6 +388,32 @@ describe('PullRequestActions.run', () => {
       }),
   )
 
+  it.effect('answers Done for a retry when auto-merge is already on with the same method even if the pull request cannot wait any more', () =>
+    Effect.gen(function* () {
+      const capabilities = { actions: ['enable-auto-merge'] as const, mergeMethods: ['squash'] as const }
+      const enableAutoMerge = PullRequestAction.cases['enable-auto-merge'].make({ method: 'squash', expectedHeadSha: head })
+      for (const status of ['clean', 'conflicting'] as const) {
+        const merge = {
+          status,
+          allowedMergeMethods: ['squash'] as const,
+          defaultMergeMethod: 'squash' as const,
+          viewerPermissions: ['enable-auto-merge'] as const,
+          autoMergeAllowed: true,
+        }
+        const { server } = yield* serverWith({
+          capabilities,
+          details: [
+            sevenWith({
+              autoMerge: { method: 'squash' },
+              merge: { ...merge, allowedMergeMethods: [...merge.allowedMergeMethods], viewerPermissions: [...merge.viewerPermissions] },
+            }),
+          ],
+        })
+        expect(yield* server.actions.run({ pullRequest: target, action: enableAutoMerge })).toEqual({ _tag: 'Done' })
+      }
+    }),
+  )
+
   it.effect('deletes the head branch once the pull request is not open, reads a branch already gone as deleted, and refuses an open one', () =>
     Effect.gen(function* () {
       const capabilities = { actions: ['delete-branch'] as const, mergeMethods: ['squash'] as const }

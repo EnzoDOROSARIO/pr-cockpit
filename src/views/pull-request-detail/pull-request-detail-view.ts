@@ -234,6 +234,7 @@ export interface DetailActionFacts {
   readonly status: PullRequestStatusLine
   readonly permitted: PermittedPullRequestActions
   readonly control: PullRequestActionControl
+  readonly baseControl: PullRequestActionControl
   readonly handoff: HandoffThread | null
   readonly autoMerge: AutoMergeControlFacts
 }
@@ -258,7 +259,7 @@ export const detailActionFactsOf = (
     baseControl,
     forgeName: found.forgeName,
   })
-  return { status, permitted, control: autoMerge.control, handoff, autoMerge }
+  return { status, permitted, control: autoMerge.control, baseControl, handoff, autoMerge }
 }
 
 export const newestChecksRollupOf = (detail: PullRequestDetail, checks: ChecksDisplay): ChecksState =>
@@ -691,6 +692,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
     actionState: options.action,
     selectedMergeMethod: facts.autoMerge.selectedMethod ?? detail.merge.defaultMergeMethod ?? detail.merge.allowedMergeMethods[0] ?? 'merge',
     checksRollup,
+    baseControl: facts.baseControl,
     forgeName: options.found.forgeName,
   })
   const autoMergeSettling =
@@ -752,6 +754,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
             armedMethod: facts.autoMerge.armedMethod,
             enableMethod: facts.autoMerge.enableMethod,
             confirmArmed: isInlineConfirmArmed(options.actionsMenu.confirm, panelKey, 'enable-auto-merge'),
+            confirmable: options.actionsMenu.confirm?.confirmable === true,
             settling: autoMergeSettling,
             clickedEnable: PullRequestDetailPanelMessage.GotAutoMergeMessage({ message: AutoMergeMessage.PressedEnableAutoMerge() }),
             disarmed: PullRequestDetailPanelMessage.GotAutoMergeMessage({ message: AutoMergeMessage.Disarmed() }),
