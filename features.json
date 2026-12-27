@@ -6291,7 +6291,7 @@
     {
       "id": "pull-request-revert",
       "title": "Revert a merged pull request from the actions menu",
-      "summary": "On a merged pull request whose forge capabilities and viewer permissions allow it, the More pull request actions menu offers Revert changes with a counter-clockwise arrow. The first click arms the entry and changes its words to Confirm revert? in destructive tone; a second click on the same entry sends the revert action once, pinned to the pull request, and closes the menu. The outcome note says Revert pull request opened on success, or Could not open a revert pull request with the reason on refusal. A lost answer says the result is unknown and to look at the pull request list first, and offers no Retry button.",
+      "summary": "On a merged pull request whose forge capabilities and viewer permissions allow it, the More pull request actions menu offers Revert changes with a counter-clockwise arrow. The first click arms the entry and changes its words to Confirm revert? in destructive tone; a second click on the same entry sends the revert action once, pinned to the pull request, and closes the menu. The entry stays Revert changes, disabled, while the revert runs. The outcome note says Revert pull request opened on success, or Could not open a revert pull request with the reason and T3’s hint on refusal. A known failure offers Retry, while a lost answer says the result is unknown and to look at the pull request list first, and offers no Retry button.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.runAction"],
       "proof": [
@@ -6313,7 +6313,7 @@
         {
           "kind": "unit",
           "file": "src/server/github/github-pull-request-revert.test.ts",
-          "test": "answers a lost answer as unknown, telling the reader to look at the pull request list first"
+          "test": "answers a lost answer as unknown"
         },
         {
           "kind": "unit",
@@ -6343,15 +6343,34 @@
         {
           "kind": "scene",
           "file": "src/views/pull-request-actions/revert.scene.test.ts",
-          "test": "shows a refused revert with T3’s failure title and reason"
+          "test": "shows a refused revert with T3’s failure title, reason and hint, and no Retry"
         },
         {
           "kind": "scene",
           "file": "src/views/pull-request-actions/revert.scene.test.ts",
           "test": "offers no Retry after a lost revert answer and says the result is unknown, to look at the pull request list first"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-actions/revert.scene.test.ts",
+          "test": "keeps Revert changes disabled with its own words while the revert runs"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-actions/revert.scene.test.ts",
+          "test": "offers Retry after a known revert failure, without the unknown wording or host hint"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-actions/revert.scene.test.ts",
+          "test": "offers Retry when signed out, without the unknown wording or host hint"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-actions/revert.scene.test.ts",
+          "test": "treats a revert whose call got no answer as unknown, with no Retry and the result-unknown wording"
         }
       ]
-
     }
   ]
 }

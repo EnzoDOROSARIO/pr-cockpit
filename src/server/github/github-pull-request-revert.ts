@@ -44,7 +44,7 @@ export interface GitHubRevertContext {
 }
 
 export const gitHubRevertLostMessage = (pullRequest: PullRequestTarget): string =>
-  `GitHub did not confirm whether the revert pull request for ${pullRequest.repository}#${pullRequest.number} was opened. The result is unknown: look at the pull request list first before you try again.`
+  `GitHub did not confirm whether the revert pull request for ${pullRequest.repository}#${pullRequest.number} was opened.`
 
 export const revertGitHubPullRequest = (
   context: GitHubRevertContext,
@@ -69,7 +69,7 @@ export const revertGitHubPullRequest = (
       return { _tag: 'Done' } satisfies PullRequestActionResult
     }
     if (outcome._tag === 'Unconfirmed') {
-      return yield* new ForgeRequestFailed({ host: context.host, message: gitHubRevertLostMessage(pullRequest) })
+      return yield* new ForgeRequestFailed({ host: context.host, message: gitHubRevertLostMessage(pullRequest), unknown: true })
     }
     return resultOfGitHubRefusal(outcome)
   })

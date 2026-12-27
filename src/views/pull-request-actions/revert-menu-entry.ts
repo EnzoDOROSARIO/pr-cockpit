@@ -28,7 +28,6 @@ export const revertMenuEntries = (detail: PullRequestDetail, context: PullReques
       tone: 'normal',
       confirmWords: 'Confirm revert?',
       confirmTone: 'destructive',
-      pendingWords: 'Reverting…',
       runs: 'revert',
       choice: { _tag: 'Run', action },
     },

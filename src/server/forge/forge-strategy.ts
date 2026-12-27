@@ -41,6 +41,7 @@ export class ForgeSignInRequired extends Schema.TaggedError<ForgeSignInRequired,
 export class ForgeRequestFailed extends Schema.TaggedError<ForgeRequestFailed, { readonly brand: unique symbol }>()('ForgeRequestFailed', {
   host: ForgeHost,
   message: Schema.String,
+  unknown: Schema.optionalKey(Schema.Boolean),
 }) {}
 
 export class ForgeRepositoryNotFound extends Schema.TaggedError<ForgeRepositoryNotFound, { readonly brand: unique symbol }>()('ForgeRepositoryNotFound', {

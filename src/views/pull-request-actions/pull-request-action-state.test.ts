@@ -65,10 +65,24 @@ describe('outcomeOfPullRequestActionOutput', () => {
         message: 'Signed out',
         hint: 'Run `gh auth login`.',
       }),
-    ).toEqual({ _tag: 'Failed', message: 'Signed out. Run `gh auth login`.' })
+    ).toEqual({ _tag: 'Failed', message: 'Signed out. Run `gh auth login`.', unknown: false })
     expect(outcomeOfPullRequestActionOutput(merge, { _tag: 'ForgeRequestFailed', host, forgeName: 'GitHub', message: 'a 502' })).toEqual({
       _tag: 'Failed',
       message: 'GitHub could not do it: a 502',
+      unknown: false,
+    })
+    expect(
+      outcomeOfPullRequestActionOutput(PullRequestAction.cases.revert.make({}), {
+        _tag: 'ForgeRequestFailed',
+        host,
+        forgeName: 'GitHub',
+        message: 'GitHub did not confirm whether the revert pull request was opened.',
+        unknown: true,
+      }),
+    ).toEqual({
+      _tag: 'Failed',
+      message: 'GitHub could not do it: GitHub did not confirm whether the revert pull request was opened.',
+      unknown: true,
     })
   })
 

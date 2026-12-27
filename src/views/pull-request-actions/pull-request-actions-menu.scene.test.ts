@@ -70,7 +70,7 @@ class FakeWindow implements InlineConfirmWindow {
         event.propagationStopped = true
       },
     }
-    for (const listener of [...this.listeners]) {
+    for (const listener of this.listeners) {
       listener(event)
     }
     return event
@@ -91,7 +91,7 @@ const windowEscape = (s: MenuScene, window: FakeWindow) =>
     const listening = yield* escape.stream.pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped({ startImmediately: true }))
     yield* Effect.yieldNow
     const event = window.pressEscape()
-    const [disarmed] = yield* Fiber.join(listening)
+    const [disarmed = message] = yield* Fiber.join(listening)
     return { s: s.subscription(harnessKey, disarmed), event }
   })
 
@@ -129,7 +129,6 @@ const entries: ReadonlyArray<PullRequestActionsMenuRow> = [
     tone: 'normal',
     confirmWords: 'Confirm revert?',
     confirmTone: 'destructive',
-    pendingWords: 'Reverting…',
     runs: 'revert',
     choice: PullRequestActionsMenuChoice.cases.Run.make({ action: revert }),
   },

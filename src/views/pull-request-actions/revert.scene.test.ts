@@ -7,18 +7,27 @@ import type { ForgeCapabilities } from '../../domain/forge-capabilities.ts'
 import { ForgeHost } from '../../domain/forge-repository.ts'
 import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
+import { pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import { makePullRequestDetail, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
 import type { PullRequestDetailOverrides } from '../../testing/pull-request-fixtures.ts'
-import { PullRequestDetailPanel, ReadPullRequestPanelParams, RunPullRequestAction } from '../pull-request-detail/pull-request-detail-panel.ts'
+import {
+  PullRequestDetailPanel,
+  ReadPullRequestDetail,
+  ReadPullRequestPanelParams,
+  RunPullRequestAction,
+} from '../pull-request-detail/pull-request-detail-panel.ts'
 import { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import { GITHUB_CAPABILITIES, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
+import { inlineConfirmArmedKey } from './inline-confirm.ts'
 import { PULL_REQUEST_ACTIONS_MENU_ID } from './pull-request-actions-menu.ts'
 
 const target = makePullRequestTarget(7)
 const head = 'df52a2691ec8df8e545c0762920b09795c74d3d2'
 const revert = PullRequestAction.cases.revert.make({})
+const host = ForgeHost.make('github.com')
+const hint = 'The host refused it. Check that you have write access and that this pull request was merged on the host.'
 
 const detailOf = (overrides: PullRequestDetailOverrides = {}): PullRequestDetail =>
   makePullRequestDetail({
@@ -65,8 +74,10 @@ const openMenu = (s: Scene) =>
 const settleAfterAction = (s: Scene, detail: PullRequestDetail, capabilities: ForgeCapabilities = GITHUB_CAPABILITIES) =>
   settleDetailReads(s, { detail: makeFoundDetailPage(detail, undefined, capabilities), linkedThreads: [] })
 
-const lostMessage =
-  'GitHub did not confirm whether the revert pull request for octo-org/octo-repo#7 was opened. The result is unknown: look at the pull request list first before you try again.'
+const scopeKey = pullRequestTargetKey(target)
+const detailTimer = `pull-request-detail-timer:${JSON.stringify(scopeKey)}`
+const armedRevertKey = inlineConfirmArmedKey({ scopeKey, actionId: 'revert' })
+const lostMessage = 'GitHub did not confirm whether the revert pull request for octo-org/octo-repo#7 was opened.'
 
 describe('Revert changes menu entry', () => {
   it.effect('is offered only on a merged pull request when the forge and the viewer allow reverting', () =>
@@ -108,7 +119,7 @@ describe('Revert changes menu entry', () => {
         .click(menuButton('Revert changes'))
         .expect(menuButton('Confirm revert?'))
         .toExist()
-        .expect(Locator.attr('data-pr-inline-confirm-armed', 'revert'))
+        .expect(Locator.attr('data-pr-inline-confirm-armed', armedRevertKey))
         .toExist()
         .click(menuButton('Confirm revert?'))
         .expectExact(RunPullRequestAction.make({ pullRequest: target, action: revert }))
@@ -125,7 +136,43 @@ describe('Revert changes menu entry', () => {
     }),
   )
 
-  it.effect('shows a refused revert with T3’s failure title and reason', () =>
+  it.effect('keeps Revert changes disabled with its own words while the revert runs', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneOf(mergedOf())
+      openMenu(s).click(menuButton('Revert changes')).click(menuButton('Confirm revert?'))
+      s.expectExact(RunPullRequestAction.make({ pullRequest: target, action: revert }))
+      openMenu(s)
+        .expect(Locator.inside(menu, button('Revert changes')))
+        .toBeDisabled()
+        .expect(Locator.inside(menu, button('Reverting…')))
+        .toBeAbsent()
+      s.resolve(
+        RunPullRequestAction,
+        PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ pullRequest: target, action: revert, output: { _tag: 'Done' } }),
+      )
+      settleAfterAction(s, mergedOf())
+    }),
+  )
+
+  it.effect('releases the armed entry and closes the menu when a fresh detail no longer offers Revert changes', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneOf(mergedOf())
+      openMenu(s).click(menuButton('Revert changes')).expect(menuButton('Confirm revert?')).toExist()
+
+      s.subscription(detailTimer, PullRequestDetailPanelMessage.TickedDetailTimer())
+        .expectExact(ReadPullRequestDetail.make({ pullRequest: target }))
+        .resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detailOf()) }))
+      s.expect(menu).toBeAbsent().expect(button('More pull request actions')).toBeAbsent()
+
+      s.subscription(detailTimer, PullRequestDetailPanelMessage.TickedDetailTimer())
+        .expectExact(ReadPullRequestDetail.make({ pullRequest: target }))
+        .resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(mergedOf()) }))
+      s.expect(menu).toBeAbsent().expect(button('More pull request actions')).toExist()
+      openMenu(s).expect(menuButton('Revert changes')).toExist().expect(menuButton('Confirm revert?')).toBeAbsent()
+    }),
+  )
+
+  it.effect('shows a refused revert with T3’s failure title, reason and hint, and no Retry', () =>
     Effect.gen(function* () {
       const s = yield* sceneOf(mergedOf())
       openMenu(s).click(menuButton('Revert changes')).click(menuButton('Confirm revert?'))
@@ -138,7 +185,65 @@ describe('Revert changes menu entry', () => {
         }),
       )
         .expect(HtmlLocator.role('alert'))
-        .toHaveText('Could not open a revert pull request: The base branch changed.')
+        .toHaveText(`Could not open a revert pull request: The base branch changed. ${hint}`)
+        .expect(button('Retry'))
+        .toBeAbsent()
+      settleAfterAction(s, mergedOf())
+    }),
+  )
+
+  it.effect('offers Retry after a known revert failure, without the unknown wording or host hint', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneOf(mergedOf())
+      openMenu(s).click(menuButton('Revert changes')).click(menuButton('Confirm revert?'))
+      s.resolve(
+        RunPullRequestAction,
+        PullRequestDetailPanelMessage.SucceededRunPullRequestAction({
+          pullRequest: target,
+          action: revert,
+          output: { _tag: 'ForgeRequestFailed', host, forgeName: 'GitHub', message: 'GitHub request failed: graphql answered 502' },
+        }),
+      )
+        .expect(HtmlLocator.role('alert'))
+        .toHaveText('Could not open a revert pull request: GitHub could not do it: GitHub request failed: graphql answered 502')
+        .expect(button('Retry'))
+        .toExist()
+      settleAfterAction(s, mergedOf())
+      s.click(button('Retry'))
+        .expectExact(RunPullRequestAction.make({ pullRequest: target, action: revert }))
+        .resolve(
+          RunPullRequestAction,
+          PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ pullRequest: target, action: revert, output: { _tag: 'Done' } }),
+        )
+        .expect(outcome)
+        .toHaveText('Revert pull request opened')
+      settleAfterAction(s, mergedOf())
+    }),
+  )
+
+  it.effect('offers Retry when signed out, without the unknown wording or host hint', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneOf(mergedOf())
+      openMenu(s).click(menuButton('Revert changes')).click(menuButton('Confirm revert?'))
+      s.resolve(
+        RunPullRequestAction,
+        PullRequestDetailPanelMessage.SucceededRunPullRequestAction({
+          pullRequest: target,
+          action: revert,
+          output: {
+            _tag: 'SignInRequired',
+            host,
+            forgeName: 'GitHub',
+            reason: 'signed-out',
+            message: 'Signed out',
+            hint: 'Run `gh auth login`.',
+          },
+        }),
+      )
+        .expect(HtmlLocator.role('alert'))
+        .toHaveText('Could not open a revert pull request: Signed out. Run `gh auth login`.')
+        .expect(button('Retry'))
+        .toExist()
       settleAfterAction(s, mergedOf())
     }),
   )
@@ -152,13 +257,31 @@ describe('Revert changes menu entry', () => {
         PullRequestDetailPanelMessage.SucceededRunPullRequestAction({
           pullRequest: target,
           action: revert,
-          output: { _tag: 'ForgeRequestFailed', host: ForgeHost.make('github.com'), forgeName: 'GitHub', message: lostMessage },
+          output: { _tag: 'ForgeRequestFailed', host, forgeName: 'GitHub', message: lostMessage, unknown: true },
         }),
       )
         .expect(outcome)
         .toHaveAttribute('data-pr-action-outcome', 'failed')
         .expect(HtmlLocator.role('alert'))
-        .toHaveText(`Could not open a revert pull request: GitHub could not do it: ${lostMessage}`)
+        .toHaveText(`Could not open a revert pull request: GitHub could not do it: ${lostMessage} The result is unknown: look at the pull request list first.`)
+        .expect(button('Retry'))
+        .toBeAbsent()
+      settleAfterAction(s, mergedOf())
+    }),
+  )
+
+  it.effect('treats a revert whose call got no answer as unknown, with no Retry and the result-unknown wording', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneOf(mergedOf())
+      openMenu(s).click(menuButton('Revert changes')).click(menuButton('Confirm revert?'))
+      s.resolve(
+        RunPullRequestAction,
+        PullRequestDetailPanelMessage.FailedRunPullRequestAction({ pullRequest: target, action: revert, message: 'Lost the connection to NOTREcode' }),
+      )
+        .expect(outcome)
+        .toHaveAttribute('data-pr-action-outcome', 'failed')
+        .expect(HtmlLocator.role('alert'))
+        .toHaveText('Could not open a revert pull request: Lost the connection to NOTREcode. The result is unknown: look at the pull request list first.')
         .expect(button('Retry'))
         .toBeAbsent()
       settleAfterAction(s, mergedOf())

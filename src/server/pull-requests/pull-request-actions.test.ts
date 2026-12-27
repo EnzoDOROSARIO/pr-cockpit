@@ -408,6 +408,47 @@ describe('PullRequestActions.run', () => {
     }),
   )
 
+  it.effect('passes the unknown mark of a revert answer through the action output', () =>
+    Effect.gen(function* () {
+      const host = ForgeHost.make('github.com')
+      const revert = PullRequestAction.cases.revert.make({})
+      const capabilities = { actions: ['revert'] as const, mergeMethods: ['squash'] as const }
+      const message = 'GitHub did not confirm whether the revert pull request for octo-org/octo-repo#7 was opened.'
+      const { server, forge } = yield* serverWith({
+        capabilities,
+        details: [
+          sevenWith({
+            state: 'merged',
+            mergedAt: '2026-12-13T10:00:00Z',
+            merge: {
+              status: 'clean',
+              allowedMergeMethods: ['squash'],
+              defaultMergeMethod: 'squash',
+              viewerPermissions: ['revert'],
+              autoMergeAllowed: true,
+            },
+          }),
+        ],
+      })
+      forge.answerNextAction(new ForgeRequestFailed({ host, message, unknown: true }))
+      expect(yield* server.actions.run({ pullRequest: target, action: revert })).toEqual({
+        _tag: 'ForgeRequestFailed',
+        host,
+        forgeName: 'GitHub',
+        message,
+        unknown: true,
+      })
+
+      forge.answerNextAction(new ForgeRequestFailed({ host, message: 'GitHub could not be read: answered 502' }))
+      expect(yield* server.actions.run({ pullRequest: target, action: revert })).toEqual({
+        _tag: 'ForgeRequestFailed',
+        host,
+        forgeName: 'GitHub',
+        message: 'GitHub could not be read: answered 502',
+      })
+    }),
+  )
+
   it.effect('answers a sign-in, a failed forge and a missing pull request as outcomes, and still tells views to read again after a failure', () =>
     Effect.gen(function* () {
       const host = ForgeHost.make('github.com')

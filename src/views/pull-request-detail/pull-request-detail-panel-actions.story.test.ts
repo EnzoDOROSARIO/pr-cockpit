@@ -111,7 +111,7 @@ describe('PullRequestDetailPanel actions story', () => {
         RunPullRequestAction,
         PullRequestDetailPanelMessage.FailedRunPullRequestAction({ pullRequest: target, action: squash, message: 'Lost the connection to NOTREcode' }),
       )
-      expect(s.model.action.outcome).toEqual({ _tag: 'Failed', message: 'Lost the connection to NOTREcode' })
+      expect(s.model.action.outcome).toEqual({ _tag: 'Failed', message: 'Lost the connection to NOTREcode', unknown: true })
       s.expectExact(...reads)
       settleDetailReads(s, { detail: makeFoundDetailPage(green), checks: makeFoundChecksPage([makePullRequestCheck()], head) })
 

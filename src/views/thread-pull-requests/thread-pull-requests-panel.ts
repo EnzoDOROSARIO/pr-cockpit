@@ -343,7 +343,10 @@ const succeededRunAction = ThreadPullRequestsPanelDef.update('SucceededRunThread
 
 const failedRunAction = ThreadPullRequestsPanelDef.update('FailedRunThreadPullRequestAction', ($, { key, message }) =>
   readLinks(
-    $.evolve({ actions: withAction($.model, key, failedPullRequestAction(actionOf($.model, key), message)), mergeDialog: closedMergeDialogFor($.model, key) }),
+    $.evolve({
+      actions: withAction($.model, key, failedPullRequestAction(actionOf($.model, key), message, true)),
+      mergeDialog: closedMergeDialogFor($.model, key),
+    }),
     $.model.threadId,
   ),
 )

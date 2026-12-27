@@ -37,7 +37,7 @@ export interface PullRequestActionsMenuEntry {
   readonly tone: PullRequestActionsMenuTone
   readonly confirmWords?: string
   readonly confirmTone?: PullRequestActionsMenuTone
-  readonly pendingWords: string
+  readonly pendingWords?: string
   readonly runs?: PullRequestAction['_tag']
   readonly choice: PullRequestActionsMenuChoice
 }
@@ -215,7 +215,7 @@ const EntryRow = <M>(
   const pending = runningAction !== null && entry.runs !== undefined && entry.runs === runningAction._tag
   const disabled = options.disabled || runningAction !== null
   const needsConfirm = entry.confirmWords !== undefined
-  const shownLabel = pending ? entry.pendingWords : armed && entry.confirmWords !== undefined ? entry.confirmWords : entry.label
+  const shownLabel = pending ? (entry.pendingWords ?? entry.label) : armed && entry.confirmWords !== undefined ? entry.confirmWords : entry.label
   const tone = armed && entry.confirmTone !== undefined ? entry.confirmTone : entry.tone
   const content = [
     entry.icon !== undefined && h.span.class(`${entry.icon} ${styles.icon}`).attr('aria-hidden', 'true'),

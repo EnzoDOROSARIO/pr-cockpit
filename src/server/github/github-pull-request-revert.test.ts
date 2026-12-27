@@ -80,7 +80,7 @@ describe('GitHubStrategy revert', () => {
     }),
   )
 
-  it.effect('answers a lost answer as unknown, telling the reader to look at the pull request list first', () =>
+  it.effect('answers a lost answer as unknown', () =>
     Effect.gen(function* () {
       const lost = yield* runRevert([
         actionTarget('MERGED'),
@@ -88,8 +88,8 @@ describe('GitHubStrategy revert', () => {
       ])
       expect(lost.result._tag).toBe('Failure')
       if (lost.result._tag === 'Failure') {
-        expect(lost.result.failure).toMatchObject({ _tag: 'ForgeRequestFailed', host })
-        expect(lost.result.failure.message).toContain('The result is unknown: look at the pull request list first')
+        expect(lost.result.failure).toMatchObject({ _tag: 'ForgeRequestFailed', host, unknown: true })
+        expect(lost.result.failure.message).toContain('GitHub did not confirm whether the revert pull request for octo-org/octo-repo#7 was opened.')
       }
       expect(lost.calls.map(call => call.operationName)).toEqual(['PrCockpitPullRequestActionTarget', 'PrCockpitRevertPullRequest'])
     }),
@@ -100,8 +100,8 @@ describe('GitHubStrategy revert', () => {
       const empty = yield* runRevert([actionTarget('MERGED'), reverted(null)])
       expect(empty.result._tag).toBe('Failure')
       if (empty.result._tag === 'Failure') {
-        expect(empty.result.failure._tag).toBe('ForgeRequestFailed')
-        expect(empty.result.failure.message).toContain('The result is unknown: look at the pull request list first')
+        expect(empty.result.failure).toMatchObject({ _tag: 'ForgeRequestFailed', host, unknown: true })
+        expect(empty.result.failure.message).toContain('GitHub did not confirm whether the revert pull request for octo-org/octo-repo#7 was opened.')
       }
 
       const missing = yield* runRevert([

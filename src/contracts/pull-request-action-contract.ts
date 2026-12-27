@@ -10,12 +10,17 @@ export const RunPullRequestActionInput = Schema.Struct({
 })
 export type RunPullRequestActionInput = typeof RunPullRequestActionInput.Type
 
+const actionReadFailures = {
+  ...pullRequestReadFailures,
+  ForgeRequestFailed: { ...pullRequestReadFailures.ForgeRequestFailed, unknown: Schema.optionalKey(Schema.Boolean) },
+} as const
+
 export const PullRequestActionOutput = Schema.TaggedUnion({
   Done: {},
   HeadMoved: { headSha: Schema.String },
   NotPermitted: { message: Schema.String },
   Blocked: { message: Schema.String },
-  ...pullRequestReadFailures,
+  ...actionReadFailures,
 })
 export type PullRequestActionOutput = typeof PullRequestActionOutput.Type
 

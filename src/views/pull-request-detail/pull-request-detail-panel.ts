@@ -4315,7 +4315,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       if (!tracksAction($.model.action, sentAction)) {
         return readAfter($.evolve({ runningActions: remaining }), target)
       }
-      return readAfter($.evolve({ runningActions: remaining, action: failedPullRequestAction($.model.action, message), mergeDialog: null }), target)
+      return readAfter($.evolve({ runningActions: remaining, action: failedPullRequestAction($.model.action, message, true), mergeDialog: null }), target)
     },
     ClickedRetryPullRequestAction: clickedRetryAction,
     ClickedReviewNewCommits: clickedReviewNewCommits,

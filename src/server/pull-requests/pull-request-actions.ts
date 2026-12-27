@@ -59,7 +59,17 @@ export const makePullRequestActions: Effect.Effect<PullRequestActionsShape, neve
       const result = yield* Effect.result(strategy.value.runAction(pullRequest, action))
       yield* announceActedOn(pullRequest)
       if (result._tag === 'Failure') {
-        return pullRequestReadFailureOf(strategy.value, result.failure)
+        const failure = result.failure
+        if (failure._tag === 'ForgeRequestFailed' && failure.unknown === true) {
+          return {
+            _tag: 'ForgeRequestFailed',
+            host: failure.host,
+            forgeName: strategy.value.forgeName,
+            message: failure.message,
+            unknown: true,
+          } satisfies PullRequestActionOutput
+        }
+        return pullRequestReadFailureOf(strategy.value, failure)
       }
       const output: PullRequestActionOutput = result.success
       return output

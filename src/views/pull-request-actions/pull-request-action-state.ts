@@ -57,6 +57,12 @@ const writeFailures = {
 export const PullRequestWriteFailure = Schema.TaggedUnion(writeFailures)
 export type PullRequestWriteFailure = typeof PullRequestWriteFailure.Type
 
+const actionFailures = {
+  HeadMoved: writeFailures.HeadMoved,
+  Refused: writeFailures.Refused,
+  Failed: { message: Schema.String, unknown: Schema.Boolean },
+} as const
+
 export const PullRequestActionOutcome = Schema.TaggedUnion({
   MarkedReady: {},
   Merged: {},
@@ -66,7 +72,7 @@ export const PullRequestActionOutcome = Schema.TaggedUnion({
   AutoMergeDisabled: {},
   BranchDeleted: {},
   RevertOpened: {},
-  ...writeFailures,
+  ...actionFailures,
   HandedOff: { threadTitle: Schema.NullOr(Schema.String) },
 })
 export type PullRequestActionOutcome = typeof PullRequestActionOutcome.Type
@@ -104,9 +110,13 @@ export const writeFailureOf = (
   }
 }
 
+const unknownResultOf = (output: PullRequestActionOutput | PullRequestReviewOutput): boolean =>
+  output._tag === 'ForgeRequestFailed' && 'unknown' in output && output.unknown === true
+
 export const outcomeOfPullRequestActionOutput = (action: PullRequestAction, output: PullRequestActionOutput): PullRequestActionOutcome => {
   if (output._tag !== 'Done') {
-    return writeFailureOf(output)
+    const failure = writeFailureOf(output)
+    return failure._tag === 'Failed' ? { ...failure, unknown: unknownResultOf(output) } : failure
   }
   switch (action._tag) {
     case 'merge':
@@ -175,10 +185,10 @@ export const settledPullRequestAction = (
   outcome: outcomeOfPullRequestActionOutput(action, output),
 })
 
-export const failedPullRequestAction = (state: PullRequestActionState, message: string): PullRequestActionState => ({
+export const failedPullRequestAction = (state: PullRequestActionState, message: string, unknown: boolean): PullRequestActionState => ({
   ...state,
   running: null,
-  outcome: { _tag: 'Failed', message },
+  outcome: { _tag: 'Failed', message, unknown },
 })
 
 export const MergeDialogState = Schema.Struct({

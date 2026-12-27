@@ -4,6 +4,7 @@ import { buttonClasses } from '@notrecode/web-plugin/button-classes'
 import { closeButton, dialogClasses } from '@notrecode/web-plugin/dialog-chrome'
 import { iconMasks } from '@notrecode/web-plugin/icons'
 import type { MergeMethod } from '../../domain/forge-capabilities.ts'
+import type { PullRequestAction } from '../../domain/pull-request-action.ts'
 import { PullRequestStatusLineText } from '../components/pull-request-status-line.ts'
 import type { PullRequestStatusLine } from '../components/pull-request-status-line.ts'
 import { css } from '../design/css.ts'
@@ -101,6 +102,18 @@ const successNoteTexts: Readonly<
   RevertOpened: { text: 'Revert pull request opened', key: 'revert-opened' },
 }
 
+export const actionRefusalHints: Readonly<Partial<Record<PullRequestAction['_tag'], string>>> = {
+  'enable-auto-merge':
+    'The host refused it. Check that this repository allows auto-merge, that you have write access, and that there is something left for it to wait on.',
+  'disable-auto-merge': 'The host refused it. Check that you have write access, and that the merge has not already happened.',
+  revert: 'The host refused it. Check that you have write access and that this pull request was merged on the host.',
+  'delete-branch': 'The host refused it. Check that you have write access to the source repository and that the branch has not moved since this page loaded.',
+}
+
+const refusalHintOf = (action: PullRequestAction | null): string | null => (action === null ? null : (actionRefusalHints[action._tag] ?? null))
+
+const withSentenceEnd = (text: string): string => (text.endsWith('.') || text.endsWith('!') || text.endsWith('?') ? text : `${text}.`)
+
 const OutcomeNote = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>) => {
   const { outcome, lastAction } = options.state
   const failureWords = lastAction !== null && isNewPullRequestAction(lastAction) ? pullRequestActionFailureWords(lastAction) : null
@@ -127,18 +140,27 @@ const OutcomeNote = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>)
           h.p.class(styles.refusal).attr('role', 'alert').children('New commits were pushed since you opened this dialog.'),
           h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', options.messages.clickedReviewNewCommits).children('Review new commits'),
         )
-    case 'Refused':
-      return h.p.class(styles.refusal).attr('role', 'alert').attr('data-pr-action-outcome', 'refused').children(withFailureWords(outcome.message))
+    case 'Refused': {
+      const hint = refusalHintOf(lastAction)
+      const reason = withFailureWords(outcome.message)
+      return h.p
+        .class(styles.refusal)
+        .attr('role', 'alert')
+        .attr('data-pr-action-outcome', 'refused')
+        .children(hint === null ? reason : `${reason} ${hint}`)
+    }
     case 'Failed': {
       const revert = lastAction?._tag === 'revert'
-      const titled = withFailureWords(outcome.message)
-      const message = revert && !/result is unknown/iu.test(titled) ? `${titled} The result is unknown: look at the pull request list first.` : titled
+      const unknown = revert && outcome.unknown
+      const reason = withFailureWords(outcome.message)
+      const message = unknown ? `${withSentenceEnd(reason)} The result is unknown: look at the pull request list first.` : reason
       return h.div
         .class(styles.line)
         .attr('data-pr-action-outcome', 'failed')
         .children(
           h.p.class(styles.refusal).attr('role', 'alert').children(message),
-          !revert && h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', options.messages.clickedRetry).children('Retry'),
+          !(revert && outcome.unknown) &&
+            h.button.attr('type', 'button').class(buttonClasses.secondarySm).on('click', options.messages.clickedRetry).children('Retry'),
         )
     }
     case 'HandedOff':
