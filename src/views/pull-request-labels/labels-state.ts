@@ -9,7 +9,7 @@ import {
   selectionChanges,
   toggleSelection,
 } from '../../domain/pull-request-labels.ts'
-import type { LabelChangeRefusal, SelectionDraft } from '../../domain/pull-request-labels.ts'
+import type { LabelChangeKind, SelectionDraft } from '../../domain/pull-request-labels.ts'
 import { samePullRequestTarget, PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { PullRequestLabel } from '../../domain/pull-request.ts'
 
@@ -27,10 +27,26 @@ export const LabelSelectionEntry = Schema.Struct({
 })
 export type LabelSelectionEntry = typeof LabelSelectionEntry.Type
 
+/** A change this list shows in place of the host’s label until the write settles or a read decides it. */
+export const LabelOverlayEntry = Schema.Struct({
+  name: Schema.String,
+  color: Schema.String,
+  applied: Schema.Boolean,
+  writeId: Schema.Int,
+  status: Schema.Literals(['Pending', 'Accepted', 'Unknown']),
+})
+export type LabelOverlayEntry = typeof LabelOverlayEntry.Type
+
+export const LabelFailureEntry = Schema.Struct({
+  name: Schema.String,
+  change: Schema.Literals(['add', 'remove']),
+  uncertain: Schema.Boolean,
+  message: Schema.String,
+})
+export type LabelFailureEntry = typeof LabelFailureEntry.Type
+
 export const LabelFailure = Schema.Struct({
-  add: Schema.Array(Schema.String),
-  remove: Schema.Array(Schema.String),
-  detail: Schema.NullOr(Schema.String),
+  entries: Schema.Array(LabelFailureEntry),
 })
 export type LabelFailure = typeof LabelFailure.Type
 
@@ -41,6 +57,8 @@ export const PullRequestLabelsState = Schema.Struct({
   read: LabelCandidatesRead,
   draft: Schema.Array(LabelSelectionEntry),
   failure: Schema.NullOr(LabelFailure),
+  overlay: Schema.Array(LabelOverlayEntry),
+  nextWriteId: Schema.Int,
 })
 export type PullRequestLabelsState = typeof PullRequestLabelsState.Type
 
@@ -51,25 +69,28 @@ export const initialLabelsState: PullRequestLabelsState = {
   read: { _tag: 'Unread' },
   draft: [],
   failure: null,
+  overlay: [],
+  nextWriteId: 1,
 }
 
 export const LabelMessage = UiSchema.TaggedEnum({
   OpenedLabelPicker: {},
   ClosedLabelPicker: {},
+  KeptLabelSearchFocus: {},
   TypedLabelSearch: { query: Schema.String },
   MovedLabelHighlight: { delta: Schema.Int },
   ToggledLabel: { label: PullRequestLabelCandidate },
   ToggledActiveLabel: {},
   LoadedLabelCandidates: { pullRequest: PullRequestTarget, output: LabelCandidatesOutput },
   FailedReadLabelCandidates: { pullRequest: PullRequestTarget, message: Schema.String },
-  SucceededChangeLabels: { pullRequest: PullRequestTarget, change: PullRequestLabelsChange, output: ChangeLabelsOutput },
-  FailedChangeLabels: { pullRequest: PullRequestTarget, change: PullRequestLabelsChange, message: Schema.String },
+  SucceededChangeLabels: { pullRequest: PullRequestTarget, writeId: Schema.Int, change: PullRequestLabelsChange, output: ChangeLabelsOutput },
+  FailedChangeLabels: { pullRequest: PullRequestTarget, writeId: Schema.Int, change: PullRequestLabelsChange, message: Schema.String },
 })
 export type LabelMessage = typeof LabelMessage.Type
 
 type LabelReadFailure =
   | { readonly _tag: 'SignInRequired'; readonly message: string; readonly hint: string }
-  | { readonly _tag: 'NotFound' | 'UnsupportedHost'; readonly message: string }
+  | { readonly _tag: 'NotFound' | 'UnsupportedHost' | 'NotPermitted' | 'Blocked'; readonly message: string }
   | { readonly _tag: 'ForgeRequestFailed'; readonly forgeName: string; readonly message: string }
 
 const failureDetailOf = (failure: LabelReadFailure): string => {
@@ -78,6 +99,8 @@ const failureDetailOf = (failure: LabelReadFailure): string => {
       return `${failure.message} ${failure.hint}`
     case 'NotFound':
     case 'UnsupportedHost':
+    case 'NotPermitted':
+    case 'Blocked':
       return failure.message
     case 'ForgeRequestFailed':
       return `${failure.forgeName} could not be read: ${failure.message}`
@@ -104,9 +127,36 @@ export const activeLabelIndexOf = (state: PullRequestLabelsState): number => {
   return Math.max(0, Math.min(visible.length - 1, state.active))
 }
 
-export const isCandidateSelected = (draft: ReadonlyArray<LabelSelectionEntry>, hostLabels: ReadonlyArray<PullRequestLabel>, name: string): boolean => {
+/** The labels this list shows: the host’s labels with the pending, accepted and unknown writes applied. */
+export const shownLabelsOf = (state: Pick<PullRequestLabelsState, 'overlay'>, hostLabels: ReadonlyArray<PullRequestLabel>): ReadonlyArray<PullRequestLabel> => {
+  if (state.overlay.length === 0) {
+    return hostLabels
+  }
+  const byName = new Map(hostLabels.map(label => [label.name, label]))
+  const order = hostLabels.map(label => label.name)
+  for (const entry of state.overlay) {
+    if (!entry.applied) {
+      byName.delete(entry.name)
+      continue
+    }
+    if (!byName.has(entry.name)) {
+      byName.set(entry.name, { name: entry.name, color: entry.color })
+      order.push(entry.name)
+    }
+  }
+  const shown: Array<PullRequestLabel> = []
+  for (const name of order) {
+    const label = byName.get(name)
+    if (label !== undefined) {
+      shown.push(label)
+    }
+  }
+  return shown
+}
+
+export const isCandidateSelected = (draft: ReadonlyArray<LabelSelectionEntry>, shownLabels: ReadonlyArray<PullRequestLabel>, name: string): boolean => {
   const entry = draft.find(candidate => candidate.label.name === name)
-  return entry === undefined ? hostLabels.some(label => label.name === name) : entry.selected
+  return entry === undefined ? shownLabels.some(label => label.name === name) : entry.selected
 }
 
 export interface LabelsContext {
@@ -118,41 +168,185 @@ export interface LabelsStep {
   readonly state: PullRequestLabelsState
   readonly readCandidates: boolean
   readonly change: PullRequestLabelsChange | null
+  readonly writeId: number | null
 }
 
-const unchanged = (state: PullRequestLabelsState): LabelsStep => ({ state, readCandidates: false, change: null })
+const unchanged = (state: PullRequestLabelsState): LabelsStep => ({ state, readCandidates: false, change: null, writeId: null })
 
-const refusedNamesOf = (refused: ReadonlyArray<LabelChangeRefusal>, change: LabelChangeRefusal['change']): ReadonlyArray<string> => [
-  ...new Set(refused.flatMap(entry => (entry.change === change ? [entry.name] : []))),
-]
+const withOverlayEntry = (overlay: ReadonlyArray<LabelOverlayEntry>, entry: LabelOverlayEntry): Array<LabelOverlayEntry> => {
+  const index = overlay.findIndex(candidate => candidate.name === entry.name)
+  if (index === -1) {
+    return [...overlay, entry]
+  }
+  const next = [...overlay]
+  next[index] = entry
+  return next
+}
 
-const failureFromRefused = (refused: ReadonlyArray<LabelChangeRefusal>): LabelFailure | null => {
-  if (refused.length === 0) {
+const withoutOverlayEntry = (overlay: ReadonlyArray<LabelOverlayEntry>, name: string): Array<LabelOverlayEntry> => overlay.filter(entry => entry.name !== name)
+
+const failuresWithout = (failure: LabelFailure | null, predicate: (entry: LabelFailureEntry) => boolean): LabelFailure | null => {
+  if (failure === null) {
     return null
   }
-  const messages = [...new Set(refused.flatMap(entry => (entry.message === '' ? [] : [entry.message])))]
-  return {
-    add: refusedNamesOf(refused, 'add'),
-    remove: refusedNamesOf(refused, 'remove'),
-    detail: messages.length === 0 ? null : messages.join(' '),
-  }
+  const entries = failure.entries.filter(entry => !predicate(entry))
+  return entries.length === 0 ? null : { entries }
 }
 
-const failureFromOutput = (change: PullRequestLabelsChange, output: ChangeLabelsOutput): LabelFailure | null => {
-  switch (output._tag) {
-    case 'Done':
-      return null
-    case 'PartlyChanged':
-      return failureFromRefused(output.refused)
-    case 'NotPermitted':
-    case 'Blocked':
-      return { add: change.add, remove: change.remove, detail: output.message }
-    case 'SignInRequired':
-    case 'NotFound':
-    case 'UnsupportedHost':
-    case 'ForgeRequestFailed':
-      return { add: change.add, remove: change.remove, detail: failureDetailOf(output) }
+const failuresWith = (failure: LabelFailure | null, added: ReadonlyArray<LabelFailureEntry>): LabelFailure | null => {
+  if (added.length === 0) {
+    return failure
   }
+  const names = new Set(added.map(entry => entry.name))
+  const entries = [...(failure?.entries.filter(entry => !names.has(entry.name)) ?? []), ...added]
+  return entries.length === 0 ? null : { entries }
+}
+
+const failureFor = (entry: LabelOverlayEntry, uncertain: boolean, message: string): LabelFailureEntry => ({
+  name: entry.name,
+  change: entry.applied ? 'add' : 'remove',
+  uncertain,
+  message,
+})
+
+const failureForChange = (name: string, change: LabelChangeKind, uncertain: boolean, message: string): LabelFailureEntry => ({
+  name,
+  change,
+  uncertain,
+  message,
+})
+
+const markWriteAccepted = (
+  overlay: ReadonlyArray<LabelOverlayEntry>,
+  failure: LabelFailure | null,
+  entry: LabelOverlayEntry,
+): { readonly overlay: ReadonlyArray<LabelOverlayEntry>; readonly failure: LabelFailure | null } => ({
+  overlay: withOverlayEntry(overlay, { ...entry, status: 'Accepted' }),
+  failure: failuresWithout(failure, failureEntry => failureEntry.name === entry.name),
+})
+
+const markWriteFailed = (
+  overlay: ReadonlyArray<LabelOverlayEntry>,
+  failure: LabelFailure | null,
+  entry: LabelOverlayEntry,
+  options: { readonly uncertain: boolean; readonly message: string },
+): { readonly overlay: ReadonlyArray<LabelOverlayEntry>; readonly failure: LabelFailure | null } =>
+  options.uncertain
+    ? {
+        overlay: withOverlayEntry(overlay, { ...entry, status: 'Unknown' }),
+        failure: failuresWith(failure, [failureFor(entry, true, options.message)]),
+      }
+    : {
+        overlay: withoutOverlayEntry(overlay, entry.name),
+        failure: failuresWith(failure, [failureFor(entry, false, options.message)]),
+      }
+
+const settleSucceededChange = (
+  state: PullRequestLabelsState,
+  message: Extract<LabelMessage, { readonly _tag: 'SucceededChangeLabels' }>,
+): PullRequestLabelsState => {
+  const { output } = message
+  const owned = state.overlay.filter(entry => entry.writeId === message.writeId)
+  if (owned.length === 0) {
+    if (output._tag !== 'Done') {
+      return state
+    }
+    const names = new Set([...message.change.add, ...message.change.remove])
+    const failure = failuresWithout(state.failure, entry => names.has(entry.name))
+    return failure === state.failure ? state : { ...state, failure }
+  }
+  let overlay = state.overlay
+  let failure = state.failure
+  for (const entry of owned) {
+    const current = overlay.find(candidate => candidate.name === entry.name)
+    if (current === undefined || current.writeId !== message.writeId) {
+      continue
+    }
+    if (output._tag === 'Done') {
+      const settled = markWriteAccepted(overlay, failure, current)
+      overlay = settled.overlay
+      failure = settled.failure
+      continue
+    }
+    if (output._tag === 'PartlyChanged') {
+      const refusal = output.refused.find(candidate => candidate.name === current.name && candidate.change === (current.applied ? 'add' : 'remove'))
+      if (refusal === undefined) {
+        const settled = markWriteAccepted(overlay, failure, current)
+        overlay = settled.overlay
+        failure = settled.failure
+      } else {
+        const settled = markWriteFailed(overlay, failure, current, {
+          uncertain: refusal.unknown === true,
+          message: refusal.message,
+        })
+        overlay = settled.overlay
+        failure = settled.failure
+      }
+      continue
+    }
+    const settled = markWriteFailed(overlay, failure, current, {
+      uncertain: false,
+      message: failureDetailOf(output),
+    })
+    overlay = settled.overlay
+    failure = settled.failure
+  }
+  return { ...state, overlay, failure }
+}
+
+const settleFailedChange = (state: PullRequestLabelsState, message: Extract<LabelMessage, { readonly _tag: 'FailedChangeLabels' }>): PullRequestLabelsState => {
+  const owned = state.overlay.filter(entry => entry.writeId === message.writeId)
+  if (owned.length === 0) {
+    return state
+  }
+  let overlay = state.overlay
+  let failure = state.failure
+  for (const entry of owned) {
+    const current = overlay.find(candidate => candidate.name === entry.name)
+    if (current === undefined || current.writeId !== message.writeId) {
+      continue
+    }
+    const settled = markWriteFailed(overlay, failure, current, { uncertain: true, message: message.message })
+    overlay = settled.overlay
+    failure = settled.failure
+  }
+  return { ...state, overlay, failure }
+}
+
+/**
+ * A fresh read of the pull request decisions what an unconfirmed write did and ends accepted overlays. Pending writes
+ * stay until their own answer comes.
+ */
+export const labelsAfterDetailRead = (state: PullRequestLabelsState, hostLabels: ReadonlyArray<PullRequestLabel>): PullRequestLabelsState => {
+  if (!state.overlay.some(entry => entry.status !== 'Pending')) {
+    return state
+  }
+  const hostNames = new Set(hostLabels.map(label => label.name))
+  const overlay: Array<LabelOverlayEntry> = []
+  let failure = state.failure
+  for (const entry of state.overlay) {
+    if (entry.status === 'Pending') {
+      overlay.push(entry)
+      continue
+    }
+    if (entry.status === 'Accepted') {
+      continue
+    }
+    const actual = hostNames.has(entry.name)
+    if (actual === entry.applied) {
+      failure = failuresWithout(failure, candidate => candidate.name === entry.name)
+      continue
+    }
+    failure = failuresWith(failure, [
+      failureForChange(
+        entry.name,
+        entry.applied ? 'add' : 'remove',
+        false,
+        entry.applied ? 'The label is still not on the pull request after reading it again.' : 'The label is still on the pull request after reading it again.',
+      ),
+    ])
+  }
+  return { ...state, overlay, failure }
 }
 
 export const labelsAfter = (state: PullRequestLabelsState, message: LabelMessage, context: LabelsContext): LabelsStep => {
@@ -163,22 +357,59 @@ export const labelsAfter = (state: PullRequestLabelsState, message: LabelMessage
         return unchanged(state)
       }
       return {
-        state: { ...initialLabelsState, open: true, read: { _tag: 'Reading' } },
+        state: { ...state, open: true, active: 0, read: state.read._tag === 'Found' ? state.read : { _tag: 'Reading' }, draft: [] },
         readCandidates: true,
         change: null,
+        writeId: null,
       }
     }
+    case 'KeptLabelSearchFocus':
+      return unchanged(state)
     case 'ClosedLabelPicker': {
       if (!state.open) {
         return unchanged(state)
       }
-      const hostNames = new Set(context.labels.map(label => label.name))
-      const { add, remove } = selectionChanges(selectionDraftOf(state.draft), name => hostNames.has(name))
+      const shown = shownLabelsOf(state, context.labels)
+      const shownNames = new Set(shown.map(label => label.name))
+      const { add, remove } = selectionChanges(selectionDraftOf(state.draft), name => shownNames.has(name))
       const change: PullRequestLabelsChange = { add: add.map(label => label.name), remove: remove.map(label => label.name) }
+      if (change.add.length + change.remove.length === 0) {
+        return {
+          state: { ...state, open: false, active: 0, draft: [] },
+          readCandidates: false,
+          change: null,
+          writeId: null,
+        }
+      }
+      const writeId = state.nextWriteId
+      const colors = new Map<string, string>()
+      for (const label of context.labels) {
+        colors.set(label.name, label.color)
+      }
+      for (const entry of state.overlay) {
+        colors.set(entry.name, entry.color)
+      }
+      for (const entry of state.draft) {
+        colors.set(entry.label.name, entry.label.color)
+      }
+      let overlay = state.overlay
+      let failure = state.failure
+      for (const label of [...add, ...remove]) {
+        const enabled = change.add.includes(label.name)
+        overlay = withOverlayEntry(overlay, {
+          name: label.name,
+          color: colors.get(label.name) ?? label.color,
+          applied: enabled,
+          writeId,
+          status: 'Pending',
+        })
+        failure = failuresWithout(failure, entry => entry.name === label.name)
+      }
       return {
-        state: { ...state, open: false, query: '', active: 0, draft: [] },
+        state: { ...state, open: false, active: 0, draft: [], overlay, failure, nextWriteId: writeId + 1 },
         readCandidates: false,
-        change: change.add.length + change.remove.length === 0 ? null : change,
+        change,
+        writeId,
       }
     }
     case 'TypedLabelSearch':
@@ -199,8 +430,9 @@ export const labelsAfter = (state: PullRequestLabelsState, message: LabelMessage
       if (!state.open) {
         return unchanged(state)
       }
-      const hostSelected = context.labels.some(label => label.name === message.label.name)
-      const draft = toggleSelection(selectionDraftOf(state.draft), message.label.name, message.label, hostSelected)
+      const shown = shownLabelsOf(state, context.labels)
+      const shownSelected = shown.some(label => label.name === message.label.name)
+      const draft = toggleSelection(selectionDraftOf(state.draft), message.label.name, message.label, shownSelected)
       return { ...unchanged(state), state: { ...state, draft: draftEntriesOf(draft) } }
     }
     case 'ToggledActiveLabel': {
@@ -213,8 +445,9 @@ export const labelsAfter = (state: PullRequestLabelsState, message: LabelMessage
       if (label === undefined) {
         return unchanged(state)
       }
-      const hostSelected = context.labels.some(entry => entry.name === label.name)
-      const draft = toggleSelection(selectionDraftOf(state.draft), label.name, label, hostSelected)
+      const shown = shownLabelsOf(state, context.labels)
+      const shownSelected = shown.some(entry => entry.name === label.name)
+      const draft = toggleSelection(selectionDraftOf(state.draft), label.name, label, shownSelected)
       return { ...unchanged(state), state: { ...state, draft: draftEntriesOf(draft) } }
     }
     case 'LoadedLabelCandidates': {
@@ -237,19 +470,13 @@ export const labelsAfter = (state: PullRequestLabelsState, message: LabelMessage
       if (!concernsTarget(message.pullRequest)) {
         return unchanged(state)
       }
-      return { ...unchanged(state), state: { ...state, failure: failureFromOutput(message.change, message.output) } }
+      return { ...unchanged(state), state: settleSucceededChange(state, message) }
     }
     case 'FailedChangeLabels': {
       if (!concernsTarget(message.pullRequest)) {
         return unchanged(state)
       }
-      return {
-        ...unchanged(state),
-        state: {
-          ...state,
-          failure: { add: message.change.add, remove: message.change.remove, detail: message.message },
-        },
-      }
+      return { ...unchanged(state), state: settleFailedChange(state, message) }
     }
   }
 }

@@ -20,6 +20,8 @@ export const LabelChangeRefusal = Schema.Struct({
   name: Schema.String,
   change: LabelChangeKind,
   message: Schema.String,
+  /** The forge gave no answer (or a 5xx), so this label may or may not have changed. */
+  unknown: Schema.optionalKey(Schema.Boolean),
 })
 export type LabelChangeRefusal = typeof LabelChangeRefusal.Type
 
@@ -81,15 +83,22 @@ export const selectionChanges = <T>(
   return { add, remove }
 }
 
+// Letters NFKD leaves whole (ł, ø, ß) or splits with a spacing mark (Ŀ, ŉ), as T3’s path folds.
 const SPECIAL_LATIN_FOLDS: Readonly<Record<string, string>> = {
   æ: 'ae',
   ð: 'd',
   đ: 'd',
+  ħ: 'h',
   ı: 'i',
+  ĸ: 'q',
   ł: 'l',
+  ŀ: 'l',
+  ŉ: 'n',
+  ŋ: 'n',
   ø: 'o',
   œ: 'oe',
   ß: 'ss',
+  ŧ: 't',
   þ: 'th',
 }
 

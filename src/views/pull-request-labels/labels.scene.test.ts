@@ -2,7 +2,7 @@ import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Locator } from '@effect/ui/testing'
 import { Dialog, DialogEvents } from '@effect/ui-kit'
 import { describe, expect, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Effect, Schema } from 'effect'
 import type { LabelCandidatesOutput } from '../../contracts/pull-request-label-contracts.ts'
 import type { PullRequestLabelCandidate } from '../../domain/pull-request-labels.ts'
 import type { PullRequestDetailOverrides } from '../../testing/pull-request-fixtures.ts'
@@ -14,6 +14,14 @@ import { gotLabelsMessage, PullRequestDetailPanelMessage } from '../pull-request
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
 import { LabelMessage } from './labels-state.ts'
 import { LABEL_CHANGE_DISABLED_REASON, LABEL_PICKER_DIALOG_ID } from './labels-view.ts'
+import { PullRequestTarget } from '../../domain/pull-request-target.ts'
+
+const ChangeLabelsArgs = Schema.Struct({
+  pullRequest: PullRequestTarget,
+  writeId: Schema.Int,
+  add: Schema.Array(Schema.String),
+  remove: Schema.Array(Schema.String),
+})
 
 const target = makePullRequestTarget(7)
 const detail = (overrides: PullRequestDetailOverrides = {}) =>
@@ -170,10 +178,10 @@ describe('labels picker scene', () => {
         .keydown(searchbox(), 'Escape')
         .expect(popover)
         .toBeAbsent()
-        .expectExact(ChangePullRequestLabels.make({ pullRequest: target, ...escapeChange }))
+        .expectExact(ChangePullRequestLabels.make({ pullRequest: target, writeId: 1, ...escapeChange }))
         .resolve(
           ChangePullRequestLabels,
-          gotLabelsMessage(LabelMessage.SucceededChangeLabels({ pullRequest: target, change: escapeChange, output: { _tag: 'Done' } })),
+          gotLabelsMessage(LabelMessage.SucceededChangeLabels({ pullRequest: target, writeId: 1, change: escapeChange, output: { _tag: 'Done' } })),
         )
       settleDetailReads(escapedChange, {
         detail: makeFoundDetailPage(detail({ labels: [{ name: 'good first issue', color: '00ff00' }] })),
@@ -188,10 +196,10 @@ describe('labels picker scene', () => {
         .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedClose({ reason: 'outside-press' }))
         .expect(popover)
         .toBeAbsent()
-        .expectExact(ChangePullRequestLabels.make({ pullRequest: target, ...outsideChange }))
+        .expectExact(ChangePullRequestLabels.make({ pullRequest: target, writeId: 1, ...outsideChange }))
         .resolve(
           ChangePullRequestLabels,
-          gotLabelsMessage(LabelMessage.SucceededChangeLabels({ pullRequest: target, change: outsideChange, output: { _tag: 'Done' } })),
+          gotLabelsMessage(LabelMessage.SucceededChangeLabels({ pullRequest: target, writeId: 1, change: outsideChange, output: { _tag: 'Done' } })),
         )
       settleDetailReads(outsideClosed, {
         detail: makeFoundDetailPage(
@@ -236,11 +244,12 @@ describe('labels picker scene', () => {
       openPicker(s)
       s.click(option('bug')).click(option('good first issue')).keydown(searchbox(), 'Escape')
       const change = { add: ['bug', 'good first issue'], remove: [] }
-      s.expectExact(ChangePullRequestLabels.make({ pullRequest: target, ...change })).resolve(
+      s.expectExact(ChangePullRequestLabels.make({ pullRequest: target, writeId: 1, ...change })).resolve(
         ChangePullRequestLabels,
         gotLabelsMessage(
           LabelMessage.SucceededChangeLabels({
             pullRequest: target,
+            writeId: 1,
             change,
             output: { _tag: 'PartlyChanged', refused: [{ name: 'bug', change: 'add', message: 'Nope' }] },
           }),
@@ -249,6 +258,7 @@ describe('labels picker scene', () => {
       s.expect(Locator.inside(section, HtmlLocator.role('alert'))).toHaveText(
         /Could not put bug on.*The host refused it\. Check that you have triage access on this repository\./,
       )
+      s.expect(option('bug')).toBeAbsent()
       expect(s.pending.some(entry => entry.command.name === 'pr-cockpit/ReadPullRequestDetail')).toBe(true)
       settleDetailReads(s, {
         detail: makeFoundDetailPage(detail({ labels: [{ name: 'good first issue', color: '00ff00' }] })),
@@ -256,6 +266,199 @@ describe('labels picker scene', () => {
       })
       s.expect(Locator.inside(section, Locator.attr('data-pull-request-label', 'good first issue'))).toExist()
       s.expect(Locator.inside(section, Locator.attr('data-pull-request-label', 'bug'))).toBeAbsent()
+    }),
+  )
+
+  it.effect('prevents a label row mousedown default so the search box keeps focus and the picker stays open', () =>
+    Effect.gen(function* () {
+      const pointer = { button: 0, x: 10, y: 10, ctrl: false, shift: false, alt: false, meta: false, pointerType: 'mouse' }
+      const s = yield* sceneOf()
+      const opened = openPicker(s)
+      opened.type(searchbox(), 'bug').fire(option('bug'), 'mousedown', pointer).expectDefaultPrevented(true).expectNone()
+      opened.expect(popover).toExist().expect(searchbox()).toHaveValue('bug')
+    }),
+  )
+
+  it.effect('keeps the search text when the picker closes and reopens', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneOf()
+      const opened = openPicker(s)
+      opened.type(searchbox(), 'WEB').keydown(searchbox(), 'Escape').expect(popover).toBeAbsent()
+      const reopened = opened
+        .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedOpen({ triggerId: LABEL_PICKER_DIALOG_ID }))
+        .expectExact(ReadPullRequestLabelCandidates.make({ pullRequest: target }))
+        .expect(searchbox())
+        .toHaveValue('WEB')
+        .resolve(ReadPullRequestLabelCandidates, gotLabelsMessage(LabelMessage.LoadedLabelCandidates({ pullRequest: target, output: found() })))
+      reopened.expect(option('area/web')).toExist().expect(option('bug')).toBeAbsent()
+    }),
+  )
+
+  it.effect('reopens while a write is pending and shows the pending labels at once, without sending them again', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneOf(detail({ labels: [] }))
+      openPicker(s)
+      const closing = s.click(option('good first issue')).keydown(searchbox(), 'Escape')
+      const reopened = closing
+        .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedOpen({ triggerId: LABEL_PICKER_DIALOG_ID }))
+        .expectHas(ReadPullRequestLabelCandidates.make({ pullRequest: target }))
+      reopened
+        .expect(option('good first issue'))
+        .toHaveAttribute('aria-selected', 'true')
+        .expect(Locator.inside(option('good first issue'), HtmlLocator.role('img', { name: 'Applied', hidden: true })))
+        .toExist()
+      reopened.resolve(ReadPullRequestLabelCandidates, gotLabelsMessage(LabelMessage.LoadedLabelCandidates({ pullRequest: target, output: found() })))
+      const closedAgain = reopened.keydown(searchbox(), 'Escape').expect(popover).toBeAbsent()
+      expect(
+        closedAgain.pending
+          .filter(entry => entry.command.name === 'pr-cockpit/ChangePullRequestLabels')
+          .map(entry => Schema.decodeUnknownSync(ChangeLabelsArgs)(entry.command.args)),
+      ).toEqual([{ pullRequest: target, writeId: 1, add: ['good first issue'], remove: [] }])
+      closedAgain.resolve(
+        ChangePullRequestLabels,
+        gotLabelsMessage(
+          LabelMessage.SucceededChangeLabels({
+            pullRequest: target,
+            writeId: 1,
+            change: { add: ['good first issue'], remove: [] },
+            output: { _tag: 'Done' },
+          }),
+        ),
+      )
+      settleDetailReads(closedAgain, {
+        detail: makeFoundDetailPage(detail({ labels: [{ name: 'good first issue', color: '00ff00' }] })),
+        checks: makeFoundChecksPage([]),
+      })
+    }),
+  )
+
+  it.effect('toggles a pending label back during a write and the last choice queues one removal, not another addition', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneOf(detail({ labels: [] }))
+      openPicker(s)
+      const closing = s.click(option('good first issue')).keydown(searchbox(), 'Escape')
+      const reopened = closing
+        .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedOpen({ triggerId: LABEL_PICKER_DIALOG_ID }))
+        .resolve(ReadPullRequestLabelCandidates, gotLabelsMessage(LabelMessage.LoadedLabelCandidates({ pullRequest: target, output: found() })))
+      reopened.expect(option('good first issue')).toHaveAttribute('aria-selected', 'true').click(option('good first issue')).keydown(searchbox(), 'Escape')
+      expect(
+        reopened.pending
+          .filter(entry => entry.command.name === 'pr-cockpit/ChangePullRequestLabels')
+          .map(entry => Schema.decodeUnknownSync(ChangeLabelsArgs)(entry.command.args)),
+      ).toEqual([
+        { pullRequest: target, writeId: 1, add: ['good first issue'], remove: [] },
+        { pullRequest: target, writeId: 2, add: [], remove: ['good first issue'] },
+      ])
+      reopened.resolve(
+        ChangePullRequestLabels,
+        gotLabelsMessage(
+          LabelMessage.SucceededChangeLabels({
+            pullRequest: target,
+            writeId: 1,
+            change: { add: ['good first issue'], remove: [] },
+            output: { _tag: 'Done' },
+          }),
+        ),
+      )
+      settleDetailReads(reopened, {
+        detail: makeFoundDetailPage(detail({ labels: [{ name: 'good first issue', color: '00ff00' }] })),
+        checks: makeFoundChecksPage([]),
+      })
+      reopened.resolve(
+        ChangePullRequestLabels,
+        gotLabelsMessage(
+          LabelMessage.SucceededChangeLabels({
+            pullRequest: target,
+            writeId: 2,
+            change: { add: [], remove: ['good first issue'] },
+            output: { _tag: 'Done' },
+          }),
+        ),
+      )
+      settleDetailReads(reopened, {
+        detail: makeFoundDetailPage(detail({ labels: [] })),
+        checks: makeFoundChecksPage([]),
+      })
+    }),
+  )
+
+  it.effect('says an unknown answer for its label and lets the next read decide', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneOf(detail({ labels: [] }))
+      openPicker(s)
+      const notified = s
+        .click(option('bug'))
+        .keydown(searchbox(), 'Escape')
+        .resolve(
+          ChangePullRequestLabels,
+          gotLabelsMessage(
+            LabelMessage.SucceededChangeLabels({
+              pullRequest: target,
+              writeId: 1,
+              change: { add: ['bug'], remove: [] },
+              output: {
+                _tag: 'PartlyChanged',
+                refused: [{ name: 'bug', change: 'add', message: 'GitHub did not confirm putting bug on; it may have happened.', unknown: true }],
+              },
+            }),
+          ),
+        )
+      notified
+        .expect(Locator.inside(section, Locator.attr('data-pull-request-label', 'bug')))
+        .toExist()
+        .expect(Locator.inside(section, HtmlLocator.role('alert')))
+        .toHaveText(/Could not tell whether bug went on.*may have happened/)
+      const decided = settleDetailReads(notified, {
+        detail: makeFoundDetailPage(detail({ labels: [] })),
+        checks: makeFoundChecksPage([]),
+      })
+      decided
+        .expect(Locator.inside(section, Locator.attr('data-pull-request-label', 'bug')))
+        .toBeAbsent()
+        .expect(Locator.inside(section, HtmlLocator.role('alert')))
+        .toHaveText(/Could not put bug on.*still not on the pull request after reading it again/)
+    }),
+  )
+
+  it.effect('shows no Labels section or picker until the pull request detail arrives', () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(PullRequestDetailPanel, {})
+      s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
+      s.expect(section).toBeAbsent().expect(button('Change labels')).toBeAbsent()
+      settleDetailReads(s, { detail: makeFoundDetailPage(detail()), checks: makeFoundChecksPage([]) })
+      s.expect(section).toExist()
+    }),
+  )
+
+  it.effect('shows the failure and reverts only the failed row when a write fails after the picker reopened', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneOf(detail({ labels: [] }))
+      openPicker(s)
+      const closing = s.click(option('bug')).keydown(searchbox(), 'Escape')
+      const reopened = closing
+        .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedOpen({ triggerId: LABEL_PICKER_DIALOG_ID }))
+        .resolve(ReadPullRequestLabelCandidates, gotLabelsMessage(LabelMessage.LoadedLabelCandidates({ pullRequest: target, output: found() })))
+      reopened.expect(option('bug')).toHaveAttribute('aria-selected', 'true')
+      const failed = reopened.resolve(
+        ChangePullRequestLabels,
+        gotLabelsMessage(
+          LabelMessage.SucceededChangeLabels({
+            pullRequest: target,
+            writeId: 1,
+            change: { add: ['bug'], remove: [] },
+            output: { _tag: 'PartlyChanged', refused: [{ name: 'bug', change: 'add', message: 'Nope' }] },
+          }),
+        ),
+      )
+      failed
+        .expect(option('bug'))
+        .toHaveAttribute('aria-selected', 'false')
+        .expect(Locator.inside(section, HtmlLocator.role('alert')))
+        .toHaveText(/Could not put bug on/)
+      settleDetailReads(failed, {
+        detail: makeFoundDetailPage(detail({ labels: [] })),
+        checks: makeFoundChecksPage([]),
+      })
     }),
   )
 })

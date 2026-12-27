@@ -27,19 +27,19 @@ export class ReadPullRequestLabelCandidates extends Command.Service<ReadPullRequ
 }
 
 export class ChangePullRequestLabels extends Command.Service<ChangePullRequestLabels>()('pr-cockpit/ChangePullRequestLabels', {
-  args: { pullRequest: PullRequestTarget, add: Schema.Array(Schema.String), remove: Schema.Array(Schema.String) },
+  args: { pullRequest: PullRequestTarget, writeId: Schema.Int, add: Schema.Array(Schema.String), remove: Schema.Array(Schema.String) },
   success: PullRequestDetailPanelMessage,
   mode: 'queue',
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* KernelClient
-      return ({ pullRequest, add, remove }) => {
+      return ({ pullRequest, writeId, add, remove }) => {
         const change = { add, remove }
         return client.invoke(prCockpitPullRequestsChangeLabels, { pullRequest, add, remove }).pipe(
           Effect.match({
-            onSuccess: output => gotLabelsMessage(LabelMessage.SucceededChangeLabels({ pullRequest, change, output })),
-            onFailure: error => gotLabelsMessage(LabelMessage.FailedChangeLabels({ pullRequest, change, message: explainError(error).text })),
+            onSuccess: output => gotLabelsMessage(LabelMessage.SucceededChangeLabels({ pullRequest, writeId, change, output })),
+            onFailure: error => gotLabelsMessage(LabelMessage.FailedChangeLabels({ pullRequest, writeId, change, message: explainError(error).text })),
           }),
         )
       }

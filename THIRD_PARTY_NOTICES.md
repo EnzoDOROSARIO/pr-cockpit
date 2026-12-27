@@ -3,7 +3,7 @@
 ## T3 Code
 
 `src/domain/test-file.ts` adapted from `packages/shared/src/changedFileKind.ts`.
-`src/domain/pull-request-labels.ts` adapted from `packages/client-runtime/src/pullRequestSelection.ts` and `packages/shared/src/pullRequestComposerTrigger.ts`.
+`src/domain/pull-request-labels.ts` adapted from `packages/client-runtime/src/pullRequestSelection.ts`, `packages/shared/src/pullRequestComposerTrigger.ts` and `packages/shared/src/path.ts`.
 `src/views/pull-request-labels/labels-view.ts` adapted from `apps/web/src/components/pullRequest/PullRequestLabelPicker.tsx` and `PullRequestCandidatePicker.tsx`.
 
 MIT License

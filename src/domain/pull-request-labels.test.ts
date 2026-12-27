@@ -49,6 +49,13 @@ describe('label search', () => {
     expect(foldLabelSearchText('Crème Brûlée')).toBe('creme brulee')
     expect(matchingPullRequestLabels(labels, '   ')).toEqual(labels)
   })
+
+  it('folds the Latin letters NFKD leaves whole or splits with a spacing mark', () => {
+    expect(foldLabelSearchText('ħĦŋŊŧŦŀĿŉĸ')).toBe('hhnnttllnq')
+    const labels = [{ name: 'Ħarvest Ŋote', color: '000000', description: 'Ŧime Ŀine ŉear ĸey' }]
+    expect(matchingPullRequestLabels(labels, 'harvest note')).toEqual(labels)
+    expect(matchingPullRequestLabels(labels, 'time line near qey')).toEqual(labels)
+  })
 })
 
 describe('label change refusal', () => {

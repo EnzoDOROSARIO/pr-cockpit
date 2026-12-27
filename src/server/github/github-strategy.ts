@@ -483,7 +483,7 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     const response = yield* runReadQuery(GITHUB_LABEL_CANDIDATES_QUERY, { owner, name, number: pullRequest.number })
     const data = yield* decodeLabelCandidatesData(response.data).pipe(Effect.mapError(error => unreadableAnswer('labels', response, error.message)))
     const repository = data.repository
-    if (repository === null || repository.pullRequest === null) {
+    if (repository === null || repository.pullRequest === null || repository.pullRequest === undefined) {
       return yield* missingPullRequest(pullRequest, response)
     }
     return toPullRequestLabelCandidates(repository)
@@ -494,30 +494,31 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     change: { readonly add: ReadonlyArray<string>; readonly remove: ReadonlyArray<string> },
   ) {
     const refused: Array<LabelChangeRefusal> = []
+    let missingPullRequestMessage: string | null = null
+    let authFailure: GitHubPortError | null = null
     if (change.add.length > 0) {
       const sent = yield* Effect.result(port.rest(gitHubAddLabelsRequest(pullRequest, change.add)))
       if (sent._tag === 'Failure') {
         const error = sent.failure
         if (error._tag === 'GitHubAuthUnavailable') {
-          return yield* toForgeError(error)
+          authFailure = error
+        } else if (error.status === 404) {
+          missingPullRequestMessage = error.refusal ?? error.message
+        } else if (error.status === null || error.status >= 500) {
+          for (const name of change.add) {
+            refused.push({
+              name,
+              change: 'add',
+              message: unconfirmedMessage(pullRequest, `putting ${name} on`, error),
+              unknown: true,
+            })
+          }
+        } else {
+          const message = error.refusal ?? error.message
+          for (const name of change.add) {
+            refused.push({ name, change: 'add', message })
+          }
         }
-        const message = error.refusal ?? error.message
-        if (error.status === 401 || error.status === 403) {
-          return { _tag: 'NotPermitted', message } satisfies ChangeLabelsResult
-        }
-        if (error.status === 404) {
-          return yield* new ForgePullRequestNotFound({
-            pullRequest,
-            message: `GitHub shows no pull request ${host}/${pullRequest.repository}#${pullRequest.number}: ${message}`,
-          })
-        }
-        if (error.status !== null && error.status >= 400 && error.status < 500) {
-          return { _tag: 'Blocked', message } satisfies ChangeLabelsResult
-        }
-        return yield* new ForgeRequestFailed({
-          host,
-          message: unconfirmedMessage(pullRequest, `putting ${change.add.join(', ')} on`, error),
-        })
       }
     }
     for (const name of change.remove) {
@@ -527,18 +528,31 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
       }
       const error = sent.failure
       if (error._tag === 'GitHubAuthUnavailable') {
-        return yield* toForgeError(error)
+        authFailure ??= error
+        continue
       }
       if (error.status === 404) {
         continue
       }
       if (error.status === null || error.status >= 500) {
-        return yield* new ForgeRequestFailed({
-          host,
+        refused.push({
+          name,
+          change: 'remove',
           message: unconfirmedMessage(pullRequest, `taking ${name} off`, error),
+          unknown: true,
         })
+        continue
       }
       refused.push({ name, change: 'remove', message: error.refusal ?? error.message })
+    }
+    if (missingPullRequestMessage !== null) {
+      return yield* new ForgePullRequestNotFound({
+        pullRequest,
+        message: `GitHub shows no pull request ${host}/${pullRequest.repository}#${pullRequest.number}: ${missingPullRequestMessage}`,
+      })
+    }
+    if (authFailure !== null) {
+      return yield* toForgeError(authFailure)
     }
     return refused.length === 0 ? ({ _tag: 'Done' } satisfies ChangeLabelsResult) : ({ _tag: 'PartlyChanged', refused } satisfies ChangeLabelsResult)
   })

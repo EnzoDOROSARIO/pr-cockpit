@@ -138,7 +138,13 @@ import {
 } from '../pull-request-commits/commits-state.ts'
 import { KeepDiffSettings } from './diff-settings-commands.ts'
 import { ChangePullRequestLabels, ReadPullRequestLabelCandidates } from '../pull-request-labels/labels-commands.ts'
-import { initialLabelsState, labelsAfter, PullRequestLabelsState } from '../pull-request-labels/labels-state.ts'
+import {
+  initialLabelsState,
+  LabelMessage as LabelMessages,
+  labelsAfter,
+  labelsAfterDetailRead,
+  PullRequestLabelsState,
+} from '../pull-request-labels/labels-state.ts'
 import type { LabelMessage } from '../pull-request-labels/labels-state.ts'
 import { ReadPullRequestReactors } from '../pull-request-reactors/reactor-commands.ts'
 import {
@@ -877,6 +883,15 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
   const remark = readPullRequestPanelRemark(params)
   const arrival: RemarkArrival = remark === null ? initialRemarkArrival : { _tag: 'Searching', anchor: remark, tried: [] }
   const sameTarget = $.model.target !== null && target !== null && samePullRequestTarget($.model.target, target)
+  const previousTarget = $.model.target
+  const previousDetail = foundDetailOf(latestValueOf($.model.detail))
+  const pickerLeaving =
+    previousTarget !== null && (target === null || !samePullRequestTarget(previousTarget, target)) && $.model.labels.open
+      ? labelsAfter($.model.labels, LabelMessages.ClosedLabelPicker(), {
+          pullRequest: previousTarget,
+          labels: previousDetail?.labels ?? [],
+        })
+      : null
   const restored = $.evolve({
     restored: true,
     target,
@@ -927,10 +942,14 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
           threadStart: idleThreadStart,
           handoff: idleHandoffState,
         }),
-    labels: initialLabelsState,
+    labels: sameTarget ? $.model.labels : initialLabelsState,
     review: resetQuickApproval(sameTarget ? $.model.review : { ...$.model.review, discardQuestion: null, writing: noWritingState, closeReopen: null }),
   })
-  const step = target === null ? restored : seedViewedFolds(startViewedReadWhenShown(readPullRequestAgain(restored, target), target))
+  const readStep = target === null ? restored : seedViewedFolds(startViewedReadWhenShown(readPullRequestAgain(restored, target), target))
+  const step =
+    pickerLeaving !== null && pickerLeaving.change !== null && pickerLeaving.writeId !== null && previousTarget !== null
+      ? readStep.run(ChangePullRequestLabels.make({ pullRequest: previousTarget, writeId: pickerLeaving.writeId, ...pickerLeaving.change }))
+      : readStep
   return target === null || remark === null ? step : step.emit(IslandEvents.PanelMoved({ params: { remark: '' } }))
 })
 
@@ -1258,6 +1277,7 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
     : null
   const answered = cleared.evolve({
     detailReadAsked,
+    labels: answer._tag === 'Found' ? labelsAfterDetailRead($.model.labels, answer.detail.labels) : $.model.labels,
     ...(baseBranchCleanup ?? null),
     ...(loadedWithoutDiff
       ? {
@@ -3609,13 +3629,16 @@ const reactorSignaturesOf = (model: Pick<PullRequestDetailPanelModel, 'activity'
 const labelsMessageReceived = PullRequestDetailPanelDef.update('GotLabelsMessage', ($, { message }: { readonly message: LabelMessage }) => {
   const { target } = $.model
   const detail = foundDetailOf(latestValueOf($.model.detail))
-  const stepped = labelsAfter($.model.labels, message, { pullRequest: target, labels: detail?.labels ?? [] })
+  if (target === null || detail === null) {
+    return $.model
+  }
+  const stepped = labelsAfter($.model.labels, message, { pullRequest: target, labels: detail.labels })
   let next: PullRequestDetailPanelStep = $.evolve({ labels: stepped.state })
-  if (stepped.readCandidates && target !== null) {
+  if (stepped.readCandidates) {
     next = next.run(ReadPullRequestLabelCandidates.make({ pullRequest: target }))
   }
-  if (stepped.change !== null && target !== null) {
-    next = next.run(ChangePullRequestLabels.make({ pullRequest: target, ...stepped.change }))
+  if (stepped.change !== null && stepped.writeId !== null) {
+    next = next.run(ChangePullRequestLabels.make({ pullRequest: target, writeId: stepped.writeId, ...stepped.change }))
   }
   if (
     (message._tag === 'SucceededChangeLabels' || message._tag === 'FailedChangeLabels') &&

@@ -12,7 +12,7 @@ import { css } from '../design/css.ts'
 import { gotLabelsMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import type { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { choiceListClasses } from '../pull-requests/choice-list.ts'
-import { activeLabelIndexOf, isCandidateSelected, LabelMessage, visibleLabelCandidatesOf } from './labels-state.ts'
+import { activeLabelIndexOf, isCandidateSelected, LabelMessage, shownLabelsOf, visibleLabelCandidatesOf } from './labels-state.ts'
 import type { LabelFailure, PullRequestLabelsState } from './labels-state.ts'
 
 type H = Html.H<PullRequestDetailPanelMessage>
@@ -119,7 +119,7 @@ const LabelRow = (
       .attr('data-pr-label-option', label.name)
       .attr('data-pr-label-active', active ? '' : undefined)
       .class(`${choiceListClasses.choice} ${styles.option} ${active ? styles.optionActive : ''}`)
-      .on('mousedown', () => undefined, { preventDefault: true })
+      .on('mousedown', () => gotLabelsMessage(LabelMessage.KeptLabelSearchFocus()), { preventDefault: true })
       .on('click', gotLabelsMessage(LabelMessage.ToggledLabel({ label })))
       .children(
         dot === false ? h.span.class(styles.dotFallback).attr('aria-hidden', 'true') : dot,
@@ -154,6 +154,7 @@ const CandidatesList = (h: H, detail: PullRequestDetail, labels: PullRequestLabe
     return h.p.class(styles.note).attr('data-pr-labels-no-match', '').children('No label matches that.')
   }
   const active = activeLabelIndexOf(labels)
+  const shown = shownLabelsOf(labels, detail.labels)
   return h.ul
     .class(styles.list)
     .attr('id', LABEL_PICKER_LIST_ID)
@@ -163,7 +164,7 @@ const CandidatesList = (h: H, detail: PullRequestDetail, labels: PullRequestLabe
       visible.map((label, index) =>
         LabelRow(h, {
           label,
-          selected: isCandidateSelected(labels.draft, detail.labels, label.name),
+          selected: isCandidateSelected(labels.draft, shown, label.name),
           active: index === active,
           index,
         }),
@@ -254,20 +255,29 @@ export const LabelFailureNotice = (h: H, failure: LabelFailure | null) => {
   if (failure === null) {
     return false
   }
-  const titles = [
-    failure.add.length > 0 ? `Could not put ${failure.add.join(', ')} on` : null,
-    failure.remove.length > 0 ? `Could not take ${failure.remove.join(', ')} off` : null,
-  ].filter((title): title is string => title !== null)
+  const namesFor = (change: 'add' | 'remove', uncertain: boolean) => [
+    ...new Set(failure.entries.filter(entry => entry.change === change && entry.uncertain === uncertain).map(entry => entry.name)),
+  ]
+  const categories = [
+    { key: 'add-refused', names: namesFor('add', false), title: (names: string) => `Could not put ${names} on` },
+    { key: 'remove-refused', names: namesFor('remove', false), title: (names: string) => `Could not take ${names} off` },
+    { key: 'add-unknown', names: namesFor('add', true), title: (names: string) => `Could not tell whether ${names} went on` },
+    { key: 'remove-unknown', names: namesFor('remove', true), title: (names: string) => `Could not tell whether ${names} came off` },
+  ].filter(category => category.names.length > 0)
+  const showRefusalReason = failure.entries.some(entry => !entry.uncertain)
+  const details = [...new Set(failure.entries.map(entry => entry.message).filter(message => message !== '' && message !== LABEL_CHANGE_FAILED_REASON))]
   return h.div
     .class(styles.failure)
     .attr('role', 'alert')
     .attr('data-pr-labels-failure', '')
     .children(
-      titles.map(title => h.p.key(title).class(styles.failureTitle).children(title)),
-      h.p.class(styles.failureText).children(LABEL_CHANGE_FAILED_REASON),
-      failure.detail !== null &&
-        failure.detail !== '' &&
-        failure.detail !== LABEL_CHANGE_FAILED_REASON &&
-        h.p.class(styles.failureText).children(failure.detail),
+      categories.map(category =>
+        h.p
+          .key(category.key)
+          .class(styles.failureTitle)
+          .children(category.title(category.names.join(', '))),
+      ),
+      showRefusalReason && h.p.class(styles.failureText).children(LABEL_CHANGE_FAILED_REASON),
+      details.map((detail, index) => h.p.key(`detail-${index}`).class(styles.failureText).children(detail)),
     )
 }

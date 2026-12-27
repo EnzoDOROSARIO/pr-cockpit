@@ -30,9 +30,9 @@ const replaying = (answers: ReadonlyArray<GraphqlReplay>, answerRest?: (path: st
 const labelNode = (name: string, color: string, description: string | null = null) => ({ name, color, description })
 
 const candidatesAnswer = (options: {
-  readonly labels?: ReadonlyArray<ReturnType<typeof labelNode>>
+  readonly labels?: ReadonlyArray<ReturnType<typeof labelNode> | null>
   readonly hasNextPage?: boolean
-  readonly applied?: ReadonlyArray<{ readonly name: string; readonly color: string }>
+  readonly applied?: ReadonlyArray<{ readonly name: string; readonly color: string } | null>
 }): GraphqlReplay => ({
   _tag: 'Answer',
   data: {
@@ -96,6 +96,46 @@ describe('GitHubStrategy.labelCandidates', () => {
     }),
   )
 
+  it.effect('skips null nodes in both label connections and does not take an answer without pullRequest as Found', () =>
+    Effect.gen(function* () {
+      const { strategy } = yield* replaying([
+        candidatesAnswer({
+          labels: [null, labelNode('bug', 'd73a4a'), null],
+          applied: [null, { name: 'bug', color: 'd73a4a' }, null],
+        }),
+      ])
+      expect(yield* strategy.labelCandidates(target)).toEqual({
+        labels: [{ name: 'bug', color: 'd73a4a', description: null }],
+        hasMore: false,
+      })
+
+      const withoutPullRequest = yield* replaying([
+        {
+          _tag: 'Answer',
+          data: {
+            repository: {
+              labels: { pageInfo: { hasNextPage: false }, nodes: [labelNode('bug', 'd73a4a')] },
+            },
+          },
+        },
+      ])
+      expect((yield* Effect.flip(withoutPullRequest.strategy.labelCandidates(target)))._tag).toBe('ForgeRequestFailed')
+
+      const notFoundPullRequest = yield* replaying([
+        {
+          _tag: 'Answer',
+          data: {
+            repository: {
+              labels: { pageInfo: { hasNextPage: false }, nodes: [labelNode('bug', 'd73a4a')] },
+            },
+          },
+          errors: [{ type: 'NOT_FOUND', message: 'Could not resolve to a PullRequest with the number of 7.' }],
+        },
+      ])
+      expect((yield* Effect.flip(notFoundPullRequest.strategy.labelCandidates(target)))._tag).toBe('ForgePullRequestNotFound')
+    }),
+  )
+
   it.effect('reports a missing pull request, unreadable answer and sign-in failure', () =>
     Effect.gen(function* () {
       const missing = yield* replaying([
@@ -150,20 +190,89 @@ describe('GitHubStrategy.changeLabels', () => {
     }),
   )
 
-  it.effect('answers not permitted when GitHub forbids the addition and blocked when it rejects it', () =>
+  it.effect('reports failed addition labels instead of a batch refusal and still removes the labels taken off', () =>
     Effect.gen(function* () {
-      const forbidden = yield* replaying([], () => failure(403, 'Forbidden', 'ada may not change labels'))
-      expect(yield* forbidden.strategy.changeLabels(target, { add: ['bug'], remove: [] })).toEqual({
-        _tag: 'NotPermitted',
-        message: 'ada may not change labels',
-      })
+      for (const [status, message, refusal] of [
+        [403, 'Forbidden', 'ada may not change labels'],
+        [422, 'Unprocessable', 'Validation Failed'],
+      ] as const) {
+        const { strategy, port } = yield* replaying([], (path, method) =>
+          method === 'POST' ? failure(status, message, refusal) : { _tag: 'Answer', body: {} },
+        )
+        expect(yield* strategy.changeLabels(target, { add: ['bug', 'docs'], remove: ['old'] })).toEqual({
+          _tag: 'PartlyChanged',
+          refused: [
+            { name: 'bug', change: 'add', message: refusal },
+            { name: 'docs', change: 'add', message: refusal },
+          ],
+        })
+        expect(port.restCalls()).toEqual([
+          { method: 'POST', path: '/repos/octo-org/octo-repo/issues/7/labels', body: { labels: ['bug', 'docs'] } },
+          { method: 'DELETE', path: '/repos/octo-org/octo-repo/issues/7/labels/old' },
+        ])
+      }
+    }),
+  )
 
-      const rejected = yield* replaying([], () => failure(422, 'Unprocessable', 'Validation Failed'))
-      expect(yield* rejected.strategy.changeLabels(target, { add: ['does-not-exist'], remove: [] })).toEqual({
-        _tag: 'Blocked',
-        message: 'Validation Failed',
+  it.effect('says an addition with a lost answer is unknown for each added label, continues removals, and loses no removal after a 429 or 5xx', () =>
+    Effect.gen(function* () {
+      const lostAdd = yield* replaying([], (path, method) => (method === 'POST' ? failure(503, 'Service Unavailable') : { _tag: 'Answer', body: {} }))
+      expect(yield* lostAdd.strategy.changeLabels(target, { add: ['bug'], remove: ['old'] })).toEqual({
+        _tag: 'PartlyChanged',
+        refused: [
+          {
+            name: 'bug',
+            change: 'add',
+            message: expect.stringContaining('which may have happened'),
+            unknown: true,
+          },
+        ],
       })
+      expect(lostAdd.port.restCalls().map(call => call.method)).toEqual(['POST', 'DELETE'])
 
+      const failedRemovals = yield* replaying([], (path, method) => {
+        if (method !== 'DELETE') {
+          return { _tag: 'Answer', body: {} }
+        }
+        if (path.endsWith('rate-limited')) {
+          return failure(429, 'Too Many Requests', 'Rate limit exceeded')
+        }
+        if (path.endsWith('locked')) {
+          return failure(403, 'Forbidden', 'Label is locked')
+        }
+        if (path.endsWith('unanswered')) {
+          return failure(502, 'Bad Gateway')
+        }
+        return { _tag: 'Answer', body: {} }
+      })
+      const result = yield* failedRemovals.strategy.changeLabels(target, {
+        add: [],
+        remove: ['rate-limited', 'locked', 'unanswered', 'still-removed'],
+      })
+      expect(result).toEqual({
+        _tag: 'PartlyChanged',
+        refused: [
+          { name: 'rate-limited', change: 'remove', message: 'Rate limit exceeded' },
+          { name: 'locked', change: 'remove', message: 'Label is locked' },
+          {
+            name: 'unanswered',
+            change: 'remove',
+            message: expect.stringContaining('taking unanswered off'),
+            unknown: true,
+          },
+        ],
+      })
+      expect(failedRemovals.port.restCalls().map(call => call.path)).toEqual([
+        '/repos/octo-org/octo-repo/issues/7/labels/rate-limited',
+        '/repos/octo-org/octo-repo/issues/7/labels/locked',
+        '/repos/octo-org/octo-repo/issues/7/labels/unanswered',
+        '/repos/octo-org/octo-repo/issues/7/labels/still-removed',
+      ])
+    }),
+  )
+
+  it.effect('still reports a missing pull request found while adding', () =>
+    Effect.gen(function* () {
       const missing = yield* replaying([], () => failure(404, 'Not Found'))
       expect((yield* Effect.flip(missing.strategy.changeLabels(target, { add: ['bug'], remove: [] })))._tag).toBe('ForgePullRequestNotFound')
     }),

@@ -67,6 +67,7 @@ import { loadedHeadShaOf, refusalNamesLoadedCommit, taskOf } from '../pull-reque
 import { noReviewPermissions } from '../pull-request-review/review-context.ts'
 import type { ActivityDisplay, ReviewContext } from '../pull-request-review/review-context.ts'
 import { LabelFailureNotice, LabelPicker } from '../pull-request-labels/labels-view.ts'
+import { shownLabelsOf } from '../pull-request-labels/labels-state.ts'
 import type { PullRequestLabelsState } from '../pull-request-labels/labels-state.ts'
 import { ReviewerPickerDialog } from '../pull-request-review/reviewer-picker-dialog.ts'
 import { ReviewActions } from '../pull-request-review/review-actions.ts'
@@ -393,20 +394,19 @@ const DescriptionSection = (h: H, detail: PullRequestDetail, pullRequest: PullRe
     ],
   })
 
-const LabelsSection = (h: H, detail: PullRequestDetail, labels: PullRequestLabelsState) =>
-  Section(h, {
+const LabelsSection = (h: H, detail: PullRequestDetail, labels: PullRequestLabelsState) => {
+  const shown = shownLabelsOf(labels, detail.labels)
+  return Section(h, {
     key: 'labels',
     title: 'Labels',
     children: [
       h.div
         .class(styles.labelsRow)
-        .children(
-          detail.labels.length === 0 ? h.span.class(styles.quiet).children('None') : LabelChips(h, detail.labels, detail.labels.length),
-          LabelPicker(h, { detail, labels }),
-        ),
+        .children(shown.length === 0 ? h.span.class(styles.quiet).children('None') : LabelChips(h, shown, shown.length), LabelPicker(h, { detail, labels })),
       LabelFailureNotice(h, labels.failure),
     ],
   })
+}
 
 export const describeChecksRollup = (checks: ReadonlyArray<PullRequestCheck>): string => {
   if (checks.length === 0) {

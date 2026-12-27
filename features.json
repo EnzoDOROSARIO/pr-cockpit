@@ -6152,7 +6152,7 @@
     {
       "id": "change-pull-request-labels",
       "title": "Change the labels of a pull request",
-      "summary": "The Labels part of a pull request’s summary shows its chips or None and a Change labels trigger with the tag icon; without triage access or write on the repository the trigger is aria-disabled with the tooltip Changing labels needs triage access on this repository. The label picker lists the repository’s first 100 labels sorted by name, with applied labels missing from that page first so they stay removable, with spaces, slashes and emoji kept; it offers search across names and descriptions ignoring accents and case, rows with colour dot, name, description and an Applied mark, a four-row loading skeleton, empty, no-match, unreadable and truncated states, and toggles a draft without closing so arrow keys move the highlight, Enter toggles it and Escape or a press outside closes the picker. On close only the differences from the pull request’s latest labels are sent, additions first then removals, nothing when the draft changes nothing, and a host change made meanwhile is neither resent nor undone. Failures say Could not put X on or Could not take X off with the host-refused hint while the rest of the batch stays, and the panel reads the pull request again after the write. The changeLabels mutation checks triage or write access on a fresh read, calls the write announcement, refuses without permission, reports partly changed labels when only part landed, and GitHub adds labels in one POST and removes them one encoded DELETE at a time, treating a 404 removal as already off, creating no labels.",
+      "summary": "The Labels part of a pull request’s summary shows its chips or None and a Change labels trigger with the tag icon; without triage access or write on the repository the trigger is aria-disabled with the tooltip Changing labels needs triage access on this repository. The label picker lists the repository’s first 100 labels sorted by name, with applied labels missing from that page first so they stay removable, with spaces, slashes and emoji kept; it offers search across names and descriptions ignoring accents, case and the Latin folds NFKD leaves whole, rows with colour dot, name, description and an Applied mark, a four-row loading skeleton, empty, no-match, unreadable and truncated states, and toggles a draft without closing while keeping the search text across closes, so arrow keys move the highlight, Enter toggles it and Escape or a press outside closes the picker without stealing search focus on a row press. On close only the differences from what the pull request shows at that moment are sent, additions first then removals, nothing when the draft changes nothing, and a host change made meanwhile is neither resent nor undone; pending choices show at once, reopening during a write shows them and bases the next change on them, and closing the panel or moving to another pull request sends unsent choices to the pull request they were picked on. Failures say which labels the forge refused or could not confirm, only failed labels revert, unknown answers stay said for their label until the next read decides, and the panel reads the pull request again after the write. The changeLabels mutation checks triage or write access on a fresh read, calls the write announcement, refuses without permission, reports exactly the failed labels when only part landed, and GitHub adds labels in one POST and removes them one encoded DELETE at a time without a failed addition or a rate-limited, refused or 5xx removal stopping later ones, treating a 404 removal as already off and creating no labels.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.labelCandidates", "prCockpit.pullRequests.changeLabels"],
       "proof": [
@@ -6189,7 +6189,12 @@
         {
           "kind": "unit",
           "file": "src/server/github/github-pull-request-labels.test.ts",
-          "test": "answers not permitted when GitHub forbids the addition and blocked when it rejects it"
+          "test": "reports failed addition labels instead of a batch refusal and still removes the labels taken off"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/github/github-pull-request-labels.test.ts",
+          "test": "says an addition with a lost answer is unknown for each added label, continues removals, and loses no removal after a 429 or 5xx"
         },
         {
           "kind": "unit",
