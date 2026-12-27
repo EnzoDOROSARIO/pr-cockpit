@@ -49,6 +49,7 @@ export const makeScriptedChildProcessSpawner = (script: (command: SpawnedCommand
         ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
           exitCode: exited === undefined ? Effect.never : Effect.succeed(ChildProcessSpawner.ExitCode(exited.exitCode)),
+          exitStatus: exited === undefined ? Effect.never : Effect.succeed({ _tag: 'Exited', code: ChildProcessSpawner.ExitCode(exited.exitCode) }),
           isRunning: Effect.succeed(exited === undefined),
           kill: () => Effect.void,
           stdin: Sink.drain,
