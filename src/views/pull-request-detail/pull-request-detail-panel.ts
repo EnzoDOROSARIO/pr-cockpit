@@ -28,7 +28,7 @@ import { parsePullRequestRemarkLink } from '../../domain/pull-request-remark-lin
 import { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import type { DiffLineRef, ReviewAnchor } from '../../domain/pull-request-review.ts'
 import type { PatchHunk } from '../../domain/unified-patch.ts'
-import { PullRequestTarget, pullRequestTargetKey, samePullRequestTarget } from '../../domain/pull-request-target.ts'
+import { PullRequestTarget, pullRequestTargetKey, pullRequestTargetOf, samePullRequestTarget } from '../../domain/pull-request-target.ts'
 import { permittedPullRequestActions } from '../../domain/forge-capabilities.ts'
 import { copyTextToClipboard } from '../components/copy-to-clipboard.ts'
 import {
@@ -259,6 +259,7 @@ import {
   PullRequestDetailPanelMessage,
   PullRequestPanelView,
 } from './pull-request-detail-panel-message.ts'
+import { FocusTitleInputIfFree } from './focus-title-input.ts'
 import { EditPullRequestTitle } from './pull-request-title-edit-commands.ts'
 import {
   beginTitleEdit,
@@ -867,6 +868,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
   const restored = $.evolve({
     restored: true,
     target,
+    tabTitle: sameTarget ? $.model.tabTitle : null,
     ...(remark === null ? null : { view: 'conversation' as const }),
     timelineAnswered: false,
     titleEdit: sameTarget ? $.model.titleEdit : resetTitleEditState($.model.titleEdit),
@@ -3605,9 +3607,14 @@ const reactorMessageReceived = PullRequestDetailPanelDef.update('GotReactorMessa
   return next
 })
 
+const foundDetailOfTarget = (model: Pick<PullRequestDetailPanelModel, 'target' | 'detail'>) => {
+  const found = foundDetailOf(latestValueOf(model.detail))
+  return found !== null && model.target !== null && samePullRequestTarget(pullRequestTargetOf(found), model.target) ? found : null
+}
+
 const titleEditMessageReceived = PullRequestDetailPanelDef.update('GotTitleEditMessage', ($, { message }) => {
   const { target } = $.model
-  const found = foundDetailOf(latestValueOf($.model.detail))
+  const found = foundDetailOfTarget($.model)
   const focusPencil = (state: TitleEditState) =>
     $.evolve({ titleEdit: state }).run(HtmlCommand.focus(TitleEditButtonRef, () => gotTitleEditMessage(TitleEditMessage.FocusSettled())))
   const focusInput = (state: TitleEditState) =>
@@ -3619,11 +3626,13 @@ const titleEditMessageReceived = PullRequestDetailPanelDef.update('GotTitleEditM
     const shown = shownTitleOf(settlement.state, found?.title ?? request.expectedTitle)
     const tabTitle = titleTabOf(found?.number ?? request.pullRequest.number, shown)
     const step = $.evolve({ titleEdit: settlement.state })
-    const focused =
-      settlement.outcome === 'failed' || settlement.outcome === 'changed'
-        ? step.run(HtmlCommand.focus(TitleEditInputRef, () => gotTitleEditMessage(TitleEditMessage.FocusSettled())))
-        : step
-    return tabTitle === $.model.tabTitle ? focused : focused.evolve({ tabTitle }).emit(IslandEvents.TitleChanged({ title: tabTitle }))
+    const settled =
+      settlement.outcome === 'saved'
+        ? step.evolve({ detail: readingAnswer, detailReadSeq: step.model.detailReadSeq + 1 }).run(ReadPullRequestDetail.make({ pullRequest: target }))
+        : settlement.outcome === 'failed' || settlement.outcome === 'changed'
+          ? step.run(FocusTitleInputIfFree.make().pipe(Command.map(() => gotTitleEditMessage(TitleEditMessage.FocusSettled()))))
+          : step
+    return tabTitle === $.model.tabTitle ? settled : settled.evolve({ tabTitle }).emit(IslandEvents.TitleChanged({ title: tabTitle }))
   }
   switch (message._tag) {
     case 'ClickedEdit': {

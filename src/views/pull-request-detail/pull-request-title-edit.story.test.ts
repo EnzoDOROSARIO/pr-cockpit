@@ -6,6 +6,7 @@ import { IslandEvents } from '@notrecode/web-plugin'
 import { makePullRequestDetail, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
 import { makeFoundChecksPage, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
 import { PullRequestDetailPanel, ReadPullRequestDetail, ReadPullRequestPanelParams } from './pull-request-detail-panel.ts'
+import { FocusTitleInputIfFree } from './focus-title-input.ts'
 import { gotTitleEditMessage, PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { writePullRequestPanelParams } from './pull-request-panel-params.ts'
 import { EditPullRequestTitle } from './pull-request-title-edit-commands.ts'
@@ -25,6 +26,7 @@ const storyWith = () =>
   })
 
 const titleMessage = (message: TitleEditMessage) => PullRequestDetailPanelMessage.GotTitleEditMessage({ message })
+const titleInputFocus = [FocusTitleInputIfFree, { found: true, focused: true }] as const
 
 const openAndSave = () =>
   Effect.gen(function* () {
@@ -92,6 +94,54 @@ describe('PullRequestDetailPanel title edit story', () => {
     }),
   )
 
+  it.effect('closes the editor on 7 and lets neither edit nor save start on 8 before its detail answers, with no stale tab title', () =>
+    Effect.gen(function* () {
+      const s = yield* storyWith()
+      s.send(titleMessage(TitleEditMessage.ClickedEdit({ title: 'Add the merge queue' })))
+      s.resolve(HtmlCommand.Focus, { found: true })
+      s.send(titleMessage(TitleEditMessage.TypedTitle({ text: 'Draft on seven' })))
+
+      const moved = s.send(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(otherTarget) }))
+      expect(moved.model.titleEdit.editor).toBeNull()
+      expect(moved.model.tabTitle).toBeNull()
+
+      const edited = moved.send(titleMessage(TitleEditMessage.ClickedEdit({ title: 'Add the merge queue' })))
+      expect(edited.model.titleEdit.editor).toBeNull()
+      expect(edited.current.pending.some(entry => entry.command.name === 'HtmlCommand.focus')).toBe(false)
+      const saving = edited.send(titleMessage(TitleEditMessage.ClickedSave()))
+      expect(saving.current.pending.some(entry => entry.command.name === 'pr-cockpit/EditPullRequestTitle')).toBe(false)
+      expect(saving.model.titleEdit).toMatchObject({ editor: null, saving: null, optimisticTitle: null })
+
+      const read = settleDetailReads(saving, {
+        detail: makeFoundDetailPage(otherDetail),
+        checks: makeFoundChecksPage([], otherDetail.headSha),
+        linkedThreads: [],
+      })
+      expect(read.model.titleEdit.editor).toBeNull()
+      expect(read.model.tabTitle).toBe('#8 Another pull request')
+    }),
+  )
+
+  it.effect('never shows one pull request’s number with another’s title before the new detail answers', () =>
+    Effect.gen(function* () {
+      const s = yield* storyWith()
+      const moved = s.send(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(otherTarget) }))
+      const edited = moved.send(titleMessage(TitleEditMessage.ClickedEdit({ title: 'Add the merge queue' })))
+      const typed = edited.send(titleMessage(TitleEditMessage.TypedTitle({ text: 'Title for eight' })))
+      const saving = typed.send(titleMessage(TitleEditMessage.ClickedSave()))
+
+      expect(saving.current.emitted).toEqual([])
+      expect(saving.model.tabTitle).toBeNull()
+      expect(saving.current.pending.some(entry => entry.command.name === 'pr-cockpit/EditPullRequestTitle')).toBe(false)
+      const read = settleDetailReads(saving, {
+        detail: makeFoundDetailPage({ ...otherDetail, title: 'Title eight' }),
+        checks: makeFoundChecksPage([], otherDetail.headSha),
+        linkedThreads: [],
+      })
+      expect(read.model.tabTitle).toBe('#8 Title eight')
+    }),
+  )
+
   it.effect('follows a saved title in the page title, goes back when the save fails, and keeps the typed text in the reopened editor', () =>
     Effect.gen(function* () {
       const { s, request } = yield* openAndSave()
@@ -106,8 +156,8 @@ describe('PullRequestDetailPanel title edit story', () => {
         expectedTitle: 'Add the merge queue',
         problem: { _tag: 'Failed', message: 'Lost the connection' },
       })
-      expect(s.pending.some(entry => entry.command.name === 'HtmlCommand.focus')).toBe(true)
-      s.resolve(HtmlCommand.Focus, { found: true })
+      expect(s.pending.some(entry => entry.command.name === 'pr-cockpit/FocusTitleInputIfFree')).toBe(true)
+      s.resolve(...titleInputFocus)
     }),
   )
 
@@ -115,12 +165,19 @@ describe('PullRequestDetailPanel title edit story', () => {
     Effect.gen(function* () {
       const { s, request } = yield* openAndSave()
       s.send(PullRequestDetailPanelMessage.TickedDetailTimer())
-      s.resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.SucceededSave({ request, output: { _tag: 'Done' } })))
       const stale = s.resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage(detail) }))
-
       expect(stale.model.titleEdit.optimisticTitle).toBe('New title')
       expect(stale.model.tabTitle).toBe('#7 New title')
       expect(stale.current.emitted).toEqual([])
+
+      const accepted = stale.resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.SucceededSave({ request, output: { _tag: 'Done' } })))
+      const fresh = accepted.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage({ ...detail, title: 'New title' }) }),
+      )
+      expect(fresh.model.titleEdit.optimisticTitle).toBeNull()
+      expect(fresh.model.tabTitle).toBe('#7 New title')
+      fresh.expectNone()
     }),
   )
 
@@ -143,6 +200,54 @@ describe('PullRequestDetailPanel title edit story', () => {
         draft: 'Renamed by someone else',
         expectedTitle: 'Renamed by someone else',
       })
+    }),
+  )
+
+  it.effect('lets a follow-up detail read that starts before Done still let the true title win', () =>
+    Effect.gen(function* () {
+      const { s, request } = yield* openAndSave()
+      s.send(PullRequestDetailPanelMessage.TickedDetailTimer())
+      const accepted = s.resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.SucceededSave({ request, output: { _tag: 'Done' } })))
+      const fresh = accepted.resolve(
+        ReadPullRequestDetail,
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage({ ...detail, title: 'New title from forge' }) }),
+      )
+
+      expect(fresh.model.titleEdit.optimisticTitle).toBeNull()
+      expect(fresh.model.tabTitle).toBe('#7 New title from forge')
+      fresh.emitted(IslandEvents.TitleChanged({ title: '#7 New title from forge' }))
+    }),
+  )
+
+  it.effect('lets a detail read from the announcement after Done bring the true title', () =>
+    Effect.gen(function* () {
+      const { s, request } = yield* openAndSave()
+      const accepted = s.resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.SucceededSave({ request, output: { _tag: 'Done' } })))
+      accepted.send(PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target }))
+      const fresh = settleDetailReads(accepted, {
+        detail: makeFoundDetailPage({ ...detail, title: 'New title from forge' }),
+        checks: makeFoundChecksPage([], detail.headSha),
+        linkedThreads: [],
+      })
+
+      expect(fresh.model.titleEdit.optimisticTitle).toBeNull()
+      expect(fresh.model.tabTitle).toBe('#7 New title from forge')
+    }),
+  )
+
+  it.effect('shows a title somebody else changes right after ours', () =>
+    Effect.gen(function* () {
+      const { s, request } = yield* openAndSave()
+      const accepted = s.resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.SucceededSave({ request, output: { _tag: 'Done' } })))
+      accepted.send(PullRequestDetailPanelMessage.SignalledRefetch({ reason: 'invalidated', pullRequest: target }))
+      const renamed = settleDetailReads(accepted, {
+        detail: makeFoundDetailPage({ ...detail, title: 'Renamed by someone else' }),
+        checks: makeFoundChecksPage([], detail.headSha),
+        linkedThreads: [],
+      })
+
+      expect(renamed.model.titleEdit.optimisticTitle).toBeNull()
+      expect(renamed.model.tabTitle).toBe('#7 Renamed by someone else')
     }),
   )
 
@@ -184,6 +289,12 @@ describe('PullRequestDetailPanel title edit story', () => {
       expect(done.model.titleEdit.saving).toBeNull()
       expect(done.model.titleEdit.optimisticTitle).toBe('Second title')
       expect(done.model.titleEdit.editor).toBeNull()
+      done
+        .resolve(
+          ReadPullRequestDetail,
+          PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: makeFoundDetailPage({ ...detail, title: 'Second title' }) }),
+        )
+        .expectNone()
     }),
   )
 })

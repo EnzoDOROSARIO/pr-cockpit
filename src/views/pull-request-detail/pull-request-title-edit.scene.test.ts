@@ -1,4 +1,4 @@
-import { HtmlCommand } from '@effect/ui/html'
+import { Html, HtmlCommand } from '@effect/ui/html'
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Locator } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
@@ -9,11 +9,13 @@ import type { PullRequestDetailOverrides } from '../../testing/pull-request-fixt
 import { makeFoundChecksPage, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
 import { PAGE_RECEIVED_AT } from '../testing/pull-request-list-pages.ts'
 import { PullRequestDetailPanel, ReadPullRequestDetail, ReadPullRequestPanelParams } from './pull-request-detail-panel.ts'
+import { titleHeaderFactsOf } from './pull-request-detail-view.ts'
+import { FocusTitleInputIfFree } from './focus-title-input.ts'
 import { gotTitleEditMessage, PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { writePullRequestPanelParams } from './pull-request-panel-params.ts'
 import { EditPullRequestTitle } from './pull-request-title-edit-commands.ts'
-import { TitleEditMessage, TitleSaveRequest } from './pull-request-title-edit.ts'
-import { TitleEditButtonRef, TitleEditInputRef } from './pull-request-title-editor.ts'
+import { initialTitleEditState, TitleEditMessage, TitleSaveRequest } from './pull-request-title-edit.ts'
+import { PullRequestTitleHeader, TitleEditButtonRef, TitleEditInputRef } from './pull-request-title-editor.ts'
 
 const target = makePullRequestTarget(7)
 const detailTimer = 'pull-request-detail-timer:"github.com/octo-org/octo-repo#7"'
@@ -31,6 +33,9 @@ const detailOf = (overrides: PullRequestDetailOverrides = {}) =>
 const button = (name: string | RegExp) => HtmlLocator.role('button', { name })
 const textbox = (name: string | RegExp) => HtmlLocator.role('textbox', { name })
 const input = () => textbox('Pull request title')
+const titleInputFocus = [FocusTitleInputIfFree, { found: true, focused: true }] as const
+
+const savedPage = (title: string) => makeFoundDetailPage(detailOf({ title }))
 
 const sceneWith = (overrides: PullRequestDetailOverrides = {}) =>
   Effect.gen(function* () {
@@ -73,6 +78,23 @@ describe('PullRequestDetailPanel title editor', () => {
     }),
   )
 
+  it.effect('shows no pencil on a pull request whose held detail belongs to another pull request', () =>
+    Effect.gen(function* () {
+      const heldSeven = detailOf()
+      const HeaderOfAnother = Html.component({
+        name: 'TitleHeaderOfAnother',
+        model: Schema.Struct({}),
+        message: PullRequestDetailPanelMessage,
+      }).make({
+        init: () => ({}),
+        update: $ => $.model,
+        view: h => PullRequestTitleHeader(h, titleHeaderFactsOf(heldSeven, makePullRequestTarget(8), initialTitleEditState)),
+      })
+      const s = yield* HtmlScene.make(HeaderOfAnother, {})
+      s.expect(button('Edit title')).toBeAbsent()
+    }),
+  )
+
   it.effect('opens a focused title input from Edit title, with Cancel and Save on the right and the pencil only with the right', () =>
     Effect.gen(function* () {
       const s = yield* sceneWith()
@@ -111,6 +133,8 @@ describe('PullRequestDetailPanel title editor', () => {
       saved
         .resolve(HtmlCommand.Focus, { found: true })
         .resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.SucceededSave({ request, output: { _tag: 'Done' } })))
+        .expectExact(ReadPullRequestDetail.make({ pullRequest: target }))
+        .resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: savedPage('New title') }))
         .expectNone()
       saved.expect(HtmlLocator.role('heading', { level: 1 })).toHaveText('New title')
     }),
@@ -130,6 +154,8 @@ describe('PullRequestDetailPanel title editor', () => {
       saved
         .resolve(HtmlCommand.Focus, { found: true })
         .resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.SucceededSave({ request, output: { _tag: 'Done' } })))
+        .expectExact(ReadPullRequestDetail.make({ pullRequest: target }))
+        .resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: savedPage('Button title') }))
         .expectNone()
     }),
   )
@@ -170,6 +196,8 @@ describe('PullRequestDetailPanel title editor', () => {
       saved
         .resolve(HtmlCommand.Focus, { found: true })
         .resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.SucceededSave({ request, output: { _tag: 'Done' } })))
+        .expectExact(ReadPullRequestDetail.make({ pullRequest: target }))
+        .resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: savedPage('Title さん') }))
         .expectNone()
     }),
   )
@@ -224,8 +252,8 @@ describe('PullRequestDetailPanel title editor', () => {
 
       failed.expect(input()).toHaveValue('  My new title  ')
       failed.expect(Locator.attr('data-pr-title-edit-error')).toHaveText(/The title could not be saved.*The repository is archived\./u)
-      expect(pendingFocusKey(failed)).toBe(TitleEditInputRef.key)
-      failed.resolve(HtmlCommand.Focus, { found: true })
+      expect(failed.current.pending.some(entry => entry.command.name === 'pr-cockpit/FocusTitleInputIfFree')).toBe(true)
+      failed.resolve(...titleInputFocus)
 
       const reopened = failed.click(button('Cancel'))
       reopened.expect(input()).toBeAbsent()
@@ -249,7 +277,7 @@ describe('PullRequestDetailPanel title editor', () => {
         .emitted(IslandEvents.TitleChanged({ title: '#7 Add the merge queue' }))
 
       failed.expect(Locator.attr('data-pr-title-edit-error')).toHaveText(/The title could not be saved.*The host refused the new title\./u)
-      failed.resolve(HtmlCommand.Focus, { found: true })
+      failed.resolve(...titleInputFocus)
     }),
   )
 
@@ -272,8 +300,8 @@ describe('PullRequestDetailPanel title editor', () => {
 
       changed.expect(input()).toHaveValue('My new title')
       changed.expect(Locator.attr('data-pr-title-edit-changed')).toHaveText(/The title changed on GitHub since this edit began\..*The title on GitHub, whole/u)
-      expect(pendingFocusKey(changed)).toBe(TitleEditInputRef.key)
-      const focused = changed.resolve(HtmlCommand.Focus, { found: true })
+      expect(changed.current.pending.some(entry => entry.command.name === 'pr-cockpit/FocusTitleInputIfFree')).toBe(true)
+      const focused = changed.resolve(...titleInputFocus)
 
       const again = focused.click(button('Save')).emitted(IslandEvents.TitleChanged({ title: '#7 My new title' }))
       expect(pendingTitleSave(again)).toEqual({
@@ -287,6 +315,8 @@ describe('PullRequestDetailPanel title editor', () => {
       const done = again
         .resolve(HtmlCommand.Focus, { found: true })
         .resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.SucceededSave({ request: second, output: { _tag: 'Done' } })))
+        .expectExact(ReadPullRequestDetail.make({ pullRequest: target }))
+        .resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: savedPage('My new title') }))
 
       done.expect(input()).toBeAbsent()
       done.expect(HtmlLocator.role('heading', { level: 1 })).toHaveText('My new title')
@@ -317,7 +347,7 @@ describe('PullRequestDetailPanel title editor', () => {
         failed.expect(input()).toHaveValue('Second title')
         failed.expect(Locator.attr('data-pr-title-edit-error')).toHaveText(/The title could not be saved.*Lost the connection.*First title/u)
         failed.expect(button('Save')).toHaveAttribute('disabled', false)
-        failed.resolve(HtmlCommand.Focus, { found: true })
+        failed.resolve(...titleInputFocus)
         failed.expect(input()).toHaveValue('Second title')
       }),
   )
@@ -348,6 +378,8 @@ describe('PullRequestDetailPanel title editor', () => {
       saving
         .resolve(HtmlCommand.Focus, { found: true })
         .resolve(EditPullRequestTitle, gotTitleEditMessage(TitleEditMessage.SucceededSave({ request, output: { _tag: 'Done' } })))
+        .expectExact(ReadPullRequestDetail.make({ pullRequest: target }))
+        .resolve(ReadPullRequestDetail, PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({ page: savedPage('My draft') }))
         .expectNone()
     }),
   )
