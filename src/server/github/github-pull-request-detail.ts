@@ -22,7 +22,7 @@ export const GITHUB_PULL_REQUEST_DETAIL_QUERY = `query PrCockpitPullRequestDetai
       viewerCanUpdate viewerCanClose viewerCanReopen
       author { login avatarUrl }
       repository { name owner { login } }
-      labels(first: 50) { nodes { name color } }
+      labels(first: 100) { nodes { name color } }
       latestOpinionatedReviews(first: 50) { nodes { ${REVIEWER_REVIEW_FIELDS} } }
       latestReviews(first: 50) { nodes { ${REVIEWER_REVIEW_FIELDS} } }
       reviewRequests(first: 50) {

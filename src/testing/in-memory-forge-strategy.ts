@@ -36,7 +36,7 @@ import type {
   PullRequestImageText,
 } from '../domain/pull-request-image.ts'
 import { pullRequestLabelsChangeRefusal } from '../domain/pull-request-labels.ts'
-import type { ChangeLabelsResult, PullRequestLabelCandidate, PullRequestLabelsChange } from '../domain/pull-request-labels.ts'
+import type { ChangeLabelsResult, LabelChangeRefusal, PullRequestLabelCandidate, PullRequestLabelsChange } from '../domain/pull-request-labels.ts'
 import { pullRequestReviewWriteRefusal } from '../domain/pull-request-review.ts'
 import type { PullRequestReviewResult, PullRequestReviewWrite, ReviewerCandidate } from '../domain/pull-request-review.ts'
 import { matchesMention, referenceNumberFor, withoutGitHubSearchSyntax } from '../domain/writing-completion.ts'
@@ -435,17 +435,34 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
           return { _tag: 'NotPermitted', message: refusal }
         }
         const labels = new Map(detail.labels.map(label => [label.name, label]))
-        const catalog = new Map(labelCatalog.map(label => [label.name, label]))
+        const repositoryLabels = new Map<string, { readonly name: string; readonly color: string }>()
+        for (const label of labelCatalog) {
+          repositoryLabels.set(label.name.toLowerCase(), label)
+        }
+        for (const known of details.values()) {
+          for (const label of known.labels) {
+            if (!repositoryLabels.has(label.name.toLowerCase())) {
+              repositoryLabels.set(label.name.toLowerCase(), label)
+            }
+          }
+        }
+        const refused: Array<LabelChangeRefusal> = []
         for (const name of change.add) {
-          if (!labels.has(name)) {
-            labels.set(name, { name, color: catalog.get(name)?.color ?? '000000' })
+          const existing = repositoryLabels.get(name.toLowerCase())
+          if (existing === undefined) {
+            refused.push({ name, change: 'add', message: `this repository has no label named ${name}` })
+          } else if (!labels.has(existing.name)) {
+            labels.set(existing.name, { name: existing.name, color: existing.color })
           }
         }
         for (const name of change.remove) {
-          labels.delete(name)
+          const found = [...labels.keys()].find(candidate => candidate.toLowerCase() === name.toLowerCase())
+          if (found !== undefined) {
+            labels.delete(found)
+          }
         }
         details.set(pullRequestTargetKey(pullRequestTargetOf(detail)), { ...detail, labels: [...labels.values()] })
-        return { _tag: 'Done' }
+        return refused.length === 0 ? { _tag: 'Done' } : { _tag: 'PartlyChanged', refused }
       })
     })
 

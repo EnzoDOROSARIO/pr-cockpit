@@ -91,3 +91,37 @@ export const gitHubRemoveLabelRequest = (pullRequest: PullRequestTarget, name: s
   method: 'DELETE',
   path: `/repos/${pullRequest.repository}/issues/${pullRequest.number}/labels/${encodeURIComponent(name)}`,
 })
+
+export const gitHubLabelLookupRequest = (owner: string, name: string, labels: ReadonlyArray<string>) => ({
+  query: `query PrCockpitLabelLookup($owner: String!, $name: String!${labels.map((_, index) => `, $label${index}: String!`).join('')}) {
+  repository(owner: $owner, name: $name) {
+    ${labels.map((_, index) => `label${index}: label(name: $label${index}) { name }`).join('\n    ')}
+  }
+}`,
+  variables: {
+    owner,
+    name,
+    ...Object.fromEntries(labels.map((label, index) => [`label${index}`, label])),
+  },
+})
+
+export const GitHubLabelLookupData = Schema.Struct({
+  repository: Schema.NullOr(Schema.Record(Schema.String, Schema.NullOr(Schema.Struct({ name: Schema.String })))),
+})
+
+export const labelLookupOf = (
+  repository: Readonly<Record<string, { readonly name: string } | null | undefined>>,
+  labels: ReadonlyArray<string>,
+): { readonly existing: ReadonlyArray<string>; readonly missing: ReadonlyArray<string> } => {
+  const existing: Array<string> = []
+  const missing: Array<string> = []
+  labels.forEach((label, index) => {
+    const node = repository[`label${index}`]
+    if (node !== null && node !== undefined && node.name.toLowerCase() === label.toLowerCase()) {
+      existing.push(label)
+    } else {
+      missing.push(label)
+    }
+  })
+  return { existing, missing }
+}

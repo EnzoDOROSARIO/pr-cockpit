@@ -6,20 +6,29 @@ import { iconMasks } from '@notrecode/web-plugin/icons'
 import { panelClasses, PanelParts } from '@notrecode/web-plugin/panel'
 import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import type { PullRequestLabelCandidate } from '../../domain/pull-request-labels.ts'
+import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
+import { pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import { LabelDot } from '../components/pull-request-meta.ts'
 import { pullRequestGlyphs } from '../components/pull-request-glyphs.ts'
 import { css } from '../design/css.ts'
 import { gotLabelsMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import type { PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
+import { scrollWritingOptionIntoList } from '../pull-request-review/writing-field.ts'
 import { choiceListClasses } from '../pull-requests/choice-list.ts'
 import { activeLabelIndexOf, isCandidateSelected, LabelMessage, shownLabelsOf, visibleLabelCandidatesOf } from './labels-state.ts'
 import type { LabelFailure, PullRequestLabelsState } from './labels-state.ts'
 
 type H = Html.H<PullRequestDetailPanelMessage>
 
-export const LABEL_PICKER_DIALOG_ID = 'pull-request-labels'
-export const LABEL_PICKER_BUTTON_ID = 'pull-request-labels-button'
-export const LABEL_PICKER_LIST_ID = 'pull-request-labels-list'
+export const labelPickerIdsOf = (pullRequest: PullRequestTarget) => {
+  const base = `${pullRequestTargetKey(pullRequest)}-labels`.replaceAll(/[^A-Za-z0-9_-]+/gu, '-')
+  return {
+    dialog: base,
+    button: `${base}-button`,
+    list: `${base}-list`,
+    option: (index: number) => `${base}-option-${index}`,
+  }
+}
 
 export const LABEL_CHANGE_DISABLED_REASON = 'Changing labels needs triage access on this repository'
 const LABEL_CHANGE_FAILED_REASON = 'The host refused it. Check that you have triage access on this repository.'
@@ -87,10 +96,11 @@ const styles = {
 }
 
 const TriggerGlyph = (h: H) => h.span.class(`${pullRequestGlyphs.tag} ${styles.glyph}`).attr('aria-hidden', 'true')
+type LabelPickerIds = ReturnType<typeof labelPickerIdsOf>
 
-const DisabledTrigger = (h: H) =>
+const DisabledTrigger = (h: H, ids: LabelPickerIds) =>
   h.button
-    .attr('id', LABEL_PICKER_BUTTON_ID)
+    .attr('id', ids.button)
     .attr('type', 'button')
     .attr('aria-label', 'Change labels')
     .attr('aria-disabled', 'true')
@@ -105,15 +115,15 @@ const LabelRow = (
     readonly label: PullRequestLabelCandidate
     readonly selected: boolean
     readonly active: boolean
-    readonly index: number
+    readonly optionId: string
   },
 ) => {
-  const { label, selected, active, index } = options
+  const { label, selected, active, optionId } = options
   const dot = LabelDot(h, label)
   return h.li.key(label.name).children(
     h.button
       .attr('type', 'button')
-      .attr('id', `${LABEL_PICKER_DIALOG_ID}-option-${index}`)
+      .attr('id', optionId)
       .attr('role', 'option')
       .attr('aria-selected', String(selected))
       .attr('data-pr-label-option', label.name)
@@ -135,7 +145,7 @@ const LabelRow = (
   )
 }
 
-const CandidatesList = (h: H, detail: PullRequestDetail, labels: PullRequestLabelsState) => {
+const CandidatesList = (h: H, detail: PullRequestDetail, labels: PullRequestLabelsState, ids: LabelPickerIds) => {
   const { read } = labels
   if (read._tag === 'Unread' || read._tag === 'Reading') {
     return PanelParts.loading(h, { label: 'Loading the labels', rows: 4, marker: 'data-pr-labels-loading' })
@@ -157,7 +167,7 @@ const CandidatesList = (h: H, detail: PullRequestDetail, labels: PullRequestLabe
   const shown = shownLabelsOf(labels, detail.labels)
   return h.ul
     .class(styles.list)
-    .attr('id', LABEL_PICKER_LIST_ID)
+    .attr('id', ids.list)
     .attr('role', 'listbox')
     .attr('aria-label', 'Labels')
     .children(
@@ -166,16 +176,20 @@ const CandidatesList = (h: H, detail: PullRequestDetail, labels: PullRequestLabe
           label,
           selected: isCandidateSelected(labels.draft, shown, label.name),
           active: index === active,
-          index,
+          optionId: ids.option(index),
         }),
       ),
     )
 }
 
-export const LabelPicker = (h: H, options: { readonly detail: PullRequestDetail; readonly labels: PullRequestLabelsState }) => {
-  const { detail, labels } = options
+export const LabelPicker = (
+  h: H,
+  options: { readonly detail: PullRequestDetail; readonly labels: PullRequestLabelsState; readonly pullRequest: PullRequestTarget },
+) => {
+  const { detail, labels, pullRequest } = options
+  const ids = labelPickerIdsOf(pullRequest)
   if (!detail.viewerMayLabel) {
-    return h.div.class(styles.anchor).children(DisabledTrigger(h))
+    return h.div.class(styles.anchor).children(DisabledTrigger(h, ids))
   }
   const visible = visibleLabelCandidatesOf(labels)
   const active = activeLabelIndexOf(labels)
@@ -185,9 +199,9 @@ export const LabelPicker = (h: H, options: { readonly detail: PullRequestDetail;
     .attr('aria-label', 'Search labels')
     .attr('placeholder', 'Search labels')
     .attr('autocomplete', 'off')
-    .attr('aria-controls', LABEL_PICKER_LIST_ID)
+    .attr('aria-controls', ids.list)
     .attr('aria-autocomplete', 'list')
-    .attr('aria-activedescendant', active === -1 ? undefined : `${LABEL_PICKER_DIALOG_ID}-option-${active}`)
+    .attr('aria-activedescendant', active === -1 ? undefined : ids.option(active))
     .value(labels.query)
     .on('input', ({ value }) => gotLabelsMessage(LabelMessage.TypedLabelSearch({ query: value })))
     .on(
@@ -197,7 +211,13 @@ export const LabelPicker = (h: H, options: { readonly detail: PullRequestDetail;
           return undefined
         }
         if (key === 'ArrowDown' || key === 'ArrowUp') {
-          return visible.length === 0 ? undefined : gotLabelsMessage(LabelMessage.MovedLabelHighlight({ delta: key === 'ArrowDown' ? 1 : -1 }))
+          if (visible.length === 0) {
+            return undefined
+          }
+          const current = Math.max(0, Math.min(visible.length - 1, active))
+          const next = (current + (key === 'ArrowDown' ? 1 : -1) + visible.length) % visible.length
+          scrollWritingOptionIntoList(ids.list, ids.option(next))
+          return gotLabelsMessage(LabelMessage.MovedLabelHighlight({ delta: key === 'ArrowDown' ? 1 : -1 }))
         }
         if (key === 'Enter') {
           return visible.length === 0 || repeat ? undefined : gotLabelsMessage(LabelMessage.ToggledActiveLabel())
@@ -210,8 +230,8 @@ export const LabelPicker = (h: H, options: { readonly detail: PullRequestDetail;
       { preventDefault: true },
     )
   return Dialog(h, {
-    key: LABEL_PICKER_DIALOG_ID,
-    props: { open: labels.open, id: LABEL_PICKER_DIALOG_ID, modal: false, topLayer: false },
+    key: ids.dialog,
+    props: { open: labels.open, id: ids.dialog, modal: false, topLayer: false },
     onEmit: {
       RequestedOpen: () => gotLabelsMessage(LabelMessage.OpenedLabelPicker()),
       RequestedClose: () => gotLabelsMessage(LabelMessage.ClosedLabelPicker()),
@@ -222,7 +242,7 @@ export const LabelPicker = (h: H, options: { readonly detail: PullRequestDetail;
         .class(styles.anchor)
         .children(
           kitDialog
-            .trigger(h.button.attr('id', LABEL_PICKER_BUTTON_ID))
+            .trigger(h.button.attr('id', ids.button))
             .attr('type', 'button')
             .attr('aria-label', 'Change labels')
             .class(`${buttonClasses.ghostXs} ${phoneTargets} ${styles.trigger}`)
@@ -237,7 +257,7 @@ export const LabelPicker = (h: H, options: { readonly detail: PullRequestDetail;
                     .popup(h.div.class(styles.sheet).attr('data-pr-labels-popover', ''))
                     .children(
                       kitDialog.initialFocus(input),
-                      CandidatesList(h, detail, labels),
+                      CandidatesList(h, detail, labels, ids),
                       labels.read._tag === 'Found' &&
                         labels.read.hasMore &&
                         h.p

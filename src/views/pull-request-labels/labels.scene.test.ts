@@ -1,7 +1,7 @@
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Locator } from '@effect/ui/testing'
 import { Dialog, DialogEvents } from '@effect/ui-kit'
-import { describe, expect, it } from '@effect/vitest'
+import { describe, expect, it, afterEach, vi } from '@effect/vitest'
 import { Effect, Schema } from 'effect'
 import type { LabelCandidatesOutput } from '../../contracts/pull-request-label-contracts.ts'
 import type { PullRequestLabelCandidate } from '../../domain/pull-request-labels.ts'
@@ -13,8 +13,12 @@ import { PullRequestDetailPanel, ReadPullRequestDetail, ReadPullRequestPanelPara
 import { gotLabelsMessage, PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
 import { LabelMessage } from './labels-state.ts'
-import { LABEL_CHANGE_DISABLED_REASON, LABEL_PICKER_DIALOG_ID } from './labels-view.ts'
+import { LABEL_CHANGE_DISABLED_REASON, labelPickerIdsOf } from './labels-view.ts'
 import { PullRequestTarget } from '../../domain/pull-request-target.ts'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 const ChangeLabelsArgs = Schema.Struct({
   pullRequest: PullRequestTarget,
@@ -24,6 +28,7 @@ const ChangeLabelsArgs = Schema.Struct({
 })
 
 const target = makePullRequestTarget(7)
+const pickerIds = labelPickerIdsOf(target)
 const detail = (overrides: PullRequestDetailOverrides = {}) =>
   makePullRequestDetail({ number: 7, title: 'Add the merge queue', labels: [{ name: 'bug', color: 'd73a4a' }], ...overrides })
 
@@ -57,7 +62,7 @@ const found = (labels: ReadonlyArray<PullRequestLabelCandidate> = candidates, ha
 
 const openPicker = (s: Scene, output: LabelCandidatesOutput = found()) => {
   const opened = s
-    .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedOpen({ triggerId: LABEL_PICKER_DIALOG_ID }))
+    .childEmit(Dialog, pickerIds.dialog, DialogEvents.RequestedOpen({ triggerId: pickerIds.dialog }))
     .expectExact(ReadPullRequestLabelCandidates.make({ pullRequest: target }))
   return opened.resolve(ReadPullRequestLabelCandidates, gotLabelsMessage(LabelMessage.LoadedLabelCandidates({ pullRequest: target, output })))
 }
@@ -80,7 +85,7 @@ describe('labels picker scene', () => {
     Effect.gen(function* () {
       const s = yield* sceneOf()
       const opened = s
-        .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedOpen({ triggerId: LABEL_PICKER_DIALOG_ID }))
+        .childEmit(Dialog, pickerIds.dialog, DialogEvents.RequestedOpen({ triggerId: pickerIds.dialog }))
         .expectExact(ReadPullRequestLabelCandidates.make({ pullRequest: target }))
       opened.expect(Locator.attr('data-pr-labels-loading')).toExist()
       const bars = opened.all(Locator.inside(Locator.attr('data-pr-labels-loading'), Locator.tag('span')))
@@ -98,6 +103,15 @@ describe('labels picker scene', () => {
         .toExist()
         .expect(Locator.inside(option('area/web'), HtmlLocator.role('img', { name: 'Applied', hidden: true })))
         .toBeAbsent()
+        .expect(Locator.attr('id', pickerIds.dialog))
+        .toExist()
+        .expect(button('Change labels'))
+        .toHaveAttribute('id', pickerIds.button)
+        .expect(Locator.attr('id', pickerIds.list))
+        .toExist()
+        .expect(option('bug'))
+        .toHaveAttribute('id', pickerIds.option(1))
+      expect(labelPickerIdsOf(makePullRequestTarget(8)).option(0)).not.toBe(pickerIds.option(0))
     }),
   )
 
@@ -116,7 +130,7 @@ describe('labels picker scene', () => {
 
       const unreadable = yield* sceneOf()
       unreadable
-        .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedOpen({ triggerId: LABEL_PICKER_DIALOG_ID }))
+        .childEmit(Dialog, pickerIds.dialog, DialogEvents.RequestedOpen({ triggerId: pickerIds.dialog }))
         .resolve(
           ReadPullRequestLabelCandidates,
           gotLabelsMessage(
@@ -139,7 +153,7 @@ describe('labels picker scene', () => {
   it.effect('searches names and descriptions ignoring accents and case, toggles rows while staying open, and toggles with Enter', () =>
     Effect.gen(function* () {
       const s = yield* sceneOf(detail({ labels: [] }))
-      const opened = s.childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedOpen({ triggerId: LABEL_PICKER_DIALOG_ID }))
+      const opened = s.childEmit(Dialog, pickerIds.dialog, DialogEvents.RequestedOpen({ triggerId: pickerIds.dialog }))
       opened.resolve(
         ReadPullRequestLabelCandidates,
         gotLabelsMessage(
@@ -193,7 +207,7 @@ describe('labels picker scene', () => {
       openPicker(pressedOutside)
       const outsideClosed = pressedOutside
         .click(option('area/web'))
-        .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedClose({ reason: 'outside-press' }))
+        .childEmit(Dialog, pickerIds.dialog, DialogEvents.RequestedClose({ reason: 'outside-press' }))
         .expect(popover)
         .toBeAbsent()
         .expectExact(ChangePullRequestLabels.make({ pullRequest: target, writeId: 1, ...outsideChange }))
@@ -219,7 +233,7 @@ describe('labels picker scene', () => {
     Effect.gen(function* () {
       const unchanged = yield* sceneOf()
       openPicker(unchanged)
-      unchanged.childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedClose({ reason: 'escape-key' }))
+      unchanged.childEmit(Dialog, pickerIds.dialog, DialogEvents.RequestedClose({ reason: 'escape-key' }))
       expect(unchanged.pending.some(entry => entry.command.name === 'pr-cockpit/ChangePullRequestLabels')).toBe(false)
 
       const changedElsewhere = yield* sceneOf()
@@ -233,7 +247,7 @@ describe('labels picker scene', () => {
             page: makeFoundDetailPage(detail({ labels: [] })),
           }),
         )
-        .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedClose({ reason: 'escape-key' }))
+        .childEmit(Dialog, pickerIds.dialog, DialogEvents.RequestedClose({ reason: 'escape-key' }))
       expect(changedElsewhere.pending.some(entry => entry.command.name === 'pr-cockpit/ChangePullRequestLabels')).toBe(false)
     }),
   )
@@ -279,13 +293,32 @@ describe('labels picker scene', () => {
     }),
   )
 
+  it.effect('keeps the highlighted label row in view on arrow keys', () =>
+    Effect.gen(function* () {
+      const list = {
+        scrollTop: 0,
+        getBoundingClientRect: () => ({ top: 100, bottom: 200, left: 0, right: 0, width: 100, height: 100, x: 0, y: 100, toJSON: () => ({}) }),
+      }
+      const row = {
+        getBoundingClientRect: () => ({ top: 210, bottom: 230, left: 0, right: 0, width: 100, height: 20, x: 0, y: 210, toJSON: () => ({}) }),
+      }
+      vi.stubGlobal('document', {
+        getElementById: (id: string) => (id === pickerIds.list ? list : id === pickerIds.option(1) ? row : null),
+      })
+      const s = yield* sceneOf()
+      openPicker(s)
+      s.keydown(searchbox(), 'ArrowDown')
+      expect(list.scrollTop).toBe(30)
+    }),
+  )
+
   it.effect('keeps the search text when the picker closes and reopens', () =>
     Effect.gen(function* () {
       const s = yield* sceneOf()
       const opened = openPicker(s)
       opened.type(searchbox(), 'WEB').keydown(searchbox(), 'Escape').expect(popover).toBeAbsent()
       const reopened = opened
-        .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedOpen({ triggerId: LABEL_PICKER_DIALOG_ID }))
+        .childEmit(Dialog, pickerIds.dialog, DialogEvents.RequestedOpen({ triggerId: pickerIds.dialog }))
         .expectExact(ReadPullRequestLabelCandidates.make({ pullRequest: target }))
         .expect(searchbox())
         .toHaveValue('WEB')
@@ -300,7 +333,7 @@ describe('labels picker scene', () => {
       openPicker(s)
       const closing = s.click(option('good first issue')).keydown(searchbox(), 'Escape')
       const reopened = closing
-        .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedOpen({ triggerId: LABEL_PICKER_DIALOG_ID }))
+        .childEmit(Dialog, pickerIds.dialog, DialogEvents.RequestedOpen({ triggerId: pickerIds.dialog }))
         .expectHas(ReadPullRequestLabelCandidates.make({ pullRequest: target }))
       reopened
         .expect(option('good first issue'))
@@ -338,7 +371,7 @@ describe('labels picker scene', () => {
       openPicker(s)
       const closing = s.click(option('good first issue')).keydown(searchbox(), 'Escape')
       const reopened = closing
-        .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedOpen({ triggerId: LABEL_PICKER_DIALOG_ID }))
+        .childEmit(Dialog, pickerIds.dialog, DialogEvents.RequestedOpen({ triggerId: pickerIds.dialog }))
         .resolve(ReadPullRequestLabelCandidates, gotLabelsMessage(LabelMessage.LoadedLabelCandidates({ pullRequest: target, output: found() })))
       reopened.expect(option('good first issue')).toHaveAttribute('aria-selected', 'true').click(option('good first issue')).keydown(searchbox(), 'Escape')
       expect(
@@ -436,7 +469,7 @@ describe('labels picker scene', () => {
       openPicker(s)
       const closing = s.click(option('bug')).keydown(searchbox(), 'Escape')
       const reopened = closing
-        .childEmit(Dialog, LABEL_PICKER_DIALOG_ID, DialogEvents.RequestedOpen({ triggerId: LABEL_PICKER_DIALOG_ID }))
+        .childEmit(Dialog, pickerIds.dialog, DialogEvents.RequestedOpen({ triggerId: pickerIds.dialog }))
         .resolve(ReadPullRequestLabelCandidates, gotLabelsMessage(LabelMessage.LoadedLabelCandidates({ pullRequest: target, output: found() })))
       reopened.expect(option('bug')).toHaveAttribute('aria-selected', 'true')
       const failed = reopened.resolve(

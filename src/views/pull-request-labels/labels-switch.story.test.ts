@@ -1,10 +1,9 @@
 import { Story } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
-import { Effect, Schema } from 'effect'
+import { Effect } from 'effect'
 import type { PullRequestLabelCandidate } from '../../domain/pull-request-labels.ts'
-import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import { makePullRequestDetail, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
-import { makeFoundChecksPage, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
+import { makeDetailOutcomePage, makeFoundChecksPage, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
 import { gotLabelsMessage, PullRequestDetailPanelMessage } from '../pull-request-detail/pull-request-detail-panel-message.ts'
 import { PullRequestDetailPanel, ReadPullRequestPanelParams } from '../pull-request-detail/pull-request-detail-panel.ts'
 import { writePullRequestPanelParams } from '../pull-request-detail/pull-request-panel-params.ts'
@@ -19,12 +18,6 @@ const candidates: ReadonlyArray<PullRequestLabelCandidate> = [
   { name: 'good first issue', color: '00ff00', description: null },
 ]
 const found = { _tag: 'Found' as const, labels: [...candidates], hasMore: false }
-const ChangeLabelsArgs = Schema.Struct({
-  pullRequest: PullRequestTarget,
-  writeId: Schema.Int,
-  add: Schema.Array(Schema.String),
-  remove: Schema.Array(Schema.String),
-})
 
 const storyWith = (pullRequest = detail()) =>
   Effect.gen(function* () {
@@ -41,7 +34,7 @@ const openPicker = (s: StoryScene) => {
 }
 
 describe('label choices on a moving or closing panel', () => {
-  it.effect('sends unsent choices to the pull request they were picked on when the panel shows another pull request', () =>
+  it.effect('drops unsent choices when the panel shows another pull request', () =>
     Effect.gen(function* () {
       const s = yield* storyWith()
       openPicker(s)
@@ -49,30 +42,17 @@ describe('label choices on a moving or closing panel', () => {
       expect(s.pending.some(entry => entry.command.name === 'pr-cockpit/ChangePullRequestLabels')).toBe(false)
 
       s.send(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(otherTarget) }))
-      const flushes = s.pending
-        .filter(entry => entry.command.name === 'pr-cockpit/ChangePullRequestLabels')
-        .map(entry => Schema.decodeUnknownSync(ChangeLabelsArgs)(entry.command.args))
-      expect(flushes).toEqual([{ pullRequest: target, writeId: 1, add: ['good first issue'], remove: [] }])
       expect(s.model.target?.number).toBe(8)
       expect(s.model.labels).toEqual(initialLabelsState)
+      expect(s.pending.some(entry => entry.command.name === 'pr-cockpit/ChangePullRequestLabels')).toBe(false)
 
       settleDetailReads(s, { detail: makeFoundDetailPage(detail(8)), checks: makeFoundChecksPage([]) })
-      s.resolve(
-        ChangePullRequestLabels,
-        gotLabelsMessage(
-          LabelMessage.SucceededChangeLabels({
-            pullRequest: target,
-            writeId: 1,
-            change: { add: ['good first issue'], remove: [] },
-            output: { _tag: 'Done' },
-          }),
-        ),
-      )
+      expect(s.pending.some(entry => entry.command.name === 'pr-cockpit/ChangePullRequestLabels')).toBe(false)
       expect(s.model.labels).toEqual(initialLabelsState)
     }),
   )
 
-  it.effect('sends unsent choices to the original pull request when the panel closes with the picker open', () =>
+  it.effect('drops unsent choices when the panel closes with the picker open', () =>
     Effect.gen(function* () {
       const s = yield* storyWith()
       openPicker(s)
@@ -80,17 +60,44 @@ describe('label choices on a moving or closing panel', () => {
       s.send(PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: {} }))
       expect(s.model.target).toBeNull()
       expect(s.model.labels).toEqual(initialLabelsState)
-      s.expectExact(ChangePullRequestLabels.make({ pullRequest: target, writeId: 1, add: ['good first issue'], remove: [] })).resolve(
+      s.expectNone()
+    }),
+  )
+
+  it.effect('settles a write answer even when the detail is signed out or not found', () =>
+    Effect.gen(function* () {
+      const s = yield* storyWith()
+      openPicker(s)
+      s.send(gotLabelsMessage(LabelMessage.ToggledLabel({ label: candidates[0]! })))
+      s.send(gotLabelsMessage(LabelMessage.ClosedLabelPicker())).expectHas(
+        ChangePullRequestLabels.make({ pullRequest: target, writeId: 1, add: ['bug'], remove: [] }),
+      )
+      s.send(
+        PullRequestDetailPanelMessage.SucceededReadPullRequestDetail({
+          pullRequest: target,
+          page: makeDetailOutcomePage({ _tag: 'NotFound', message: 'GitHub shows no pull request' }),
+        }),
+      )
+      expect(s.model.labels.overlay).toHaveLength(1)
+      s.resolve(
         ChangePullRequestLabels,
         gotLabelsMessage(
           LabelMessage.SucceededChangeLabels({
             pullRequest: target,
             writeId: 1,
-            change: { add: ['good first issue'], remove: [] },
-            output: { _tag: 'Done' },
+            change: { add: ['bug'], remove: [] },
+            output: { _tag: 'PartlyChanged', refused: [{ name: 'bug', change: 'add', message: 'Nope' }] },
           }),
         ),
       )
+      expect(s.model.labels.overlay).toEqual([])
+      expect(s.model.labels.failure).toEqual({
+        entries: [{ name: 'bug', change: 'add', uncertain: false, message: 'Nope' }],
+      })
+      const reads = s.pending.filter(entry => entry.command.name === 'pr-cockpit/ReadPullRequestDetail')
+      if (reads.length > 0) {
+        settleDetailReads(s, { detail: makeDetailOutcomePage({ _tag: 'NotFound', message: 'GitHub shows no pull request' }) })
+      }
     }),
   )
 })

@@ -394,7 +394,7 @@ const DescriptionSection = (h: H, detail: PullRequestDetail, pullRequest: PullRe
     ],
   })
 
-const LabelsSection = (h: H, detail: PullRequestDetail, labels: PullRequestLabelsState) => {
+const LabelsSection = (h: H, detail: PullRequestDetail, labels: PullRequestLabelsState, pullRequest: PullRequestTarget) => {
   const shown = shownLabelsOf(labels, detail.labels)
   return Section(h, {
     key: 'labels',
@@ -402,7 +402,10 @@ const LabelsSection = (h: H, detail: PullRequestDetail, labels: PullRequestLabel
     children: [
       h.div
         .class(styles.labelsRow)
-        .children(shown.length === 0 ? h.span.class(styles.quiet).children('None') : LabelChips(h, shown, shown.length), LabelPicker(h, { detail, labels })),
+        .children(
+          shown.length === 0 ? h.span.class(styles.quiet).children('None') : LabelChips(h, shown, shown.length),
+          LabelPicker(h, { detail, labels, pullRequest }),
+        ),
       LabelFailureNotice(h, labels.failure),
     ],
   })
@@ -585,7 +588,7 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
           allShown: context.review.allReviewersShown,
         }),
         DescriptionSection(h, detail, context.pullRequest),
-        LabelsSection(h, detail, options.labels),
+        LabelsSection(h, detail, options.labels, context.pullRequest),
         ChecksSection(h, options.checks),
         CommentsSection(h, detail),
       ]

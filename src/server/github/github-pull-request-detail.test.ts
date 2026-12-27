@@ -6,6 +6,7 @@ import { makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
 import { makeReplayingGitHubPort } from '../../testing/replaying-github-port.ts'
 import type { GraphqlReplay } from '../../testing/replaying-github-port.ts'
 import { GitHubAuthUnavailable, GitHubRequestFailed } from './github-port.ts'
+import { GITHUB_PULL_REQUEST_DETAIL_QUERY } from './github-pull-request-detail.ts'
 import { makeGitHubStrategy } from './github-strategy.ts'
 
 const host = ForgeHost.make('github.com')
@@ -102,6 +103,7 @@ describe('GitHubStrategy.pullRequestDetail', () => {
       const { calls } = yield* detailWith(repositoryAnswer(detailNode()))
 
       expect(calls).toEqual([{ operationName: 'PrCockpitPullRequestDetail', variables: { owner: 'octo-org', name: 'octo-repo', number: 7 } }])
+      expect(GITHUB_PULL_REQUEST_DETAIL_QUERY).toContain('labels(first: 100)')
     }),
   )
 

@@ -104,7 +104,7 @@ const writingListScrollbarHit = (listId: string, x: number, y: number): boolean 
   return x >= rect.right - gutter && x <= rect.right && y >= rect.top && y <= rect.bottom
 }
 
-const scrollWritingOptionIntoList = (listId: string, optionId: string): void => {
+export const scrollWritingOptionIntoList = (listId: string, optionId: string): void => {
   const document = globalThis.document
   if (document === undefined) {
     return

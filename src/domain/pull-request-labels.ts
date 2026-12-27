@@ -45,7 +45,6 @@ export const pullRequestLabelsChangeRefusal = (context: {
   readonly number: number
 }): string | null => (context.viewerMayLabel ? null : `Your ${context.forgeName} permissions do not let you change the labels of #${context.number}.`)
 
-/** Picks that differ from the host, keyed by candidate. Nothing is sent until the picker closes. */
 export type SelectionDraft<T> = ReadonlyMap<string, { readonly item: T; readonly selected: boolean }>
 
 export const emptySelection = <T>(): SelectionDraft<T> => new Map()
@@ -63,10 +62,6 @@ export const toggleSelection = <T>(draft: SelectionDraft<T>, key: string, item: 
   return next
 }
 
-/**
- * What to send on close, diffed against the host’s latest state rather than the state when the pick was made, so a
- * change on the host while the picker was open is neither resent nor undone.
- */
 export const selectionChanges = <T>(
   draft: SelectionDraft<T>,
   hostSelected: (key: string, item: T) => boolean,
@@ -107,7 +102,6 @@ const foldLatinLetter = (letter: string): string => {
   return SPECIAL_LATIN_FOLDS[base] ?? base
 }
 
-/** Lowercases and strips accents from Latin letters; other scripts keep their marks. */
 export const foldLabelSearchText = (text: string): string =>
   text
     .toLowerCase()
@@ -115,7 +109,6 @@ export const foldLabelSearchText = (text: string): string =>
     .replaceAll(/\p{Script=Latin}\p{M}*/gu, foldLatinLetter)
     .replaceAll('ς', 'σ')
 
-/** A label picker’s candidates a query matches by name or description, accents and case ignored, in host order. */
 export const matchingPullRequestLabels = <T extends { readonly name: string; readonly description: string | null }>(
   labels: ReadonlyArray<T>,
   query: string,

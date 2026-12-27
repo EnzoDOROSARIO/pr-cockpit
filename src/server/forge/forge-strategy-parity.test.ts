@@ -560,6 +560,50 @@ describe('the in-memory forge answers text edits as the GitHub strategy does', (
   }
 })
 
+describe('the in-memory forge answers label changes as the GitHub strategy does', () => {
+  const bug = { name: 'bug', color: 'd73a4a', description: null }
+  const change = { add: ['BUG', 'missing'], remove: ['old'] }
+
+  const gitHubChange = () =>
+    Effect.gen(function* () {
+      const port = makeReplayingGitHubPort({
+        viewer: 'ada',
+        answer: ({ operationName }) =>
+          operationName === 'PrCockpitLabelLookup'
+            ? { _tag: 'Answer', data: { repository: { label0: { name: 'bug' }, label1: null } } }
+            : { _tag: 'Failure', error: new GitHubRequestFailed({ host: target.host, status: null, message: `Unexpected query ${operationName}` }) },
+        answerRest: () => ({ _tag: 'Answer', body: {} }),
+      })
+      const strategy = yield* makeGitHubStrategy(port.port)
+      return yield* strategy.changeLabels(target, change)
+    })
+
+  const inMemoryChange = () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        details: [makePullRequestDetail({ number: 7, labels: [] })],
+        labelCandidates: [bug],
+      })
+      const result = yield* forge.strategy.changeLabels(target, change)
+      const detail = yield* forge.strategy.pullRequestDetail(target)
+      return { result, labels: detail.labels }
+    })
+
+  it.effect('sends and applies existing labels case-insensitively and refuses missing labels without creating them', () =>
+    Effect.gen(function* () {
+      const gitHub = yield* gitHubChange()
+      const inMemory = yield* inMemoryChange()
+      expect(gitHub).toEqual(inMemory.result)
+      expect(gitHub).toEqual({
+        _tag: 'PartlyChanged',
+        refused: [{ name: 'missing', change: 'add', message: 'this repository has no label named missing' }],
+      })
+      expect(inMemory.labels).toEqual([{ name: 'bug', color: 'd73a4a' }])
+    }),
+  )
+})
+
 describe('the in-memory forge answers filter options as the GitHub strategy does', () => {
   const visibleRepo = makeRepositoryRef()
   const hiddenRepo = makeRepositoryRef({ name: 'octo-hidden' })

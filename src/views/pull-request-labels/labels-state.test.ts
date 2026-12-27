@@ -31,7 +31,8 @@ const opened = () => {
 }
 
 const closedWith = (toggles: ReadonlyArray<PullRequestLabelCandidate>, host: ReadonlyArray<{ readonly name: string; readonly color: string }> = []) => {
-  let state = opened().state
+  let state = labelsAfter(initialLabelsState, LabelMessage.OpenedLabelPicker(), context(host)).state
+  state = labelsAfter(state, loaded(), context(host)).state
   for (const label of toggles) {
     state = labelsAfter(state, LabelMessage.ToggledLabel({ label }), context(host)).state
   }
@@ -39,6 +40,75 @@ const closedWith = (toggles: ReadonlyArray<PullRequestLabelCandidate>, host: Rea
 }
 
 describe('labels state', () => {
+  it('keeps the highlight on the same label when fresh candidates arrive and moves to the first row only when it is gone', () => {
+    const start = opened()
+    const moved = labelsAfter(start.state, LabelMessage.MovedLabelHighlight({ delta: 2 }), context())
+    expect(visibleLabelCandidatesOf(moved.state)[activeLabelIndexOf(moved.state)]?.name).toBe('good first issue')
+    const reordered = labelsAfter(moved.state, loaded([candidates[1]!, candidates[2]!, candidates[0]!]), context())
+    expect(visibleLabelCandidatesOf(reordered.state)[activeLabelIndexOf(reordered.state)]?.name).toBe('good first issue')
+    expect(activeLabelIndexOf(reordered.state)).toBe(1)
+    const gone = labelsAfter(moved.state, loaded([candidates[1]!, candidates[0]!]), context())
+    expect(activeLabelIndexOf(gone.state)).toBe(0)
+  })
+
+  it('clears refused notices when a later read shows the wanted state and when the picker opens again', () => {
+    const first = closedWith([candidates[1]!])
+    const refused = labelsAfter(
+      first.state,
+      LabelMessage.SucceededChangeLabels({
+        pullRequest: target,
+        writeId: 1,
+        change: first.change!,
+        output: { _tag: 'PartlyChanged', refused: [{ name: 'bug', change: 'add', message: 'Nope' }] },
+      }),
+      context([]),
+    )
+    expect(refused.state.failure).not.toBeNull()
+    expect(labelsAfterDetailRead(refused.state, [bug]).failure).toBeNull()
+    expect(labelsAfter(refused.state, LabelMessage.OpenedLabelPicker(), context([])).state.failure).toBeNull()
+
+    const removal = closedWith([candidates[1]!], [bug])
+    const removeRefused = labelsAfter(
+      removal.state,
+      LabelMessage.SucceededChangeLabels({
+        pullRequest: target,
+        writeId: 1,
+        change: removal.change!,
+        output: { _tag: 'PartlyChanged', refused: [{ name: 'bug', change: 'remove', message: 'Nope' }] },
+      }),
+      context([bug]),
+    )
+    expect(removeRefused.state.failure).not.toBeNull()
+    expect(labelsAfterDetailRead(removeRefused.state, [bug]).failure).not.toBeNull()
+    expect(labelsAfterDetailRead(removeRefused.state, []).failure).toBeNull()
+  })
+
+  it('keeps an unknown notice when the picker opens and clears it only when a read decides', () => {
+    const first = closedWith([candidates[1]!])
+    const unknown = labelsAfter(
+      first.state,
+      LabelMessage.SucceededChangeLabels({
+        pullRequest: target,
+        writeId: 1,
+        change: first.change!,
+        output: {
+          _tag: 'PartlyChanged',
+          refused: [{ name: 'bug', change: 'add', message: 'GitHub did not confirm putting bug on; it may have happened.', unknown: true }],
+        },
+      }),
+      context([]),
+    )
+    const failedRead = labelsAfter(
+      unknown.state,
+      LabelMessage.FailedReadLabelCandidates({ pullRequest: target, message: 'offline' }),
+      context([]),
+    )
+    const opened = labelsAfter(failedRead.state, LabelMessage.OpenedLabelPicker(), context([]))
+    expect(opened.state.failure).toEqual(unknown.state.failure)
+    expect(shownLabelsOf(opened.state, []).map(label => label.name)).toEqual(['bug'])
+    expect(labelsAfterDetailRead(opened.state, [bug]).failure).toBeNull()
+  })
+
   it('searches names and descriptions ignoring accents and case, moves with arrows and toggles the active row with Enter', () => {
     const start = opened()
     expect(visibleLabelCandidatesOf(start.state).map(label => label.name)).toEqual(['area/web', 'bug', 'good first issue'])

@@ -91,8 +91,11 @@ import { GITHUB_PULL_REQUEST_DETAIL_QUERY, GitHubPullRequestDetailData, toPullRe
 import {
   GITHUB_LABEL_CANDIDATES_QUERY,
   GitHubLabelCandidatesData,
+  GitHubLabelLookupData,
   gitHubAddLabelsRequest,
+  gitHubLabelLookupRequest,
   gitHubRemoveLabelRequest,
+  labelLookupOf,
   toPullRequestLabelCandidates,
 } from './github-pull-request-labels.ts'
 import {
@@ -227,6 +230,7 @@ const decodeAuthorOptionsData = Schema.decodeUnknownEffect(GitHubAuthorOptionsDa
 const decodeLabelOptionsData = Schema.decodeUnknownEffect(GitHubLabelOptionsData)
 const decodeDetailData = Schema.decodeUnknownEffect(GitHubPullRequestDetailData)
 const decodeLabelCandidatesData = Schema.decodeUnknownEffect(GitHubLabelCandidatesData)
+const decodeLabelLookupData = Schema.decodeUnknownEffect(GitHubLabelLookupData)
 const decodeChecksData = Schema.decodeUnknownEffect(GitHubPullRequestChecksData)
 const decodeFilesPage = Schema.decodeUnknownEffect(GitHubPullRequestFilesPage)
 const decodeForkParentData = Schema.decodeUnknownEffect(GitHubForkParentData)
@@ -265,6 +269,12 @@ interface RenderedImages {
 
 const unconfirmedMessage = (pullRequest: PullRequestTarget, lost: string, error: GitHubPortError) =>
   `GitHub did not confirm ${lost} ${pullRequest.repository}#${pullRequest.number}, which may have happened: ${error.message}. Read the pull request again before you retry.`
+
+const labelFailureMessage = (error: GitHubPortError): string => (error._tag === 'GitHubRequestFailed' ? (error.refusal ?? error.message) : error.message)
+const signInFailure = (error: GitHubPortError): boolean =>
+  error._tag === 'GitHubAuthUnavailable' || (error._tag === 'GitHubRequestFailed' && error.status === 401)
+const unknownRestFailure = (error: GitHubPortError): boolean =>
+  error._tag === 'GitHubRequestFailed' && (error.status === null || error.status >= 500 || (error.status >= 200 && error.status < 300))
 
 const noImageDownload: DownloadGitHubImage = () => Effect.succeed({ _tag: 'Refused', reason: 'network', status: null })
 
@@ -489,52 +499,91 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
     return toPullRequestLabelCandidates(repository)
   })
 
+  const signInError = (error: GitHubPortError): ForgeError =>
+    error._tag === 'GitHubAuthUnavailable'
+      ? toForgeError(error)
+      : new ForgeSignInRequired({ host, reason: 'signed-out', message: labelFailureMessage(error), hint: signInHint })
+
   const changeLabels = Effect.fn('GitHubStrategy.changeLabels')(function* (
     pullRequest: PullRequestTarget,
     change: { readonly add: ReadonlyArray<string>; readonly remove: ReadonlyArray<string> },
   ) {
+    const { owner, name: repositoryName } = repositoryOfTarget(pullRequest)
     const refused: Array<LabelChangeRefusal> = []
+    let landed = false
     let missingPullRequestMessage: string | null = null
-    let authFailure: GitHubPortError | null = null
     if (change.add.length > 0) {
-      const sent = yield* Effect.result(port.rest(gitHubAddLabelsRequest(pullRequest, change.add)))
-      if (sent._tag === 'Failure') {
-        const error = sent.failure
-        if (error._tag === 'GitHubAuthUnavailable') {
-          authFailure = error
-        } else if (error.status === 404) {
-          missingPullRequestMessage = error.refusal ?? error.message
-        } else if (error.status === null || error.status >= 500) {
-          for (const name of change.add) {
-            refused.push({
-              name,
-              change: 'add',
-              message: unconfirmedMessage(pullRequest, `putting ${name} on`, error),
-              unknown: true,
-            })
-          }
+      const lookup = gitHubLabelLookupRequest(owner, repositoryName, change.add)
+      const lookupResponse = yield* runReadQuery(lookup.query, lookup.variables)
+      const lookupData = yield* decodeLabelLookupData(lookupResponse.data).pipe(
+        Effect.mapError(error => unreadableAnswer('labels', lookupResponse, error.message)),
+      )
+      if (lookupData.repository === null) {
+        return yield* missingPullRequest(pullRequest, lookupResponse)
+      }
+      if (lookupResponse.errors.length > 0) {
+        return yield* unreadableAnswer('labels', lookupResponse, lookupResponse.errors[0]?.message ?? 'label lookup failed')
+      }
+      const { existing, missing } = labelLookupOf(lookupData.repository, change.add)
+      for (const label of missing) {
+        refused.push({ name: label, change: 'add', message: `this repository has no label named ${label}` })
+      }
+      if (existing.length > 0) {
+        const sent = yield* Effect.result(port.rest(gitHubAddLabelsRequest(pullRequest, existing)))
+        if (sent._tag === 'Success') {
+          landed = true
         } else {
-          const message = error.refusal ?? error.message
-          for (const name of change.add) {
-            refused.push({ name, change: 'add', message })
+          const error = sent.failure
+          if (signInFailure(error)) {
+            return yield* signInError(error)
+          }
+          if (error._tag === 'GitHubRequestFailed' && error.status === 404) {
+            missingPullRequestMessage = labelFailureMessage(error)
+            for (const name of existing) {
+              refused.push({ name, change: 'add', message: labelFailureMessage(error) })
+            }
+          } else if (unknownRestFailure(error)) {
+            for (const name of existing) {
+              refused.push({
+                name,
+                change: 'add',
+                message: unconfirmedMessage(pullRequest, `putting ${name} on`, error),
+                unknown: true,
+              })
+            }
+          } else {
+            const message = labelFailureMessage(error)
+            for (const name of existing) {
+              refused.push({ name, change: 'add', message })
+            }
           }
         }
       }
     }
+    let stoppedSignInMessage: string | null = null
     for (const name of change.remove) {
+      if (stoppedSignInMessage !== null) {
+        refused.push({ name, change: 'remove', message: stoppedSignInMessage })
+        continue
+      }
       const sent = yield* Effect.result(port.rest(gitHubRemoveLabelRequest(pullRequest, name)))
       if (sent._tag === 'Success') {
+        landed = true
         continue
       }
       const error = sent.failure
-      if (error._tag === 'GitHubAuthUnavailable') {
-        authFailure ??= error
+      if (signInFailure(error)) {
+        if (!landed && !refused.some(entry => entry.unknown === true)) {
+          return yield* signInError(error)
+        }
+        stoppedSignInMessage = labelFailureMessage(error)
+        refused.push({ name, change: 'remove', message: stoppedSignInMessage })
         continue
       }
-      if (error.status === 404) {
+      if (error._tag === 'GitHubRequestFailed' && error.status === 404) {
         continue
       }
-      if (error.status === null || error.status >= 500) {
+      if (unknownRestFailure(error)) {
         refused.push({
           name,
           change: 'remove',
@@ -543,16 +592,13 @@ export const makeGitHubStrategy = Effect.fnUntraced(function* (port: GitHubPort,
         })
         continue
       }
-      refused.push({ name, change: 'remove', message: error.refusal ?? error.message })
+      refused.push({ name, change: 'remove', message: labelFailureMessage(error) })
     }
-    if (missingPullRequestMessage !== null) {
+    if (missingPullRequestMessage !== null && !landed && !refused.some(entry => entry.unknown === true)) {
       return yield* new ForgePullRequestNotFound({
         pullRequest,
         message: `GitHub shows no pull request ${host}/${pullRequest.repository}#${pullRequest.number}: ${missingPullRequestMessage}`,
       })
-    }
-    if (authFailure !== null) {
-      return yield* toForgeError(authFailure)
     }
     return refused.length === 0 ? ({ _tag: 'Done' } satisfies ChangeLabelsResult) : ({ _tag: 'PartlyChanged', refused } satisfies ChangeLabelsResult)
   })

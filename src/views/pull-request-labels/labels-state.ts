@@ -27,7 +27,6 @@ export const LabelSelectionEntry = Schema.Struct({
 })
 export type LabelSelectionEntry = typeof LabelSelectionEntry.Type
 
-/** A change this list shows in place of the host’s label until the write settles or a read decides it. */
 export const LabelOverlayEntry = Schema.Struct({
   name: Schema.String,
   color: Schema.String,
@@ -127,7 +126,6 @@ export const activeLabelIndexOf = (state: PullRequestLabelsState): number => {
   return Math.max(0, Math.min(visible.length - 1, state.active))
 }
 
-/** The labels this list shows: the host’s labels with the pending, accepted and unknown writes applied. */
 export const shownLabelsOf = (state: Pick<PullRequestLabelsState, 'overlay'>, hostLabels: ReadonlyArray<PullRequestLabel>): ReadonlyArray<PullRequestLabel> => {
   if (state.overlay.length === 0) {
     return hostLabels
@@ -313,22 +311,17 @@ const settleFailedChange = (state: PullRequestLabelsState, message: Extract<Labe
   return { ...state, overlay, failure }
 }
 
-/**
- * A fresh read of the pull request decisions what an unconfirmed write did and ends accepted overlays. Pending writes
- * stay until their own answer comes.
- */
 export const labelsAfterDetailRead = (state: PullRequestLabelsState, hostLabels: ReadonlyArray<PullRequestLabel>): PullRequestLabelsState => {
-  if (!state.overlay.some(entry => entry.status !== 'Pending')) {
-    return state
-  }
   const hostNames = new Set(hostLabels.map(label => label.name))
   const overlay: Array<LabelOverlayEntry> = []
   let failure = state.failure
+  let changed = false
   for (const entry of state.overlay) {
     if (entry.status === 'Pending') {
       overlay.push(entry)
       continue
     }
+    changed = true
     if (entry.status === 'Accepted') {
       continue
     }
@@ -346,7 +339,14 @@ export const labelsAfterDetailRead = (state: PullRequestLabelsState, hostLabels:
       ),
     ])
   }
-  return { ...state, overlay, failure }
+  if (failure !== null) {
+    const entries = failure.entries.filter(entry => hostNames.has(entry.name) !== (entry.change === 'add'))
+    if (entries.length !== failure.entries.length) {
+      changed = true
+      failure = entries.length === 0 ? null : { entries }
+    }
+  }
+  return changed ? { ...state, overlay, failure } : state
 }
 
 export const labelsAfter = (state: PullRequestLabelsState, message: LabelMessage, context: LabelsContext): LabelsStep => {
@@ -357,7 +357,14 @@ export const labelsAfter = (state: PullRequestLabelsState, message: LabelMessage
         return unchanged(state)
       }
       return {
-        state: { ...state, open: true, active: 0, read: state.read._tag === 'Found' ? state.read : { _tag: 'Reading' }, draft: [] },
+        state: {
+          ...state,
+          open: true,
+          active: 0,
+          read: state.read._tag === 'Found' ? state.read : { _tag: 'Reading' },
+          draft: [],
+          failure: failuresWithout(state.failure, entry => !entry.uncertain),
+        },
         readCandidates: true,
         change: null,
         writeId: null,
@@ -454,11 +461,20 @@ export const labelsAfter = (state: PullRequestLabelsState, message: LabelMessage
       if (!concernsTarget(message.pullRequest)) {
         return unchanged(state)
       }
+      const highlighted = visibleLabelCandidatesOf(state)[activeLabelIndexOf(state)]?.name
       const read: LabelCandidatesRead =
         message.output._tag === 'Found'
           ? { _tag: 'Found', labels: message.output.labels, hasMore: message.output.hasMore }
           : { _tag: 'Failed', message: failureDetailOf(message.output) }
-      return { ...unchanged(state), state: { ...state, read, active: 0 } }
+      const visibleAfter = message.output._tag === 'Found' ? matchingPullRequestLabels(message.output.labels, state.query) : []
+      const active =
+        highlighted === undefined
+          ? 0
+          : Math.max(
+              0,
+              visibleAfter.findIndex(label => label.name === highlighted),
+            )
+      return { ...unchanged(state), state: { ...state, read, active } }
     }
     case 'FailedReadLabelCandidates': {
       if (!concernsTarget(message.pullRequest)) {

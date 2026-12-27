@@ -58,6 +58,15 @@ const failure = (status: number | null, message: string, refusal?: string): Rest
   }),
 })
 
+const lookupAnswer = (labels: ReadonlyArray<{ readonly name: string } | null>): GraphqlReplay => ({
+  _tag: 'Answer',
+  data: {
+    repository: Object.fromEntries(labels.map((node, index) => [`label${index}`, node])),
+  },
+})
+
+const foundLabels = (...names: Array<string>) => lookupAnswer(names.map(name => ({ name })))
+
 describe('GitHubStrategy.labelCandidates', () => {
   it.effect('asks for the first 100 repository labels sorted by name and the pull request’s applied labels', () =>
     Effect.gen(function* () {
@@ -161,12 +170,16 @@ describe('GitHubStrategy.labelCandidates', () => {
 describe('GitHubStrategy.changeLabels', () => {
   it.effect('adds labels together first, then takes each label off one at a time with its name encoded', () =>
     Effect.gen(function* () {
-      const { strategy, port } = yield* replaying([], () => ({ _tag: 'Answer', body: {} }))
+      const { strategy, port } = yield* replaying([foundLabels('good first issue', 'area/web', '🎉 ship')], () => ({ _tag: 'Answer', body: {} }))
       const change: PullRequestLabelsChange = {
         add: ['good first issue', 'area/web', '🎉 ship'],
         remove: ['area/web', '🎉 party'],
       }
       expect(yield* strategy.changeLabels(target, change)).toEqual({ _tag: 'Done' })
+      expect(port.graphqlCalls()[0]).toEqual({
+        operationName: 'PrCockpitLabelLookup',
+        variables: { owner: 'octo-org', name: 'octo-repo', label0: 'good first issue', label1: 'area/web', label2: '🎉 ship' },
+      })
       expect(port.restCalls()).toEqual([
         {
           method: 'POST',
@@ -196,7 +209,7 @@ describe('GitHubStrategy.changeLabels', () => {
         [403, 'Forbidden', 'ada may not change labels'],
         [422, 'Unprocessable', 'Validation Failed'],
       ] as const) {
-        const { strategy, port } = yield* replaying([], (path, method) =>
+        const { strategy, port } = yield* replaying([foundLabels('bug', 'docs')], (path, method) =>
           method === 'POST' ? failure(status, message, refusal) : { _tag: 'Answer', body: {} },
         )
         expect(yield* strategy.changeLabels(target, { add: ['bug', 'docs'], remove: ['old'] })).toEqual({
@@ -216,7 +229,9 @@ describe('GitHubStrategy.changeLabels', () => {
 
   it.effect('says an addition with a lost answer is unknown for each added label, continues removals, and loses no removal after a 429 or 5xx', () =>
     Effect.gen(function* () {
-      const lostAdd = yield* replaying([], (path, method) => (method === 'POST' ? failure(503, 'Service Unavailable') : { _tag: 'Answer', body: {} }))
+      const lostAdd = yield* replaying([foundLabels('bug')], (path, method) =>
+        method === 'POST' ? failure(503, 'Service Unavailable') : { _tag: 'Answer', body: {} },
+      )
       expect(yield* lostAdd.strategy.changeLabels(target, { add: ['bug'], remove: ['old'] })).toEqual({
         _tag: 'PartlyChanged',
         refused: [
@@ -273,14 +288,14 @@ describe('GitHubStrategy.changeLabels', () => {
 
   it.effect('still reports a missing pull request found while adding', () =>
     Effect.gen(function* () {
-      const missing = yield* replaying([], () => failure(404, 'Not Found'))
+      const missing = yield* replaying([foundLabels('bug')], () => failure(404, 'Not Found'))
       expect((yield* Effect.flip(missing.strategy.changeLabels(target, { add: ['bug'], remove: [] })))._tag).toBe('ForgePullRequestNotFound')
     }),
   )
 
   it.effect('keeps the other changes of the batch when one removal is refused', () =>
     Effect.gen(function* () {
-      const { strategy } = yield* replaying([], (path, method) =>
+      const { strategy } = yield* replaying([foundLabels('bug')], (path, method) =>
         method === 'DELETE' && path.endsWith('locked') ? failure(403, 'Forbidden', 'Label is locked') : { _tag: 'Answer', body: {} },
       )
       const result = yield* strategy.changeLabels(target, { add: ['bug'], remove: ['locked', 'gone'] })
@@ -288,6 +303,135 @@ describe('GitHubStrategy.changeLabels', () => {
         _tag: 'PartlyChanged',
         refused: [{ name: 'locked', change: 'remove', message: 'Label is locked' }],
       })
+    }),
+  )
+
+  it.effect('asks GitHub which added labels exist, sends only those, refuses missing names case-insensitively, and sends nothing when that read fails', () =>
+    Effect.gen(function* () {
+      const { strategy, port } = yield* replaying([lookupAnswer([{ name: 'Bug' }, null])], () => ({ _tag: 'Answer', body: {} }))
+      expect(yield* strategy.changeLabels(target, { add: ['BUG', 'missing'], remove: [] })).toEqual({
+        _tag: 'PartlyChanged',
+        refused: [{ name: 'missing', change: 'add', message: 'this repository has no label named missing' }],
+      })
+      expect(port.restCalls()).toEqual([{ method: 'POST', path: '/repos/octo-org/octo-repo/issues/7/labels', body: { labels: ['BUG'] } }])
+
+      const noneExist = yield* replaying([lookupAnswer([null])], () => ({ _tag: 'Answer', body: {} }))
+      expect(yield* noneExist.strategy.changeLabels(target, { add: ['missing'], remove: [] })).toEqual({
+        _tag: 'PartlyChanged',
+        refused: [{ name: 'missing', change: 'add', message: 'this repository has no label named missing' }],
+      })
+      expect(noneExist.port.restCalls()).toEqual([])
+
+      const readFails = yield* replaying([{ _tag: 'Failure', error: new GitHubRequestFailed({ host, status: null, message: 'offline' }) }], () => ({
+        _tag: 'Answer',
+        body: {},
+      }))
+      expect((yield* Effect.flip(readFails.strategy.changeLabels(target, { add: ['bug'], remove: ['old'] })))._tag).toBe('ForgeRequestFailed')
+      expect(readFails.port.restCalls()).toEqual([])
+    }),
+  )
+
+  it.effect(
+    'names only the labels that did not land when sign-in fails after writes landed, stops sending, and keeps whole-call sign-in failures only when nothing landed',
+    () =>
+      Effect.gen(function* () {
+        const signedOut = yield* replaying([foundLabels('bug')], (path, method) =>
+          method === 'DELETE' && path.endsWith('second') ? failure(401, 'Unauthorized', 'ada signed out') : { _tag: 'Answer', body: {} },
+        )
+        expect(yield* signedOut.strategy.changeLabels(target, { add: ['bug'], remove: ['first', 'second', 'third'] })).toEqual({
+          _tag: 'PartlyChanged',
+          refused: [
+            { name: 'second', change: 'remove', message: 'ada signed out' },
+            { name: 'third', change: 'remove', message: 'ada signed out' },
+          ],
+        })
+        expect(signedOut.port.restCalls().map(call => call.path)).toEqual([
+          '/repos/octo-org/octo-repo/issues/7/labels',
+          '/repos/octo-org/octo-repo/issues/7/labels/first',
+          '/repos/octo-org/octo-repo/issues/7/labels/second',
+        ])
+
+        const unavailable = yield* replaying([foundLabels('bug')], (path, method) =>
+          method === 'DELETE' && path.endsWith('second')
+            ? { _tag: 'Failure', error: new GitHubAuthUnavailable({ host, reason: 'signed-out', message: 'session ended' }) }
+            : { _tag: 'Answer', body: {} },
+        )
+        expect(yield* unavailable.strategy.changeLabels(target, { add: ['bug'], remove: ['first', 'second', 'third'] })).toEqual({
+          _tag: 'PartlyChanged',
+          refused: [
+            { name: 'second', change: 'remove', message: 'session ended' },
+            { name: 'third', change: 'remove', message: 'session ended' },
+          ],
+        })
+        expect(unavailable.port.restCalls().map(call => call.path)).toEqual([
+          '/repos/octo-org/octo-repo/issues/7/labels',
+          '/repos/octo-org/octo-repo/issues/7/labels/first',
+          '/repos/octo-org/octo-repo/issues/7/labels/second',
+        ])
+
+        const nothingLanded = yield* replaying([], () => ({
+          _tag: 'Failure',
+          error: new GitHubAuthUnavailable({ host, reason: 'signed-out', message: 'session ended' }),
+        }))
+        expect((yield* Effect.flip(nothingLanded.strategy.changeLabels(target, { add: [], remove: ['first'] })))._tag).toBe('ForgeSignInRequired')
+
+        const missingWithLandingRemoval = yield* replaying([foundLabels('bug')], (path, method) =>
+          method === 'POST' ? failure(404, 'Not Found') : { _tag: 'Answer', body: {} },
+        )
+        expect(yield* missingWithLandingRemoval.strategy.changeLabels(target, { add: ['bug'], remove: ['old'] })).toEqual({
+          _tag: 'PartlyChanged',
+          refused: [{ name: 'bug', change: 'add', message: 'Not Found' }],
+        })
+      }),
+  )
+
+  it.effect('keeps unknown additions when a later removal loses sign-in or the pull request is not found', () =>
+    Effect.gen(function* () {
+      const signedOut = yield* replaying([foundLabels('bug')], (path, method) => {
+        if (method === 'POST') {
+          return failure(503, 'Service Unavailable')
+        }
+        return failure(401, 'Unauthorized', 'ada signed out')
+      })
+      expect(yield* signedOut.strategy.changeLabels(target, { add: ['bug'], remove: ['old'] })).toEqual({
+        _tag: 'PartlyChanged',
+        refused: [
+          { name: 'bug', change: 'add', message: expect.stringContaining('putting bug on'), unknown: true },
+          { name: 'old', change: 'remove', message: 'ada signed out' },
+        ],
+      })
+
+      const notFound = yield* replaying([foundLabels('bug')], (path, method) => {
+        if (method === 'POST') {
+          return failure(503, 'Service Unavailable')
+        }
+        return failure(404, 'Not Found')
+      })
+      expect(yield* notFound.strategy.changeLabels(target, { add: ['bug'], remove: ['old'] })).toEqual({
+        _tag: 'PartlyChanged',
+        refused: [{ name: 'bug', change: 'add', message: expect.stringContaining('putting bug on'), unknown: true }],
+      })
+    }),
+  )
+
+  it.effect('treats a 2xx answer that cannot be read as unknown for additions and removals', () =>
+    Effect.gen(function* () {
+      const unreadable = failure(200, 'GitHub answer unreadable: POST /labels is not JSON')
+      const add = yield* replaying([foundLabels('bug')], (path, method) => (method === 'POST' ? unreadable : { _tag: 'Answer', body: {} }))
+      expect(yield* add.strategy.changeLabels(target, { add: ['bug'], remove: [] })).toEqual({
+        _tag: 'PartlyChanged',
+        refused: [{ name: 'bug', change: 'add', message: expect.stringContaining('putting bug on'), unknown: true }],
+      })
+
+      const remove = yield* replaying([], (path, method) => (method === 'DELETE' && path.endsWith('first') ? unreadable : { _tag: 'Answer', body: {} }))
+      expect(yield* remove.strategy.changeLabels(target, { add: [], remove: ['first', 'second'] })).toEqual({
+        _tag: 'PartlyChanged',
+        refused: [{ name: 'first', change: 'remove', message: expect.stringContaining('taking first off'), unknown: true }],
+      })
+      expect(remove.port.restCalls().map(call => call.path)).toEqual([
+        '/repos/octo-org/octo-repo/issues/7/labels/first',
+        '/repos/octo-org/octo-repo/issues/7/labels/second',
+      ])
     }),
   )
 })
