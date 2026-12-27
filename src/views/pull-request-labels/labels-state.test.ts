@@ -98,11 +98,7 @@ describe('labels state', () => {
       }),
       context([]),
     )
-    const failedRead = labelsAfter(
-      unknown.state,
-      LabelMessage.FailedReadLabelCandidates({ pullRequest: target, message: 'offline' }),
-      context([]),
-    )
+    const failedRead = labelsAfter(unknown.state, LabelMessage.FailedReadLabelCandidates({ pullRequest: target, message: 'offline' }), context([]))
     const opened = labelsAfter(failedRead.state, LabelMessage.OpenedLabelPicker(), context([]))
     expect(opened.state.failure).toEqual(unknown.state.failure)
     expect(shownLabelsOf(opened.state, []).map(label => label.name)).toEqual(['bug'])

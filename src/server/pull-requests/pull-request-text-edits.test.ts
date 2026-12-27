@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { Effect, Fiber, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Stream } from 'effect'
 import { prCockpitPullRequestsEditText } from '../../contracts/pull-request-text-edit-contract.ts'
 import { prCockpitViewExposures } from '../../exposures.ts'
 import { ForgeHost } from '../../domain/forge-repository.ts'
@@ -142,6 +142,124 @@ describe('PullRequestTextEdits.edit', () => {
       })
 
       expect(outcome).toMatchObject({ _tag: 'UnsupportedHost', host: 'git.example.com' })
+    }),
+  )
+
+  it.effect('finishes the edit and announces it when the caller is interrupted after the write starts', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        forgeName: 'GitHub',
+        details: [makePullRequestDetail({ number: 7, title: 'Add the merge queue', body: 'Line one\r\nLine two', headSha: head })],
+      })
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const edit = { _tag: 'Title' as const, title: 'Add the merge queue (fixed)', expectedTitle: 'Add the merge queue' }
+      const wrapped = {
+        ...forge,
+        strategy: {
+          ...forge.strategy,
+          editPullRequestText: (
+            pullRequest: Parameters<typeof forge.strategy.editPullRequestText>[0],
+            asked: Parameters<typeof forge.strategy.editPullRequestText>[1],
+          ) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(started, undefined)
+              yield* Deferred.await(release)
+              return yield* forge.strategy.editPullRequestText(pullRequest, asked)
+            }),
+        },
+      }
+      const server = yield* makeThreadLinksTestServer({ threads: [], origins: {}, forges: [wrapped] })
+      const signals = yield* server.refetchSignals.signals.pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
+      yield* Effect.yieldNow
+      const caller = yield* Effect.forkChild(server.textEdits.edit({ pullRequest: target, edit }))
+      yield* Deferred.await(started)
+      yield* Fiber.interrupt(caller)
+      yield* Deferred.succeed(release, undefined)
+      const announced = yield* Fiber.join(signals).pipe(Effect.timeout('2 seconds'))
+      expect(announced).toMatchObject([{ reason: 'invalidated', pullRequest: target }])
+      expect(forge.textEdits()).toEqual([{ pullRequest: target, edit }])
+      const detail = yield* forge.strategy.pullRequestDetail(target)
+      expect(detail.title).toBe('Add the merge queue (fixed)')
+    }),
+  )
+
+  it.effect('finishes the edit and announces it when the caller is interrupted during the fresh read before it', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        forgeName: 'GitHub',
+        details: [makePullRequestDetail({ number: 7, title: 'Add the merge queue', body: 'Line one\r\nLine two', headSha: head })],
+      })
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const edit = { _tag: 'Title' as const, title: 'New title', expectedTitle: 'Add the merge queue' }
+      const wrapped = {
+        ...forge,
+        strategy: {
+          ...forge.strategy,
+          pullRequestDetail: (pullRequest: Parameters<typeof forge.strategy.pullRequestDetail>[0]) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(started, undefined)
+              yield* Deferred.await(release)
+              return yield* forge.strategy.pullRequestDetail(pullRequest)
+            }),
+        },
+      }
+      const server = yield* makeThreadLinksTestServer({ threads: [], origins: {}, forges: [wrapped] })
+      const signals = yield* server.refetchSignals.signals.pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
+      yield* Effect.yieldNow
+      const caller = yield* Effect.forkChild(server.textEdits.edit({ pullRequest: target, edit }))
+      yield* Deferred.await(started)
+      yield* Fiber.interrupt(caller)
+      yield* Deferred.succeed(release, undefined)
+      const announced = yield* Fiber.join(signals).pipe(Effect.timeout('2 seconds'))
+      expect(announced).toMatchObject([{ reason: 'invalidated', pullRequest: target }])
+      expect(forge.textEdits()).toEqual([{ pullRequest: target, edit }])
+      const detail = yield* forge.strategy.pullRequestDetail(target)
+      expect(detail.title).toBe('New title')
+    }),
+  )
+
+  it.effect('writes nothing when the changed-on-forge check refuses after the caller left', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        forgeName: 'GitHub',
+        details: [makePullRequestDetail({ number: 7, title: 'Add the merge queue', body: 'Line one\r\nLine two', headSha: head })],
+      })
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const wrapped = {
+        ...forge,
+        strategy: {
+          ...forge.strategy,
+          pullRequestDetail: (pullRequest: Parameters<typeof forge.strategy.pullRequestDetail>[0]) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(started, undefined)
+              yield* Deferred.await(release)
+              return yield* forge.strategy.pullRequestDetail(pullRequest)
+            }),
+        },
+      }
+      const server = yield* makeThreadLinksTestServer({ threads: [], origins: {}, forges: [wrapped] })
+      const signals = yield* server.refetchSignals.signals.pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
+      yield* Effect.yieldNow
+      const caller = yield* Effect.forkChild(
+        server.textEdits.edit({
+          pullRequest: target,
+          edit: { _tag: 'Title', title: 'New title', expectedTitle: 'Old title' },
+        }),
+      )
+      yield* Deferred.await(started)
+      yield* Fiber.interrupt(caller)
+      yield* Deferred.succeed(release, undefined)
+      const announced = yield* Fiber.join(signals).pipe(Effect.timeout('2 seconds'))
+      expect(announced).toMatchObject([{ reason: 'invalidated', pullRequest: target }])
+      expect(forge.textEdits()).toEqual([])
+      const detail = yield* forge.strategy.pullRequestDetail(target)
+      expect(detail.title).toBe('Add the merge queue')
     }),
   )
 })

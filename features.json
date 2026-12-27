@@ -6146,13 +6146,28 @@
           "kind": "story",
           "file": "src/views/pull-request-detail/pull-request-title-edit.story.test.ts",
           "test": "keeps a save identity unique across leaving and returning to a pull request"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-text-edits.test.ts",
+          "test": "finishes the edit and announces it when the caller is interrupted after the write starts"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-text-edits.test.ts",
+          "test": "finishes the edit and announces it when the caller is interrupted during the fresh read before it"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-text-edits.test.ts",
+          "test": "writes nothing when the changed-on-forge check refuses after the caller left"
         }
       ]
     },
     {
       "id": "change-pull-request-labels",
       "title": "Change the labels of a pull request",
-      "summary": "The Labels part of a pull request’s summary shows its chips or None and a Change labels trigger with the tag icon; without triage access or write on the repository the trigger is aria-disabled with the tooltip Changing labels needs triage access on this repository. The label picker lists the repository’s first 100 labels sorted by name, with applied labels missing from that page first so they stay removable, with spaces, slashes and emoji kept; it offers search across names and descriptions ignoring accents, case and the Latin folds NFKD leaves whole, rows with colour dot, name, description and an Applied mark, a four-row loading skeleton, empty, no-match, unreadable and truncated states, and toggles a draft without closing while keeping the search text across closes, so arrow keys move the highlight, Enter toggles it and Escape or a press outside closes the picker without stealing search focus on a row press. On close only the differences from what the pull request shows at that moment are sent, additions first then removals, nothing when the draft changes nothing, and a host change made meanwhile is neither resent nor undone; pending choices show at once, reopening during a write shows them and bases the next change on them; a press outside the picker, on another tab or on a close button included, closes it and sends the picks at once, while a panel removed by the keyboard drops them, as T3 does. Failures say which labels the forge refused or could not confirm, only failed labels revert, unknown answers stay said for their label until the next read decides, and the panel reads the pull request again after the write. The changeLabels mutation checks triage or write access on a fresh read, calls the write announcement, refuses without permission, reports exactly the failed labels when only part landed, and GitHub adds labels in one POST and removes them one encoded DELETE at a time without a failed addition or a rate-limited, refused or 5xx removal stopping later ones, treating a 404 removal as already off and creating no labels.",
+      "summary": "The Labels part of a pull request’s summary shows its chips or None and a Change labels trigger with the tag icon; without triage access or write on the repository the trigger is aria-disabled with the tooltip Changing labels needs triage access on this repository. The label picker lists the repository’s first 100 labels sorted by name, with applied labels missing from that page first so they stay removable, with spaces, slashes and emoji kept; it offers search across names and descriptions ignoring accents, case and the Latin folds NFKD leaves whole, rows with colour dot, name, description and an Applied mark, a four-row loading skeleton, empty, no-match, unreadable and truncated states, and toggles a draft without closing while keeping the search text across closes, so arrow keys move the highlight, Enter toggles it and Escape or a press outside closes the picker without stealing search focus on a row press. On close only the differences from what the pull request shows at that moment are sent, additions first then removals, nothing when the draft changes nothing, and a host change made meanwhile is neither resent nor undone; pending choices show at once, reopening during a write shows them and bases the next change on them; a press outside the picker, on another tab or on a close button included, closes it and sends the picks at once, while a panel removed by the keyboard drops them, as T3 does. Failures say which labels the forge refused or could not confirm, only failed labels revert, unknown answers stay said for their label until the next read decides, and the panel reads the pull request again after the write. The changeLabels mutation checks triage or write access on a fresh read, refuses without permission, finishes its fresh read, checks, write and announcement on the server even when its caller or panel is gone, reports exactly the failed labels when only part landed, and GitHub checks each added name exists, adds existing labels in one POST and removes them one encoded DELETE at a time without a failed addition or a rate-limited, refused or 5xx removal stopping later ones, treating a 404 removal as already off and creating no labels.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.labelCandidates", "prCockpit.pullRequests.changeLabels"],
       "proof": [
@@ -6255,6 +6270,21 @@
           "kind": "scene",
           "file": "src/views/pull-request-labels/labels.scene.test.ts",
           "test": "shows a partial failure, keeps the other changes, and re-reads the panel after the write"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-labels.test.ts",
+          "test": "finishes the whole label batch and announces it when the caller is interrupted after the write starts"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-labels.test.ts",
+          "test": "finishes the label write and announces it when the caller is interrupted during the fresh read before it"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-labels.test.ts",
+          "test": "writes nothing when the permission check refuses after the caller left"
         }
       ]
     }

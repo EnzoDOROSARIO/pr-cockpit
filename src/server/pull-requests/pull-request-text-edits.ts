@@ -5,6 +5,7 @@ import type { ThreadPullRequests } from '../thread-links/thread-pull-requests.ts
 import { PullRequestDetails, pullRequestReadFailureOf, unsupportedHost } from './pull-request-details.ts'
 import type { PullRequestList } from './pull-request-list.ts'
 import { makePullRequestWriteAnnouncement } from './pull-request-write-announcement.ts'
+import { runPullRequestWrite } from './pull-request-write.ts'
 
 export interface PullRequestTextEditsShape {
   readonly edit: (input: EditPullRequestTextInput) => Effect.Effect<PullRequestTextEditOutput>
@@ -24,31 +25,35 @@ export const makePullRequestTextEdits: Effect.Effect<
   const announceEdited = yield* makePullRequestWriteAnnouncement
 
   const edit = Effect.fn('PullRequestTextEdits.edit')(function* ({ pullRequest, edit }: EditPullRequestTextInput) {
-    const strategy = registry.strategyFor(pullRequest.host)
-    if (Option.isNone(strategy)) {
-      return unsupportedHost(pullRequest.host)
-    }
-    const fresh = yield* details.readFreshDetail(pullRequest)
-    if (fresh._tag !== 'Found') {
-      return fresh
-    }
-    const { detail } = fresh
-    if (!detail.viewerMayEdit) {
-      yield* announceEdited(pullRequest)
-      return {
-        _tag: 'NotPermitted',
-        message: `Your ${strategy.value.forgeName} permissions do not let you edit #${detail.number}.`,
-      } satisfies PullRequestTextEditOutput
-    }
-    const current = edit._tag === 'Title' ? detail.title : detail.body
-    const expected = edit._tag === 'Title' ? edit.expectedTitle : edit.expectedBody
-    if (current !== expected) {
-      yield* announceEdited(pullRequest)
-      return { _tag: 'ChangedOnForge', current } satisfies PullRequestTextEditOutput
-    }
-    const result = yield* Effect.result(strategy.value.editPullRequestText(pullRequest, edit))
-    yield* announceEdited(pullRequest)
-    return result._tag === 'Failure' ? pullRequestReadFailureOf(strategy.value, result.failure) : result.success
+    return yield* runPullRequestWrite(
+      Effect.gen(function* () {
+        const strategy = registry.strategyFor(pullRequest.host)
+        if (Option.isNone(strategy)) {
+          return unsupportedHost(pullRequest.host)
+        }
+        const fresh = yield* details.readFreshDetail(pullRequest)
+        if (fresh._tag !== 'Found') {
+          return fresh
+        }
+        const { detail } = fresh
+        if (!detail.viewerMayEdit) {
+          yield* announceEdited(pullRequest)
+          return {
+            _tag: 'NotPermitted',
+            message: `Your ${strategy.value.forgeName} permissions do not let you edit #${detail.number}.`,
+          } satisfies PullRequestTextEditOutput
+        }
+        const current = edit._tag === 'Title' ? detail.title : detail.body
+        const expected = edit._tag === 'Title' ? edit.expectedTitle : edit.expectedBody
+        if (current !== expected) {
+          yield* announceEdited(pullRequest)
+          return { _tag: 'ChangedOnForge', current } satisfies PullRequestTextEditOutput
+        }
+        const result = yield* Effect.result(strategy.value.editPullRequestText(pullRequest, edit))
+        yield* announceEdited(pullRequest)
+        return result._tag === 'Failure' ? pullRequestReadFailureOf(strategy.value, result.failure) : result.success
+      }),
+    )
   })
 
   return PullRequestTextEdits.of({ edit })

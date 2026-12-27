@@ -6,6 +6,7 @@ import type { ThreadPullRequests } from '../thread-links/thread-pull-requests.ts
 import { PullRequestDetails, pullRequestReadFailureOf, unsupportedHost } from './pull-request-details.ts'
 import type { PullRequestList } from './pull-request-list.ts'
 import { makePullRequestWriteAnnouncement } from './pull-request-write-announcement.ts'
+import { runPullRequestWrite } from './pull-request-write.ts'
 
 export interface PullRequestLabelsShape {
   readonly labelCandidates: (input: LabelCandidatesInput) => Effect.Effect<LabelCandidatesOutput>
@@ -34,29 +35,33 @@ export const makePullRequestLabels: Effect.Effect<PullRequestLabelsShape, never,
     })
 
     const changeLabels = Effect.fn('PullRequestLabels.changeLabels')(function* ({ pullRequest, add, remove }: ChangeLabelsInput) {
-      const strategy = registry.strategyFor(pullRequest.host)
-      if (Option.isNone(strategy)) {
-        return unsupportedHost(pullRequest.host)
-      }
-      const fresh = yield* details.readFreshDetail(pullRequest)
-      if (fresh._tag !== 'Found') {
-        return fresh
-      }
-      const refusal = pullRequestLabelsChangeRefusal({
-        viewerMayLabel: fresh.detail.viewerMayLabel,
-        forgeName: strategy.value.forgeName,
-        number: fresh.detail.number,
-      })
-      if (refusal !== null) {
-        yield* announceAttemptedWrite(pullRequest)
-        return { _tag: 'NotPermitted', message: refusal } satisfies ChangeLabelsOutput
-      }
-      const result = yield* Effect.result(strategy.value.changeLabels(pullRequest, { add, remove }))
-      yield* announceAttemptedWrite(pullRequest)
-      if (result._tag === 'Failure') {
-        return pullRequestReadFailureOf(strategy.value, result.failure)
-      }
-      return result.success
+      return yield* runPullRequestWrite(
+        Effect.gen(function* () {
+          const strategy = registry.strategyFor(pullRequest.host)
+          if (Option.isNone(strategy)) {
+            return unsupportedHost(pullRequest.host)
+          }
+          const fresh = yield* details.readFreshDetail(pullRequest)
+          if (fresh._tag !== 'Found') {
+            return fresh
+          }
+          const refusal = pullRequestLabelsChangeRefusal({
+            viewerMayLabel: fresh.detail.viewerMayLabel,
+            forgeName: strategy.value.forgeName,
+            number: fresh.detail.number,
+          })
+          if (refusal !== null) {
+            yield* announceAttemptedWrite(pullRequest)
+            return { _tag: 'NotPermitted', message: refusal } satisfies ChangeLabelsOutput
+          }
+          const result = yield* Effect.result(strategy.value.changeLabels(pullRequest, { add, remove }))
+          yield* announceAttemptedWrite(pullRequest)
+          if (result._tag === 'Failure') {
+            return pullRequestReadFailureOf(strategy.value, result.failure)
+          }
+          return result.success
+        }),
+      )
     })
 
     return PullRequestLabels.of({ labelCandidates, changeLabels })

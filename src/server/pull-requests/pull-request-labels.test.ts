@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { Effect, Fiber, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Stream } from 'effect'
 import { ForgeHost } from '../../domain/forge-repository.ts'
 import type { PullRequestLabelCandidate } from '../../domain/pull-request-labels.ts'
 import { makeInMemoryForgeStrategy } from '../../testing/in-memory-forge-strategy.ts'
@@ -160,6 +160,120 @@ describe('PullRequestLabels.changeLabels', () => {
       expect(yield* server.labels.changeLabels({ pullRequest: makePullRequestTarget(99), add: ['bug'], remove: [] })).toMatchObject({
         _tag: 'NotFound',
       })
+    }),
+  )
+
+  it.effect('finishes the whole label batch and announces it when the caller is interrupted after the write starts', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        forgeName: 'GitHub',
+        details: [detailWith()],
+        labelCandidates: candidates,
+      })
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const wrapped = {
+        ...forge,
+        strategy: {
+          ...forge.strategy,
+          changeLabels: (pullRequest: Parameters<typeof forge.strategy.changeLabels>[0], change: Parameters<typeof forge.strategy.changeLabels>[1]) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(started, undefined)
+              yield* Deferred.await(release)
+              return yield* forge.strategy.changeLabels(pullRequest, change)
+            }),
+        },
+      }
+      const server = yield* makeThreadLinksTestServer({ threads: [], origins: {}, forges: [wrapped] })
+      const signals = yield* server.refetchSignals.signals.pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
+      yield* Effect.yieldNow
+      const caller = yield* Effect.forkChild(server.labels.changeLabels({ pullRequest: target, add: ['good first issue', 'area/web'], remove: ['bug'] }))
+      yield* Deferred.await(started)
+      yield* Fiber.interrupt(caller)
+      yield* Deferred.succeed(release, undefined)
+      const announced = yield* Fiber.join(signals).pipe(Effect.timeout('2 seconds'))
+      expect(announced).toMatchObject([{ reason: 'invalidated', pullRequest: target }])
+      expect(forge.labelChangeRuns()).toEqual([{ pullRequest: target, change: { add: ['good first issue', 'area/web'], remove: ['bug'] } }])
+      const detail = yield* forge.strategy.pullRequestDetail(target)
+      expect(detail.labels).toEqual([
+        { name: 'good first issue', color: '00ff00' },
+        { name: 'area/web', color: '0000ff' },
+      ])
+    }),
+  )
+
+  it.effect('finishes the label write and announces it when the caller is interrupted during the fresh read before it', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        forgeName: 'GitHub',
+        details: [detailWith()],
+        labelCandidates: candidates,
+      })
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const wrapped = {
+        ...forge,
+        strategy: {
+          ...forge.strategy,
+          pullRequestDetail: (pullRequest: Parameters<typeof forge.strategy.pullRequestDetail>[0]) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(started, undefined)
+              yield* Deferred.await(release)
+              return yield* forge.strategy.pullRequestDetail(pullRequest)
+            }),
+        },
+      }
+      const server = yield* makeThreadLinksTestServer({ threads: [], origins: {}, forges: [wrapped] })
+      const signals = yield* server.refetchSignals.signals.pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
+      yield* Effect.yieldNow
+      const caller = yield* Effect.forkChild(server.labels.changeLabels({ pullRequest: target, add: ['good first issue'], remove: ['bug'] }))
+      yield* Deferred.await(started)
+      yield* Fiber.interrupt(caller)
+      yield* Deferred.succeed(release, undefined)
+      const announced = yield* Fiber.join(signals).pipe(Effect.timeout('2 seconds'))
+      expect(announced).toMatchObject([{ reason: 'invalidated', pullRequest: target }])
+      expect(forge.labelChangeRuns()).toEqual([{ pullRequest: target, change: { add: ['good first issue'], remove: ['bug'] } }])
+      const detail = yield* forge.strategy.pullRequestDetail(target)
+      expect(detail.labels).toEqual([{ name: 'good first issue', color: '00ff00' }])
+    }),
+  )
+
+  it.effect('writes nothing when the permission check refuses after the caller left', () =>
+    Effect.gen(function* () {
+      const forge = makeInMemoryForgeStrategy({
+        viewer: 'ada',
+        forgeName: 'GitHub',
+        details: [detailWith({ viewerMayLabel: false })],
+        labelCandidates: candidates,
+      })
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const wrapped = {
+        ...forge,
+        strategy: {
+          ...forge.strategy,
+          pullRequestDetail: (pullRequest: Parameters<typeof forge.strategy.pullRequestDetail>[0]) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(started, undefined)
+              yield* Deferred.await(release)
+              return yield* forge.strategy.pullRequestDetail(pullRequest)
+            }),
+        },
+      }
+      const server = yield* makeThreadLinksTestServer({ threads: [], origins: {}, forges: [wrapped] })
+      const signals = yield* server.refetchSignals.signals.pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
+      yield* Effect.yieldNow
+      const caller = yield* Effect.forkChild(server.labels.changeLabels({ pullRequest: target, add: ['bug'], remove: [] }))
+      yield* Deferred.await(started)
+      yield* Fiber.interrupt(caller)
+      yield* Deferred.succeed(release, undefined)
+      const announced = yield* Fiber.join(signals).pipe(Effect.timeout('2 seconds'))
+      expect(announced).toMatchObject([{ reason: 'invalidated', pullRequest: target }])
+      expect(forge.labelChangeRuns()).toEqual([])
+      const detail = yield* forge.strategy.pullRequestDetail(target)
+      expect(detail.labels).toEqual([{ name: 'bug', color: 'd73a4a' }])
     }),
   )
 })
