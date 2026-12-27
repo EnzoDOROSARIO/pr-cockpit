@@ -693,6 +693,9 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
     checksRollup,
     forgeName: options.found.forgeName,
   })
+  const autoMergeSettling =
+    (options.action.outcome?._tag === 'AutoMergeEnabled' && detail.autoMerge === null) ||
+    (options.action.outcome?._tag === 'AutoMergeDisabled' && detail.autoMerge !== null)
   const conflict = conflictLabelOf(detail)
   const { activity, review } = options
   const handoffView = detail.state === 'open' ? handoffViewOf(options.handoffState, options.handoffTargets, options.threadStart.starting) : null
@@ -749,6 +752,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
             armedMethod: facts.autoMerge.armedMethod,
             enableMethod: facts.autoMerge.enableMethod,
             confirmArmed: isInlineConfirmArmed(options.actionsMenu.confirm, panelKey, 'enable-auto-merge'),
+            settling: autoMergeSettling,
             clickedEnable: PullRequestDetailPanelMessage.GotAutoMergeMessage({ message: AutoMergeMessage.PressedEnableAutoMerge() }),
             disarmed: PullRequestDetailPanelMessage.GotAutoMergeMessage({ message: AutoMergeMessage.Disarmed() }),
           },
@@ -762,7 +766,7 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
             confirm: options.actionsMenu.confirm,
             entries: menuEntries,
             runningAction: options.action.running === null ? null : options.action.lastAction,
-            disabled: options.action.running !== null || closeReopenIsRunning(options.review.closeReopen),
+            disabled: options.action.running !== null || closeReopenIsRunning(options.review.closeReopen) || autoMergeSettling,
             messages: actionsMenuMessages,
           }),
       ),

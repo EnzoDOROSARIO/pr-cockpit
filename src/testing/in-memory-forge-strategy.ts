@@ -701,7 +701,10 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
           message: `${slug}#${detail.number} is closed: reopen it before enabling auto-merge.`,
         } satisfies PullRequestActionResult
       }
-      if (!may.includes('enable-auto-merge') && !detail.isDraft) {
+      if (detail.isDraft) {
+        return { _tag: 'Blocked', message: 'In-memory forge: the pull request is a draft' } satisfies PullRequestActionResult
+      }
+      if (!may.includes('enable-auto-merge')) {
         return {
           _tag: 'NotPermitted',
           message: 'In-memory forge: the viewer may not enable auto-merge on this pull request',
@@ -709,9 +712,6 @@ export const makeInMemoryForgeStrategy = (options: InMemoryForgeOptions): InMemo
       }
       if (!detail.merge.autoMergeAllowed) {
         return { _tag: 'Blocked', message: `In-memory forge: ${slug} does not allow auto-merge` } satisfies PullRequestActionResult
-      }
-      if (detail.isDraft) {
-        return { _tag: 'Blocked', message: 'In-memory forge: the pull request is a draft' } satisfies PullRequestActionResult
       }
       if (detail.mergeability === 'conflicting' || detail.merge.status === 'conflicting') {
         return { _tag: 'Blocked', message: 'In-memory forge: the branch conflicts with its base' } satisfies PullRequestActionResult

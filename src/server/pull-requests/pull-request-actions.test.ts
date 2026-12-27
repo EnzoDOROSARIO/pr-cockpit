@@ -341,6 +341,53 @@ describe('PullRequestActions.run', () => {
     }),
   )
 
+  it.effect(
+    'lets the forge answer Done when auto-merge is already on with the same method or already off, and already merged when disabling a merged pull request',
+    () =>
+      Effect.gen(function* () {
+        const capabilities = {
+          actions: ['enable-auto-merge', 'disable-auto-merge'] as const,
+          mergeMethods: ['squash', 'rebase'] as const,
+        }
+        const enableAutoMerge = PullRequestAction.cases['enable-auto-merge'].make({ method: 'squash', expectedHeadSha: head })
+        const enableRebase = PullRequestAction.cases['enable-auto-merge'].make({ method: 'rebase', expectedHeadSha: head })
+        const disableAutoMerge = PullRequestAction.cases['disable-auto-merge'].make({})
+        const merge = {
+          status: 'blocked' as const,
+          allowedMergeMethods: ['squash', 'rebase'] as const,
+          defaultMergeMethod: 'squash' as const,
+          viewerPermissions: ['enable-auto-merge', 'disable-auto-merge'] as const,
+          autoMergeAllowed: true,
+        }
+        const withMerge = { ...merge, allowedMergeMethods: [...merge.allowedMergeMethods], viewerPermissions: [...merge.viewerPermissions] }
+
+        const alreadyOn = yield* serverWith({ capabilities, details: [sevenWith({ autoMerge: { method: 'squash' }, merge: withMerge })] })
+        expect(yield* alreadyOn.server.actions.run({ pullRequest: target, action: enableAutoMerge })).toEqual({ _tag: 'Done' })
+        const heldOn = yield* alreadyOn.server.details.detail(target)
+        expect(heldOn._tag === 'Found' && heldOn.detail.autoMerge).toEqual({ method: 'squash' })
+
+        const anotherMethod = yield* serverWith({ capabilities, details: [sevenWith({ autoMerge: { method: 'squash' }, merge: withMerge })] })
+        expect(yield* anotherMethod.server.actions.run({ pullRequest: target, action: enableRebase })).toEqual({ _tag: 'Done' })
+        const rebased = yield* anotherMethod.server.details.detail(target)
+        expect(rebased._tag === 'Found' && rebased.detail.autoMerge).toEqual({ method: 'rebase' })
+        expect(anotherMethod.forge.actionRuns().at(-1)).toEqual({ pullRequest: target, action: enableRebase })
+
+        const alreadyOff = yield* serverWith({ capabilities, details: [sevenWith({ autoMerge: null, merge: withMerge })] })
+        expect(yield* alreadyOff.server.actions.run({ pullRequest: target, action: disableAutoMerge })).toEqual({ _tag: 'Done' })
+        const heldOff = yield* alreadyOff.server.details.detail(target)
+        expect(heldOff._tag === 'Found' && heldOff.detail.autoMerge).toBeNull()
+
+        const merged = yield* serverWith({
+          capabilities,
+          details: [sevenWith({ state: 'merged', mergedAt: '2026-12-13T10:00:00Z', closedAt: '2026-12-13T10:00:00Z', autoMerge: null, merge: withMerge })],
+        })
+        expect(yield* merged.server.actions.run({ pullRequest: target, action: disableAutoMerge })).toEqual({
+          _tag: 'Blocked',
+          message: expect.stringContaining('already merged'),
+        })
+      }),
+  )
+
   it.effect('deletes the head branch once the pull request is not open, reads a branch already gone as deleted, and refuses an open one', () =>
     Effect.gen(function* () {
       const capabilities = { actions: ['delete-branch'] as const, mergeMethods: ['squash'] as const }

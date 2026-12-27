@@ -46,7 +46,7 @@ const controlOf = (
   autoMergeControlOf({
     detail: detailOf(overrides),
     capabilities: input.capabilities ?? capabilities,
-    checksRollup: input.checksRollup ?? 'none',
+    checksRollup: input.checksRollup ?? 'pending',
     selectedMethod: input.selectedMethod ?? null,
     baseControl: input.baseControl ?? 'merge',
     forgeName: 'GitHub',
@@ -72,6 +72,13 @@ describe('auto-merge labels and merge methods', () => {
     expect(resolveAutoMergeMethod(['merge', 'rebase'], 'squash', 'squash')).toBe('merge')
     expect(resolveAutoMergeMethod([], 'squash', null)).toBeNull()
   })
+
+  it('uses the person’s choice first, then the armed method, then the repository default', () => {
+    expect(resolveAutoMergeMethod(['merge', 'squash', 'rebase'], 'squash', 'merge', 'rebase')).toBe('merge')
+    expect(resolveAutoMergeMethod(['merge', 'squash', 'rebase'], 'squash', null, 'rebase')).toBe('rebase')
+    expect(resolveAutoMergeMethod(['merge', 'squash'], 'squash', null, 'rebase')).toBe('squash')
+    expect(resolveAutoMergeMethod([], 'squash', null, 'rebase')).toBeNull()
+  })
 })
 
 describe('autoMergeControlOf', () => {
@@ -79,10 +86,14 @@ describe('autoMergeControlOf', () => {
     expect(controlOf()).toMatchObject({ control: 'enable-auto-merge', selectedMethod: 'squash', enableMethod: 'squash', armedMethod: null })
     expect(controlOf({ merge: mergeFacts({ status: 'blocked' }) }, { checksRollup: 'failing' }).control).toBe('enable-auto-merge')
     expect(controlOf({ merge: mergeFacts({ status: 'behind' }) }, { checksRollup: 'pending' }).control).toBe('enable-auto-merge')
-    expect(controlOf({ merge: mergeFacts({ status: 'blocked' }) }, { checksRollup: 'none', selectedMethod: 'rebase' })).toMatchObject({
+    expect(controlOf({ merge: mergeFacts({ status: 'blocked' }) }, { checksRollup: 'pending', selectedMethod: 'rebase' })).toMatchObject({
       control: 'enable-auto-merge',
       selectedMethod: 'rebase',
     })
+  })
+
+  it('does not offer the auto-merge button when no check has reported, as T3 does', () => {
+    expect(controlOf({}, { checksRollup: 'none' }).control).toBe('merge')
   })
 
   it('keeps the present control when the method may not enable auto-merge', () => {
@@ -102,6 +113,11 @@ describe('autoMergeControlOf', () => {
     expect(controlOf({ autoMerge: { method: 'squash' } }, { checksRollup: 'passing' })).toMatchObject({
       control: 'auto-merge-armed',
       armedMethod: 'squash',
+    })
+    expect(controlOf({ autoMerge: { method: 'rebase' } })).toMatchObject({
+      control: 'auto-merge-armed',
+      selectedMethod: 'rebase',
+      armedMethod: 'rebase',
     })
     expect(controlOf({ autoMerge: { method: 'merge' }, isDraft: true }, { baseControl: 'ready' })).toMatchObject({
       control: 'ready',
@@ -155,12 +171,23 @@ describe('autoMergeMenuControlOf', () => {
       canEnable: true,
       canDisable: false,
     })
+    expect(menuControl({}, 'none')).toEqual({
+      control: null,
+      selectedMethod: 'squash',
+      canMergeNow: true,
+      canEnable: true,
+      canDisable: false,
+    })
     expect(menuControl({ autoMerge: { method: 'squash' } }, 'passing')).toEqual({
       control: 'auto-merge-armed',
       selectedMethod: 'squash',
       canMergeNow: true,
       canEnable: false,
       canDisable: true,
+    })
+    expect(menuControl({ autoMerge: { method: 'rebase' } })).toMatchObject({
+      control: 'auto-merge-armed',
+      selectedMethod: 'rebase',
     })
   })
 
@@ -178,44 +205,94 @@ describe('autoMergeMenuControlOf', () => {
 })
 
 describe('auto-merge confirmation and method normalization', () => {
-  it('pins the armed head and clears it when the confirmation is disarmed', () => {
-    expect(autoMergeAfterConfirm({ selectedMethod: 'rebase', armedHeadSha: null }, 'enable-auto-merge', 'abc')).toEqual({
+  it('pins the armed head and method together and clears both when the confirmation is disarmed', () => {
+    expect(autoMergeAfterConfirm({ selectedMethod: 'rebase', armedHeadSha: null, confirmMethod: null }, 'enable-auto-merge', 'abc', 'squash')).toEqual({
       selectedMethod: 'rebase',
       armedHeadSha: 'abc',
+      confirmMethod: 'squash',
     })
-    expect(autoMergeAfterConfirm({ selectedMethod: null, armedHeadSha: 'abc' }, 'revert', 'def')).toEqual({
+    expect(autoMergeAfterConfirm({ selectedMethod: null, armedHeadSha: 'abc', confirmMethod: 'squash' }, 'revert', 'def', 'rebase')).toEqual({
       selectedMethod: null,
       armedHeadSha: null,
+      confirmMethod: null,
     })
-    expect(clearAutoMergeArmedHead({ selectedMethod: 'rebase', armedHeadSha: 'abc' })).toEqual({ selectedMethod: 'rebase', armedHeadSha: null })
+    expect(clearAutoMergeArmedHead({ selectedMethod: 'rebase', armedHeadSha: 'abc', confirmMethod: 'squash' })).toEqual({
+      selectedMethod: 'rebase',
+      armedHeadSha: null,
+      confirmMethod: null,
+    })
   })
 
-  it('drops a method that a refresh no longer allows, and disarms the confirmation when the head moves', () => {
+  it('drops a method that a refresh no longer allows, disarms the confirmation when the head or the method changes, and takes a changed armed method over the person’s choice', () => {
     const detail = detailOf({ merge: mergeFacts({ allowedMergeMethods: ['merge', 'squash'] }) })
-    expect(normalizeAutoMergeAfterDetail({ selectedMethod: 'rebase', armedHeadSha: null }, detail, capabilities)).toEqual({
-      state: { selectedMethod: null, armedHeadSha: null },
+    expect(normalizeAutoMergeAfterDetail({ selectedMethod: 'rebase', armedHeadSha: null, confirmMethod: null }, detail, capabilities)).toEqual({
+      state: { selectedMethod: null, armedHeadSha: null, confirmMethod: null },
       clearEnableConfirm: false,
     })
-    expect(normalizeAutoMergeAfterDetail({ selectedMethod: 'rebase', armedHeadSha: null }, detailOf(), capabilities)).toEqual({
-      state: { selectedMethod: 'rebase', armedHeadSha: null },
+    expect(normalizeAutoMergeAfterDetail({ selectedMethod: 'rebase', armedHeadSha: null, confirmMethod: null }, detailOf(), capabilities)).toEqual({
+      state: { selectedMethod: 'rebase', armedHeadSha: null, confirmMethod: null },
       clearEnableConfirm: false,
     })
-    expect(normalizeAutoMergeAfterDetail({ selectedMethod: 'squash', armedHeadSha: 'old' }, detailOf({ headSha: 'new' }), capabilities)).toEqual({
-      state: { selectedMethod: 'squash', armedHeadSha: null },
+    expect(
+      normalizeAutoMergeAfterDetail({ selectedMethod: 'squash', armedHeadSha: 'old', confirmMethod: 'squash' }, detailOf({ headSha: 'new' }), capabilities),
+    ).toEqual({
+      state: { selectedMethod: 'squash', armedHeadSha: null, confirmMethod: null },
       clearEnableConfirm: true,
     })
-    expect(normalizeAutoMergeAfterDetail({ selectedMethod: 'squash', armedHeadSha: 'same' }, detailOf({ headSha: 'same' }), capabilities)).toEqual({
-      state: { selectedMethod: 'squash', armedHeadSha: 'same' },
+    expect(
+      normalizeAutoMergeAfterDetail({ selectedMethod: 'squash', armedHeadSha: 'same', confirmMethod: 'squash' }, detailOf({ headSha: 'same' }), capabilities),
+    ).toEqual({
+      state: { selectedMethod: 'squash', armedHeadSha: 'same', confirmMethod: 'squash' },
       clearEnableConfirm: false,
     })
     expect(
       normalizeAutoMergeAfterDetail(
-        { selectedMethod: 'squash', armedHeadSha: 'same' },
+        { selectedMethod: 'squash', armedHeadSha: 'same', confirmMethod: 'squash' },
+        detailOf({ headSha: 'same', merge: mergeFacts({ allowedMergeMethods: ['merge', 'rebase'], defaultMergeMethod: 'rebase' }) }),
+        capabilities,
+      ),
+    ).toEqual({
+      state: { selectedMethod: null, armedHeadSha: null, confirmMethod: null },
+      clearEnableConfirm: true,
+    })
+    expect(
+      normalizeAutoMergeAfterDetail(
+        { selectedMethod: 'merge', armedHeadSha: null, confirmMethod: null },
+        detailOf({ autoMerge: { method: 'squash' } }),
+        capabilities,
+        null,
+      ),
+    ).toMatchObject({
+      state: { selectedMethod: 'squash' },
+    })
+    expect(
+      normalizeAutoMergeAfterDetail(
+        { selectedMethod: 'merge', armedHeadSha: null, confirmMethod: null },
+        detailOf({ autoMerge: { method: 'squash' } }),
+        capabilities,
+        'squash',
+      ),
+    ).toMatchObject({
+      state: { selectedMethod: 'merge' },
+    })
+    expect(
+      normalizeAutoMergeAfterDetail(
+        { selectedMethod: 'merge', armedHeadSha: null, confirmMethod: null },
+        detailOf({ autoMerge: { method: 'rebase' } }),
+        capabilities,
+        'squash',
+      ),
+    ).toMatchObject({
+      state: { selectedMethod: 'rebase' },
+    })
+    expect(
+      normalizeAutoMergeAfterDetail(
+        { selectedMethod: 'squash', armedHeadSha: 'same', confirmMethod: 'squash' },
         detailOf({ headSha: 'same', autoMerge: { method: 'squash' } }),
         capabilities,
       ),
     ).toEqual({
-      state: { selectedMethod: 'squash', armedHeadSha: null },
+      state: { selectedMethod: 'squash', armedHeadSha: null, confirmMethod: null },
       clearEnableConfirm: true,
     })
   })

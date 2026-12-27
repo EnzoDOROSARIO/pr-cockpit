@@ -27,6 +27,7 @@ export interface PullRequestAutoMergePlace<M> {
   readonly armedMethod: MergeMethod | null
   readonly enableMethod: MergeMethod | null
   readonly confirmArmed: boolean
+  readonly settling?: boolean
   readonly clickedEnable: M
   readonly disarmed: M
 }
@@ -113,10 +114,7 @@ const PrimaryControl = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<
         .attr('type', 'button')
         .class(buttonClasses.primarySm)
         .attr('data-pr-action-button', 'enable-auto-merge')
-        .attr(
-          'data-pr-inline-confirm-armed',
-          armed ? inlineConfirmArmedKey({ scopeKey: autoMerge.scopeKey, actionId: 'enable-auto-merge' }) : undefined,
-        )
+        .attr('data-pr-inline-confirm-armed', armed ? inlineConfirmArmedKey({ scopeKey: autoMerge.scopeKey, actionId: 'enable-auto-merge' }) : undefined)
         .attr('aria-label', armed ? 'Confirm auto-merge?' : label)
         .attr('aria-description', armed ? undefined : autoMergeTooltip(label))
         .attr('data-tip', armed ? undefined : label)
@@ -215,12 +213,11 @@ const OutcomeNote = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>)
         .class(styles.refusal)
         .attr('role', 'alert')
         .attr('data-pr-action-outcome', 'refused')
-        .children(hint === null ? reason : `${reason} ${hint}`)
+        .children(hint === null ? reason : `${withSentenceEnd(reason)} ${hint}`)
     }
     case 'Failed': {
       const autoMerge = lastAction?._tag === 'enable-auto-merge' || lastAction?._tag === 'disable-auto-merge'
-      const unknownResult =
-        ((lastAction?._tag === 'revert' || lastAction?._tag === 'delete-branch') && outcome.unknown) || (autoMerge && outcome.unknown)
+      const unknownResult = ((lastAction?._tag === 'revert' || lastAction?._tag === 'delete-branch') && outcome.unknown) || (autoMerge && outcome.unknown)
       const reason = withFailureWords(outcome.message)
       const message = unknownResult ? `${withSentenceEnd(reason)} The result is unknown: look at the pull request list first.` : reason
       const retry = !unknownResult || autoMerge
@@ -246,7 +243,25 @@ const OutcomeNote = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>)
 export const PullRequestActionPlace = <M>(h: Html.H<M>, options: PullRequestActionPlaceOptions<M>) => {
   const { running, outcome } = options.state
   const settling =
-    (outcome?._tag === 'MarkedReady' && options.control === 'ready') || (outcome?._tag === 'Merged' && options.control === 'merge') ? outcome._tag : null
+    outcome?._tag === 'MarkedReady' && options.control === 'ready'
+      ? 'marked-ready'
+      : outcome?._tag === 'Merged' && options.control === 'merge'
+        ? 'merged'
+        : outcome?._tag === 'AutoMergeEnabled' && options.autoMerge?.settling === true
+          ? 'auto-merge-enabled'
+          : outcome?._tag === 'AutoMergeDisabled' && options.autoMerge?.settling === true
+            ? 'auto-merge-disabled'
+            : null
+  const settlingText =
+    settling === 'merged'
+      ? 'Merged'
+      : settling === 'marked-ready'
+        ? 'Marked ready for review'
+        : settling === 'auto-merge-enabled'
+          ? 'Auto-merge enabled'
+          : settling === 'auto-merge-disabled'
+            ? 'Auto-merge disabled'
+            : ''
   const armedMethod = options.autoMerge?.armedMethod ?? null
   const extraBadge = armedMethod !== null && options.control !== 'auto-merge-armed' ? AutoMergeBadge(h, armedMethod) : null
   const primary = PrimaryControl(h, options)
@@ -264,11 +279,7 @@ export const PullRequestActionPlace = <M>(h: Html.H<M>, options: PullRequestActi
             .disabled(true)
             .children(runningLabels[running])
         : settling !== null
-          ? h.p
-              .class(styles.note)
-              .attr('role', 'status')
-              .attr('data-pr-action-outcome', settling === 'Merged' ? 'merged' : 'marked-ready')
-              .children(settling === 'Merged' ? 'Merged' : 'Marked ready for review')
+          ? h.p.class(styles.note).attr('role', 'status').attr('data-pr-action-outcome', settling).children(settlingText)
           : control,
       running === null && settling === null && OutcomeNote(h, options),
     )

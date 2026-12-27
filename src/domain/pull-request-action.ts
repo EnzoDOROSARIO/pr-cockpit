@@ -77,9 +77,18 @@ export interface PullRequestActionRefusalContext {
   readonly number: number
 }
 
-export const pullRequestActionRefusal = (action: PullRequestAction, context: PullRequestActionRefusalContext): string | null => {
+export interface PullRequestActionRefusalOptions {
+  readonly forgeDecidesAutoMergeState?: boolean
+}
+
+export const pullRequestActionRefusal = (
+  action: PullRequestAction,
+  context: PullRequestActionRefusalContext,
+  options: PullRequestActionRefusalOptions = {},
+): string | null => {
   const needed = forgeActionOfPullRequestAction(action)
   const verb = actionVerbs[action._tag]
+  const forgeDecidesAutoMergeState = options.forgeDecidesAutoMergeState === true
   if (!context.capabilities.actions.includes(needed)) {
     return `${context.forgeName} cannot ${verb.any} from PR Cockpit.`
   }
@@ -104,7 +113,7 @@ export const pullRequestActionRefusal = (action: PullRequestAction, context: Pul
       if (context.isDraft) {
         return `#${number} is a draft: mark it ready for review before enabling auto-merge.`
       }
-      if (context.autoMerge !== null) {
+      if (context.autoMerge !== null && !forgeDecidesAutoMergeState) {
         return `Auto-merge is already enabled on #${number}.`
       }
       if (context.mergeability === 'conflicting' || context.merge.status === 'conflicting') {
@@ -120,7 +129,7 @@ export const pullRequestActionRefusal = (action: PullRequestAction, context: Pul
       return null
     }
     case 'disable-auto-merge':
-      return context.autoMerge === null ? `Auto-merge is not enabled on #${number}.` : null
+      return context.autoMerge === null && !forgeDecidesAutoMergeState ? `Auto-merge is not enabled on #${number}.` : null
     case 'delete-branch':
       return context.state === 'open' ? `#${number} is still open: close or merge it before deleting its branch.` : null
     case 'revert':

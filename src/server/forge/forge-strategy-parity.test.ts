@@ -153,6 +153,38 @@ describe('the in-memory forge answers actions as the GitHub strategy does', () =
     )
   }
 
+  it.effect('enable-auto-merge: a draft comes before repository auto-merge rules and viewer rights, as in the GitHub strategy', () =>
+    Effect.gen(function* () {
+      for (const world of [
+        { permitted: true, autoMergeAllowed: false },
+        { permitted: false, autoMergeAllowed: true },
+      ] as const) {
+        const gitHub = yield* gitHubAnswer({ state: 'open', isDraft: true, headMoved: false, permitted: world.permitted }, 'enable-auto-merge')
+        const forge = makeInMemoryForgeStrategy({
+          viewer: 'ada',
+          capabilities: { actions: [...ALL_ACTIONS], mergeMethods: ['squash'] },
+          details: [
+            makePullRequestDetail({
+              number: 7,
+              state: 'open',
+              isDraft: true,
+              headSha: seenHead,
+              merge: {
+                status: 'blocked',
+                allowedMergeMethods: ['squash'],
+                defaultMergeMethod: 'squash',
+                viewerPermissions: world.permitted ? ALL_ACTIONS : [],
+                autoMergeAllowed: world.autoMergeAllowed,
+              },
+            }),
+          ],
+        })
+        const result = yield* Effect.result(forge.strategy.runAction(target, actions['enable-auto-merge']))
+        expect(gitHub).toBe('Blocked')
+        expect(result).toMatchObject({ _tag: 'Success', success: { _tag: 'Blocked', message: expect.stringContaining('draft') } })
+      }
+    }),
+  )
 })
 
 interface DeleteBranchWorld {

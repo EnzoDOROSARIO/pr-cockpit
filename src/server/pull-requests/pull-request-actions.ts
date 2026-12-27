@@ -37,16 +37,23 @@ export const makePullRequestActions: Effect.Effect<PullRequestActionsShape, neve
         stateDecides && (detail.state === 'merged' || (action._tag === 'close' ? detail.state === 'closed' : detail.state === 'open'))
           ? [...new Set([...detail.merge.viewerPermissions, needed])]
           : detail.merge.viewerPermissions
-      const refusal = pullRequestActionRefusal(action, {
-        capabilities: strategy.value.capabilities,
-        merge: { ...detail.merge, viewerPermissions },
-        state: detail.state,
-        isDraft: detail.isDraft,
-        mergeability: detail.mergeability,
-        autoMerge: detail.autoMerge,
-        forgeName: strategy.value.forgeName,
-        number: detail.number,
-      })
+      const forgeDecidesAutoMergeState =
+        (action._tag === 'enable-auto-merge' && detail.autoMerge !== null) ||
+        (action._tag === 'disable-auto-merge' && (detail.autoMerge === null || detail.state === 'merged'))
+      const refusal = pullRequestActionRefusal(
+        action,
+        {
+          capabilities: strategy.value.capabilities,
+          merge: { ...detail.merge, viewerPermissions },
+          state: detail.state,
+          isDraft: detail.isDraft,
+          mergeability: detail.mergeability,
+          autoMerge: detail.autoMerge,
+          forgeName: strategy.value.forgeName,
+          number: detail.number,
+        },
+        { forgeDecidesAutoMergeState },
+      )
       if (refusal !== null) {
         yield* announceActedOn(pullRequest)
         return { _tag: 'NotPermitted', message: refusal } satisfies PullRequestActionOutput

@@ -108,6 +108,7 @@ const contextOf = (replaying: ReplayingGitHubPort): GitHubAutoMergeContext => {
           return yield* new ForgeRequestFailed({
             host,
             message: `GitHub did not confirm ${what.lost} ${pullRequest.repository}#${pullRequest.number}, which may have happened: ${error.message}. Read the pull request again before you retry.`,
+            unknown: true,
           })
         }
         return yield* new ForgeRequestFailed({ host, message: error.message })
@@ -283,10 +284,7 @@ describe('enableGitHubAutoMerge', () => {
 
       expect(result).toEqual({
         _tag: 'Success',
-        success: {
-          _tag: 'Blocked',
-          message: `${message}. Check that this repository allows auto-merge, that you have write access, and that there is something left for it to wait on.`,
-        },
+        success: { _tag: 'Blocked', message },
       })
       expect(calls.map(call => call.operationName)).toEqual([
         'PrCockpitPullRequestActionTarget',
@@ -296,7 +294,7 @@ describe('enableGitHubAutoMerge', () => {
     }),
   )
 
-  it.effect('reports GitHub’s refusal with the hint when the repository does not allow auto-merge or the viewer lacks write access', () =>
+  it.effect('reports GitHub’s refusal words when the repository does not allow auto-merge or the viewer lacks write access', () =>
     Effect.gen(function* () {
       const notAllowed = yield* runEnable({ method: 'squash', expectedHeadSha: seenHead }, [
         actionTarget({}),
@@ -310,18 +308,13 @@ describe('enableGitHubAutoMerge', () => {
 
       expect(notAllowed.result).toEqual({
         _tag: 'Success',
-        success: {
-          _tag: 'Blocked',
-          message:
-            'Pull request auto-merge is not allowed for this repository. Check that this repository allows auto-merge, that you have write access, and that there is something left for it to wait on.',
-        },
+        success: { _tag: 'Blocked', message: 'Pull request auto-merge is not allowed for this repository' },
       })
       expect(forbidden.result).toEqual({
         _tag: 'Success',
         success: {
           _tag: 'NotPermitted',
-          message:
-            'ada does not have the correct permissions to execute `EnablePullRequestAutoMerge`. Check that this repository allows auto-merge, that you have write access, and that there is something left for it to wait on.',
+          message: 'ada does not have the correct permissions to execute `EnablePullRequestAutoMerge`',
         },
       })
     }),
@@ -338,6 +331,7 @@ describe('enableGitHubAutoMerge', () => {
         _tag: 'Failure',
         failure: expect.objectContaining({
           _tag: 'ForgeRequestFailed',
+          unknown: true,
           message:
             'GitHub did not confirm turning on auto-merge for octo-org/octo-repo#7, which may have happened: GitHub request failed: graphql answered 502. Read the pull request again before you retry.',
         }),
@@ -409,7 +403,7 @@ describe('disableGitHubAutoMerge', () => {
     }),
   )
 
-  it.effect('reports GitHub’s refusal with the hint when GitHub forbids or refuses disabling', () =>
+  it.effect('reports GitHub’s refusal words when GitHub forbids or refuses disabling', () =>
     Effect.gen(function* () {
       const forbidden = yield* runDisable([
         actionTarget({ autoMergeRequest: { mergeMethod: 'SQUASH' } }),
@@ -422,17 +416,11 @@ describe('disableGitHubAutoMerge', () => {
 
       expect(forbidden.result).toEqual({
         _tag: 'Success',
-        success: {
-          _tag: 'NotPermitted',
-          message: 'Resource not accessible by integration. Check that you have write access, and that the merge has not already happened.',
-        },
+        success: { _tag: 'NotPermitted', message: 'Resource not accessible by integration' },
       })
       expect(blocked.result).toEqual({
         _tag: 'Success',
-        success: {
-          _tag: 'Blocked',
-          message: 'Pull request is locked. Check that you have write access, and that the merge has not already happened.',
-        },
+        success: { _tag: 'Blocked', message: 'Pull request is locked' },
       })
     }),
   )
@@ -448,6 +436,7 @@ describe('disableGitHubAutoMerge', () => {
         _tag: 'Failure',
         failure: expect.objectContaining({
           _tag: 'ForgeRequestFailed',
+          unknown: true,
           message:
             'GitHub did not confirm turning off auto-merge for octo-org/octo-repo#7, which may have happened: GitHub request failed: graphql answered 502. Read the pull request again before you retry.',
         }),
@@ -469,6 +458,18 @@ describe('GitHubStrategy.runAction auto-merge wiring', () => {
       const disable = yield* runStrategy(disableAction, [actionTarget({ autoMergeRequest: { mergeMethod: 'SQUASH' } }), disabledAnswer])
       expect(disable.result).toEqual({ _tag: 'Success', success: { _tag: 'Done' } })
       expect(disable.calls.map(call => call.operationName)).toEqual(['PrCockpitPullRequestActionTarget', 'PrCockpitDisablePullRequestAutoMerge'])
+    }),
+  )
+
+  it.effect('marks an auto-merge answer lost through the strategy as unknown', () =>
+    Effect.gen(function* () {
+      const enableAction = PullRequestAction.cases['enable-auto-merge'].make({ method: 'squash', expectedHeadSha: seenHead })
+      const lost = yield* runStrategy(enableAction, [
+        actionTarget({}),
+        { _tag: 'Failure', error: new GitHubRequestFailed({ host, status: 502, message: 'GitHub request failed: graphql answered 502' }) },
+      ])
+      expect(lost.result).toMatchObject({ _tag: 'Failure', failure: { _tag: 'ForgeRequestFailed', unknown: true } })
+      expect(lost.calls.filter(call => call.operationName === 'PrCockpitEnablePullRequestAutoMerge')).toHaveLength(1)
     }),
   )
 })

@@ -40,20 +40,31 @@ export const resolveAutoMergeMethod = (
   allowed: ReadonlyArray<MergeMethod>,
   defaultMethod: MergeMethod | null,
   selectedMethod: MergeMethod | null,
+  armedMethod: MergeMethod | null = null,
+): MergeMethod | null => {
+  for (const method of [selectedMethod, armedMethod, defaultMethod]) {
+    if (method !== null && allowed.includes(method)) {
+      return method
+    }
+  }
+  return allowed[0] ?? null
+}
+
+export const autoMergeMethodInForce = (
+  detail: Pick<PullRequestDetail, 'merge' | 'autoMerge'>,
+  capabilities: ForgeCapabilities,
+  selectedMethod: MergeMethod | null,
 ): MergeMethod | null =>
-  selectedMethod !== null && allowed.includes(selectedMethod)
-    ? selectedMethod
-    : defaultMethod !== null && allowed.includes(defaultMethod)
-      ? defaultMethod
-      : (allowed[0] ?? null)
+  resolveAutoMergeMethod(allowedAutoMergeMethods(detail.merge, capabilities), detail.merge.defaultMergeMethod, selectedMethod, detail.autoMerge?.method ?? null)
 
 export const AutoMergeState = Schema.Struct({
   selectedMethod: Schema.NullOr(MergeMethod),
   armedHeadSha: Schema.NullOr(Schema.String),
+  confirmMethod: Schema.NullOr(MergeMethod),
 })
 export type AutoMergeState = typeof AutoMergeState.Type
 
-export const initialAutoMergeState: AutoMergeState = { selectedMethod: null, armedHeadSha: null }
+export const initialAutoMergeState: AutoMergeState = { selectedMethod: null, armedHeadSha: null, confirmMethod: null }
 
 export const AutoMergeMessage = UiSchema.TaggedEnum({
   SelectedMethod: { method: MergeMethod },
@@ -119,7 +130,10 @@ export const autoMergeStandaloneControlOf = (input: {
   if (detail.autoMerge !== null) {
     return 'auto-merge-armed'
   }
-  if (input.checksRollup !== 'passing' && canEnableAutoMerge(detail, input.capabilities, input.selectedMethod, input.forgeName)) {
+  if (
+    (input.checksRollup === 'pending' || input.checksRollup === 'failing') &&
+    canEnableAutoMerge(detail, input.capabilities, input.selectedMethod, input.forgeName)
+  ) {
     return 'enable-auto-merge'
   }
   return null
@@ -140,8 +154,7 @@ export const autoMergeControlOf = (input: {
   readonly baseControl: PullRequestActionControl
   readonly forgeName: string
 }): AutoMergeControlFacts => {
-  const allowed = allowedAutoMergeMethods(input.detail.merge, input.capabilities)
-  const selectedMethod = resolveAutoMergeMethod(allowed, input.detail.merge.defaultMergeMethod, input.selectedMethod)
+  const selectedMethod = autoMergeMethodInForce(input.detail, input.capabilities, input.selectedMethod)
   const standalone = autoMergeStandaloneControlOf({
     detail: input.detail,
     capabilities: input.capabilities,
@@ -171,8 +184,7 @@ export const autoMergeMenuControlOf = (input: {
   readonly canDisable: boolean
 } => {
   const { detail } = input
-  const allowed = allowedAutoMergeMethods(detail.merge, input.capabilities)
-  const selectedMethod = resolveAutoMergeMethod(allowed, detail.merge.defaultMergeMethod, input.selectedMethod)
+  const selectedMethod = autoMergeMethodInForce(detail, input.capabilities, input.selectedMethod)
   const control = autoMergeStandaloneControlOf({ ...input, selectedMethod })
   return {
     control,
@@ -183,32 +195,46 @@ export const autoMergeMenuControlOf = (input: {
   }
 }
 
-export const clearAutoMergeArmedHead = (state: AutoMergeState): AutoMergeState => (state.armedHeadSha === null ? state : { ...state, armedHeadSha: null })
+export const clearAutoMergeArmedHead = (state: AutoMergeState): AutoMergeState =>
+  state.armedHeadSha === null && state.confirmMethod === null ? state : { ...state, armedHeadSha: null, confirmMethod: null }
 
-export const autoMergeAfterConfirm = (state: AutoMergeState, actionId: string, headSha: string): AutoMergeState =>
-  actionId === 'enable-auto-merge' && headSha !== '' ? { ...state, armedHeadSha: headSha } : clearAutoMergeArmedHead(state)
+export const autoMergeAfterConfirm = (state: AutoMergeState, actionId: string, headSha: string, method: MergeMethod | null = null): AutoMergeState =>
+  actionId === 'enable-auto-merge' && headSha !== '' && method !== null
+    ? { ...state, armedHeadSha: headSha, confirmMethod: method }
+    : clearAutoMergeArmedHead(state)
 
 export const normalizeAutoMergeAfterDetail = (
   state: AutoMergeState,
   detail: PullRequestDetail,
   capabilities: ForgeCapabilities,
+  previousArmedMethod: MergeMethod | null = null,
 ): { readonly state: AutoMergeState; readonly clearEnableConfirm: boolean } => {
   const allowed = allowedAutoMergeMethods(detail.merge, capabilities)
-  const selectedMethod = state.selectedMethod !== null && !allowed.includes(state.selectedMethod) ? null : state.selectedMethod
-  const clearEnableConfirm =
+  const armedOnGitHub = detail.autoMerge?.method ?? null
+  const chosen = armedOnGitHub !== null && armedOnGitHub !== previousArmedMethod ? armedOnGitHub : state.selectedMethod
+  const selectedMethod = chosen !== null && !allowed.includes(chosen) ? null : chosen
+  const methodInForce = resolveAutoMergeMethod(allowed, detail.merge.defaultMergeMethod, selectedMethod, armedOnGitHub)
+  const stillArmed =
     state.armedHeadSha !== null &&
-    (state.armedHeadSha !== detail.headSha ||
-      detail.state !== 'open' ||
-      detail.isDraft ||
-      isConflicting(detail) ||
-      detail.autoMerge !== null ||
-      !detail.merge.autoMergeAllowed ||
-      detail.merge.status === 'clean' ||
-      detail.merge.status === 'unstable' ||
-      !capabilities.actions.includes('enable-auto-merge') ||
-      !detail.merge.viewerPermissions.includes('enable-auto-merge'))
-  const armedHeadSha = clearEnableConfirm ? null : state.armedHeadSha
-  const next = selectedMethod === state.selectedMethod && armedHeadSha === state.armedHeadSha ? state : { ...state, selectedMethod, armedHeadSha }
+    state.armedHeadSha === detail.headSha &&
+    detail.state === 'open' &&
+    !detail.isDraft &&
+    !isConflicting(detail) &&
+    detail.autoMerge === null &&
+    detail.merge.autoMergeAllowed &&
+    detail.merge.status !== 'clean' &&
+    detail.merge.status !== 'unstable' &&
+    capabilities.actions.includes('enable-auto-merge') &&
+    detail.merge.viewerPermissions.includes('enable-auto-merge') &&
+    state.confirmMethod !== null &&
+    state.confirmMethod === methodInForce
+  const clearEnableConfirm = state.armedHeadSha !== null && !stillArmed
+  const armedHeadSha = stillArmed ? state.armedHeadSha : null
+  const confirmMethod = stillArmed ? state.confirmMethod : null
+  const next =
+    selectedMethod === state.selectedMethod && armedHeadSha === state.armedHeadSha && confirmMethod === state.confirmMethod
+      ? state
+      : { ...state, selectedMethod, armedHeadSha, confirmMethod }
   return { state: next, clearEnableConfirm }
 }
 

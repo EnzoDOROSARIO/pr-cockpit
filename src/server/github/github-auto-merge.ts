@@ -4,7 +4,7 @@ import type { PullRequestActionResult } from '../../domain/pull-request-action.t
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { ForgeError, ForgePullRequestNotFound } from '../forge/forge-strategy.ts'
 import type { GitHubActionPullRequest, GitHubActionRefusal } from './github-pull-request-actions.ts'
-import { gitHubMergeMethods } from './github-pull-request-actions.ts'
+import { gitHubMergeMethods, resultOfGitHubRefusal } from './github-pull-request-actions.ts'
 import type { GitHubGraphqlVariables } from './github-port.ts'
 
 export const GITHUB_ENABLE_PULL_REQUEST_AUTO_MERGE_MUTATION = `mutation PrCockpitEnablePullRequestAutoMerge($pullRequestId: ID!, $mergeMethod: PullRequestMergeMethod!, $expectedHeadOid: GitObjectID!) {
@@ -47,19 +47,6 @@ export interface GitHubAutoMergeEnable {
   readonly expectedHeadSha: string
 }
 
-const ENABLE_REFUSAL_HINT = 'Check that this repository allows auto-merge, that you have write access, and that there is something left for it to wait on.'
-const DISABLE_REFUSAL_HINT = 'Check that you have write access, and that the merge has not already happened.'
-
-const withHint = (message: string, hint: string): string => {
-  const trimmed = message.trim()
-  return `${/[.!?]$/u.test(trimmed) ? trimmed : `${trimmed}.`} ${hint}`
-}
-
-const refusalWithHint = (outcome: Exclude<GitHubAutoMergeMutationOutcome, { readonly _tag: 'Accepted' }>, hint: string): PullRequestActionResult =>
-  outcome._tag === 'Forbidden'
-    ? { _tag: 'NotPermitted', message: withHint(outcome.message, hint) }
-    : { _tag: 'Blocked', message: withHint(outcome.message, hint) }
-
 const blocked = (message: string): PullRequestActionResult => ({ _tag: 'Blocked', message })
 
 export const enableGitHubAutoMerge = (
@@ -96,12 +83,12 @@ export const enableGitHubAutoMerge = (
       return { _tag: 'Done' } satisfies PullRequestActionResult
     }
     if (outcome._tag === 'Forbidden') {
-      return refusalWithHint(outcome, ENABLE_REFUSAL_HINT)
+      return resultOfGitHubRefusal(outcome)
     }
     // GitHub's reason for a moved head is only words.
     const after = yield* context.readActionTarget(pullRequest)
     return after.headRefOid === action.expectedHeadSha
-      ? refusalWithHint(outcome, ENABLE_REFUSAL_HINT)
+      ? resultOfGitHubRefusal(outcome)
       : ({ _tag: 'HeadMoved', headSha: after.headRefOid } satisfies PullRequestActionResult)
   })
 
@@ -124,5 +111,5 @@ export const disableGitHubAutoMerge = (
       { pullRequestId: found.id },
       data => Option.exists(decodeDisableData(data), answer => answer.disablePullRequestAutoMerge !== null),
     )
-    return outcome._tag === 'Accepted' ? ({ _tag: 'Done' } satisfies PullRequestActionResult) : refusalWithHint(outcome, DISABLE_REFUSAL_HINT)
+    return outcome._tag === 'Accepted' ? ({ _tag: 'Done' } satisfies PullRequestActionResult) : resultOfGitHubRefusal(outcome)
   })

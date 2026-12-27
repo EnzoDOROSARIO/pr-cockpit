@@ -9,7 +9,7 @@ import { PullRequestAction } from '../../domain/pull-request-action.ts'
 import type { PullRequestMergeFacts } from '../../domain/pull-request-detail.ts'
 import { makePullRequestActivity, makePullRequestCheck, makePullRequestDetail, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
 import type { PullRequestDetailOverrides } from '../../testing/pull-request-fixtures.ts'
-import { inlineConfirmExpiredKey } from '../pull-request-actions/inline-confirm.ts'
+import { inlineConfirmArmedKey, inlineConfirmEscapeKey, inlineConfirmExpiredKey } from '../pull-request-actions/inline-confirm.ts'
 import { PULL_REQUEST_ACTIONS_MENU_ID, PullRequestActionsMenuMessage } from '../pull-request-actions/pull-request-actions-menu.ts'
 import { MoveFocusWithArrows } from '../pull-requests/move-focus-with-arrows.ts'
 import { writePullRequestPanelParams } from './pull-request-panel-params.ts'
@@ -23,6 +23,7 @@ import {
   RunPullRequestAction,
 } from './pull-request-detail-panel.ts'
 import { PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
+import { PullRequestDetailUnreadable } from '../queries/get-pull-request-detail.ts'
 import { GITHUB_CAPABILITIES, makeFoundChecksPage, makeFoundDetailPage, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
 
 const target = makePullRequestTarget(7)
@@ -67,6 +68,8 @@ const reads = [
   ReadPullRequestActivity.make({ pullRequest: target }),
 ] as const
 
+const pendingChecks = () => [makePullRequestCheck({ status: 'pending' })]
+
 const sceneWith = (
   options: {
     readonly detail?: ReturnType<typeof detailOf>
@@ -80,7 +83,7 @@ const sceneWith = (
     s.resolve(ReadPullRequestPanelParams, PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(target) }))
     return settleDetailReads(s, {
       detail: makeFoundDetailPage(detail, undefined, options.capabilities ?? capabilities),
-      checks: makeFoundChecksPage(options.checks ?? [], detail.headSha),
+      checks: makeFoundChecksPage(options.checks ?? pendingChecks(), detail.headSha),
     })
   })
 
@@ -201,6 +204,17 @@ describe('auto-merge primary control and badge', () => {
         .toBeAbsent()
     }),
   )
+
+  it.effect('does not offer Auto-merge on the primary control when no check has reported, but leaves Enable auto-merge in the menu', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneWith({ checks: [] })
+      s.expect(Locator.attr('data-pr-action'))
+        .toHaveAttribute('data-pr-action', 'status')
+        .expect(button(/^Auto-merge \(/u))
+        .toBeAbsent()
+      openMenu(s).expect(menuButton('Enable auto-merge')).toExist()
+    }),
+  )
 })
 
 describe('auto-merge confirmation on the primary button', () => {
@@ -213,7 +227,7 @@ describe('auto-merge confirmation on the primary button', () => {
         .toExist()
         .expect(button('Confirm auto-merge?'))
         .toHaveAttribute('aria-label', 'Confirm auto-merge?')
-        .expect(Locator.attr('data-pr-inline-confirm-armed', 'enable-auto-merge'))
+        .expect(Locator.attr('data-pr-inline-confirm-armed', inlineConfirmArmedKey({ scopeKey, actionId: 'enable-auto-merge' })))
         .toExist()
       expect(s.pending.some(entry => entry.command.name === 'pr-cockpit/RunPullRequestAction')).toBe(false)
 
@@ -229,7 +243,7 @@ describe('auto-merge confirmation on the primary button', () => {
         .toHaveText('Auto-merge enabled')
       settleDetailReads(s, {
         detail: makeFoundDetailPage(detailOf({ autoMerge: { method: 'squash' } }), undefined, capabilities),
-        checks: makeFoundChecksPage([], seenHead),
+        checks: makeFoundChecksPage(pendingChecks(), seenHead),
       })
         .expect(Locator.attr('data-pr-action'))
         .toHaveAttribute('data-pr-action', 'auto-merge-armed')
@@ -264,8 +278,12 @@ describe('auto-merge confirmation on the primary button', () => {
     Effect.gen(function* () {
       const escape = yield* sceneWith()
       escape.click(button('Auto-merge (squash and merge)')).expect(button('Confirm auto-merge?')).toExist()
+      const escapeArmed = { scopeKey, actionId: 'enable-auto-merge' }
       escape
-        .fireDocument('keydown', { key: 'Escape' })
+        .subscription(
+          inlineConfirmEscapeKey(escapeArmed),
+          PullRequestDetailPanelMessage.GotPullRequestActionsMenuMessage({ message: PullRequestActionsMenuMessage.Disarmed() }),
+        )
         .expect(button('Confirm auto-merge?'))
         .toBeAbsent()
         .expect(button('Auto-merge (squash and merge)'))
@@ -304,17 +322,16 @@ describe('auto-merge confirmation on the primary button', () => {
       refused.click(button('Auto-merge (squash and merge)')).click(button('Confirm auto-merge?'))
       runEnable(refused, action, {
         _tag: 'Blocked',
-        message:
-          'Pull request is already mergeable. Check that this repository allows auto-merge, that you have write access, and that there is something left for it to wait on.',
+        message: 'Pull request is already mergeable',
       })
         .expectExact(...reads)
         .expect(HtmlLocator.role('alert'))
         .toHaveText(
-          'Could not turn on auto-merge: Pull request is already mergeable. Check that this repository allows auto-merge, that you have write access, and that there is something left for it to wait on.',
+          'Could not turn on auto-merge: Pull request is already mergeable. The host refused it. Check that this repository allows auto-merge, that you have write access, and that there is something left for it to wait on.',
         )
       settleDetailReads(refused, {
         detail: makeFoundDetailPage(detailOf(), undefined, capabilities),
-        checks: makeFoundChecksPage([], seenHead),
+        checks: makeFoundChecksPage(pendingChecks(), seenHead),
       })
 
       const lost = yield* sceneWith()
@@ -323,18 +340,19 @@ describe('auto-merge confirmation on the primary button', () => {
         _tag: 'ForgeRequestFailed',
         host,
         forgeName: 'GitHub',
+        unknown: true,
         message:
           'GitHub did not confirm turning on auto-merge for octo-org/octo-repo#7, which may have happened: GitHub request failed: graphql answered 502. Read the pull request again before you retry.',
       })
         .expect(HtmlLocator.role('alert'))
         .toHaveText(
-          'Could not turn on auto-merge: GitHub could not do it: GitHub did not confirm turning on auto-merge for octo-org/octo-repo#7, which may have happened: GitHub request failed: graphql answered 502. Read the pull request again before you retry.',
+          'Could not turn on auto-merge: GitHub could not do it: GitHub did not confirm turning on auto-merge for octo-org/octo-repo#7, which may have happened: GitHub request failed: graphql answered 502. Read the pull request again before you retry. The result is unknown: look at the pull request list first.',
         )
         .expect(button('Retry'))
         .toExist()
       settleDetailReads(lost, {
         detail: makeFoundDetailPage(detailOf(), undefined, capabilities),
-        checks: makeFoundChecksPage([], seenHead),
+        checks: makeFoundChecksPage(pendingChecks(), seenHead),
       })
       const retried = lost.click(button('Retry')).expectExact(RunPullRequestAction.make({ pullRequest: target, action }))
       finishAction(retried, action)
@@ -353,8 +371,71 @@ describe('auto-merge confirmation on the primary button', () => {
         .toExist()
       settleDetailReads(s, {
         detail: makeFoundDetailPage(detailOf(), undefined, capabilities),
-        checks: makeFoundChecksPage([], seenHead),
+        checks: makeFoundChecksPage(pendingChecks(), seenHead),
       })
+    }),
+  )
+
+  it.effect('releases the confirmation when a refresh changes the method and pins the method and head at the first press', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneWith()
+      s.click(button('Auto-merge (squash and merge)')).expect(button('Confirm auto-merge?')).toExist()
+      const moved = refreshDetail(s, {
+        merge: mergeFacts({ status: 'blocked', allowedMergeMethods: ['rebase'], defaultMergeMethod: 'rebase' }),
+      })
+      moved.expect(button('Confirm auto-merge?')).toBeAbsent().expect(button('Auto-merge (rebase and merge)')).toExist()
+      expect(moved.pending.some(entry => entry.command.name === 'pr-cockpit/RunPullRequestAction')).toBe(false)
+      moved.click(button('Auto-merge (rebase and merge)')).expect(button('Confirm auto-merge?')).toExist()
+      expect(moved.pending.some(entry => entry.command.name === 'pr-cockpit/RunPullRequestAction')).toBe(false)
+      const action = enableAutoMerge('rebase')
+      moved.click(button('Confirm auto-merge?')).expectExact(RunPullRequestAction.make({ pullRequest: target, action }))
+      finishAction(moved, action, { _tag: 'Done' }, { merge: mergeFacts({ status: 'blocked', allowedMergeMethods: ['rebase'], defaultMergeMethod: 'rebase' }) })
+    }),
+  )
+
+  it.effect('hides the old control after enable or disable succeeds until the new detail arrives, and brings it back when the read fails', () =>
+    Effect.gen(function* () {
+      const action = enableAutoMerge('squash')
+      const enabled = yield* sceneWith()
+      enabled.click(button('Auto-merge (squash and merge)')).click(button('Confirm auto-merge?'))
+      enabled
+        .resolve(RunPullRequestAction, PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ pullRequest: target, action, output: { _tag: 'Done' } }))
+        .expectExact(...reads)
+        .expect(Locator.attr('data-pr-action-outcome'))
+        .toHaveText('Auto-merge enabled')
+        .expect(button('Auto-merge (squash and merge)'))
+        .toBeAbsent()
+        .expect(button('Confirm auto-merge?'))
+        .toBeAbsent()
+      settleDetailReads(enabled, {
+        detail: new PullRequestDetailUnreadable({ message: 'the connection dropped' }),
+        checks: makeFoundChecksPage(pendingChecks(), seenHead),
+      })
+        .expect(button('Auto-merge (squash and merge)'))
+        .toExist()
+        .expect(Locator.attr('data-pr-action-outcome'))
+        .toBeAbsent()
+
+      const disabled = yield* sceneWith({ detail: detailOf({ autoMerge: { method: 'squash' } }) })
+      openMenu(disabled).click(menuButton('Disable auto-merge'))
+      disabled
+        .resolve(
+          RunPullRequestAction,
+          PullRequestDetailPanelMessage.SucceededRunPullRequestAction({ pullRequest: target, action: disableAutoMerge, output: { _tag: 'Done' } }),
+        )
+        .expectExact(...reads)
+        .expect(Locator.attr('data-pr-action-outcome'))
+        .toHaveText('Auto-merge disabled')
+        .expect(Locator.attr('data-pr-auto-merge-badge'))
+        .toBeAbsent()
+      settleDetailReads(disabled, {
+        detail: new PullRequestDetailUnreadable({ message: 'the connection dropped' }),
+        checks: makeFoundChecksPage(pendingChecks(), seenHead),
+      })
+        .expect(Locator.attr('data-pr-auto-merge-badge'))
+        .toExist()
+        .expect(Locator.attr('data-pr-action-outcome'))
+        .toBeAbsent()
     }),
   )
 })
@@ -392,6 +473,39 @@ describe('auto-merge in the actions menu', () => {
       const mergeAction = PullRequestAction.cases.merge.make({ method: 'rebase', expectedHeadSha: seenHead })
       const submitted = s.submit(Locator.tag('form')).expectExact(RunPullRequestAction.make({ pullRequest: target, action: mergeAction }))
       finishAction(submitted, mergeAction, { _tag: 'Done' }, { state: 'merged', mergedAt: '2026-12-13T10:00:00Z', closedAt: '2026-12-13T10:00:00Z' })
+    }),
+  )
+
+  it.effect('starts the radio group and Merge now on the armed auto-merge method instead of the repository default', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneWith({ detail: detailOf({ autoMerge: { method: 'rebase' } }) })
+      openMenu(s)
+        .expect(menuRadio('Rebase and merge'))
+        .toHaveAttribute('aria-checked', 'true')
+        .expect(menuRadio('Squash and merge'))
+        .toHaveAttribute('aria-checked', 'false')
+      openMenu(s).click(menuButton('Merge now')).expect(menu).toBeAbsent().expect(Locator.attr('data-pr-merge-dialog')).toExist()
+      expect(s.all(Locator.attr('data-pr-merge-method')).map(node => [node.attrs?.['data-pr-merge-method'], node.props?.['checked']])).toEqual([
+        ['merge', false],
+        ['squash', false],
+        ['rebase', true],
+      ])
+      s.click(Locator.attr('data-pr-merge-cancel'))
+    }),
+  )
+
+  it.effect('opens the primary merge window on the method selected in the menu', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneWith({ detail: detailOf({ merge: mergeFacts({ status: 'clean' }) }), checks: [makePullRequestCheck()] })
+      s.expect(Locator.attr('data-pr-action')).toHaveAttribute('data-pr-action', 'merge')
+      openMenu(s).click(menuRadio('Rebase and merge')).expect(menu).toBeAbsent()
+      s.click(button('Merge')).expect(Locator.attr('data-pr-merge-dialog')).toExist()
+      expect(s.all(Locator.attr('data-pr-merge-method')).map(node => [node.attrs?.['data-pr-merge-method'], node.props?.['checked']])).toEqual([
+        ['merge', false],
+        ['squash', false],
+        ['rebase', true],
+      ])
+      s.click(Locator.attr('data-pr-merge-cancel'))
     }),
   )
 
@@ -437,6 +551,46 @@ describe('auto-merge in the actions menu', () => {
     }),
   )
 
+  it.effect('keeps the Enable auto-merge words while it runs and disarms a menu confirmation when a refresh changes the method', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneWith({ checks: [makePullRequestCheck()] })
+      openMenu(s).click(menuButton('Enable auto-merge')).expect(menuButton('Confirm auto-merge?')).toExist()
+      const moved = refreshDetail(s, {
+        merge: mergeFacts({ status: 'blocked', allowedMergeMethods: ['merge', 'squash', 'rebase'], defaultMergeMethod: 'rebase' }),
+      })
+      moved.expect(menuButton('Confirm auto-merge?')).toBeAbsent().expect(menuButton('Enable auto-merge')).toExist()
+      expect(moved.pending.some(entry => entry.command.name === 'pr-cockpit/RunPullRequestAction')).toBe(false)
+
+      const running = yield* sceneWith({ checks: [makePullRequestCheck()] })
+      openMenu(running)
+        .click(menuButton('Enable auto-merge'))
+        .click(menuButton('Confirm auto-merge?'))
+        .expectExact(RunPullRequestAction.make({ pullRequest: target, action: enableAutoMerge('squash') }))
+      openMenu(running)
+        .expect(Locator.inside(menu, menuButton('Enable auto-merge')))
+        .toHaveAttribute('aria-busy', 'true')
+        .expect(Locator.inside(menu, menuButton('Enable auto-merge')))
+        .toBeDisabled()
+        .expect(Locator.inside(menu, menuButton('Enabling…')))
+        .toBeAbsent()
+      finishAction(running, enableAutoMerge('squash'))
+    }),
+  )
+
+  it.effect('keeps the person’s chosen method while the armed method stays, and takes a changed armed method over it', () =>
+    Effect.gen(function* () {
+      const kept = yield* sceneWith({ detail: detailOf({ autoMerge: { method: 'squash' } }) })
+      openMenu(kept).click(menuRadio('Merge')).expect(menu).toBeAbsent()
+      const sameArmed = refreshDetail(kept, { autoMerge: { method: 'squash' } })
+      openMenu(sameArmed).expect(menuRadio('Merge')).toHaveAttribute('aria-checked', 'true')
+
+      const changed = yield* sceneWith({ detail: detailOf({ autoMerge: { method: 'squash' } }) })
+      openMenu(changed).click(menuRadio('Merge')).expect(menu).toBeAbsent()
+      const newArmed = refreshDetail(changed, { autoMerge: { method: 'rebase' } })
+      openMenu(newArmed).expect(menuRadio('Rebase and merge')).toHaveAttribute('aria-checked', 'true')
+    }),
+  )
+
   it.effect('runs Disable auto-merge without confirmation, reads again and says Auto-merge disabled', () =>
     Effect.gen(function* () {
       const s = yield* sceneWith({ detail: detailOf({ autoMerge: { method: 'squash' } }) })
@@ -456,7 +610,7 @@ describe('auto-merge in the actions menu', () => {
         .toHaveText('Auto-merge disabled')
       settleDetailReads(s, {
         detail: makeFoundDetailPage(detailOf({ autoMerge: null }), undefined, capabilities),
-        checks: makeFoundChecksPage([], seenHead),
+        checks: makeFoundChecksPage(pendingChecks(), seenHead),
       })
         .expect(button('Auto-merge (squash and merge)'))
         .toExist()
@@ -475,18 +629,18 @@ describe('auto-merge in the actions menu', () => {
             action: disableAutoMerge,
             output: {
               _tag: 'Blocked',
-              message: 'Pull request is already merged. Check that you have write access, and that the merge has not already happened.',
+              message: 'Pull request is already merged',
             },
           }),
         )
         .expectExact(...reads)
         .expect(HtmlLocator.role('alert'))
         .toHaveText(
-          'Could not turn off auto-merge: Pull request is already merged. Check that you have write access, and that the merge has not already happened.',
+          'Could not turn off auto-merge: Pull request is already merged. The host refused it. Check that you have write access, and that the merge has not already happened.',
         )
       settleDetailReads(refused, {
         detail: makeFoundDetailPage(detailOf({ autoMerge: { method: 'squash' } }), undefined, capabilities),
-        checks: makeFoundChecksPage([], seenHead),
+        checks: makeFoundChecksPage(pendingChecks(), seenHead),
       })
 
       const lost = yield* sceneWith({ detail: detailOf({ autoMerge: { method: 'squash' } }) })
@@ -501,6 +655,7 @@ describe('auto-merge in the actions menu', () => {
               _tag: 'ForgeRequestFailed',
               host,
               forgeName: 'GitHub',
+              unknown: true,
               message:
                 'GitHub did not confirm turning off auto-merge for octo-org/octo-repo#7, which may have happened: GitHub request failed: graphql answered 502. Read the pull request again before you retry.',
             },
@@ -508,13 +663,13 @@ describe('auto-merge in the actions menu', () => {
         )
         .expect(HtmlLocator.role('alert'))
         .toHaveText(
-          'Could not turn off auto-merge: GitHub could not do it: GitHub did not confirm turning off auto-merge for octo-org/octo-repo#7, which may have happened: GitHub request failed: graphql answered 502. Read the pull request again before you retry.',
+          'Could not turn off auto-merge: GitHub could not do it: GitHub did not confirm turning off auto-merge for octo-org/octo-repo#7, which may have happened: GitHub request failed: graphql answered 502. Read the pull request again before you retry. The result is unknown: look at the pull request list first.',
         )
         .expect(button('Retry'))
         .toExist()
       settleDetailReads(lost, {
         detail: makeFoundDetailPage(detailOf({ autoMerge: { method: 'squash' } }), undefined, capabilities),
-        checks: makeFoundChecksPage([], seenHead),
+        checks: makeFoundChecksPage(pendingChecks(), seenHead),
       })
       const retried = lost.click(button('Retry')).expectExact(RunPullRequestAction.make({ pullRequest: target, action: disableAutoMerge }))
       finishAction(retried, disableAutoMerge, { _tag: 'Done' }, { autoMerge: null })

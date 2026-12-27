@@ -24,14 +24,14 @@ import { headBranchLabelOf } from '../../domain/pull-request-branch-checkout.ts'
 import { diffLineKey, diffLineRefOf } from '../../domain/diff-placement.ts'
 import { mergePullRequestFiles } from '../../domain/pull-request-files.ts'
 import type { PullRequestFile } from '../../domain/pull-request-files.ts'
+import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
 import { parsePullRequestRemarkLink } from '../../domain/pull-request-remark-link.ts'
 import { PullRequestReviewWrite } from '../../domain/pull-request-review.ts'
 import type { DiffLineRef, ReviewAnchor } from '../../domain/pull-request-review.ts'
 import type { PatchHunk } from '../../domain/unified-patch.ts'
 import { PullRequestTarget, pullRequestTargetKey, samePullRequestTarget } from '../../domain/pull-request-target.ts'
 import { permittedPullRequestActions } from '../../domain/forge-capabilities.ts'
-import type { ForgeCapabilities, MergeMethod } from '../../domain/forge-capabilities.ts'
-import type { PullRequestDetail } from '../../domain/pull-request-detail.ts'
+import type { MergeMethod } from '../../domain/forge-capabilities.ts'
 import { copyTextToClipboard } from '../components/copy-to-clipboard.ts'
 import {
   deleteBranchActionOfDialog,
@@ -55,6 +55,7 @@ import { armInlineConfirm, CONFIRM_GUARD_MILLIS, inlineConfirmForScope, inlineCo
 import {
   AutoMergeState,
   autoMergeAfterConfirm,
+  autoMergeMethodInForce,
   clearAutoMergeArmedHead,
   clearEnableAutoMergeConfirm,
   initialAutoMergeState,
@@ -1244,6 +1245,27 @@ const filesOutsideView = (model: PullRequestDetailPanelModel): boolean =>
 
 const foundDetailOf = (page: PullRequestDetailPage | null) => (page?.answer._tag === 'Found' ? page.answer.detail : null)
 
+const settleAutoMergeOutcomeAfterRead = (action: PullRequestActionState, detail: PullRequestDetail | null): PullRequestActionState => {
+  const { outcome } = action
+  if (outcome === null || (outcome._tag !== 'AutoMergeEnabled' && outcome._tag !== 'AutoMergeDisabled')) {
+    return action
+  }
+  const reflected = detail !== null && (outcome._tag === 'AutoMergeEnabled' ? detail.autoMerge !== null : detail.autoMerge === null)
+  return reflected ? action : { ...action, outcome: null }
+}
+
+const releaseArmedAutoMergeForHead = (model: Pick<PullRequestDetailPanelModel, 'autoMerge' | 'actionsMenu'>, headSha: string) => {
+  const { autoMerge } = model
+  if (headSha === '' || autoMerge.armedHeadSha === null || autoMerge.armedHeadSha === headSha) {
+    return null
+  }
+  const confirm = clearEnableAutoMergeConfirm(model.actionsMenu.confirm, true)
+  return {
+    autoMerge: clearAutoMergeArmedHead(autoMerge),
+    ...(confirm === model.actionsMenu.confirm ? null : { actionsMenu: { ...model.actionsMenu, confirm } }),
+  }
+}
+
 const baseBranchOf = (model: Pick<PullRequestDetailPanelModel, 'detail'>): string | null => foundDetailOf(latestValueOf(model.detail))?.baseBranch ?? null
 
 const changedBetween = (known: PullRequestDetailPage | null, page: PullRequestDetailPage): boolean => {
@@ -1254,12 +1276,27 @@ const changedBetween = (known: PullRequestDetailPage | null, page: PullRequestDe
 
 const actionsMenuButtonShown = (model: PullRequestDetailPanelModel): boolean => menuEntriesOf(model).length > 0
 
+const reconcileActionsMenuState = (
+  actionsMenu: PullRequestActionsMenuState,
+  entries: ReturnType<typeof pullRequestActionsMenuEntries>,
+  primaryEnable: { readonly was: boolean; readonly now: boolean },
+): PullRequestActionsMenuState => {
+  if (actionsMenu.confirm?.actionId === 'enable-auto-merge' && primaryEnable.was) {
+    if (!primaryEnable.now) {
+      return { ...actionsMenu, confirm: null }
+    }
+    return entries.length === 0 && actionsMenu.open ? { ...actionsMenu, open: false } : actionsMenu
+  }
+  return reconcilePullRequestActionsMenu(actionsMenu, entries)
+}
+
 const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDetail', ($, { page }) => {
   const { target, view, activity, files } = $.model
   const { answer } = page
   const deleteBranchRunning = target !== null && runningActionFor($.model.runningActions, target)?._tag === 'delete-branch'
   const resolveDeleteBranchFocus = $.model.returnFocusAfterDeleteBranch && !deleteBranchRunning
   const heldPage = latestValueOf($.model.detail)
+  const previousArmedMethod = foundDetailOf(heldPage)?.autoMerge?.method ?? null
   const heldFailure =
     answer._tag === 'ForgeRequestFailed' && foundDetailOf(heldPage) !== null ? new PullRequestDetailUnreadable({ message: readFailureMessage(answer) }) : null
   const clearsStaleLoadFailure = answer._tag === 'Found' && shownFilesOf($.model) === null && answer.detail.headSha !== headShaOf(heldPage)
@@ -1399,7 +1436,7 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
         })()
   const settled = settleQuickApprovalIn(titled)
   const normal = changed && target !== null ? rereadCommitsList(settled, target, { force: true }) : settled
-  const autoMerge = answer._tag === 'Found' ? normalizeAutoMergeAfterDetail($.model.autoMerge, answer.detail, answer.capabilities) : null
+  const autoMerge = answer._tag === 'Found' ? normalizeAutoMergeAfterDetail($.model.autoMerge, answer.detail, answer.capabilities, previousArmedMethod) : null
   const withAutoMerge =
     autoMerge === null
       ? normal
@@ -1409,18 +1446,25 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
             ? null
             : { actionsMenu: { ...normal.model.actionsMenu, confirm: null } }),
         })
-  const readNow = actionFactsOf(withAutoMerge.model)
-  const entries = readNow === null ? [] : menuEntriesOf(withAutoMerge.model)
-  const actionsMenu = reconcilePullRequestActionsMenu(withAutoMerge.model.actionsMenu, entries)
+  const withAction = withAutoMerge.evolve({
+    action: action => settleAutoMergeOutcomeAfterRead(action, answer._tag === 'Found' ? answer.detail : null),
+  })
+  const readNow = actionFactsOf(withAction.model)
+  const entries = readNow === null ? [] : menuEntriesOf(withAction.model)
+  const actionsMenu = reconcileActionsMenuState(withAction.model.actionsMenu, entries, {
+    was: actionFactsOf($.model)?.facts.control === 'enable-auto-merge',
+    now: readNow?.facts.control === 'enable-auto-merge',
+  })
   const closesDeleteBranchDialog =
-    readNow !== null &&
-    withAutoMerge.model.deleteBranchDialog !== null &&
-    !entries.some(row => row._tag === 'Entry' && row.id === DELETE_BRANCH_ENTRY_ID)
+    readNow !== null && withAction.model.deleteBranchDialog !== null && !entries.some(row => row._tag === 'Entry' && row.id === DELETE_BRANCH_ENTRY_ID)
+  const disarmedEnable = withAction.model.actionsMenu.confirm?.actionId === 'enable-auto-merge' && actionsMenu.confirm === null
+  const autoMergeAfterReconcile = disarmedEnable ? clearAutoMergeArmedHead(withAction.model.autoMerge) : withAction.model.autoMerge
   const reconciled =
-    actionsMenu === withAutoMerge.model.actionsMenu && !closesDeleteBranchDialog
-      ? withAutoMerge
-      : withAutoMerge.evolve({
-          ...(actionsMenu === withAutoMerge.model.actionsMenu ? null : { actionsMenu }),
+    actionsMenu === withAction.model.actionsMenu && autoMergeAfterReconcile === withAction.model.autoMerge && !closesDeleteBranchDialog
+      ? withAction
+      : withAction.evolve({
+          ...(actionsMenu === withAction.model.actionsMenu ? null : { actionsMenu }),
+          ...(autoMergeAfterReconcile === withAction.model.autoMerge ? null : { autoMerge: autoMergeAfterReconcile }),
           ...(closesDeleteBranchDialog ? { deleteBranchDialog: null } : null),
         })
   const arrived = advanceRemarkArrival(reconciled)
@@ -1442,7 +1486,21 @@ const checksRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestChe
   const { answer } = page
   const heard =
     answer._tag === 'Found' ? newestHeadAfter($.model, answer.checks.headSha, answer.fetchedAt) : { newestHead: $.model.newestHead, heldHead: $.model.heldHead }
-  return settleQuickApprovalIn($.evolve({ checks: answeredWith(page), ...heard }))
+  const released = answer._tag === 'Found' ? releaseArmedAutoMergeForHead($.model, answer.checks.headSha) : null
+  const wasPrimaryEnable = actionFactsOf($.model)?.facts.control === 'enable-auto-merge'
+  const settled = settleQuickApprovalIn($.evolve({ checks: answeredWith(page), ...heard, ...(released ?? null) }))
+  const actionsMenu = reconcileActionsMenuState(settled.model.actionsMenu, menuEntriesOf(settled.model), {
+    was: wasPrimaryEnable,
+    now: actionFactsOf(settled.model)?.facts.control === 'enable-auto-merge',
+  })
+  const disarmedEnable = settled.model.actionsMenu.confirm?.actionId === 'enable-auto-merge' && actionsMenu.confirm === null
+  const autoMerge = disarmedEnable ? clearAutoMergeArmedHead(settled.model.autoMerge) : settled.model.autoMerge
+  return actionsMenu === settled.model.actionsMenu && autoMerge === settled.model.autoMerge
+    ? settled
+    : settled.evolve({
+        ...(actionsMenu === settled.model.actionsMenu ? null : { actionsMenu }),
+        ...(autoMerge === settled.model.autoMerge ? null : { autoMerge }),
+      })
 })
 
 const restartFailedRemarkArrival = (step: PullRequestDetailPanelStep | PullRequestDetailPanelUpdate): PullRequestDetailPanelStep => {
@@ -2197,8 +2255,7 @@ const menuEntriesOf = (model: PullRequestDetailPanelModel): ReturnType<typeof pu
   return pullRequestActionsMenuEntries(detail, {
     capabilities,
     actionState: model.action,
-    selectedMergeMethod:
-      read.facts.autoMerge.selectedMethod ?? detail.merge.defaultMergeMethod ?? detail.merge.allowedMergeMethods[0] ?? 'merge',
+    selectedMergeMethod: read.facts.autoMerge.selectedMethod ?? detail.merge.defaultMergeMethod ?? detail.merge.allowedMergeMethods[0] ?? 'merge',
     checksRollup: read.checksRollup,
     forgeName,
   })
@@ -2235,17 +2292,17 @@ const pressedEnableAutoMerge = ($: PullRequestDetailPanelUpdate) => {
   if (!isInlineConfirmArmed($.model.actionsMenu.confirm, scopeKey, 'enable-auto-merge')) {
     return $.evolve({
       actionsMenu: { ...$.model.actionsMenu, open: false, confirm: armInlineConfirm(scopeKey, 'enable-auto-merge') },
-      autoMerge: { ...$.model.autoMerge, armedHeadSha: detail.headSha },
+      autoMerge: { ...$.model.autoMerge, armedHeadSha: detail.headSha, confirmMethod: method },
     })
   }
-  const armedHeadSha = $.model.autoMerge.armedHeadSha
-  if (armedHeadSha === null || armedHeadSha !== detail.headSha) {
+  const { armedHeadSha, confirmMethod } = $.model.autoMerge
+  if (armedHeadSha === null || confirmMethod === null || armedHeadSha !== detail.headSha || confirmMethod !== method) {
     return $.evolve({
       actionsMenu: { ...$.model.actionsMenu, confirm: null },
       autoMerge: clearAutoMergeArmedHead($.model.autoMerge),
     })
   }
-  const action = PullRequestAction.cases['enable-auto-merge'].make({ method, expectedHeadSha: armedHeadSha })
+  const action = PullRequestAction.cases['enable-auto-merge'].make({ method: confirmMethod, expectedHeadSha: armedHeadSha })
   return $.evolve({
     actionsMenu: { ...$.model.actionsMenu, confirm: null },
     autoMerge: clearAutoMergeArmedHead($.model.autoMerge),
@@ -2280,7 +2337,7 @@ const clickedMerge = PullRequestDetailPanelDef.update('ClickedMerge', $ => {
     headBranch: headBranchLabelOf(detail),
     headSha: detail.headSha,
     methods: read.facts.permitted.mergeMethods,
-    defaultMethod: detail.merge.defaultMergeMethod,
+    defaultMethod: read.facts.autoMerge.selectedMethod,
   })
   return dialog === null ? $.model : $.evolve({ mergeDialog: dialog, action: idlePullRequestActionState, review: cancelQuickApprovalArmed($.model.review) })
 })
@@ -4099,24 +4156,25 @@ const titleEditMessageReceived = PullRequestDetailPanelDef.update('GotTitleEditM
 
 const runActionFromMenu = ($: PullRequestDetailPanelUpdate, actionsMenu: PullRequestActionsMenuState, action: PullRequestAction) => {
   const { target } = $.model
-  const armedHeadSha = $.model.autoMerge.armedHeadSha
+  const { armedHeadSha, confirmMethod } = $.model.autoMerge
   const autoMerge = clearAutoMergeArmedHead($.model.autoMerge)
   if (target === null || runningActionFor($.model.runningActions, target) !== null || closeReopenIsRunning($.model.review.closeReopen)) {
     return $.evolve({ actionsMenu, autoMerge })
   }
   const read = actionFactsOf($.model)
-  if (
-    read === null ||
-    !menuEntriesOf($.model).some(
-      row => row._tag === 'Entry' && row.choice._tag === 'Run' && samePullRequestAction(row.choice.action, action),
-    )
-  ) {
+  if (read === null) {
+    return $.evolve({ actionsMenu, autoMerge })
+  }
+  if (action._tag === 'enable-auto-merge' && (armedHeadSha === null || confirmMethod === null)) {
     return $.evolve({ actionsMenu, autoMerge })
   }
   const pinned =
-    action._tag === 'enable-auto-merge' && armedHeadSha !== null
-      ? PullRequestAction.cases['enable-auto-merge'].make({ method: action.method, expectedHeadSha: armedHeadSha })
+    action._tag === 'enable-auto-merge' && armedHeadSha !== null && confirmMethod !== null
+      ? PullRequestAction.cases['enable-auto-merge'].make({ method: confirmMethod, expectedHeadSha: armedHeadSha })
       : action
+  if (!menuEntriesOf($.model).some(row => row._tag === 'Entry' && row.choice._tag === 'Run' && samePullRequestAction(row.choice.action, pinned))) {
+    return $.evolve({ actionsMenu, autoMerge })
+  }
   return $.evolve({
     actionsMenu,
     autoMerge,
@@ -4134,7 +4192,7 @@ const openMergeWindowFromMenu = ($: PullRequestDetailPanelUpdate, actionsMenu: P
   }
   const { detail } = read.found
   const methods = read.facts.permitted.mergeMethods
-  const method = resolveAutoMergeMethod(methods, detail.merge.defaultMergeMethod, read.facts.autoMerge.selectedMethod)
+  const method = resolveAutoMergeMethod(methods, detail.merge.defaultMergeMethod, $.model.autoMerge.selectedMethod, detail.autoMerge?.method ?? null)
   if (
     !read.facts.permitted.actions.includes('merge') ||
     detail.state !== 'open' ||
@@ -4195,10 +4253,7 @@ const selectMergeMethodFromMenu = ($: PullRequestDetailPanelUpdate, actionsMenu:
   const read = actionFactsOf($.model)
   const { target } = $.model
   const autoMerge = clearAutoMergeArmedHead($.model.autoMerge)
-  return read === null ||
-    target === null ||
-    runningActionFor($.model.runningActions, target) !== null ||
-    !read.facts.permitted.mergeMethods.includes(method)
+  return read === null || target === null || runningActionFor($.model.runningActions, target) !== null || !read.facts.permitted.mergeMethods.includes(method)
     ? $.evolve({ actionsMenu, autoMerge })
     : $.evolve({ actionsMenu, autoMerge: { ...autoMerge, selectedMethod: method } })
 }
@@ -4222,10 +4277,15 @@ const gotPullRequestActionsMenu = PullRequestDetailPanelDef.update('GotPullReque
     return $.model
   }
   const transition = pullRequestActionsMenuTransition(actionsMenu, pullRequestTargetKey(target), message)
-  const detail = foundDetailOf(latestValueOf($.model.detail))
+  const detailPage = latestValueOf($.model.detail)
+  const detail = foundDetailOf(detailPage)
+  const armedMethod =
+    detailPage?.answer._tag === 'Found'
+      ? autoMergeMethodInForce(detailPage.answer.detail, detailPage.answer.capabilities, $.model.autoMerge.selectedMethod)
+      : null
   const autoMerge =
     message._tag === 'Armed'
-      ? autoMergeAfterConfirm($.model.autoMerge, message.actionId, detail?.headSha ?? '')
+      ? autoMergeAfterConfirm($.model.autoMerge, message.actionId, detail?.headSha ?? '', armedMethod)
       : transition.chosen === null && transition.state.confirm === null
         ? clearAutoMergeArmedHead($.model.autoMerge)
         : $.model.autoMerge
@@ -4274,7 +4334,16 @@ const autoMergeMessageReceived = PullRequestDetailPanelDef.update('GotAutoMergeM
       if (read === null || !read.facts.permitted.mergeMethods.includes(message.method)) {
         return $.model
       }
-      return $.evolve({ autoMerge: { ...$.model.autoMerge, selectedMethod: message.method } })
+      const selected = { ...$.model.autoMerge, selectedMethod: message.method }
+      const method = autoMergeMethodInForce(read.found.detail, read.found.capabilities, message.method)
+      if (method === read.facts.autoMerge.enableMethod) {
+        return $.evolve({ autoMerge: selected })
+      }
+      const confirm = clearEnableAutoMergeConfirm($.model.actionsMenu.confirm, true)
+      return $.evolve({
+        autoMerge: clearAutoMergeArmedHead(selected),
+        ...(confirm === $.model.actionsMenu.confirm ? null : { actionsMenu: { ...$.model.actionsMenu, confirm } }),
+      })
     }
     case 'PressedEnableAutoMerge':
       return pressedEnableAutoMerge($)
@@ -4635,7 +4704,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           return closeReopen === review.closeReopen ? review : { ...review, closeReopen }
         },
       })
-      return advanceRemarkArrival(normal)
+      return advanceRemarkArrival(normal.evolve({ action: action => settleAutoMergeOutcomeAfterRead(action, null) }))
     },
     SucceededReadPullRequestChecks: ($, message) => (answerConcernsTarget($.model.target, message.pullRequest) ? checksRead($, message) : $.model),
     FailedReadPullRequestChecks: ($, message) =>
