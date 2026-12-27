@@ -42,6 +42,29 @@ describe('PullRequestTextEdits.edit', () => {
     }),
   )
 
+  it.effect('treats a save whose text is already on the forge as Done when its answer was lost, without writing again', () =>
+    Effect.gen(function* () {
+      const { server, forge } = yield* serverWith()
+
+      const title = yield* server.textEdits.edit({
+        pullRequest: target,
+        edit: { _tag: 'Title', title: 'Add the merge queue', expectedTitle: 'Old title' },
+      })
+      expect(title).toEqual({ _tag: 'Done' })
+      const description = yield* server.textEdits.edit({
+        pullRequest: target,
+        edit: { _tag: 'Description', body: 'Line one\r\nLine two', expectedBody: 'Old body' },
+      })
+      expect(description).toEqual({ _tag: 'Done' })
+      const alreadyExpected = yield* server.textEdits.edit({
+        pullRequest: target,
+        edit: { _tag: 'Title', title: 'Add the merge queue', expectedTitle: 'Add the merge queue' },
+      })
+      expect(alreadyExpected).toEqual({ _tag: 'Done' })
+      expect(forge.textEdits()).toEqual([])
+    }),
+  )
+
   it.effect('answers ChangedOnForge with the current title and writes nothing when the title changed on the forge', () =>
     Effect.gen(function* () {
       const { server, forge } = yield* serverWith()

@@ -6484,7 +6484,7 @@
     {
       "id": "edit-pull-request-description",
       "title": "Edit a pull request’s description in place",
-      "summary": "The Summary view shows a pencil named Edit description beside the description, on hover, focus and always on touch, only while the detail allows editing; without that right there is no pencil and description task boxes stay disabled. Pressing it opens an editor with Write and Preview tabs, a six-row textarea labelled Pull request description with the placeholder Describe this pull request, and Cancel and Save buttons; empty text is allowed, Preview renders the Markdown or shows its empty state, Cancel and Escape close it except while saving, while saving disables the controls and Save reads Saving..., and Cmd/Ctrl+Enter saves. Untouched text whose textarea normalised CRLF is not a change and closes without writing; an edited save sends the typed body with the exact original text, CRLF included, as expectedBody. Success closes at once and shows the saved description until the next host read; a failed save keeps the editor and typed text and says Could not save the description with the reason, and a lost answer does the same. When the forge changed the description, the editor keeps the typed text, warns that it changed on the forge and shows the forge’s present description beside it, and saving again is an explicit choice compared with that present text. A background refresh while the editor is open keeps the typed text and the expected original text. Another pull request shown in the panel never receives this one’s typed description text, and a save that answers after the person left for another pull request changes nothing of the one now shown, even when that one has its own editor open.",
+      "summary": "The Summary view shows a pencil named Edit description beside the description, on hover, focus and always on touch, only while the detail allows editing; without that right there is no pencil and description task boxes stay disabled. Pressing it opens the same writing surface as comment fields with Write and Preview tabs, six rows, a textarea labelled Pull request description with the placeholder Describe this pull request, people and reference completion with the usual keys, and Cancel and Save buttons, focusing the text field on opening and when returning from Preview; empty text is allowed, Preview renders the Markdown or shows its empty state, Cancel and Escape stay inside the editor and close it except while saving, while saving disables the controls and Save reads Saving..., and Cmd/Ctrl+Enter saves. Untouched text whose textarea normalised CRLF is not a change and closes without writing; an edited save sends the typed body with the exact original text, CRLF included, as expectedBody. Success closes at once, returns focus to the pencil only when focus is free or still in the editor, and shows the saved description until a host read started after the save finishes, while a read started before acceptance never brings the old text back; a failed save keeps the editor and typed text and says Could not save the description with the reason, and a lost answer does the same. When the forge changed the description, the editor keeps the typed text, warns that it changed on the forge and shows the forge’s present description beside it, and saving again is an explicit choice compared with that present text; when the forge already holds the text to save after a lost answer, the save counts as Done. A background refresh while the editor is open keeps the typed text and the expected original text. Each pull request keeps its own editor text and failure, so another pull request shown in the panel never receives this one’s typed description text, and a save that answers after the person left for another pull request changes nothing of the one now shown, even when that one has its own editor open. The description refs, ids and attributes are keyed by the pull request so two panels side by side do not interfere; the shown pull request is the panel’s target, never the repository text in the detail, so a description from a renamed repository stays editable. Between a switch to another pull request and its first detail answer nothing can be edited or ticked. Parsed descriptions are kept in a small fixed-size cache.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.editText"],
       "proof": [
@@ -6546,14 +6546,84 @@
         {
           "kind": "story",
           "file": "src/views/pull-request-detail/pull-request-description.story.test.ts",
-          "test": "keeps one pull request’s typed text out of another and ignores its late write answers"
+          "test": "keeps one pull request’s typed text out of another and keeps its failure readable on return"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-description.story.test.ts",
+          "test": "lets nothing be edited or ticked between the switch to another pull request and its first answer"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "focuses the description field when the editor opens and when returning from Preview, and the pencil after Save"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "keeps Escape inside the editor: it closes only the editor, and does nothing while saving"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "completes people and references in the description with the comment completion keys"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-focus.test.ts",
+          "test": "takes focus when it is free or still inside the description editor"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-focus.test.ts",
+          "test": "leaves focus on a comment being typed or another control"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-parsed-cache.test.ts",
+          "test": "keeps a small fixed number of parsed descriptions and reuses the recent ones"
+        },
+        {
+          "kind": "unit",
+          "file": "src/server/pull-requests/pull-request-text-edits.test.ts",
+          "test": "treats a save whose text is already on the forge as Done when its answer was lost, without writing again"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "keeps one pull request’s editor text and failure while another is edited or ticked"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
+          "test": "shows the pencil and edits the description when the detail comes back from a renamed repository"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "keeps a saved or ticked body past a detail read started before acceptance, and lets a later read win"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-description.story.test.ts",
+          "test": "ignores a detail read started before the save was accepted when it returns the old description"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-focus.test.ts",
+          "test": "leaves another panel’s description editor and pencil alone"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-focus.test.ts",
+          "test": "gives each panel its own description field, pencil and writing tab refs"
         }
       ]
     },
     {
       "id": "tick-pull-request-description-tasks",
       "title": "Tick task boxes in a pull request’s description",
-      "summary": "Task boxes of the description are tickable with the right to edit the pull request, and stay read-only without it, in comments and reviews, and in the editor’s preview. A tick changes the box at once and writes the whole description with the exact text the box was ticked from as expectedBody; two quick ticks write one after the other, the second compared with the text the first left and its offset computed on that text. The ticked text stays shown through a host read during a write and until the first host read after the writes finish. A refused or failed tick puts the box back and says Could not save the description with the reason, keeping earlier successful ticks. When the description changed on the forge, the box goes back, the warning says the description changed on the forge, the forge’s new description is shown, and nothing is overwritten or queued. Ticks are off while the editor is open.",
+      "summary": "Task boxes of the description are tickable with the right to edit the pull request, and stay read-only without it, in comments and reviews, and in the editor’s preview. A tick changes the box at once and writes the whole description with the exact text the box was ticked from as expectedBody; two quick ticks write one after the other, the second compared with the text the first left and its offset computed on that text, and each pull request keeps its own queue so waiting ticks and failures are sent to and kept by their own pull request even while another is shown, edited or ticked. The ticked text stays shown through a host read during a write and until a host read started after the writes finish, while a read started before acceptance never brings the old text back. A refused or failed tick puts the box back and says Could not save the description with the reason, keeping earlier successful ticks. When the description changed on the forge, the box goes back, the warning says the description changed on the forge, the forge’s new description is shown, and nothing is overwritten or queued. Ticks are off while the editor is open.",
       "surfaces": ["web"],
       "operations": ["prCockpit.pullRequests.editText"],
       "proof": [
@@ -6596,6 +6666,21 @@
           "kind": "scene",
           "file": "src/views/pull-request-detail/pull-request-description.scene.test.ts",
           "test": "keeps boxes disabled in the editor preview, re-enables them after Cancel, and leaves comment boxes disabled"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "sends queued ticks and failures for one pull request while another is edited or ticked"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-description.story.test.ts",
+          "test": "keeps queued ticks for one pull request sent to it while another is shown and ticked"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/description-edit-state.test.ts",
+          "test": "keeps a saved or ticked body past a detail read started before acceptance, and lets a later read win"
         }
       ]
     }

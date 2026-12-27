@@ -56,6 +56,7 @@ const fieldTouchesEntry = (field: ReviewField, entry: ConversationEntry, ids: Re
     case 'Comment':
     case 'Summary':
     case 'Line':
+    case 'Description':
       return false
   }
 }

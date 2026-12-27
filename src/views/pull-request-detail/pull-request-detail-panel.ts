@@ -280,6 +280,7 @@ import { ViewedFileToggleRef } from '../pull-request-viewed-files/viewed-files-v
 import {
   gotChangedImageMessage,
   gotConversationMessage,
+  gotDescriptionMessage,
   gotLoadedDiffMessage,
   gotPatchExpansionMessage,
   gotReactorMessage,
@@ -310,20 +311,25 @@ import type { TitleSaveSettlement } from './pull-request-title-edit.ts'
 import { TitleEditButtonRef, TitleEditInputRef } from './pull-request-title-editor.ts'
 import { ChangedImageMessage } from './changed-image-message.ts'
 import { EditPullRequestDescription } from './description-edit-commands.ts'
-import type { DescriptionMessage } from './description-edit-message.ts'
+import { FocusDescriptionEditIfFree } from './description-edit-focus.ts'
+import { DescriptionMessage } from './description-edit-message.ts'
 import {
   cancelDescriptionEdit,
   clickedDescriptionTask,
   descriptionAfterDetailRead,
   descriptionBodyOf,
+  descriptionEditorOf,
+  descriptionFieldKey,
+  descriptionFieldOf,
+  descriptionKeyOfReviewMessage,
+  descriptionWritingMessage,
   initialDescriptionEditState,
   openDescriptionEditor,
-  selectDescriptionMode,
   settleDescriptionEdit,
   submitDescriptionEdit,
-  typedDescriptionText,
   DescriptionEditState,
 } from './description-edit-state.ts'
+import type { WritingAsk } from '../pull-request-review/writing-state.ts'
 import { HighlightPatchText, ReadPullRequestFileText } from './patch-expansion-commands.ts'
 import { HighlightLoadedDiff, ReadPullRequestFileDiff } from './loaded-diff-commands.ts'
 import { LoadedDiffMessage } from './loaded-diff-message.ts'
@@ -3678,32 +3684,123 @@ const descriptionAfterRead = (
   result: PullRequestDetailPanelModel | PullRequestDetailPanelStep,
   page: PullRequestDetailPage,
 ): PullRequestDetailPanelModel | PullRequestDetailPanelStep => {
-  const model = 'evolve' in result ? result.model : result
-  if (page.answer._tag !== 'Found' || model.target === null) {
+  if (page.answer._tag !== 'Found') {
     return result
   }
-  const description = descriptionAfterDetailRead(model.description, pullRequestTargetKey(model.target))
+  const model = 'evolve' in result ? result.model : result
+  const { target } = model
+  if (target === null) {
+    return result
+  }
+  const key = pullRequestTargetKey(target)
+  const description = descriptionAfterDetailRead(model.description, key, model.detailReadSeq)
+  if (description === model.description) {
+    return result
+  }
   return 'evolve' in result ? result.evolve({ description }) : { ...result, description }
+}
+
+const descriptionWriteCommand = (pullRequest: PullRequestTarget, write: { readonly id: number; readonly body: string; readonly expectedBody: string }) =>
+  EditPullRequestDescription.make({
+    pullRequest,
+    writeId: write.id,
+    body: write.body,
+    expectedBody: write.expectedBody,
+  })
+
+const focusDescriptionField = (step: PullRequestDetailPanelStep, key: string): PullRequestDetailPanelStep =>
+  step.run(HtmlCommand.focus(ReviewFieldRef.at(descriptionFieldKey(key)), () => gotDescriptionMessage(DescriptionMessage.CompletedFocus())))
+
+const focusDescriptionWriting = (
+  step: PullRequestDetailPanelStep,
+  key: string,
+  focus: 'field' | { readonly tab: 'write' | 'preview' } | null,
+): PullRequestDetailPanelStep => {
+  if (focus === null) {
+    return step
+  }
+  if (focus === 'field') {
+    return focusDescriptionField(step, key)
+  }
+  return step.run(HtmlCommand.focus(writingTabRefAt(descriptionFieldOf(key), focus.tab), () => gotDescriptionMessage(DescriptionMessage.CompletedFocus())))
+}
+
+const focusDescriptionPencil = (step: PullRequestDetailPanelStep, panelKey: string): PullRequestDetailPanelStep =>
+  step.run(FocusDescriptionEditIfFree.make({ panelKey }).pipe(Command.map(() => gotDescriptionMessage(DescriptionMessage.CompletedFocus()))))
+
+const runDescriptionAsks = (step: PullRequestDetailPanelStep, target: PullRequestTarget, asks: ReadonlyArray<WritingAsk>): PullRequestDetailPanelStep => {
+  let next = step
+  for (const ask of asks) {
+    switch (ask._tag) {
+      case 'WaitWritingCompletion':
+        next = next.run(WaitWritingCompletion.make({ fieldKey: ask.fieldKey, request: ask.request }))
+        break
+      case 'FindWritingCompletion':
+        next = next.run(FindWritingCompletion.make({ pullRequest: target, fieldKey: ask.fieldKey, request: ask.request }))
+        break
+      case 'ReadWritingCaret':
+        next = next.run(ReadWritingCaret.make({ fieldKey: ask.fieldKey, localPeople: [...ask.localPeople] }))
+        break
+      case 'InsertWritingCompletion':
+        next = next.run(
+          InsertWritingCompletion.make({
+            fieldKey: ask.fieldKey,
+            start: ask.start,
+            end: ask.end,
+            replacement: ask.replacement,
+            expected: ask.expected,
+            ...(ask.composing === true ? { composing: true } : null),
+          }),
+        )
+        break
+    }
+  }
+  return next
+}
+
+const descriptionReviewMessageReceived = ($: PullRequestDetailPanelUpdate, message: ReviewMessage): PullRequestDetailPanelStep | null => {
+  const key = descriptionKeyOfReviewMessage(message)
+  if (key === null) {
+    return null
+  }
+  const { target } = $.model
+  if (target === null || pullRequestTargetKey(target) !== key) {
+    return $.evolve({})
+  }
+  const beforeEditor = descriptionEditorOf($.model.description, key) !== null
+  const result = descriptionWritingMessage($.model.description, key, message)
+  let step: PullRequestDetailPanelStep = $.evolve({ description: result.state })
+  if (result.start !== null) {
+    step = step.run(descriptionWriteCommand(target, result.start))
+  }
+  step = runDescriptionAsks(step, target, result.asks)
+  step = focusDescriptionWriting(step, key, result.focus)
+  if (beforeEditor && descriptionEditorOf(result.state, key) === null) {
+    step = focusDescriptionPencil(step, key)
+  }
+  return step
 }
 
 const descriptionMessageReceived = ($: PullRequestDetailPanelUpdate, message: DescriptionMessage): PullRequestDetailPanelStep => {
   const { target } = $.model
   if (message._tag === 'SucceededEdit' || message._tag === 'FailedEdit') {
-    const next = settleDescriptionEdit($.model.description, message)
-    if (next.state === $.model.description) {
+    const key = pullRequestTargetKey(message.pullRequest)
+    const beforeEditor = descriptionEditorOf($.model.description, key) !== null
+    const next = settleDescriptionEdit($.model.description, message, $.model.detailReadSeq)
+    if (next.state === $.model.description && next.start === null) {
       return $.evolve({})
     }
-    const evolved = $.evolve({ description: next.state })
-    return next.start === null
-      ? evolved
-      : evolved.run(
-          EditPullRequestDescription.make({
-            pullRequest: message.pullRequest,
-            writeId: next.start.id,
-            body: next.start.body,
-            expectedBody: next.start.expectedBody,
-          }),
-        )
+    let step: PullRequestDetailPanelStep = $.evolve({ description: next.state })
+    if (next.start !== null) {
+      step = step.run(descriptionWriteCommand(message.pullRequest, next.start))
+    }
+    if (beforeEditor && descriptionEditorOf(next.state, key) === null && target !== null && pullRequestTargetKey(target) === key) {
+      step = focusDescriptionPencil(step, key)
+    }
+    return step
+  }
+  if (message._tag === 'CompletedFocus') {
+    return $.evolve({})
   }
   if (target === null || !samePullRequestTarget(target, message.pullRequest)) {
     return $.evolve({})
@@ -3716,56 +3813,46 @@ const descriptionMessageReceived = ($: PullRequestDetailPanelUpdate, message: De
         return $.evolve({})
       }
       const body = descriptionBodyOf(detail.body, $.model.description, key)
-      return $.evolve({ description: openDescriptionEditor($.model.description, key, body) })
-    }
-    case 'Typed': {
-      const next = typedDescriptionText($.model.description, key, message.text)
-      return next === $.model.description ? $.evolve({}) : $.evolve({ description: next })
-    }
-    case 'SelectedMode': {
-      const next = selectDescriptionMode($.model.description, key, message.mode)
-      return next === $.model.description ? $.evolve({}) : $.evolve({ description: next })
-    }
-    case 'Submitted': {
-      const next = submitDescriptionEdit($.model.description, key)
-      if (next.state === $.model.description) {
+      const next = openDescriptionEditor($.model.description, key, body)
+      if (next === $.model.description) {
         return $.evolve({})
       }
-      const evolved = $.evolve({ description: next.state })
-      return next.start === null
-        ? evolved
-        : evolved.run(
-            EditPullRequestDescription.make({
-              pullRequest: target,
-              writeId: next.start.id,
-              body: next.start.body,
-              expectedBody: next.start.expectedBody,
-            }),
-          )
+      return focusDescriptionField($.evolve({ description: next }), key)
+    }
+    case 'Submitted': {
+      const beforeEditor = descriptionEditorOf($.model.description, key) !== null
+      const next = submitDescriptionEdit($.model.description, key)
+      if (next.state === $.model.description && next.start === null) {
+        return $.evolve({})
+      }
+      let step: PullRequestDetailPanelStep = $.evolve({ description: next.state })
+      if (next.start !== null) {
+        step = step.run(descriptionWriteCommand(target, next.start))
+      }
+      if (beforeEditor && descriptionEditorOf(next.state, key) === null) {
+        step = focusDescriptionPencil(step, key)
+      }
+      return step
     }
     case 'Cancelled': {
+      const beforeEditor = descriptionEditorOf($.model.description, key) !== null
       const next = cancelDescriptionEdit($.model.description, key)
-      return next === $.model.description ? $.evolve({}) : $.evolve({ description: next })
+      if (next === $.model.description) {
+        return $.evolve({})
+      }
+      const step: PullRequestDetailPanelStep = $.evolve({ description: next })
+      return beforeEditor && descriptionEditorOf(next, key) === null ? focusDescriptionPencil(step, key) : step
     }
     case 'ClickedTask': {
       if (detail === null || !detail.viewerMayEdit) {
         return $.evolve({})
       }
       const next = clickedDescriptionTask($.model.description, key, detail.body, true, message.markerOffset, message.checked)
-      if (next.state === $.model.description) {
+      if (next.state === $.model.description && next.start === null) {
         return $.evolve({})
       }
-      const evolved = $.evolve({ description: next.state })
-      return next.start === null
-        ? evolved
-        : evolved.run(
-            EditPullRequestDescription.make({
-              pullRequest: target,
-              writeId: next.start.id,
-              body: next.start.body,
-              expectedBody: next.start.expectedBody,
-            }),
-          )
+      const step: PullRequestDetailPanelStep = $.evolve({ description: next.state })
+      return next.start === null ? step : step.run(descriptionWriteCommand(target, next.start))
     }
   }
 }
@@ -4432,8 +4519,11 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           : settleQuickApprovalIn($.evolve({ activity: answer => failedWith(answer, failure) }))
       return advanceRemarkArrival(normal, { _tag: 'ActivityFailed', message: failure.message })
     },
-    GotReviewMessage: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(gotReviewMessage($, message))),
     GotLabelsMessage: labelsMessageReceived,
+    GotReviewMessage: ($, message) => {
+      const description = descriptionReviewMessageReceived($, message.message)
+      return description ?? afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(gotReviewMessage($, message)))
+    },
     GotDescriptionMessage: ($, { message }) => descriptionMessageReceived($, message),
     GotReactorMessage: reactorMessageReceived,
     GotTitleEditMessage: titleEditMessageReceived,

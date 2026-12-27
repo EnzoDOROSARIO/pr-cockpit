@@ -55,6 +55,7 @@ export const closedKindOf = (closed: ClosedText, keptOnAnchor: boolean): ClosedK
       return 'edit'
     case 'Comment':
     case 'Summary':
+    case 'Description':
       return 'comment'
   }
 }

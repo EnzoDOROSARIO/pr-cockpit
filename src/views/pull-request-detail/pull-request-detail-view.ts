@@ -20,6 +20,7 @@ import { pullRequestTargetKey } from '../../domain/pull-request-target.ts'
 import type { PullRequestTarget } from '../../domain/pull-request-target.ts'
 import type { LinkedThread } from '../../domain/thread-pull-request-link.ts'
 import { localMentionSuggestions } from '../../domain/writing-completion.ts'
+import type { MentionSuggestion } from '../../domain/writing-completion.ts'
 import { ForgeSignInState } from '../components/forge-sign-in-state.ts'
 import { PullRequestBranches } from '../components/pull-request-branches.ts'
 import { AuthorMark, ChangeSize, LabelChips } from '../components/pull-request-meta.ts'
@@ -377,6 +378,7 @@ const DescriptionSection = (
     readonly pullRequest: PullRequestTarget
     readonly forgeName: string
     readonly description: DescriptionEditState
+    readonly people: ReadonlyArray<MentionSuggestion>
   },
 ) =>
   Section(h, {
@@ -388,6 +390,7 @@ const DescriptionSection = (
         pullRequest: options.pullRequest,
         forgeName: options.forgeName,
         state: options.description,
+        people: options.people,
       }),
     ],
   })
@@ -606,6 +609,7 @@ const ShownView = (h: H, options: FoundPullRequestOptions, context: ReviewContex
           pullRequest: context.pullRequest,
           forgeName: options.found.forgeName,
           description: options.description,
+          people: context.writingPeople ?? [],
         }),
         LabelsSection(h, detail, options.labels, context.pullRequest),
         ChecksSection(h, options.checks),

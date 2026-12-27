@@ -303,6 +303,11 @@ export interface WritingFieldProps {
   readonly writing: WritingFieldState
   readonly people: ReadonlyArray<MentionSuggestion>
   readonly finalFocus: string | null
+  readonly rows?: number
+  readonly maxLength?: number
+  readonly emptyPreview?: string
+  readonly disabled?: boolean
+  readonly closesWhenFilled?: boolean
 }
 
 export const WritingFieldSurface = (h: ReviewH, props: WritingFieldProps) => {
@@ -323,7 +328,7 @@ export const WritingFieldSurface = (h: ReviewH, props: WritingFieldProps) => {
     if (key === 'Escape' && props.closes) {
       return props.choosingLines
         ? ReviewMessage.CancelledChooseLines()
-        : props.text.trim() === ''
+        : props.closesWhenFilled === true || props.text.trim() === ''
           ? ReviewMessage.ClosedField({ field: props.field })
           : undefined
     }
@@ -353,6 +358,7 @@ export const WritingFieldSurface = (h: ReviewH, props: WritingFieldProps) => {
       .attr('tabIndex', props.mode === which ? '0' : '-1')
       .ref(writingTabRefAt(props.field, which))
       .class(`${styles.tab} ${phoneTargets}`)
+      .disabled(props.disabled === true)
       .on('click', ({ pointerType }) => reviewing(ReviewMessage.SelectedWritingMode({ field: props.field, mode: which, focusTextarea: pointerType !== '' })))
       .on(
         'keydown',
@@ -381,14 +387,15 @@ export const WritingFieldSurface = (h: ReviewH, props: WritingFieldProps) => {
     .attr('aria-label', props.label)
     .attr('data-final-focus', props.finalFocus ?? undefined)
     .attr('placeholder', props.placeholder)
-    .attr('rows', '3')
-    .attr('maxlength', String(COMMENT_MAX_LENGTH))
+    .attr('rows', String(props.rows ?? 3))
+    .attr('maxlength', String(props.maxLength ?? COMMENT_MAX_LENGTH))
     .attr('aria-autocomplete', 'list')
     .attr('aria-controls', listOpen ? ids.list : undefined)
     .attr('aria-expanded', String(listOpen))
     .attr('aria-activedescendant', listOpen && selected >= 0 ? optionId(selected) : undefined)
     .attr('tabIndex', props.mode === 'preview' ? '-1' : undefined)
     .attr('aria-hidden', props.mode === 'preview' ? 'true' : undefined)
+    .disabled(props.disabled === true)
     .value(props.text)
     .on('input', payload => {
       const selection = selectionOfPayload(payload)
@@ -473,7 +480,7 @@ export const WritingFieldSurface = (h: ReviewH, props: WritingFieldProps) => {
     .on('focus', () => reviewing(ReviewMessage.WritingFocused({ field: props.field })))
   const previewBody =
     props.text.trim() === ''
-      ? h.p.class(styles.previewEmpty).children('Nothing to preview')
+      ? h.p.class(styles.previewEmpty).children(props.emptyPreview ?? 'Nothing to preview')
       : Markdown(h, {
           document: parseMarkdown(props.text),
           baseUrl: props.pullRequestUrl,

@@ -5,11 +5,10 @@ import { PullRequestTarget } from '../../domain/pull-request-target.ts'
 
 export const DescriptionMessage = UiSchema.TaggedEnum({
   ClickedEdit: { pullRequest: PullRequestTarget },
-  Typed: { pullRequest: PullRequestTarget, text: Schema.String },
-  SelectedMode: { pullRequest: PullRequestTarget, mode: Schema.Literals(['write', 'preview']) },
   Submitted: { pullRequest: PullRequestTarget },
   Cancelled: { pullRequest: PullRequestTarget },
   ClickedTask: { pullRequest: PullRequestTarget, markerOffset: Schema.Finite, checked: Schema.Boolean },
+  CompletedFocus: {},
   SucceededEdit: {
     pullRequest: PullRequestTarget,
     writeId: Schema.Int,

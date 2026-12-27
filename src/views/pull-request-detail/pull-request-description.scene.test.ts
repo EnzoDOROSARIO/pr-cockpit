@@ -1,20 +1,34 @@
+import { HtmlCommand } from '@effect/ui/html'
 import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing'
 import { Locator } from '@effect/ui/testing'
 import { describe, expect, it } from '@effect/vitest'
 import { Effect, Schema } from 'effect'
 import type { PullRequestTextEditOutput } from '../../contracts/pull-request-text-edit-contract.ts'
 import { pullRequestTargetKey, PullRequestTarget } from '../../domain/pull-request-target.ts'
-import { makePullRequestActivity, makePullRequestComment, makePullRequestDetail, makePullRequestTarget } from '../../testing/pull-request-fixtures.ts'
+import {
+  makePullRequestActivity,
+  makePullRequestComment,
+  makePullRequestDetail,
+  makePullRequestTarget,
+  makeRepositoryRef,
+} from '../../testing/pull-request-fixtures.ts'
 import type { PullRequestDetailOverrides } from '../../testing/pull-request-fixtures.ts'
 import { makeFoundDetailPage, settleActivityRead, settleDetailReads } from '../testing/pull-request-detail-pages.ts'
+import { FindWritingCompletion, InsertWritingCompletion, WaitWritingCompletion } from '../pull-request-review/writing-completion-commands.ts'
+import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
+import { reviewing } from '../pull-request-review/review-context.ts'
 import { EditPullRequestDescription } from './description-edit-commands.ts'
+import { FocusDescriptionEditIfFree } from './description-edit-focus.ts'
 import { DescriptionMessage } from './description-edit-message.ts'
+import { descriptionFieldKey } from './description-edit-state.ts'
 import { PullRequestDetailPanel, ReadPullRequestDetail, ReadPullRequestPanelParams } from './pull-request-detail-panel.ts'
 import { gotDescriptionMessage, PullRequestDetailPanelMessage } from './pull-request-detail-panel-message.ts'
 import { writePullRequestPanelParams } from './pull-request-panel-params.ts'
 
 const target = makePullRequestTarget(7)
-const detailTimer = `pull-request-detail-timer:${JSON.stringify(pullRequestTargetKey(target))}`
+const targetKey = pullRequestTargetKey(target)
+const descriptionKey = descriptionFieldKey(targetKey)
+const detailTimer = `pull-request-detail-timer:${JSON.stringify(targetKey)}`
 
 const detailOf = (overrides: PullRequestDetailOverrides = {}) =>
   makePullRequestDetail({ number: 7, title: 'Add the merge queue', body: 'Original description', ...overrides })
@@ -53,6 +67,15 @@ const WriteArgs = Schema.Struct({
 })
 const decodeWriteArgs = Schema.decodeUnknownSync(WriteArgs)
 
+const openEditor = (s: Scene): Scene => s.click(button('Edit description')).resolve(HtmlCommand.Focus, { found: true })
+
+const clickWrite = (s: Scene): Scene => s.click(tab('Write')).resolve(HtmlCommand.Focus, { found: true })
+
+const resolveFocusPencil = (s: Scene): Scene =>
+  s.pending.some(entry => entry.command.name === 'pr-cockpit/FocusDescriptionEditIfFree')
+    ? s.resolve(FocusDescriptionEditIfFree, { found: true, focused: true })
+    : s
+
 const pendingWrite = (s: Scene) => {
   const entries = s.pending.filter(entry => entry.command.name === 'pr-cockpit/EditPullRequestDescription')
   expect(entries).toHaveLength(1)
@@ -63,7 +86,7 @@ const pendingWrite = (s: Scene) => {
   return decodeWriteArgs(entry.command.args)
 }
 
-const answerWrite = (s: Scene, output: PullRequestTextEditOutput) => {
+const resolveWrite = (s: Scene, output: PullRequestTextEditOutput) => {
   const args = pendingWrite(s)
   return s.resolve(
     EditPullRequestDescription,
@@ -78,6 +101,8 @@ const answerWrite = (s: Scene, output: PullRequestTextEditOutput) => {
     ),
   )
 }
+
+const answerWrite = (s: Scene, output: PullRequestTextEditOutput) => resolveFocusPencil(resolveWrite(s, output))
 
 const failWrite = (s: Scene, message: string) => {
   const args = pendingWrite(s)
@@ -102,6 +127,7 @@ describe('Pull request description', () => {
     Effect.gen(function* () {
       const editable = yield* sceneWith(detailOf({ body: '- [ ] One\n' }))
       editable.expect(button('Edit description')).toExist()
+      editable.expect(button('Edit description')).toHaveAttribute('data-pr-description-edit-button', targetKey)
       editable.expect(taskCheckbox).toBeDisabled(false)
 
       const readOnly = yield* sceneWith(detailOf({ body: '- [ ] One\n', viewerMayEdit: false }))
@@ -111,13 +137,41 @@ describe('Pull request description', () => {
     }),
   )
 
+  it.effect('shows the pencil and edits the description when the detail comes back from a renamed repository', () =>
+    Effect.gen(function* () {
+      const openedTarget = PullRequestTarget.make({ ...target, repository: 'old-org/repo' })
+      const renamed = detailOf({ repository: makeRepositoryRef({ owner: 'new-org', name: 'repo' }) })
+      const s = yield* HtmlScene.make(PullRequestDetailPanel, {})
+      s.resolve(
+        ReadPullRequestPanelParams,
+        PullRequestDetailPanelMessage.CompletedReadPullRequestPanelParams({ params: writePullRequestPanelParams(openedTarget) }),
+      )
+      const loaded = settleDetailReads(s, {
+        detail: makeFoundDetailPage(renamed),
+        linkedThreads: [],
+        activity: makePullRequestActivity({ headSha: renamed.headSha }),
+      })
+      loaded.expect(button('Edit description')).toExist()
+      const opened = loaded.click(button('Edit description')).resolve(HtmlCommand.Focus, { found: true })
+      const saving = opened.type(textbox(), 'Description for the moved repository').click(button('Save'))
+      expect(pendingWrite(saving)).toEqual({
+        pullRequest: openedTarget,
+        writeId: 1,
+        body: 'Description for the moved repository',
+        expectedBody: 'Original description',
+      })
+      answerDone(saving).expect(editor).toBeAbsent()
+    }),
+  )
+
   it.effect('opens the editor with Write and Preview, six rows, its label and placeholder, and previews Markdown or Nothing to preview.', () =>
     Effect.gen(function* () {
       const s = yield* sceneWith(detailOf({ body: 'Original description' }))
-      const opened = s
-        .click(button('Edit description'))
+      const opened = openEditor(s)
         .expect(editor)
         .toExist()
+        .expect(editor)
+        .toHaveAttribute('data-pr-description-editor', targetKey)
         .expect(textbox())
         .toHaveValue('Original description')
         .expect(textbox())
@@ -137,14 +191,15 @@ describe('Pull request description', () => {
         .expect(button('Edit description'))
         .toBeAbsent()
 
-      opened
+      const previewed = opened
         .type(textbox(), '**Bold** text')
         .click(tab('Preview'))
         .expect(tab('Preview'))
         .toHaveAttribute('aria-selected', 'true')
         .expect(Locator.inside(description, Locator.tag('strong')))
         .toHaveText('Bold')
-        .click(tab('Write'))
+      const written = clickWrite(previewed)
+      written
         .expect(textbox())
         .toHaveValue('**Bold** text')
         .type(textbox(), '')
@@ -157,8 +212,7 @@ describe('Pull request description', () => {
   it.effect('saves an empty description with the button, closes, and says No description provided.', () =>
     Effect.gen(function* () {
       const s = yield* sceneWith(detailOf({ body: 'Original description' }))
-      const started = s
-        .click(button('Edit description'))
+      const started = openEditor(s)
         .type(textbox(), '')
         .click(button('Save'))
         .expectExact(
@@ -183,8 +237,7 @@ describe('Pull request description', () => {
   it.effect('saves with the button and with Cmd/Ctrl+Enter, closing on success and showing the new text at once', () =>
     Effect.gen(function* () {
       const s = yield* sceneWith(detailOf({ body: 'Old' }))
-      const first = s
-        .click(button('Edit description'))
+      const first = openEditor(s)
         .type(textbox(), 'First')
         .click(button('Save'))
         .expectExact(EditPullRequestDescription.make({ pullRequest: target, writeId: 1, body: 'First', expectedBody: 'Old' }))
@@ -195,16 +248,16 @@ describe('Pull request description', () => {
         .expect(Locator.inside(description, Locator.tag('p')))
         .toHaveText('First')
 
-      const meta = afterFirst
-        .click(button('Edit description'))
+      const meta = openEditor(afterFirst)
         .type(textbox(), 'Second')
         .keydown(textbox(), 'Enter', { meta: true })
+        .expectDefaultPrevented(true)
         .expectExact(EditPullRequestDescription.make({ pullRequest: target, writeId: 2, body: 'Second', expectedBody: 'First' }))
       const afterMeta = answerDone(meta)
-      const ctrl = afterMeta
-        .click(button('Edit description'))
+      const ctrl = openEditor(afterMeta)
         .type(textbox(), 'Third')
         .keydown(textbox(), 'Enter', { ctrl: true })
+        .expectDefaultPrevented(true)
         .expectExact(EditPullRequestDescription.make({ pullRequest: target, writeId: 3, body: 'Third', expectedBody: 'Second' }))
       answerDone(ctrl)
         .expect(editor)
@@ -217,21 +270,19 @@ describe('Pull request description', () => {
   it.effect('cancels with Cancel and Escape, and ignores Escape while saving', () =>
     Effect.gen(function* () {
       const first = yield* sceneWith()
-      first
-        .click(button('Edit description'))
-        .type(textbox(), 'Draft')
-        .click(button('Cancel'))
+      const cancelled = resolveFocusPencil(openEditor(first).type(textbox(), 'Draft').click(button('Cancel')))
+      cancelled
         .expect(editor)
         .toBeAbsent()
         .expect(Locator.inside(description, Locator.tag('p')))
         .toHaveText('Original description')
 
       const second = yield* sceneWith()
-      second.click(button('Edit description')).type(textbox(), 'Draft').keydown(textbox(), 'Escape').expect(editor).toBeAbsent()
+      const escaped = resolveFocusPencil(openEditor(second).type(textbox(), 'Draft').keydown(textbox(), 'Escape').expectDefaultPrevented(true))
+      escaped.expect(editor).toBeAbsent()
 
       const third = yield* sceneWith()
-      const saving = third
-        .click(button('Edit description'))
+      const saving = openEditor(third)
         .type(textbox(), 'Saving text')
         .click(button('Save'))
         .expect(button('Saving...'))
@@ -243,6 +294,7 @@ describe('Pull request description', () => {
       saving.expect(textbox()).toBeDisabled()
       const stillSaving = saving
         .keydown(editor, 'Escape')
+        .expectDefaultPrevented(true)
         .expect(editor)
         .toExist()
         .expect(textbox())
@@ -253,17 +305,33 @@ describe('Pull request description', () => {
     }),
   )
 
+  it.effect('keeps Escape inside the editor: it closes only the editor, and does nothing while saving', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneWith()
+      const armed = s.click(button('Approve')).expect(button('Confirm approve?')).toExist()
+      const opened = openEditor(armed).type(textbox(), 'Keep the approval armed')
+      const closed = resolveFocusPencil(opened.keydown(textbox(), 'Escape').expectDefaultPrevented(true))
+      closed.expect(editor).toBeAbsent().expect(button('Confirm approve?')).toExist()
+
+      const savingScene = yield* sceneWith()
+      const saving = openEditor(savingScene).type(textbox(), 'Still here').click(button('Save'))
+      const afterEscape = saving.keydown(editor, 'Escape').expectDefaultPrevented(true).expect(editor).toExist().expect(textbox()).toHaveValue('Still here')
+      expect(afterEscape.pending.some(entry => entry.command.name === 'pr-cockpit/FocusDescriptionEditIfFree')).toBe(false)
+      answerDone(afterEscape).expect(editor).toBeAbsent()
+    }),
+  )
+
   it.effect('closes without a write for an untouched CRLF text, and keeps the exact original expectedBody when edited', () =>
     Effect.gen(function* () {
       const crlf = 'Line one\r\nLine two\r\n'
       const untouched = yield* sceneWith(detailOf({ body: crlf }))
-      const opened = untouched.click(button('Edit description')).expect(textbox()).toHaveValue('Line one\nLine two\n')
-      opened.click(button('Save')).expect(editor).toBeAbsent()
+      const opened = openEditor(untouched).expect(textbox()).toHaveValue('Line one\nLine two\n')
+      const closed = resolveFocusPencil(opened.click(button('Save')))
+      closed.expect(editor).toBeAbsent()
       expect(opened.pending.some(entry => entry.command.name === 'pr-cockpit/EditPullRequestDescription')).toBe(false)
 
       const edited = yield* sceneWith(detailOf({ body: crlf }))
-      const started = edited
-        .click(button('Edit description'))
+      const started = openEditor(edited)
         .type(textbox(), 'Line one\nLine two changed\n')
         .click(button('Save'))
         .expectExact(
@@ -281,7 +349,7 @@ describe('Pull request description', () => {
   it.effect('keeps the editor and typed text on failure, saying Could not save the description and why', () =>
     Effect.gen(function* () {
       const s = yield* sceneWith()
-      const started = s.click(button('Edit description')).type(textbox(), 'Mine').click(button('Save'))
+      const started = openEditor(s).type(textbox(), 'Mine').click(button('Save'))
       const refused = answerWrite(started, { _tag: 'NotPermitted', message: 'Your GitHub permissions do not let you edit #7.' })
       refused
         .expect(editor)
@@ -294,7 +362,7 @@ describe('Pull request description', () => {
         .toBeDisabled(false)
 
       const lost = yield* sceneWith()
-      const lostStarted = lost.click(button('Edit description')).type(textbox(), 'Mine').click(button('Save'))
+      const lostStarted = openEditor(lost).type(textbox(), 'Mine').click(button('Save'))
       failWrite(lostStarted, 'the connection dropped')
         .expect(editor)
         .toExist()
@@ -308,7 +376,7 @@ describe('Pull request description', () => {
   it.effect('on ChangedOnForge keeps the typed text, shows the warning and present text, then saves again compared with it', () =>
     Effect.gen(function* () {
       const s = yield* sceneWith(detailOf({ body: 'Old' }))
-      const started = s.click(button('Edit description')).type(textbox(), 'Mine').click(button('Save'))
+      const started = openEditor(s).type(textbox(), 'Mine').click(button('Save'))
       const changed = answerWrite(started, { _tag: 'ChangedOnForge', current: 'GitHub **changed** text' })
       changed
         .expect(editor)
@@ -343,7 +411,7 @@ describe('Pull request description', () => {
   it.effect('keeps the typed text and the expected original across a refresh while the editor is open', () =>
     Effect.gen(function* () {
       const s = yield* sceneWith(detailOf({ body: 'Original' }))
-      const typed = s.click(button('Edit description')).type(textbox(), 'Typed by hand')
+      const typed = openEditor(s).type(textbox(), 'Typed by hand')
       const refreshed = typed
         .subscription(detailTimer, PullRequestDetailPanelMessage.TickedDetailTimer())
         .expectExact(ReadPullRequestDetail.make({ pullRequest: target }))
@@ -358,6 +426,92 @@ describe('Pull request description', () => {
         .click(button('Save'))
         .expectExact(EditPullRequestDescription.make({ pullRequest: target, writeId: 1, body: 'Typed by hand', expectedBody: 'Original' }))
       answerDone(started).expect(editor).toBeAbsent()
+    }),
+  )
+
+  it.effect('focuses the description field when the editor opens and when returning from Preview, and the pencil after Save', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneWith()
+      const opening = s.click(button('Edit description'))
+      expect(opening.pending.filter(entry => entry.command.name === 'HtmlCommand.focus')).toHaveLength(1)
+      const opened = opening.resolve(HtmlCommand.Focus, { found: true })
+      opened.expect(editor).toExist()
+
+      const preview = opened.click(tab('Preview'))
+      expect(preview.pending.some(entry => entry.command.name === 'HtmlCommand.focus')).toBe(false)
+      const written = preview.click(tab('Write'))
+      expect(written.pending.filter(entry => entry.command.name === 'HtmlCommand.focus')).toHaveLength(1)
+      const back = written.resolve(HtmlCommand.Focus, { found: true })
+      back.expect(textbox()).toHaveValue('Original description')
+
+      const saving = back.type(textbox(), 'Mine').click(button('Save'))
+      const done = resolveWrite(saving, { _tag: 'Done' })
+      const pencilFocus = done.pending.filter(entry => entry.command.name === 'pr-cockpit/FocusDescriptionEditIfFree')
+      expect(pencilFocus).toHaveLength(1)
+      expect(pencilFocus[0]?.command.args).toEqual({ panelKey: targetKey })
+      resolveFocusPencil(done).expect(editor).toBeAbsent()
+
+      const second = yield* sceneWith()
+      const cancelling = openEditor(second).type(textbox(), 'Draft').click(button('Cancel'))
+      expect(cancelling.pending.filter(entry => entry.command.name === 'pr-cockpit/FocusDescriptionEditIfFree')).toHaveLength(1)
+      cancelling.resolve(FocusDescriptionEditIfFree, { found: true, focused: true }).expect(editor).toBeAbsent()
+
+      const arrowScene = yield* sceneWith()
+      const arrowOpened = openEditor(arrowScene)
+      const arrowPreview = arrowOpened.click(tab('Preview'))
+      const arrowBack = arrowPreview.keydown(tab('Preview'), 'ArrowLeft').expectDefaultPrevented(true)
+      expect(arrowBack.pending.filter(entry => entry.command.name === 'HtmlCommand.focus')).toHaveLength(1)
+      arrowBack.resolve(HtmlCommand.Focus, { found: true }).expect(textbox()).toHaveValue('Original description')
+    }),
+  )
+
+  it.effect('completes people and references in the description with the comment completion keys', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneWith()
+      const opened = openEditor(s)
+      const request = { id: 1, kind: 'reference' as const, query: 're' }
+      const asked = opened
+        .type(textbox(), '#re')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: descriptionKey, request }))
+        .resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: descriptionKey, request })))
+        .expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: descriptionKey, request }))
+      const listed = asked.resolve(
+        FindWritingCompletion,
+        reviewing(
+          ReviewMessage.WritingCompletionFound({
+            fieldKey: descriptionKey,
+            request,
+            completion: { _tag: 'Reference', candidates: [{ number: 21, title: 'Retry storm', state: 'open' }], truncated: false },
+          }),
+        ),
+      )
+      listed.expect(Locator.attr('data-pr-writing-option', '21')).toExist()
+      const inserting = listed
+        .keydown(textbox(), 'Enter')
+        .expectDefaultPrevented(true)
+        .expectExact(InsertWritingCompletion.make({ fieldKey: descriptionKey, start: 0, end: 3, replacement: '#21 ', expected: '#re' }))
+      inserting
+        .resolve(InsertWritingCompletion, reviewing(ReviewMessage.CompletedWritingInsertion({ fieldKey: descriptionKey })))
+        .expect(HtmlLocator.role('listbox'))
+        .toBeAbsent()
+    }),
+  )
+
+  it.effect('completes local people in the description too', () =>
+    Effect.gen(function* () {
+      const s = yield* sceneWith(detailOf({ body: '' }))
+      const request = { id: 1, kind: 'mention' as const, query: 's' }
+      const asked = openEditor(s)
+        .type(textbox(), '@s')
+        .expectExact(WaitWritingCompletion.make({ fieldKey: descriptionKey, request }))
+        .expect(Locator.attr('data-pr-writing-option', 'someone-else'))
+        .toExist()
+      asked
+        .resolve(WaitWritingCompletion, reviewing(ReviewMessage.WritingCompletionReady({ fieldKey: descriptionKey, request })))
+        .expectExact(FindWritingCompletion.make({ pullRequest: target, fieldKey: descriptionKey, request }))
+        .resolve(FindWritingCompletion, reviewing(ReviewMessage.WritingCompletionFound({ fieldKey: descriptionKey, request, completion: null })))
+        .expect(Locator.attr('data-pr-writing-option', 'someone-else'))
+        .toExist()
     }),
   )
 
@@ -451,14 +605,15 @@ describe('Pull request description', () => {
   it.effect('keeps boxes disabled in the editor preview, re-enables them after Cancel, and leaves comment boxes disabled', () =>
     Effect.gen(function* () {
       const s = yield* sceneWith(detailOf({ body: '- [ ] One\n' }))
-      const opened = s
-        .click(button('Edit description'))
+      const opened = openEditor(s)
         .click(tab('Preview'))
         .expect(HtmlLocator.role('checkbox', { name: 'Not done' }))
         .toBeDisabled()
         .expect(taskCheckbox)
         .toBeAbsent()
-      opened.click(button('Cancel')).expect(taskCheckbox).toBeDisabled(false)
+      resolveFocusPencil(opened.click(button('Cancel')))
+        .expect(taskCheckbox)
+        .toBeDisabled(false)
 
       const detail = detailOf({ body: 'Description' })
       const activity = makePullRequestActivity({

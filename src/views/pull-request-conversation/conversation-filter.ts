@@ -71,6 +71,7 @@ const fieldIsBeingWritten = (field: ReviewField, entry: ConversationEntry, comme
     case 'Comment':
     case 'Summary':
     case 'Line':
+    case 'Description':
       return false
   }
 }

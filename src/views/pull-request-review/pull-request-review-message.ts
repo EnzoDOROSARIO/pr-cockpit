@@ -16,6 +16,7 @@ export const ReviewField = Schema.TaggedUnion({
   Reply: { threadId: Schema.NonEmptyString },
   Edit: { commentId: Schema.NonEmptyString, place: Schema.Literals(['conversation', 'thread']) },
   Line: { anchor: ReviewAnchor, quote: QuotedLines },
+  Description: { key: Schema.String },
 })
 export type ReviewField = typeof ReviewField.Type
 export type LineField = Extract<ReviewField, { readonly _tag: 'Line' }>
@@ -32,6 +33,8 @@ export const reviewFieldKey = (field: ReviewField): string => {
       return `edit:${field.commentId}`
     case 'Line':
       return `line:${reviewAnchorKey(field.anchor)}`
+    case 'Description':
+      return `description:${field.key}`
   }
 }
 

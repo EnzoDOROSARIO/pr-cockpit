@@ -45,6 +45,11 @@ export const makePullRequestTextEdits: Effect.Effect<
         }
         const current = edit._tag === 'Title' ? detail.title : detail.body
         const expected = edit._tag === 'Title' ? edit.expectedTitle : edit.expectedBody
+        const intended = edit._tag === 'Title' ? edit.title : edit.body
+        if (current === intended) {
+          yield* announceEdited(pullRequest)
+          return { _tag: 'Done' } satisfies PullRequestTextEditOutput
+        }
         if (current !== expected) {
           yield* announceEdited(pullRequest)
           return { _tag: 'ChangedOnForge', current } satisfies PullRequestTextEditOutput

@@ -64,6 +64,8 @@ const styles = {
   problem: css.class({ margin: 0, color: 'danger-ink', fontSize: 'sm', overflowWrap: 'anywhere' }),
 }
 
+export const reviewFieldCardClass = styles.card
+
 export const TaskProblem = (h: ReviewH, task: ReviewTask | null, refusalNamesLoaded: boolean = false) => {
   const failure = task?.failure ?? null
   if (failure === null) {

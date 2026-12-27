@@ -541,7 +541,7 @@ const writeOfField = (field: Extract<ReviewField, { readonly _tag: 'Comment' | '
 }
 
 const submittedField = (review: PullRequestReviewState, field: ReviewField, facts: ReviewFacts): ReviewStep => {
-  if (field._tag === 'Comment' && closeReopenIsRunning(review.closeReopen)) {
+  if (field._tag === 'Description' || (field._tag === 'Comment' && closeReopenIsRunning(review.closeReopen))) {
     return step(review)
   }
   if (field._tag === 'Summary') {

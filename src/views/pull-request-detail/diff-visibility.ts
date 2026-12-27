@@ -33,6 +33,7 @@ export const fieldPathOf = (field: ReviewField, context: Pick<ReviewContext, 're
       return field.place === 'thread' ? threadPathOfComment(context, threads, field.commentId) : null
     case 'Comment':
     case 'Summary':
+    case 'Description':
       return null
   }
   return unhandledField(field)

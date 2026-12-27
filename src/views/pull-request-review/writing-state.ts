@@ -243,6 +243,7 @@ export type WritingAsk =
       readonly end: number
       readonly replacement: string
       readonly expected: string
+      readonly composing?: boolean
     }
 
 export interface WritingStep {
