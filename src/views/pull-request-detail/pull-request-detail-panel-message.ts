@@ -16,6 +16,7 @@ import { HandoffMessage } from '../pull-request-handoff/handoff-message.ts'
 import { CommitsMessage } from '../pull-request-commits/commits-message.ts'
 import { ConversationMessage } from '../pull-request-conversation/conversation-message.ts'
 import { ReactorMessage } from '../pull-request-reactors/reactor-state.ts'
+import { TitleEditMessage } from './pull-request-title-edit.ts'
 import { ReviewMessage } from '../pull-request-review/pull-request-review-message.ts'
 import { ViewedFilesMessage } from '../pull-request-viewed-files/viewed-files-message.ts'
 import { PullRequestActivityPage, PullRequestActivityUnreadable } from '../queries/get-pull-request-activity.ts'
@@ -76,6 +77,7 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   ClickedTimelineCommit: { sha: Schema.String },
   GotReviewMessage: { message: ReviewMessage },
   GotReactorMessage: { message: ReactorMessage },
+  GotTitleEditMessage: { message: TitleEditMessage },
   GotHandoffMessage: { message: HandoffMessage },
   GotChosenLinesMessage: { message: ChosenLinesMessage },
   GotCommitsMessage: { message: CommitsMessage },
@@ -141,6 +143,8 @@ export const gotViewedFilesMessage = (message: ViewedFilesMessage) => PullReques
 export const gotConversationMessage = (message: ConversationMessage) => PullRequestDetailPanelMessage.GotConversationMessage({ message })
 
 export const gotReactorMessage = (message: ReactorMessage) => PullRequestDetailPanelMessage.GotReactorMessage({ message })
+
+export const gotTitleEditMessage = (message: TitleEditMessage) => PullRequestDetailPanelMessage.GotTitleEditMessage({ message })
 
 export const gotChangedImageMessage = (message: ChangedImageMessage) => PullRequestDetailPanelMessage.GotChangedImageMessage({ message })
 

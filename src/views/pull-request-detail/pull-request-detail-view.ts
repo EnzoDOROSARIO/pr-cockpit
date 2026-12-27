@@ -81,6 +81,8 @@ import type { PatchExpansionState } from './patch-expansion-state.ts'
 import type { LoadedDiffsState } from './loaded-diffs-state.ts'
 import type { FileFolds, FilesDisplay, FilesLoadMore } from './pull-request-files-view.ts'
 import type { FileTreeState } from '../pull-request-file-tree/file-tree-state.ts'
+import { PullRequestTitleHeader } from './pull-request-title-editor.ts'
+import type { TitleEditState } from './pull-request-title-edit.ts'
 
 type H = Html.H<PullRequestDetailPanelMessage>
 
@@ -484,6 +486,7 @@ export interface FoundPullRequestOptions {
   readonly conversationLoad: ConversationLoadState
   readonly remarkArrival: RemarkArrival
   readonly activityDepth: number
+  readonly titleEdit: TitleEditState
   readonly chosenLines: ChosenLinesState
   readonly checks: ChecksDisplay
   readonly files: FilesDisplay
@@ -644,8 +647,11 @@ const FoundPullRequestContent = (h: H, options: FoundPullRequestOptions) => {
     writingPeople: localMentionSuggestions(detail.author, activity._tag === 'Found' ? activity.activity : null),
   }
   return [
-    PanelParts.header(h, {
-      title: detail.title,
+    PullRequestTitleHeader(h, {
+      number: detail.number,
+      detailTitle: detail.title,
+      viewerMayEdit: detail.viewerMayEdit,
+      titleEdit: options.titleEdit,
       leading: [PullRequestStateIcon(h, detail)],
       actions: [RefreshButton(h, { refreshing: options.refreshing, onPress: PullRequestDetailPanelMessage.ClickedRefresh() })],
     }),

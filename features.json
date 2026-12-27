@@ -6029,6 +6029,105 @@
           "test": "closes an open completion list on Cancel and reopens the kept text with no list"
         }
       ]
+    },
+    {
+      "id": "pull-request-title-edit",
+      "title": "Edit a pull request’s title in place",
+      "summary": "In the header of the Pull request panel, a pencil named Edit title sits beside the title, visible on hover and focus and always on touch, only when the viewer may edit the pull request. Pressing it opens a focused input named Pull request title with Cancel and Save on the right: Enter saves and Escape cancels, both ignored while an IME composes, Save stays disabled when the title is empty or a save runs, an unchanged title closes without a write, and a save closes at once with the new title shown, tells the page its new title and returns focus to the pencil. The title sent as expected is the title seen when the editor opened, never one from a later background refresh, which also leaves the typed text alone. A refusal or failure reopens the editor with the typed text and the reason under The title could not be saved, with The host refused the new title. when the host gives none, puts the old page title back, and keeps the typed text. ChangedOnForge reopens the editor with the typed text, a warning and GitHub’s present title shown in full, and a second save is an explicit choice compared with that present title. Another pull request opening in the panel closes the editor without writing, and an answer for a save that ends after the panel moved on changes nothing on the pull request now shown.",
+      "surfaces": ["web"],
+      "operations": ["prCockpit.pullRequests.editText"],
+      "proof": [
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.test.ts",
+          "test": "trims the saved title, keeps the raw typed draft, and pins expectedTitle to the title the editor opened with"
+        },
+        {
+          "kind": "unit",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.test.ts",
+          "test": "settles ChangedOnForge by reopening with the typed text, warning of the current title, and comparing the next save with it"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.scene.test.ts",
+          "test": "shows no pencil without the right to edit, and says the title plainly"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.scene.test.ts",
+          "test": "opens a focused title input from Edit title, with Cancel and Save on the right and the pencil only with the right"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.scene.test.ts",
+          "test": "saves with Enter, closes at once with the new title, tells the page, and focuses the pencil"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.scene.test.ts",
+          "test": "saves with the Save button"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.scene.test.ts",
+          "test": "cancels with Escape without writing and focuses the pencil"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.scene.test.ts",
+          "test": "ignores Enter and Escape during IME composition"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.scene.test.ts",
+          "test": "disables Save when the title is empty, and closes without a write on Enter"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.scene.test.ts",
+          "test": "closes without a write when the title is unchanged apart from spaces"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.scene.test.ts",
+          "test": "reopens the editor with the typed text kept when the save fails, says why, and puts the old title back"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.scene.test.ts",
+          "test": "shows the host’s fallback words when the failure gives no reason"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.scene.test.ts",
+          "test": "reopens with the typed text and the current title on ChangedOnForge, then saves again compared with that current title"
+        },
+        {
+          "kind": "scene",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.scene.test.ts",
+          "test": "keeps the typed text and the title it was opened with through a background refresh"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.story.test.ts",
+          "test": "closes the editor without writing when another pull request opens in the panel"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.story.test.ts",
+          "test": "drops a save answer that ends after the panel moved to another pull request"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.story.test.ts",
+          "test": "follows a saved title in the page title, goes back when the save fails, and keeps the typed text in the reopened editor"
+        },
+        {
+          "kind": "story",
+          "file": "src/views/pull-request-detail/pull-request-title-edit.story.test.ts",
+          "test": "keeps the saved title shown when a detail read that left before the write returns the old title"
+        }
+      ]
     }
   ]
 }

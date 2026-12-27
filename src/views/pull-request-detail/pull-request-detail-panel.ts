@@ -254,10 +254,28 @@ import {
   gotLoadedDiffMessage,
   gotPatchExpansionMessage,
   gotReactorMessage,
+  gotTitleEditMessage,
   gotViewedFilesMessage,
   PullRequestDetailPanelMessage,
   PullRequestPanelView,
 } from './pull-request-detail-panel-message.ts'
+import { EditPullRequestTitle } from './pull-request-title-edit-commands.ts'
+import {
+  beginTitleEdit,
+  cancelTitleEdit,
+  initialTitleEditState,
+  settleTitleSaveFailure,
+  settleTitleSaveOutput,
+  shownTitleOf,
+  titleEditAfterDetailRead,
+  titleSaveOf,
+  titleTabOf,
+  typeTitle,
+  TitleEditMessage,
+  TitleEditState,
+} from './pull-request-title-edit.ts'
+import type { TitleSaveSettlement } from './pull-request-title-edit.ts'
+import { TitleEditButtonRef, TitleEditInputRef } from './pull-request-title-editor.ts'
 import { ChangedImageMessage } from './changed-image-message.ts'
 import { HighlightPatchText, ReadPullRequestFileText } from './patch-expansion-commands.ts'
 import { HighlightLoadedDiff, ReadPullRequestFileDiff } from './loaded-diff-commands.ts'
@@ -335,7 +353,6 @@ import {
   linkedThreadsOf,
   newestChecksRollupOf,
   PullRequestDetailContent,
-  tabTitleOf,
 } from './pull-request-detail-view.ts'
 import { readPullRequestPanelParams, readPullRequestPanelRemark, writePullRequestPanelParams } from './pull-request-panel-params.ts'
 
@@ -703,6 +720,7 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   restored: Schema.Boolean,
   target: Schema.NullOr(PullRequestTarget),
   tabTitle: Schema.NullOr(Schema.String),
+  titleEdit: TitleEditState,
   view: PullRequestPanelView,
   commits: PullRequestCommitsState,
   filePages: FilePagesState,
@@ -796,6 +814,7 @@ type PullRequestPanelCommands =
   | RunPullRequestAction
   | StartPullRequestThread
   | KeepDiffSettings
+  | EditPullRequestTitle
 
 type PullRequestDetailPanelStep = Component.Step<PullRequestDetailPanelModel, PullRequestDetailPanelMessage, IslandEvents, PullRequestPanelCommands>
 
@@ -848,6 +867,7 @@ const readParamsCompleted = PullRequestDetailPanelDef.update('CompletedReadPullR
     target,
     ...(remark === null ? null : { view: 'conversation' as const }),
     timelineAnswered: false,
+    titleEdit: sameTarget ? $.model.titleEdit : initialTitleEditState,
     commits: initialCommitsState,
     filePages: initialFilePagesState,
     conversation: initialConversationState,
@@ -1263,8 +1283,17 @@ const detailRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestDet
     (filesBaseChanged || (changed && files._tag !== 'Initial' && ((view === 'files' && shownFilesOf($.model) === null) || filesOutsideView($.model))))
   const read =
     rereadsFiles && target !== null ? withTimeline.evolve({ files: readingAnswer }).run(ReadPullRequestFiles.make({ pullRequest: target })) : withTimeline
-  const tabTitle = tabTitleOf(page)
-  const titled = tabTitle === null || tabTitle === $.model.tabTitle ? read : read.evolve({ tabTitle }).emit(IslandEvents.TitleChanged({ title: tabTitle }))
+  const titled =
+    answer._tag !== 'Found'
+      ? read
+      : (() => {
+          const nextTitleEdit = titleEditAfterDetailRead(read.model.titleEdit, answer.detail.title)
+          const tabTitle = titleTabOf(answer.detail.number, shownTitleOf(nextTitleEdit, answer.detail.title))
+          const withTitleEdit = nextTitleEdit === read.model.titleEdit ? read : read.evolve({ titleEdit: nextTitleEdit })
+          return tabTitle === withTitleEdit.model.tabTitle
+            ? withTitleEdit
+            : withTitleEdit.evolve({ tabTitle }).emit(IslandEvents.TitleChanged({ title: tabTitle }))
+        })()
   const settled = settleQuickApprovalIn(titled)
   const normal = changed && target !== null ? rereadCommitsList(settled, target, { force: true }) : settled
   return advanceRemarkArrival(normal)
@@ -3572,6 +3601,63 @@ const reactorMessageReceived = PullRequestDetailPanelDef.update('GotReactorMessa
   return next
 })
 
+const titleEditMessageReceived = PullRequestDetailPanelDef.update('GotTitleEditMessage', ($, { message }) => {
+  const { target } = $.model
+  const found = foundDetailOf(latestValueOf($.model.detail))
+  const focusPencil = (state: TitleEditState) =>
+    $.evolve({ titleEdit: state }).run(HtmlCommand.focus(TitleEditButtonRef, () => gotTitleEditMessage(TitleEditMessage.FocusSettled())))
+  const focusInput = (state: TitleEditState) =>
+    $.evolve({ titleEdit: state }).run(HtmlCommand.focus(TitleEditInputRef, () => gotTitleEditMessage(TitleEditMessage.FocusSettled())))
+  const settledStep = (request: { readonly pullRequest: PullRequestTarget; readonly expectedTitle: string }, settlement: TitleSaveSettlement) => {
+    if (target === null || !samePullRequestTarget(target, request.pullRequest) || settlement.outcome === 'stale') {
+      return $.model
+    }
+    const shown = shownTitleOf(settlement.state, found?.title ?? request.expectedTitle)
+    const tabTitle = titleTabOf(found?.number ?? request.pullRequest.number, shown)
+    const step = $.evolve({ titleEdit: settlement.state })
+    const focused =
+      settlement.outcome === 'failed' || settlement.outcome === 'changed'
+        ? step.run(HtmlCommand.focus(TitleEditInputRef, () => gotTitleEditMessage(TitleEditMessage.FocusSettled())))
+        : step
+    return tabTitle === $.model.tabTitle ? focused : focused.evolve({ tabTitle }).emit(IslandEvents.TitleChanged({ title: tabTitle }))
+  }
+  switch (message._tag) {
+    case 'ClickedEdit': {
+      if (target === null || found === null || !found.viewerMayEdit || $.model.titleEdit.editor !== null) {
+        return $.model
+      }
+      const title = shownTitleOf($.model.titleEdit, found.title)
+      return focusInput(beginTitleEdit($.model.titleEdit, title))
+    }
+    case 'TypedTitle':
+      return $.evolve({ titleEdit: typeTitle($.model.titleEdit, message.text) })
+    case 'ClickedCancel':
+      if ($.model.titleEdit.editor === null) {
+        return $.model
+      }
+      return focusPencil(cancelTitleEdit($.model.titleEdit))
+    case 'ClickedSave': {
+      if (target === null) {
+        return $.model
+      }
+      const saved = titleSaveOf($.model.titleEdit, target)
+      if (saved.request === null) {
+        return saved.state === $.model.titleEdit ? $.model : focusPencil(saved.state)
+      }
+      const tabTitle = titleTabOf(found?.number ?? target.number, saved.request.title)
+      const step = $.evolve({ titleEdit: saved.state }).run(EditPullRequestTitle.make({ ...saved.request }))
+      const focused = step.run(HtmlCommand.focus(TitleEditButtonRef, () => gotTitleEditMessage(TitleEditMessage.FocusSettled())))
+      return tabTitle === $.model.tabTitle ? focused : focused.evolve({ tabTitle }).emit(IslandEvents.TitleChanged({ title: tabTitle }))
+    }
+    case 'SucceededSave':
+      return settledStep(message.request, settleTitleSaveOutput($.model.titleEdit, message.request, message.output))
+    case 'FailedSave':
+      return settledStep(message.request, settleTitleSaveFailure($.model.titleEdit, message.request, message.message))
+    case 'FocusSettled':
+      return $.model
+  }
+})
+
 const finishActivityArrival = (step: PullRequestDetailPanelStep): PullRequestDetailPanelStep => advanceRemarkArrival(step, { _tag: 'ActivitySucceeded' })
 const activityRead = PullRequestDetailPanelDef.update('SucceededReadPullRequestActivity', ($, { page, depth }) => {
   const wantedDepth = depth ?? 1
@@ -3736,6 +3822,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
       restored: false,
       target: null,
       tabTitle: null,
+      titleEdit: initialTitleEditState,
       view: 'summary',
       commits: initialCommitsState,
       filePages: initialFilePagesState,
@@ -3924,6 +4011,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
     },
     GotReviewMessage: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(gotReviewMessage($, message))),
     GotReactorMessage: reactorMessageReceived,
+    GotTitleEditMessage: titleEditMessageReceived,
     GotHandoffMessage: ($, { message }) => gotHandoffMessage($, message),
     GotChosenLinesMessage: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(chosenLinesStepped($, message.message))),
     GotCommitsMessage: ($, message) => afterFileTreeFilesChanged($.model, withHeldWhitespaceShown(gotCommitsMessage($, message.message))),
@@ -4088,6 +4176,7 @@ export const PullRequestDetailPanelNoDeps = PullRequestDetailPanelDef.make({
           conversationLoad: model.conversationLoad,
           remarkArrival: model.remarkArrival,
           activityDepth: model.activityDepth,
+          titleEdit: model.titleEdit,
           chosenLines: model.chosenLines,
           checks: displayPullRequestChecks(model.checks),
           files: displayPullRequestFiles(model.files),
@@ -4173,6 +4262,7 @@ export const PullRequestDetailPanel = PullRequestDetailPanelNoDeps.pipe(
       RunPullRequestAction.layer,
       StartPullRequestThread.layer,
       KeepDiffSettings.layer,
+      EditPullRequestTitle.layer,
     ],
     { local: true },
   ),
